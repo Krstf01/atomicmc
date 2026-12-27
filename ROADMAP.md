@@ -6,6 +6,7 @@ AtomicMC aims to deliver a faithful Minecraft Java 1.21.8 Survival server that c
 
 - [x] Connect with a vanilla Java 1.21.8 client and select a persistent world by hostname.
 - [x] Wake worlds on join and hibernate empty worlds on a shared server process.
+- [x] Scaffold a standalone server on first launch, upgrade it into a Network, and move between persistent Instances with an operator command.
 - [x] Play across all three dimensions with crafting, combat, mobs, redstone, and Survival progression.
 - [x] Implement the End fight and respawn mechanics and exercise them in the Paper differential harness.
 - [x] Publish reproducible density workloads and run the full behavioral suite against Paper goldens.

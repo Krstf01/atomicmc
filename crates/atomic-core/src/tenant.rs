@@ -100,6 +100,7 @@ pub struct ConnectedPlayer {
     pub entity_id: i32,
     pub uuid: Uuid,
     pub username: String,
+    pub network_operator: bool,
     pub dimension: Dimension,
     pub x: f64,
     pub y: f64,
@@ -318,6 +319,7 @@ pub struct TenantInner {
     pub meta: PersistedTenantMeta,
     pub settings: TenantSettings,
     pub access: AccessLists,
+    managed_operators: Option<Vec<String>>,
     pub world: TenantWorld,
     pub nether_world: Option<Box<TenantWorld>>,
     pub end_world: Option<Box<TenantWorld>>,
@@ -414,9 +416,36 @@ pub struct TenantInner {
 }
 
 impl TenantInner {
-    /// Operators have every command; without any listed operator everyone is one.
+    /// Only legacy hostname-routed tenants grant operator access when the list is empty.
     pub fn is_op(&self, name: &str) -> bool {
-        self.access.ops.is_empty() || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name))
+        let configured = self.managed_operators.as_ref().map_or_else(
+            || self.access.ops.is_empty(),
+            |operators| operators.iter().any(|op| op.eq_ignore_ascii_case(name)),
+        );
+        configured || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name))
+    }
+
+    pub(crate) fn check_join(&self, name: &str, address: Option<std::net::IpAddr>) -> Result<(), &'static str> {
+        if self.players.len() >= self.meta.max_players as usize {
+            return Err("Server is full");
+        }
+        if self.access.banned.iter().any(|b| b.name.eq_ignore_ascii_case(name)) {
+            return Err("You are banned from this server");
+        }
+        if address.is_some_and(|a| self.access.banned_ips.iter().any(|b| b.name == a.to_string())) {
+            return Err("Your IP address is banned from this server");
+        }
+        if self.settings.whitelist_enabled {
+            let listed = self.access.whitelist.iter().any(|w| w.name.eq_ignore_ascii_case(name))
+                || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name));
+            let configured = self.managed_operators.as_ref().is_some_and(|operators| {
+                operators.iter().any(|op| op.eq_ignore_ascii_case(name))
+            });
+            if !listed && !configured {
+                return Err("You are not whitelisted on this server");
+            }
+        }
+        Ok(())
     }
 
     pub fn push_log(&mut self, level: &str, text: impl Into<String>) {
@@ -682,6 +711,7 @@ impl TenantRuntime {
         meta: PersistedTenantMeta,
         settings: TenantSettings,
         access: AccessLists,
+        managed_operators: Option<Vec<String>>,
         deltas: &[(BlockPos, u16)],
         offline_players: FxHashMap<Uuid, PersistedPlayerState>,
         survival_save: Option<TenantSurvivalSave>,
@@ -783,6 +813,7 @@ impl TenantRuntime {
                 meta,
                 settings,
                 access,
+                managed_operators,
                 world,
                 nether_world,
                 end_world,
@@ -904,6 +935,7 @@ impl TenantRuntime {
         requested_vd: i32,
         max_vd: i32,
         tx: crate::net::PacketTx,
+        network_operator: bool,
     ) -> Result<PlayerJoinPlan, &'static str> {
         // Somebody who is still here from another connection leaves first (duplicate_login).
         let old: Vec<i32> = self.inner.lock().players.values().filter(|p| p.uuid == uuid).map(|p| p.entity_id).collect();
@@ -914,36 +946,7 @@ impl TenantRuntime {
             self.remove_player(eid, 0);
         }
         let mut guard = self.inner.lock();
-        if guard.players.len() >= guard.meta.max_players as usize {
-            return Err("Server is full");
-        }
-        let uname_lower = username.to_ascii_lowercase();
-        if guard
-            .access
-            .banned
-            .iter()
-            .any(|b| b.name.eq_ignore_ascii_case(&uname_lower))
-        {
-            return Err("You are banned from this server");
-        }
-        if client.address.is_some_and(|a| guard.access.banned_ips.iter().any(|b| b.name == a.to_string())) {
-            return Err("Your IP address is banned from this server");
-        }
-        if guard.settings.whitelist_enabled {
-            let allowed = guard
-                .access
-                .whitelist
-                .iter()
-                .any(|w| w.name.eq_ignore_ascii_case(&uname_lower))
-                || guard
-                    .access
-                    .ops
-                    .iter()
-                    .any(|o| o.name.eq_ignore_ascii_case(&uname_lower));
-            if !allowed {
-                return Err("You are not whitelisted on this server");
-            }
-        }
+        guard.check_join(&username, client.address)?;
 
         let entity_id = self.alloc_entity_id();
         let eff_max_vd = max_vd.min(guard.settings.view_distance.max(2));
@@ -1058,6 +1061,7 @@ impl TenantRuntime {
                 entity_id,
                 uuid,
                 username,
+                network_operator,
                 dimension,
                 x,
                 y,

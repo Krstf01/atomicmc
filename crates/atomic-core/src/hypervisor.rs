@@ -150,6 +150,8 @@ const TICK_PROFILE_CAPACITY: usize = 16_384;
 
 pub struct Hypervisor {
     pub config: HypervisorConfig,
+    pub layout: Option<crate::layout::Layout>,
+    pub(crate) managed_sessions: Mutex<std::collections::HashSet<uuid::Uuid>>,
     pub started_at: Instant,
     pub store: Arc<AtomicStore>,
     pub protocol_assets: Arc<SharedProtocolAssets>,
@@ -201,6 +203,13 @@ impl Drop for JoinGuard {
 
 impl Hypervisor {
     pub fn new(config: HypervisorConfig) -> Result<Arc<Self>, atomic_storage::StorageError> {
+        Self::with_layout(config, None)
+    }
+
+    pub fn with_layout(
+        config: HypervisorConfig,
+        layout: Option<crate::layout::Layout>,
+    ) -> Result<Arc<Self>, atomic_storage::StorageError> {
         let store = Arc::new(AtomicStore::open(&config.data_dir, config.storage_shards)?);
         crate::vanilla::components::install();
         let protocol_assets = Arc::new(SharedProtocolAssets::build(config.compression_threshold));
@@ -238,6 +247,8 @@ impl Hypervisor {
         let tick_profile = config.profile_ticks.then(|| Mutex::new(VecDeque::with_capacity(TICK_PROFILE_CAPACITY)));
         Ok(Arc::new(Self {
             config,
+            layout,
+            managed_sessions: Mutex::new(std::collections::HashSet::new()),
             started_at: Instant::now(),
             store,
             protocol_assets,
@@ -276,15 +287,15 @@ impl Hypervisor {
     }
 
     pub fn is_online_mode_for_host(&self, raw_host: &str) -> bool {
-        if self.config.online_mode {
-            return true;
+        if self.config.online_mode || self.layout.is_some() {
+            return self.config.online_mode;
         }
         let host = self.resolve_host(raw_host);
         let h = AtomicStore::tenant_hash(&host);
         if let Some(active) = self.active_tenants.get(&h) {
             return active.inner.lock().settings.online_mode;
         }
-        panel::load_settings(&self.config.data_dir, &host, self.config.max_view_distance).online_mode
+        panel::load_settings(self.tenant_data_dir(&host), &host, self.config.max_view_distance).online_mode
     }
 
     pub fn normalize_host(raw: &str) -> String {
@@ -298,6 +309,9 @@ impl Hypervisor {
 
     /// Resolve a raw SNI hostname through custom domain aliases to its canonical tenant host.
     pub fn resolve_host(&self, raw: &str) -> String {
+        if self.layout.is_some() {
+            return Self::normalize_host(raw);
+        }
         let norm = Self::normalize_host(raw);
         if let Some(mapped) = self.aliases.get(&norm) {
             return mapped.value().clone();
@@ -305,8 +319,41 @@ impl Hypervisor {
         norm
     }
 
+    pub(crate) fn tenant_data_dir(&self, host: &str) -> &std::path::Path {
+        self.layout.as_ref().and_then(|layout| layout.instance(host))
+            .map_or(self.config.data_dir.as_path(), |instance| instance.worlds.as_path())
+    }
+
+    pub(crate) fn route_instance(&self, address: &str) -> Option<&crate::layout::Instance> {
+        self.layout.as_ref()?.route(address, |instance| {
+            let id = AtomicStore::tenant_hash(&instance.storage_id);
+            self.active_tenants.get(&id).map_or(0, |tenant| {
+                tenant.inner.lock().players.len() + tenant.joining.load(Ordering::Relaxed)
+            })
+        })
+    }
+
+    pub(crate) fn entry_host(&self, raw_host: &str) -> String {
+        self.layout.as_ref().and_then(|layout| self.route_instance(&layout.entry_service))
+            .map_or_else(|| raw_host.to_owned(), |instance| instance.storage_id.clone())
+    }
+
     /// Answer Minecraft Server List Ping (`Status`) WITHOUT waking a frozen tenant!
     pub fn status_for_host(&self, raw_host: &str) -> (String, usize, usize) {
+        if let Some(layout) = &self.layout {
+            let service = &layout.services[&layout.entry_service];
+            let instance = match &service.routing {
+                crate::layout::Routing::Fixed(name) => &service.instances[name],
+                _ => service.instances.values().next().expect("validated service"),
+            };
+            let (online, capacity) = layout.services.values().flat_map(|service| service.instances.values())
+                .fold((0, 0), |(online, capacity), instance| {
+                    let players = self.active_tenants.get(&AtomicStore::tenant_hash(&instance.storage_id))
+                        .map_or(0, |tenant| tenant.online_players() as usize);
+                    (online + players, capacity + usize::from(instance.max_players))
+                });
+            return (instance.motd.clone(), online, capacity);
+        }
         let host = self.resolve_host(raw_host);
         let h = AtomicStore::tenant_hash(&host);
 
@@ -355,10 +402,11 @@ impl Hypervisor {
 
         let t0 = Instant::now();
         let snap = self.store.load_tenant(h).unwrap_or_default();
-        let (meta, is_new) = match snap.meta {
+        let managed = self.layout.as_ref().and_then(|layout| layout.instance(&host));
+        let (mut meta, is_new) = match snap.meta {
             Some(m) => (m, false),
             None => {
-                let seed = self.config.shared_template_seed.unwrap_or(h);
+                let seed = managed.and_then(|instance| instance.seed).or(self.config.shared_template_seed).unwrap_or(h);
                 let m = PersistedTenantMeta {
                     host: host.clone(),
                     seed,
@@ -367,25 +415,43 @@ impl Hypervisor {
                     world_age: 0,
                     time_of_day: 1000,
                     motd: format!("AtomicMC Tenant [{host}]"),
-                    level_type: self.config.level_type as u8,
+                    level_type: managed.map_or(self.config.level_type, |instance| instance.level_type) as u8,
                 };
                 (m, true)
             }
         };
 
+        if let Some(instance) = managed {
+            meta.motd.clone_from(&instance.motd);
+            meta.gamemode = instance.gamemode;
+            meta.max_players = instance.max_players;
+        }
         if is_new {
             let _ = self.store.save_tenant_meta(h, &meta);
         }
 
         let cur_tick = self.global_tick.load(Ordering::Relaxed);
-        let settings = panel::load_settings(&self.config.data_dir, &host, self.config.max_view_distance);
-        let access = panel::load_access_lists(&self.config.data_dir, &host);
-        let survival_save = if is_new { None } else { survival_persist::load_survival_state(&self.config.data_dir, &host) };
+        let data_dir = self.tenant_data_dir(&host);
+        let mut settings = panel::load_settings(data_dir, &host, self.config.max_view_distance);
+        if let Some(instance) = managed {
+            settings.difficulty = instance.settings.difficulty;
+            settings.view_distance = instance.settings.view_distance;
+            settings.whitelist_enabled = instance.settings.whitelist_enabled;
+            settings.pvp = instance.settings.pvp;
+            settings.hardcore = instance.settings.hardcore;
+            settings.spawn_monsters = instance.settings.spawn_monsters;
+            settings.spawn_animals = instance.settings.spawn_animals;
+            settings.allow_nether = instance.settings.allow_nether;
+            settings.online_mode = self.config.online_mode;
+        }
+        let access = panel::load_access_lists(data_dir, &host);
+        let survival_save = if is_new { None } else { survival_persist::load_survival_state(data_dir, &host) };
         let runtime = TenantRuntime::new(
             h,
             meta,
             settings,
             access,
+            managed.map(|instance| instance.operators.clone()),
             &snap.block_deltas,
             snap.players,
             survival_save,
@@ -502,11 +568,18 @@ impl Hypervisor {
                 let _ = self.store.save_tenant_meta(h, &m);
             }
             if let Some((settings, lists)) = res.access {
-                let _ = crate::panel::save_settings(&self.config.data_dir, host, &settings);
-                let _ = crate::panel::save_access_lists(&self.config.data_dir, host, &lists);
+                let _ = crate::panel::save_settings(self.tenant_data_dir(host), host, &settings);
+                let _ = crate::panel::save_access_lists(self.tenant_data_dir(host), host, &lists);
             }
             if let Some(sv) = res.survival_save {
-                let _ = survival_persist::save_survival_state(&self.config.data_dir, host, &sv);
+                if self.layout.is_some() {
+                    // A transfer can save a departure after the tick captured its snapshot.
+                    // Serialize managed saves under the Instance lock with the current state.
+                    let guard = tenant.inner.lock();
+                    let _ = survival_persist::save_survival_state(self.tenant_data_dir(host), host, &guard.build_survival_save());
+                } else {
+                    let _ = survival_persist::save_survival_state(&self.config.data_dir, host, &sv);
+                }
             }
             if res.should_hibernate {
                 let removed = self
@@ -595,7 +668,12 @@ impl Hypervisor {
             // Survival state (inventories, vitals, block entities, nether/end deltas) too.
             let sv = guard.build_survival_save();
             guard.survival_dirty = false;
-            let _ = survival_persist::save_survival_state(&self.config.data_dir, &t.host, &sv);
+            let _ = survival_persist::save_survival_state(self.tenant_data_dir(&t.host), &t.host, &sv);
+            if self.layout.is_some() && guard.access_dirty {
+                let _ = panel::save_settings(self.tenant_data_dir(&t.host), &t.host, &guard.settings);
+                let _ = panel::save_access_lists(self.tenant_data_dir(&t.host), &t.host, &guard.access);
+                guard.access_dirty = false;
+            }
         }
         let _ = self.store.flush_all();
     }
@@ -607,7 +685,7 @@ impl Hypervisor {
         let mut files = 0;
         for entry in self.active_tenants.iter() {
             let t = entry.value();
-            let root = std::path::Path::new(&self.config.data_dir).join("tenants").join(&t.host);
+            let root = panel::tenant_root_dir(self.tenant_data_dir(&t.host), &t.host);
             match t.export_anvil(&root) {
                 Ok(n) => files += n,
                 Err(e) => tracing::warn!("anvil export failed for {}: {e}", t.host),

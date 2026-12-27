@@ -3,6 +3,7 @@ pub mod conn;
 pub mod files;
 pub mod hypervisor;
 pub mod inventory;
+pub mod layout;
 pub mod mob;
 pub mod mob_ai;
 pub mod net;

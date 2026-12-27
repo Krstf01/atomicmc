@@ -692,7 +692,12 @@ impl TenantRuntime {
     /// `PlayerList.sendPlayerPermissionLevel`
     pub(crate) fn permission_packets(&self, g: &TenantInner, p: &crate::tenant::ConnectedPlayer) -> [bytes::Bytes; 2] {
         let op = g.is_op(&p.username);
-        [encode_entity_event(p.entity_id, if op { 28 } else { 24 }, self.compression), self.assets.commands(op)]
+        let commands = if p.network_operator {
+            self.assets.network_commands(op)
+        } else {
+            self.assets.commands(op)
+        };
+        [encode_entity_event(p.entity_id, if op { 28 } else { 24 }, self.compression), commands]
     }
 
     /// `PlayerList.sendAllPlayerInfo` and the active effects.

@@ -11,6 +11,7 @@ atomic-storage = { path = "../atomic-storage" }
 atomic-world = { path = "../atomic-world" }
 bytes.workspace = true
 dashmap.workspace = true
+md-5 = "0.10"
 parking_lot.workspace = true
 rand.workspace = true
 rayon.workspace = true

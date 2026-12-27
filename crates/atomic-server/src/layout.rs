@@ -1,0 +1,457 @@
+use atomic_core::layout::{Instance, Layout, Routing, Service};
+use atomic_core::panel::TenantSettings;
+use atomic_world::source::LevelType;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::net::{Ipv4Addr, SocketAddrV4};
+use std::path::{Path, PathBuf};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const STANDALONE_ID: &str = "standalone";
+const UPGRADE_MARKER: &str = "state/upgrade-in-progress";
+const BACKUP_CONFIG: &str = "state/standalone-server.toml";
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Gameplay {
+    motd: String,
+    max_players: u16,
+    gamemode: String,
+    difficulty: String,
+    view_distance: i32,
+    level_type: String,
+    seed: Option<i64>,
+    whitelist: bool,
+    pvp: bool,
+    hardcore: bool,
+    spawn_monsters: bool,
+    spawn_animals: bool,
+    allow_nether: bool,
+    operators: Vec<String>,
+}
+
+impl Default for Gameplay {
+    fn default() -> Self {
+        Self {
+            motd: "An AtomicMC Server".into(),
+            max_players: 20,
+            gamemode: "survival".into(),
+            difficulty: "normal".into(),
+            view_distance: 4,
+            level_type: "normal".into(),
+            seed: None,
+            whitelist: false,
+            pvp: true,
+            hardcore: false,
+            spawn_monsters: true,
+            spawn_animals: true,
+            allow_nether: true,
+            operators: Vec::new(),
+        }
+    }
+}
+
+impl Gameplay {
+    fn instance(self, storage_id: String, worlds: PathBuf) -> Result<Instance> {
+        let gamemode = match self.gamemode.as_str() {
+            "survival" => 0,
+            "creative" => 1,
+            "adventure" => 2,
+            "spectator" => 3,
+            mode => return Err(format!("unknown gamemode {mode:?}").into()),
+        };
+        let difficulty = match self.difficulty.as_str() {
+            "peaceful" => 0,
+            "easy" => 1,
+            "normal" => 2,
+            "hard" => 3,
+            difficulty => return Err(format!("unknown difficulty {difficulty:?}").into()),
+        };
+        let level_type = LevelType::from_name(&self.level_type).ok_or("level_type must be normal or flat")?;
+        if !(2..=32).contains(&self.view_distance) || self.max_players == 0 {
+            return Err("view_distance must be 2–32 and max_players must be positive".into());
+        }
+        validate_operators(&self.operators)?;
+        Ok(Instance {
+            storage_id,
+            worlds,
+            motd: self.motd,
+            max_players: self.max_players,
+            gamemode,
+            level_type,
+            seed: self.seed.map(|seed| seed as u64),
+            settings: TenantSettings {
+                difficulty,
+                view_distance: self.view_distance,
+                whitelist_enabled: self.whitelist,
+                pvp: self.pvp,
+                hardcore: self.hardcore,
+                spawn_monsters: self.spawn_monsters,
+                spawn_animals: self.spawn_animals,
+                allow_nether: self.allow_nether,
+                ..TenantSettings::default()
+            },
+            operators: self.operators,
+        })
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Standalone {
+    bind: SocketAddrV4,
+    metrics_bind: SocketAddrV4,
+    online_mode: bool,
+    plugins: Vec<String>,
+    scripts: Vec<String>,
+    gameplay: Gameplay,
+}
+
+impl Default for Standalone {
+    fn default() -> Self {
+        Self {
+            bind: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 25565),
+            metrics_bind: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 25580),
+            online_mode: false,
+            plugins: Vec::new(),
+            scripts: Vec::new(),
+            gameplay: Gameplay::default(),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Network {
+    bind: SocketAddrV4,
+    metrics_bind: SocketAddrV4,
+    #[serde(default)]
+    online_mode: bool,
+    entry_service: String,
+    #[serde(default)]
+    operators: Vec<String>,
+    #[serde(default)]
+    plugins: Vec<String>,
+    #[serde(default)]
+    scripts: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ServiceFile {
+    routing: Route,
+    instance: Option<String>,
+    #[serde(default)]
+    plugins: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Route {
+    Fixed,
+    FewestPlayers,
+    Random,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct InstanceFile {
+    storage_id: Option<String>,
+    plugins: Vec<String>,
+    scripts: Vec<String>,
+    gameplay: Gameplay,
+}
+
+pub struct Loaded {
+    pub topology: Layout,
+    pub bind: SocketAddrV4,
+    pub metrics_bind: SocketAddrV4,
+    pub online_mode: bool,
+}
+
+fn validate_name(name: &str) -> Result<()> {
+    let reserved = matches!(name, "con" | "prn" | "aux" | "nul")
+        || (name.len() == 4
+            && (name.starts_with("com") || name.starts_with("lpt"))
+            && name.as_bytes()[3].is_ascii_digit());
+    if name.is_empty()
+        || name.len() > 48
+        || reserved
+        || !name.as_bytes()[0].is_ascii_lowercase() && !name.as_bytes()[0].is_ascii_digit()
+        || !name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+    {
+        return Err(format!("invalid Service or Instance directory name {name:?}").into());
+    }
+    Ok(())
+}
+
+fn validate_storage_id(id: &str) -> Result<()> {
+    for part in id.split('.') {
+        validate_name(part)?;
+    }
+    if id.len() > 100 {
+        return Err(format!("storage_id is too long: {id:?}").into());
+    }
+    Ok(())
+}
+
+fn validate_operators(operators: &[String]) -> Result<()> {
+    for name in operators {
+        if !(1..=16).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+            return Err(format!("invalid operator name {name:?}").into());
+        }
+    }
+    Ok(())
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
+    let source = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    toml::from_str(&source).map_err(|error| format!("{}: {error}", path.display()).into())
+}
+
+fn write_new(path: &Path, config: &impl Serialize) -> Result<()> {
+    let contents = toml::to_string_pretty(config)?;
+    let temp = path.with_extension("toml.tmp");
+    let mut file = File::create(&temp)?;
+    std::io::Write::write_all(&mut file, contents.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    if path.try_exists()? {
+        return Err(format!("{} already exists", path.display()).into());
+    }
+    fs::rename(temp, path)?;
+    Ok(())
+}
+
+fn folders(root: &Path, names: &[&str]) -> Result<()> {
+    for name in names {
+        fs::create_dir_all(root.join(name))?;
+    }
+    Ok(())
+}
+
+pub fn lock(root: &Path) -> Result<File> {
+    folders(root, &["state"])?;
+    let path = root.join("state/layout.lock");
+    let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path)?;
+    file.try_lock().map_err(|error| {
+        format!("Cannot lock {}. Stop the server using this directory first. {error}", path.display())
+    })?;
+    Ok(file)
+}
+
+pub fn load(root: &Path) -> Result<Loaded> {
+    let server = root.join("server.toml");
+    let network = root.join("network.toml");
+    if root.join(UPGRADE_MARKER).try_exists()? {
+        return Err("Layout upgrade is incomplete. Run atomic-server upgrade to resume it.".into());
+    }
+    let standalone = server.try_exists()?;
+    let network_exists = network.try_exists()?;
+    if standalone && network_exists {
+        return Err(
+            "Both server.toml and network.toml exist. Keep only the configuration for the layout you want to open."
+                .into(),
+        );
+    }
+    if network_exists {
+        return load_network(root, read(&network)?);
+    }
+    if !standalone {
+        for folder in ["services", "worlds", "state"] {
+            let path = root.join(folder);
+            if path.try_exists()?
+                && fs::read_dir(path)?.any(|entry| entry.map_or(true, |entry| entry.file_name() != "layout.lock"))
+            {
+                return Err(format!(
+                    "Found existing data in {folder}/. Restore server.toml or network.toml before starting."
+                )
+                .into());
+            }
+        }
+        write_new(&server, &Standalone::default())?;
+    }
+    let config: Standalone = read(&server)?;
+    let instance = config
+        .gameplay
+        .instance(STANDALONE_ID.into(), root.join("worlds/survival"))
+        .map_err(|error| format!("{}: {error}", server.display()))?;
+    folders(root, &["plugins", "scripts", "worlds/survival", "state", "logs"])?;
+    Ok(Loaded {
+        topology: Layout {
+            network: false,
+            entry_service: "survival".into(),
+            transfer_operators: Vec::new(),
+            services: BTreeMap::from([(
+                "survival".into(),
+                Service {
+                    routing: Routing::Fixed("main".into()),
+                    instances: BTreeMap::from([("main".into(), instance)]),
+                },
+            )]),
+        },
+        bind: config.bind,
+        metrics_bind: config.metrics_bind,
+        online_mode: config.online_mode,
+    })
+}
+
+fn configured_directories(root: &Path, config_file: &str) -> Result<BTreeMap<String, PathBuf>> {
+    let mut paths = BTreeMap::new();
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path();
+        if !path.is_dir() || !path.join(config_file).try_exists()? {
+            continue;
+        }
+        let name = entry.file_name().into_string().map_err(|_| "Configuration directory name must be UTF-8")?;
+        validate_name(&name)?;
+        paths.insert(name, path);
+    }
+    Ok(paths)
+}
+
+fn load_network(root: &Path, config: Network) -> Result<Loaded> {
+    validate_operators(&config.operators)?;
+    let mut services = BTreeMap::new();
+    let mut ids = BTreeSet::new();
+    for (name, path) in configured_directories(&root.join("services"), "service.toml")? {
+        let file: ServiceFile = read(&path.join("service.toml"))?;
+        let mut instances = BTreeMap::new();
+        for (instance_name, instance_path) in configured_directories(&path.join("instances"), "instance.toml")? {
+            let instance_file = instance_path.join("instance.toml");
+            let file: InstanceFile = read(&instance_file)?;
+            let id = file.storage_id.unwrap_or_else(|| format!("{name}.{instance_name}"));
+            validate_storage_id(&id)?;
+            if !ids.insert(id.clone()) {
+                return Err(format!("{}: duplicate storage_id {id:?}", instance_file.display()).into());
+            }
+            let instance = file
+                .gameplay
+                .instance(id, instance_path.join("worlds/survival"))
+                .map_err(|error| format!("{}: {error}", instance_file.display()))?;
+            instances.insert(instance_name, instance);
+        }
+        if instances.is_empty() {
+            return Err(format!("Service {name:?} has no configured Instances").into());
+        }
+        let routing = match (file.routing, file.instance) {
+            (Route::Fixed, Some(target)) if instances.contains_key(&target) => Routing::Fixed(target),
+            (Route::Fixed, _) => {
+                return Err(format!("Service {name:?} needs an existing Instance in the instance setting").into());
+            }
+            (Route::FewestPlayers, None) => Routing::FewestPlayers,
+            (Route::Random, None) => Routing::Random,
+            _ => return Err(format!("Service {name:?} can only set instance with fixed routing").into()),
+        };
+        services.insert(name, Service { routing, instances });
+    }
+    if !services.contains_key(&config.entry_service) {
+        return Err(format!("entry_service {:?} does not name a configured Service", config.entry_service).into());
+    }
+    for (name, service) in &services {
+        let path = root.join("services").join(name);
+        folders(&path, &["plugins"])?;
+        for instance in service.instances.keys() {
+            folders(&path.join("instances").join(instance), &["plugins", "scripts", "worlds/survival"])?;
+        }
+    }
+    folders(root, &["plugins", "scripts", "templates", "state", "runtime", "logs"])?;
+    Ok(Loaded {
+        topology: Layout {
+            network: true,
+            entry_service: config.entry_service,
+            transfer_operators: config.operators,
+            services,
+        },
+        bind: config.bind,
+        metrics_bind: config.metrics_bind,
+        online_mode: config.online_mode,
+    })
+}
+
+pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
+    let from = root.join("server.toml");
+    let to = root.join("network.toml");
+    let backup = root.join(BACKUP_CONFIG);
+    let marker = root.join(UPGRADE_MARKER);
+    let service = root.join("services/survival");
+    let instance = service.join("instances/main");
+    let resuming = marker.try_exists()?;
+    if !resuming && (to.try_exists()? || backup.try_exists()? || service.try_exists()?) {
+        return Err("Upgrade requires a standalone server and an unused services/survival path.".into());
+    }
+    let config: Standalone = read(if backup.try_exists()? { &backup } else { &from })?;
+    config.gameplay.clone().instance(STANDALONE_ID.into(), instance.join("worlds/survival"))?;
+    println!("Upgrade standalone into survival/main. Keep the existing worlds, player data and listener settings.");
+    if preview {
+        return Ok(());
+    }
+    if resuming && to.try_exists()? {
+        if from.try_exists()? || !backup.try_exists()? {
+            return Err(
+                "Conflicting layout files during upgrade. Check server.toml, network.toml and the upgrade backup."
+                    .into(),
+            );
+        }
+        load_network(root, read(&to)?)?;
+        fs::remove_file(marker)?;
+        return Ok(());
+    }
+    if !resuming {
+        File::create(&marker)?.sync_all()?;
+    }
+    fs::create_dir_all(&instance)?;
+    let service_config = service.join("service.toml");
+    if !service_config.try_exists()? {
+        write_new(
+            &service_config,
+            &ServiceFile { routing: Route::Fixed, instance: Some("main".into()), plugins: Vec::new() },
+        )?;
+    }
+    let network = Network {
+        bind: config.bind,
+        metrics_bind: config.metrics_bind,
+        online_mode: config.online_mode,
+        entry_service: "survival".into(),
+        operators: config.gameplay.operators.clone(),
+        plugins: Vec::new(),
+        scripts: Vec::new(),
+    };
+    let instance_config = instance.join("instance.toml");
+    if !instance_config.try_exists()? {
+        write_new(
+            &instance_config,
+            &InstanceFile {
+                storage_id: Some(STANDALONE_ID.into()),
+                plugins: config.plugins,
+                scripts: config.scripts,
+                gameplay: config.gameplay,
+            },
+        )?;
+    }
+    for name in ["worlds", "plugins", "scripts"] {
+        let source = root.join(name);
+        let target = instance.join(name);
+        if source.try_exists()? {
+            if target.try_exists()? {
+                return Err(format!(
+                    "Upgrade has both {} and {}. Resolve the duplicate before resuming.",
+                    source.display(),
+                    target.display()
+                )
+                .into());
+            }
+            fs::rename(source, target)?;
+        }
+    }
+    if !backup.try_exists()? {
+        fs::rename(from, backup)?;
+    }
+    write_new(&to, &network)?;
+    load_network(root, network)?;
+    fs::remove_file(marker)?;
+    println!("Network layout is ready. Original settings are in {BACKUP_CONFIG}.");
+    Ok(())
+}

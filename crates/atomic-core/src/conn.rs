@@ -11,13 +11,14 @@ use crate::tenant::TenantRuntime;
 use atomic_protocol::crypto::{mojang_server_hash, Aes128Cfb8Pair};
 use atomic_protocol::ids::*;
 use atomic_protocol::packets::*;
-use atomic_protocol::types::{try_decode_frame, PacketReader};
+use atomic_protocol::types::{build_packet, try_decode_frame, PacketReader};
 use atomic_world::overlay::encode_chunk_from_snapshot;
 use bytes::{Bytes, BytesMut};
 use rand::RngCore;
 use serde::Deserialize;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -89,6 +90,184 @@ impl Drop for Phase1Guard {
     }
 }
 
+struct ManagedSession<'a>(&'a Hypervisor, Uuid);
+
+impl Drop for ManagedSession<'_> {
+    fn drop(&mut self) {
+        self.0.managed_sessions.lock().remove(&self.1);
+    }
+}
+
+fn valid_player_name(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn offline_uuid(name: &str) -> Uuid {
+    use md5::{Digest, Md5};
+    let mut bytes: [u8; 16] = Md5::digest(format!("OfflinePlayer:{name}")).into();
+    bytes[6] = (bytes[6] & 0x0f) | 0x30;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    Uuid::from_bytes(bytes)
+}
+
+async fn prepare_instance(
+    hv: &Arc<Hypervisor>,
+    host: String,
+    player: Uuid,
+) -> Option<(Arc<TenantRuntime>, crate::hypervisor::JoinGuard)> {
+    let (tx, rx) = oneshot::channel();
+    let hv = Arc::clone(hv);
+    // Storage hydration and terrain generation stay off the Tokio I/O pool.
+    Arc::clone(&hv).chunk_pool.spawn(move || {
+        let (tenant, hold) = hv.wake_for_join(&host);
+        tenant.prepare_join(player);
+        let _ = tx.send((tenant, hold));
+    });
+    rx.await.ok()
+}
+
+async fn send_configuration_assets(
+    stream: &mut TcpStream,
+    cipher: &mut Option<Aes128Cfb8Pair>,
+    hv: &Hypervisor,
+    payload: &[u8],
+) -> std::io::Result<()> {
+    let mut reader = PacketReader::new(payload);
+    let count = reader.read_varint().unwrap_or(0).clamp(0, 64);
+    let mut has_vanilla = false;
+    for _ in 0..count {
+        let ns = reader.read_str(64).unwrap_or_default();
+        let id = reader.read_str(64).unwrap_or_default();
+        let version = reader.read_str(64).unwrap_or_default();
+        has_vanilla |= ns == "minecraft" && id == "core" && version == atomic_protocol::MC_VERSION;
+    }
+    let assets = &hv.protocol_assets;
+    let registries = if has_vanilla { &assets.registry_packets_compact } else { &assets.registry_packets_full };
+    write_encrypted(stream, cipher, &assets.update_enabled_features).await?;
+    for packet in registries {
+        write_encrypted(stream, cipher, packet).await?;
+    }
+    write_encrypted(stream, cipher, &assets.update_tags).await?;
+    write_encrypted(stream, cipher, &assets.brand).await?;
+    write_encrypted(stream, cipher, &assets.finish_configuration).await
+}
+
+async fn configure_transfer(
+    stream: &mut TcpStream,
+    cipher: &mut Option<Aes128Cfb8Pair>,
+    read_buf: &mut BytesMut,
+    hv: &Hypervisor,
+    compression: Option<usize>,
+    client: &mut crate::vanilla::player_sync::ClientInfo,
+    view_distance: &mut i32,
+) -> std::io::Result<()> {
+    write_encrypted(stream, cipher, &build_packet(play_cb::START_CONFIGURATION, compression, |_| {})).await?;
+    let mut acknowledged = false;
+    let mut sent_assets = false;
+    loop {
+        let frame = try_decode_frame(read_buf, compression.is_some())
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
+        let Some((id, payload)) = frame else {
+            if read_decrypted(stream, cipher, read_buf).await? == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            continue;
+        };
+        if !acknowledged {
+            // Play packets sent before the client saw START_CONFIGURATION can still arrive.
+            if id == play_sb::CONFIGURATION_ACKNOWLEDGED && payload.is_empty() {
+                acknowledged = true;
+                let reset_chat = build_packet(config_cb::RESET_CHAT, compression, |_| {});
+                write_encrypted(stream, cipher, &reset_chat).await?;
+                write_encrypted(stream, cipher, &hv.protocol_assets.known_packs).await?;
+            }
+            continue;
+        }
+        match id {
+            config_sb::CLIENT_INFORMATION => {
+                if let Some((info, vd)) = read_client_info(&mut PacketReader::new(&payload)) {
+                    *client = crate::vanilla::player_sync::ClientInfo { address: client.address, ..info };
+                    *view_distance = vd.clamp(2, hv.config.max_view_distance);
+                }
+            }
+            config_sb::SELECT_KNOWN_PACKS if !sent_assets => {
+                send_configuration_assets(stream, cipher, hv, &payload).await?;
+                sent_assets = true;
+            }
+            config_sb::FINISH_CONFIGURATION if sent_assets && payload.is_empty() => return Ok(()),
+            _ => {}
+        }
+    }
+}
+
+fn split_instance_command(command: &str) -> Option<&str> {
+    let command = command.strip_prefix('/').unwrap_or(command);
+    let split = command.find(char::is_whitespace).unwrap_or(command.len());
+    matches!(&command[..split], "instance" | "server").then_some(&command[split..])
+}
+
+fn instance_command(packet: i32, payload: &[u8]) -> Option<Option<String>> {
+    if !matches!(packet, play_sb::CHAT_COMMAND | play_sb::CHAT_COMMAND_SIGNED) {
+        return None;
+    }
+    let command = decode_chat_command_sb(payload).ok()?;
+    let address = split_instance_command(&command)?.trim();
+    Some((!address.is_empty()).then(|| address.to_ascii_lowercase()))
+}
+
+fn resolve_transfer(
+    hv: &Hypervisor,
+    layout: &crate::layout::Layout,
+    source: &TenantRuntime,
+    network_operator: bool,
+    address: Option<&str>,
+) -> Result<String, String> {
+    if !network_operator {
+        return Err("You must be a Network operator to switch Instances".into());
+    }
+    let Some(address) = address else {
+        let current = layout.address(&source.host).unwrap_or_default();
+        let destinations = layout.destinations().take(40).collect::<Vec<_>>().join(", ");
+        return Err(format!("Current Instance: {current}. Use /instance <destination>. Destinations: {destinations}"));
+    };
+    let Some(next) = hv.route_instance(address) else {
+        return Err(format!("Unknown Instance or Service: {address}"));
+    };
+    if next.storage_id == source.host {
+        return Err("You are already in that Instance".into());
+    }
+    Ok(next.storage_id.clone())
+}
+
+fn send_instance_suggestions(
+    layout: &crate::layout::Layout,
+    packet: i32,
+    payload: &[u8],
+    tx: &crate::net::PacketTx,
+    compression: Option<usize>,
+) -> bool {
+    if packet != play_sb::COMMAND_SUGGESTION {
+        return false;
+    }
+    let mut reader = PacketReader::new(payload);
+    let (Ok(id), Ok(line)) = (reader.read_varint(), reader.read_str(32500)) else { return false };
+    let Some(tail) = split_instance_command(&line).filter(|tail| !tail.is_empty()) else { return false };
+    let prefix = tail.trim_start();
+    let start = line[..line.len() - prefix.len()].encode_utf16().count() as i32;
+    let matches: Vec<_> = layout.destinations().filter(|name| name.starts_with(prefix)).take(100).collect();
+    let _ = tx.try_send(build_packet(play_cb::COMMAND_SUGGESTIONS, compression, |w| {
+        w.write_varint(id);
+        w.write_varint(start);
+        w.write_varint(prefix.encode_utf16().count() as i32);
+        w.write_varint(matches.len() as i32);
+        for name in &matches {
+            w.write_str(name);
+            w.write_bool(false);
+        }
+    }));
+    true
+}
+
 pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
     let _ = stream.set_nodelay(true);
     let mut read_buf = BytesMut::with_capacity(512);
@@ -109,6 +288,10 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
     let mut tenant_opt: Option<Arc<TenantRuntime>> = None;
     let mut phase1_guard: Option<Phase1Guard> = None;
     let mut join_hold = None;
+    let mut login_complete = false;
+    let mut configuration_sent = false;
+    let mut _managed_session = None;
+
 
     // Step 1: Pre-Play phases (Handshake -> Status | Login [Offline or Online RSA+AES] -> Configuration)
     loop {
@@ -148,6 +331,9 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                 },
                 ConnState::Login => match pkt_id {
                     login_sb::HELLO => {
+                        if login_complete || pending_verify_token.is_some() {
+                            return;
+                        }
                         let Ok(login) = LoginStartPacket::decode(&payload) else {
                             return;
                         };
@@ -174,6 +360,14 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                             continue;
                         }
 
+                        if hv.layout.is_some() {
+                            if !valid_player_name(&username) {
+                                let disc = encode_login_disconnect("Invalid username", None);
+                                let _ = write_encrypted(&mut stream, &mut cipher, &disc).await;
+                                return;
+                            }
+                            player_uuid = offline_uuid(&username);
+                        }
                         // Offline mode: negotiate compression + send LoginSuccess immediately
                         if let Some(thresh) = comp_cfg {
                             let pkt = encode_set_compression(thresh as i32);
@@ -190,6 +384,7 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                         if write_encrypted(&mut stream, &mut cipher, &succ).await.is_err() {
                             return;
                         }
+                        login_complete = true;
                     }
                     login_sb::KEY => {
                         let Some(expected_token) = pending_verify_token.take() else {
@@ -246,9 +441,10 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                             let _ = write_encrypted(&mut stream, &mut cipher, &disc).await;
                             return;
                         };
-                        if let Ok(official_uuid) = Uuid::parse_str(&profile.id) {
-                            player_uuid = official_uuid;
-                        }
+                        let Ok(official_uuid) = Uuid::parse_str(&profile.id) else {
+                            return;
+                        };
+                        player_uuid = official_uuid;
                         username = profile.name;
                         let props: Vec<(String, String, Option<String>)> = profile
                             .properties
@@ -273,21 +469,26 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                         if write_encrypted(&mut stream, &mut cipher, &succ).await.is_err() {
                             return;
                         }
+                        login_complete = true;
                     }
                     login_sb::LOGIN_ACKNOWLEDGED => {
+                        if !login_complete {
+                            return;
+                        }
+                        if hv.layout.is_some() {
+                            if !hv.managed_sessions.lock().insert(player_uuid) {
+                                let disc = build_packet(config_cb::DISCONNECT, comp_cfg, |w| {
+                                    w.write_nbt_text("This player is already connected to AtomicMC");
+                                });
+                                let _ = write_encrypted(&mut stream, &mut cipher, &disc).await;
+                                return;
+                            }
+                            _managed_session = Some(ManagedSession(&hv, player_uuid));
+                        }
                         state = ConnState::Configuration;
                         phase1_guard = Some(Phase1Guard::enter(&hv));
-                        // Offload tenant wake (storage hydration + terrain around the player)
-                        // onto `chunk_pool` in a single hop so Tokio I/O threads stay 100% non-blocking at 2,000+ worlds!
-                        let (ttx, trx) = oneshot::channel();
-                        let hv_c = Arc::clone(&hv);
-                        let host_c = target_host.clone();
-                        hv.chunk_pool.spawn(move || {
-                            let (tenant, hold) = hv_c.wake_for_join(&host_c);
-                            tenant.prepare_join(player_uuid);
-                            let _ = ttx.send((tenant, hold));
-                        });
-                        let Ok((tenant, hold)) = trx.await else {
+                        let host = hv.entry_host(&target_host);
+                        let Some((tenant, hold)) = prepare_instance(&hv, host, player_uuid).await else {
                             return;
                         };
                         tenant_opt = Some(tenant);
@@ -311,59 +512,12 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                         }
                     }
                     config_sb::SELECT_KNOWN_PACKS => {
-                        let mut r = PacketReader::new(&payload);
-                        let count = r.read_varint().unwrap_or(0);
-                        let mut has_vanilla = false;
-                        for _ in 0..count {
-                            let ns = r.read_str(64).unwrap_or_default();
-                            let id = r.read_str(64).unwrap_or_default();
-                            let ver = r.read_str(64).unwrap_or_default();
-                            if ns == "minecraft"
-                                && id == "core"
-                                && ver == atomic_protocol::MC_VERSION
-                            {
-                                has_vanilla = true;
-                            }
-                        }
-                        let reg_pkts = if has_vanilla {
-                            &hv.protocol_assets.registry_packets_compact
-                        } else {
-                            &hv.protocol_assets.registry_packets_full
-                        };
-
-                        let features = &hv.protocol_assets.update_enabled_features;
-                        if write_encrypted(&mut stream, &mut cipher, features).await.is_err() {
+                        if send_configuration_assets(&mut stream, &mut cipher, &hv, &payload).await.is_err() {
                             return;
                         }
-                        for pkt in reg_pkts {
-                            if write_encrypted(&mut stream, &mut cipher, pkt).await.is_err() {
-                                return;
-                            }
-                        }
-                        if write_encrypted(&mut stream, &mut cipher, &hv.protocol_assets.update_tags)
-                            .await
-                            .is_err()
-                        {
-                            return;
-                        }
-                        if write_encrypted(&mut stream, &mut cipher, &hv.protocol_assets.brand)
-                            .await
-                            .is_err()
-                        {
-                            return;
-                        }
-                        if write_encrypted(
-                            &mut stream,
-                            &mut cipher,
-                            &hv.protocol_assets.finish_configuration,
-                        )
-                        .await
-                        .is_err()
-                        {
-                            return;
-                        }
+                        configuration_sent = true;
                     }
-                    config_sb::FINISH_CONFIGURATION => {
+                    config_sb::FINISH_CONFIGURATION if configuration_sent => {
                         break;
                     }
                     config_sb::CUSTOM_PAYLOAD | config_sb::KEEP_ALIVE => {}
@@ -387,149 +541,216 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
         }
     }
 
-    let Some(tenant) = tenant_opt else {
+    let Some(mut tenant) = tenant_opt else {
         return;
     };
 
-    // Step 2: Enter Play state — bounded channel (256 packets; Phase 2 outer chunks always leave >=96 slots headroom!)
-    // Never-dropping outbound queue (slow clients are disconnected, not desynchronised).
-    let (tx, mut rx) = crate::net::packet_channel();
-    let plan = match tenant.add_player(
-        player_uuid,
-        username.clone(),
-        client_info,
-        profile_props,
-        client_vd,
-        hv.config.max_view_distance,
-        tx.clone(),
-    ) {
-        Ok(plan) => plan,
-        Err(reason) => {
-            let disc = encode_play_disconnect(
-                reason,
-                if compression_enabled { comp_cfg } else { None },
-            );
-            let _ = write_encrypted(&mut stream, &mut cipher, &disc).await;
-            return;
-        }
-    };
-    drop(join_hold);
-    let entity_id = plan.entity_id;
-    let source = plan.source;
-    let active_comp = if compression_enabled { comp_cfg } else { None };
-    // Phase 1 (Fast-Path Playable Core): encode ONLY center 3x3 = 9 chunks off-lock on `chunk_pool`!
-    let core_chunks = plan.core_chunks;
-    let (core_tx, core_rx) = oneshot::channel::<Vec<Bytes>>();
-    {
-        let interner = Arc::clone(&hv.interner);
-        let wire_cache = Arc::clone(&hv.wire_cache);
-        hv.chunk_pool.spawn(move || {
-            // The player may have appeared some way off the spawn. All at once is faster than one by one.
-            source.chunks(&core_chunks.iter().map(|c| c.0).collect::<Vec<_>>());
-            let mut pkts = Vec::with_capacity(core_chunks.len() + 2);
-            pkts.push(encode_chunk_batch_start(active_comp));
-            for (cpos, snap) in &core_chunks {
-                pkts.push(encode_chunk_from_snapshot(&source, *cpos, snap, active_comp, &interner, &wire_cache));
+
+    let network_operator = hv.layout.as_ref().is_some_and(|layout| {
+        layout.network && layout.transfer_operators.iter().any(|op| op.eq_ignore_ascii_case(&username))
+    });
+    let mut fallback = None;
+    let mut feedback = None;
+    let mut transferred = false;
+    'session: loop {
+        // Step 2: Enter Play state — bounded channel (256 packets; Phase 2 outer chunks always leave >=96 slots headroom!)
+        // Never-dropping outbound queue (slow clients are disconnected, not desynchronised).
+        let (tx, mut rx) = crate::net::packet_channel();
+        let plan = match tenant.add_player(
+            player_uuid,
+            username.clone(),
+            client_info,
+            profile_props.clone(),
+            client_vd,
+            hv.config.max_view_distance,
+            tx.clone(),
+            network_operator,
+        ) {
+            Ok(plan) => plan,
+            Err(reason) => {
+                if let Some((source, hold)) = fallback.take() {
+                    feedback = Some(format!("Could not switch Instance: {reason}"));
+                    tenant = source;
+                    join_hold = Some(hold);
+                    continue 'session;
+                }
+                let disc = encode_play_disconnect(
+                    reason,
+                    if compression_enabled { comp_cfg } else { None },
+                );
+                let _ = write_encrypted(&mut stream, &mut cipher, &disc).await;
+                return;
             }
-            pkts.push(encode_chunk_batch_finished(core_chunks.len() as i32, active_comp));
-            let _ = core_tx.send(pkts);
-        });
-    }
-
-    let core_pkts = match core_rx.await {
-        Ok(v) => v,
-        Err(_) => {
-            disconnect_player(&hv, &tenant, entity_id);
-            return;
-        }
-    };
-
-    {
-        let total_len: usize = plan.header_packets.iter().map(|b| b.len()).sum::<usize>()
-            + core_pkts.iter().map(|b| b.len()).sum::<usize>()
-            + plan.spawn_sync_packet.len();
-        let mut burst = Vec::with_capacity(total_len);
-        for p in plan.header_packets {
-            burst.extend_from_slice(&p);
-        }
-        for p in core_pkts {
-            burst.extend_from_slice(&p);
-        }
-        for p in plan.after_chunks {
-            burst.extend_from_slice(&p);
-        }
-        burst.extend_from_slice(&plan.spawn_sync_packet);
-        if write_encrypted(&mut stream, &mut cipher, &burst).await.is_err() {
-            disconnect_player(&hv, &tenant, entity_id);
-            return;
-        }
-    }
-
-    // Phase 1 playable burst complete — release priority gate so background outer-ring streaming resumes!
-    drop(phase1_guard);
-
-    // The outer ring streams from the tenant tick through the paced vanilla chunk sender
-    // (`ChunkSender`), so gameplay packets are never queued behind it.
-
-    if read_buf.is_empty() && read_buf.capacity() > 4096 {
-        read_buf = BytesMut::with_capacity(512);
-    }
-
-    // Step 3: Unified single-task Play select loop
-    let mut write_batch = Vec::with_capacity(1024);
-    loop {
-        loop {
-            match try_decode_frame(&mut read_buf, compression_enabled) {
-                Ok(Some((pkt_id, payload))) => {
-                    dispatch_play_packet(&hv, &tenant, entity_id, pkt_id, &payload);
+        };
+        drop(join_hold.take());
+        drop(fallback.take());
+        let entity_id = plan.entity_id;
+        let source = plan.source;
+        let active_comp = if compression_enabled { comp_cfg } else { None };
+        // Phase 1 (Fast-Path Playable Core): encode ONLY center 3x3 = 9 chunks off-lock on `chunk_pool`!
+        let core_chunks = plan.core_chunks;
+        let (core_tx, core_rx) = oneshot::channel::<Vec<Bytes>>();
+        {
+            let interner = Arc::clone(&hv.interner);
+            let wire_cache = Arc::clone(&hv.wire_cache);
+            hv.chunk_pool.spawn(move || {
+                // The player may have appeared some way off the spawn. All at once is faster than one by one.
+                source.chunks(&core_chunks.iter().map(|c| c.0).collect::<Vec<_>>());
+                let mut pkts = Vec::with_capacity(core_chunks.len() + 2);
+                pkts.push(encode_chunk_batch_start(active_comp));
+                for (cpos, snap) in &core_chunks {
+                    pkts.push(encode_chunk_from_snapshot(&source, *cpos, snap, active_comp, &interner, &wire_cache));
                 }
-                Ok(None) => break,
-                Err(_) => {
-                    disconnect_player(&hv, &tenant, entity_id);
-                    return;
-                }
+                pkts.push(encode_chunk_batch_finished(core_chunks.len() as i32, active_comp));
+                let _ = core_tx.send(pkts);
+            });
+        }
+
+        let core_pkts = match core_rx.await {
+            Ok(v) => v,
+            Err(_) => {
+                disconnect_player(&hv, &tenant, entity_id);
+                return;
+            }
+        };
+
+        {
+            let total_len: usize = plan.header_packets.iter().map(|b| b.len()).sum::<usize>()
+                + core_pkts.iter().map(|b| b.len()).sum::<usize>()
+                + plan.spawn_sync_packet.len();
+            let mut burst = Vec::with_capacity(total_len);
+            for p in plan.header_packets {
+                burst.extend_from_slice(&p);
+            }
+            for p in core_pkts {
+                burst.extend_from_slice(&p);
+            }
+            for p in plan.after_chunks {
+                burst.extend_from_slice(&p);
+            }
+            burst.extend_from_slice(&plan.spawn_sync_packet);
+            if write_encrypted(&mut stream, &mut cipher, &burst).await.is_err() {
+                disconnect_player(&hv, &tenant, entity_id);
+                return;
             }
         }
+
+        // Phase 1 playable burst complete — release priority gate so background outer-ring streaming resumes!
+        drop(phase1_guard.take());
+        if let Some(message) = feedback.take() {
+            let _ = tx.try_send(encode_system_chat(&message, false, active_comp));
+        } else if let Some(layout) = hv.layout.as_ref().filter(|layout| layout.network && transferred) {
+            if let Some(address) = layout.address(&tenant.host) {
+                let _ = tx.try_send(encode_system_chat(&format!("Joined Instance {address}"), false, active_comp));
+                tracing::info!(player = %username, instance = %address, "Player switched Instance");
+            }
+        }
+
+        // The outer ring streams from the tenant tick through the paced vanilla chunk sender
+        // (`ChunkSender`), so gameplay packets are never queued behind it.
+
         if read_buf.is_empty() && read_buf.capacity() > 4096 {
             read_buf = BytesMut::with_capacity(512);
         }
 
-        tokio::select! {
-            read_res = read_decrypted(&mut stream, &mut cipher, &mut read_buf) => {
-                match read_res {
-                    Ok(0) | Err(_) => {
+        // Step 3: Unified single-task Play select loop
+        let mut write_batch = Vec::with_capacity(1024);
+        loop {
+            loop {
+                match try_decode_frame(&mut read_buf, compression_enabled) {
+                    Ok(Some((pkt_id, payload))) => {
+                        if let Some(layout) = hv.layout.as_ref().filter(|layout| layout.network) {
+                            if let Some(address) = instance_command(pkt_id, &payload) {
+                                let resolved = resolve_transfer(&hv, layout, &tenant, network_operator, address.as_deref());
+                                let id = match resolved {
+                                    Ok(id) => id,
+                                    Err(message) => {
+                                        let _ = tx.try_send(encode_system_chat(&message, false, active_comp));
+                                        continue;
+                                    }
+                                };
+                                let Some((next_tenant, next_hold)) = prepare_instance(&hv, id, player_uuid).await else {
+                                    let _ = tx.try_send(encode_system_chat("Could not load the destination Instance", false, active_comp));
+                                    continue;
+                                };
+                                let allowed = next_tenant.inner.lock().check_join(&username, client_info.address);
+                                if let Err(reason) = allowed {
+                                    let _ = tx.try_send(encode_system_chat(reason, false, active_comp));
+                                    continue;
+                                }
+                                if let Some(player) = tenant.inner.lock().players.get(&entity_id) {
+                                    client_info = player.client;
+                                }
+                                let switch = configure_transfer(
+                                    &mut stream, &mut cipher, &mut read_buf, &hv, active_comp, &mut client_info, &mut client_vd,
+                                );
+                                if !matches!(tokio::time::timeout(Duration::from_secs(30), switch).await, Ok(Ok(()))) {
+                                    disconnect_player(&hv, &tenant, entity_id);
+                                    return;
+                                }
+                                let (source, hold) = hv.wake_for_join(&tenant.host);
+                                fallback = Some((source, hold));
+                                disconnect_player(&hv, &tenant, entity_id);
+                                tenant = next_tenant;
+                                join_hold = Some(next_hold);
+                                phase1_guard = Some(Phase1Guard::enter(&hv));
+                                transferred = true;
+                                continue 'session;
+                            }
+                            if network_operator && send_instance_suggestions(layout, pkt_id, &payload, &tx, active_comp) {
+                                continue;
+                            }
+                        }
+                        dispatch_play_packet(&hv, &tenant, entity_id, pkt_id, &payload);
+                    }
+                    Ok(None) => break,
+                    Err(_) => {
                         disconnect_player(&hv, &tenant, entity_id);
                         return;
                     }
-                    Ok(_) => {}
                 }
             }
-            maybe_pkt = rx.recv() => {
-                let Some(first) = maybe_pkt else {
-                    disconnect_player(&hv, &tenant, entity_id);
-                    return;
-                };
-                write_batch.clear();
-                write_batch.extend_from_slice(&first);
-                if rx.overflowed() {
-                    disconnect_player(&hv, &tenant, entity_id);
-                    return;
-                }
-                // An empty message asks to close the connection after what came before it.
-                let mut closing = first.is_empty();
-                while let Some(more) = rx.try_recv().filter(|_| !closing) {
-                    closing = more.is_empty();
-                    write_batch.extend_from_slice(&more);
-                    if write_batch.len() >= 32_768 {
-                        break;
+            if read_buf.is_empty() && read_buf.capacity() > 4096 {
+                read_buf = BytesMut::with_capacity(512);
+            }
+
+            tokio::select! {
+                read_res = read_decrypted(&mut stream, &mut cipher, &mut read_buf) => {
+                    match read_res {
+                        Ok(0) | Err(_) => {
+                            disconnect_player(&hv, &tenant, entity_id);
+                            return;
+                        }
+                        Ok(_) => {}
                     }
                 }
-                if write_encrypted(&mut stream, &mut cipher, &write_batch).await.is_err() || closing {
-                    disconnect_player(&hv, &tenant, entity_id);
-                    return;
-                }
-                if write_batch.capacity() > 16_384 {
-                    write_batch = Vec::with_capacity(1024);
+                maybe_pkt = rx.recv() => {
+                    let Some(first) = maybe_pkt else {
+                        disconnect_player(&hv, &tenant, entity_id);
+                        return;
+                    };
+                    write_batch.clear();
+                    write_batch.extend_from_slice(&first);
+                    if rx.overflowed() {
+                        disconnect_player(&hv, &tenant, entity_id);
+                        return;
+                    }
+                    // An empty message asks to close the connection after what came before it.
+                    let mut closing = first.is_empty();
+                    while let Some(more) = rx.try_recv().filter(|_| !closing) {
+                        closing = more.is_empty();
+                        write_batch.extend_from_slice(&more);
+                        if write_batch.len() >= 32_768 {
+                            break;
+                        }
+                    }
+                    if write_encrypted(&mut stream, &mut cipher, &write_batch).await.is_err() || closing {
+                        disconnect_player(&hv, &tenant, entity_id);
+                        return;
+                    }
+                    if write_batch.capacity() > 16_384 {
+                        write_batch = Vec::with_capacity(1024);
+                    }
                 }
             }
         }
@@ -552,7 +773,12 @@ fn disconnect_player(hv: &Hypervisor, tenant: &TenantRuntime, entity_id: i32) {
     if let Some((saved, sv_opt)) = tenant.remove_player(entity_id, tick) {
         let _ = hv.store.save_player_state(tenant.tenant_hash, &saved);
         if let Some(sv) = sv_opt {
-            let _ = survival_persist::save_survival_state(&hv.config.data_dir, &tenant.host, &sv);
+            if hv.layout.is_some() {
+                let guard = tenant.inner.lock();
+                let _ = survival_persist::save_survival_state(hv.tenant_data_dir(&tenant.host), &tenant.host, &guard.build_survival_save());
+            } else {
+                let _ = survival_persist::save_survival_state(&hv.config.data_dir, &tenant.host, &sv);
+            }
         }
     }
 }

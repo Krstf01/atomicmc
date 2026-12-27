@@ -40,6 +40,7 @@ pub mod config_cb {
     pub const DISCONNECT: i32 = 0x02;
     pub const FINISH_CONFIGURATION: i32 = 0x03;
     pub const KEEP_ALIVE: i32 = 0x04;
+    pub const RESET_CHAT: i32 = 0x06;
     pub const REGISTRY_DATA: i32 = 0x07;
     pub const UPDATE_ENABLED_FEATURES: i32 = 0x0C;
     pub const UPDATE_TAGS: i32 = 0x0D;
@@ -51,6 +52,7 @@ pub mod play_sb {
     pub const BUNDLE_ITEM_SELECTED: i32 = 0x02;
     pub const CHANGE_DIFFICULTY: i32 = 0x03;
     pub const COMMAND_SUGGESTION: i32 = 0x0E;
+    pub const CONFIGURATION_ACKNOWLEDGED: i32 = 0x0F;
     pub const ENTITY_TAG_QUERY: i32 = 0x18;
     pub const LOCK_DIFFICULTY: i32 = 0x1C;
     pub const SET_COMMAND_BLOCK: i32 = 0x35;
@@ -182,6 +184,7 @@ pub mod play_cb {
     pub const SET_TIME: i32 = 0x6A;
     pub const SOUND_ENTITY: i32 = 0x6D;
     pub const SOUND: i32 = 0x6E;
+    pub const START_CONFIGURATION: i32 = 0x6F;
     pub const SYSTEM_CHAT: i32 = 0x72;
     pub const SET_CURSOR_ITEM: i32 = 0x59;
     pub const SET_PLAYER_INVENTORY: i32 = 0x65;

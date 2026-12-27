@@ -31,6 +31,136 @@ These concepts have their own lifecycles.
 
 The core provides generic operations such as creating an Instance from a Template, admitting or transferring players, and retiring or resetting an Instance. Queue sizes, team assignment, match rules, and the decision about when to reset belong to the game plugin. Optional libraries can provide reusable game conventions through the public SDK.
 
+## Standalone and Network folder layouts
+
+The same binary and runtime support both layouts. The startup file selects the layout. Use `server.toml` for one server and `network.toml` for a Network. If both files are present, startup should explain how to select a layout before opening the worlds.
+
+### Standalone server
+
+On first launch in a fresh directory, create `server.toml` and the standard folders. The runtime supplies the implicit Network, Service, and Instance. The console and setup guide call it a server. An owner editing difficulty, view distance, the whitelist, or the MOTD goes straight to `server.toml`.
+
+```text
+friends/
+├── atomic-server.exe
+├── server.toml                  # Server settings and enabled plugins and scripts
+├── worlds/
+│   └── survival/
+├── plugins/
+│   └── claims.wasm
+├── scripts/
+│   └── welcome.sk
+├── state/                       # Ranks, player data, and durable plugin data
+└── logs/
+```
+
+### Network server
+
+`network.toml` owns Network settings such as the listener, entry route, and enabled Network plugins and scripts. AtomicMC discovers permanent Services under `services/` and permanent Instances under each Service’s `instances/` folder. Each config enables the extensions at its own scope by name. An available plugin or script can be enabled by editing the corresponding config.
+
+```text
+my-network/
+├── atomic-server.exe
+├── network.toml                     # Network settings and default entry Service
+├── plugins/
+│   ├── parties.wasm                 # Network-wide parties
+│   └── chat.wasm                    # Network-wide chat
+├── scripts/
+│   └── follow.sk                     # Network-wide /follow
+│
+├── services/
+│   ├── lobby/
+│   │   ├── service.toml             # Route to the Instance with the fewest players
+│   │   ├── plugins/
+│   │   │   └── lobby-menu.wasm      # Shared by both lobby Instances
+│   │   └── instances/
+│   │       ├── lobby-01/
+│   │       │   ├── instance.toml
+│   │       │   ├── scripts/
+│   │       │   │   └── welcome.sk
+│   │       │   ├── plugins/
+│   │       │   └── worlds/
+│   │       │       └── spawn/
+│   │       └── lobby-02/
+│   │           ├── instance.toml
+│   │           ├── scripts/
+│   │           ├── plugins/
+│   │           └── worlds/
+│   │               └── spawn/
+│   │
+│   ├── survival/
+│   │   ├── service.toml             # Route directly to main
+│   │   ├── plugins/
+│   │   └── instances/
+│   │       └── main/
+│   │           ├── instance.toml
+│   │           ├── scripts/
+│   │           │   └── rules.sk
+│   │           ├── plugins/
+│   │           │   └── claims.wasm  # Applies to this Instance
+│   │           └── worlds/
+│   │               ├── survival/
+│   │               ├── farms/
+│   │               └── shops/
+│   │
+│   └── bedwars/
+│       ├── service.toml             # Use the routing handler registered by bedwars.wasm
+│       ├── plugins/
+│       │   └── bedwars.wasm         # Queue, routing, match rules, and arena lifecycle
+│       └── instances/               # Permanent BedWars Instances, if configured
+│
+├── templates/
+│   └── lighthouse/                  # Reusable map and Instance defaults
+├── state/
+│   ├── permissions/                 # Ranks, grants, and audit history
+│   ├── plugins/                     # Durable plugin data by scope
+│   └── managed/                     # Persistent resources created through the API
+├── runtime/
+│   └── bedwars/
+│       └── arena-1042/              # Disposable Instance created from lighthouse
+└── logs/
+    └── atomic-server.log
+```
+
+`service.toml` chooses how the Service directs players to its Instances. Built-in policies can select a fixed Instance, pick randomly, or choose the Instance with the fewest players. A config can also name a routing handler registered by a plugin. `instance.toml` holds the settings and extension enablement for an individual gameplay runtime. AtomicMC owns the on-disk World and Dimension format beneath `worlds/`.
+
+Plugins can create Services and Instances through the runtime API. A disposable arena created from a Template lives under `runtime/`. A persistent island or Service created through the API is tracked under `state/managed/` and restored on boot. Runtime creation leaves the operator’s configuration files intact.
+
+### Growing a standalone server into a Network
+
+Provide an explicit layout upgrade command. It turns the existing standalone server into the first permanent Instance, such as `services/survival/instances/main/`, and sets it as the entry destination. Gameplay settings from `server.toml` become Instance settings. Listener and entry settings move into `network.toml`.
+
+Preserve the existing Worlds, player identities, saves, and rank assignments. Move the former root plugins and scripts into the Survival Instance with their existing reach. The owner can then add a second Instance or a lobby Service and change the entry route.
+
+### Running Phase 1
+
+Run `atomic-server` from the directory you want to use, or pass `--root <directory>`. The first boot of a fresh directory writes `server.toml` and creates `worlds/survival/`, `plugins/`, `scripts/`, `state/`, and `logs/`. The server defaults to `127.0.0.1:25565` and local offline mode. Set `online_mode = true` before exposing a listener to untrusted clients. In offline mode, player names are self-asserted.
+
+Set `operators = ["YourMinecraftName"]` under `[gameplay]` in `server.toml` to grant vanilla operator access. The same setting in an `instance.toml` grants access to that Instance. The top-level `operators` list in `network.toml` grants permission to use `/instance` and `/server` throughout the Network. Vanilla commands, selectors, and grants have Instance scope.
+
+Stop the server before upgrading. Use `atomic-server upgrade --preview` to see the migration target and `atomic-server upgrade` to apply it. The upgrade creates `survival/main`, moves the existing worlds and extension folders, and saves the original settings in `state/standalone-server.toml`. Standalone operators are carried into both the main Instance and the Network transfer list. If the upgrade is interrupted, run the same command again. The stable `storage_id` identifies the Instance's player and world records. Keep it when renaming a Service or Instance. Back up `state/` and the Instance's `worlds/` together.
+
+To add a lobby, create `services/lobby/service.toml` with the following content.
+
+```toml
+routing = "fixed"
+instance = "main"
+```
+
+Create `services/lobby/instances/main/instance.toml` and restart the server. An empty file uses the gameplay defaults. This example creates a peaceful flat lobby.
+
+```toml
+[gameplay]
+motd = "Lobby"
+level_type = "flat"
+difficulty = "peaceful"
+```
+
+Use `/instance` to list destinations, `/instance lobby` to use the Service's routing policy, or `/server survival/main` to choose an exact Instance. The server also supports `routing = "fewest_players"` and `routing = "random"`, which use the configured Instances in that Service. Remove the `instance` setting for either policy. `entry_service` controls where new connections start. A transfer restores the player's inventory and position for its destination. Changing `seed` or `level_type` applies when the Instance first generates its world.
+
+Phase 1 scaffolds extension folders and preserves their config entries. The plugin and script runtimes, dynamic Instance lifecycle, and embedded rank service are later phases. Use `--data-dir` for the legacy fleet control API. Managed layouts expose health, metrics, and save endpoints.
+
+An existing `atomic_data/` directory selects legacy hostname routing when the server directory has neither layout file. Start in a fresh directory to scaffold a managed standalone server alongside an existing legacy deployment.
+
 ## Plugins and authority
 
 **Installation scope determines what a plugin can access. The runtime hierarchy determines what AtomicMC manages.** A Service and an Instance can exist and run custom gameplay without a plugin installed directly on either one.
@@ -39,9 +169,47 @@ The core provides generic operations such as creating an Instance from a Templat
 - **Service plugins** are an optional scope for shared logic across Instances of one Service. A team might install matchmaking here or use it to manage Skyblock island assignment.
 - **Instance plugins** apply to one Instance. They can work with its players and Worlds. The host enforces that their handles cannot directly reach other Instances or mutate the Network. A local plugin can emit an event or invoke an explicitly exposed operation, with the receiving authority deciding what to do.
 
-Support both a single Network plugin and a split implementation. A team can install a global party plugin, Service-specific matchmaking, and Instance-specific game rules if their ownership or reuse needs warrant it. One possible layout puts Network plugins at the Network root and gives each Instance its own folder for local plugins, configuration, and data. Placement and file layout should preserve the same identities and scopes.
+Support both a single Network plugin and a split implementation. A team can install a global party plugin, Service-specific matchmaking, and Instance-specific game rules if their ownership or reuse needs warrant it. The [folder layouts](#standalone-and-network-folder-layouts) show where these extensions are installed and configured.
 
 The runtime should resolve event scope when a handler registers. A Network plugin that subscribes to block breaks in one arena should use the same local dispatch path as a plugin installed on that arena. Arena-local work should carry no special dispatch or serialization cost due to Network installation. Operations spanning multiple Instances have coordination costs regardless of the caller’s scope.
+
+## Embedded permissions and ranks
+
+AtomicMC should ship one permission service per Network. A standalone SMP gets ranks and player permissions out of the box. A multi-Instance Network uses the same service for global staff roles, Service-specific teams, and local exceptions. The system should feel familiar to LuckPerms users and follow AtomicMC’s own scopes and lifecycle.
+
+| Concept | Proposed behavior |
+| --- | --- |
+| **Rank** | A named group of permission rules. A rank can inherit from multiple parents. Reject inheritance cycles when saving. |
+| **Assignment** | Grant a rank to a player by stable player identity at Network, Service, or Instance scope. Assignments may expire. A Service assignment applies to its Instances. |
+| **Permission rule** | Allow or deny a named capability such as `network.teleport.other` or `bedwars.map.edit`. Rules can belong to a rank or apply directly to a player. |
+| **Display metadata** | Ranks can provide a prefix, suffix, and weight. Use weight to select the primary display rank. Resolve access through explicit permission rules. |
+
+For ordinary permission conflicts, prefer the most specific applicable scope, then a direct player rule over an inherited rank rule, then deny if the rules still tie. For example, a moderator can have a Network-wide grant and an Instance-specific deny for a tournament. Provide an explicit Network restriction for policies that local grants cannot override.
+
+Store permissions independently of Worlds and Instances. A transfer changes which scoped rules apply as soon as the player arrives. Rank edits should reach connected players without a reconnect, and world hibernation should have no effect on assignments. Keep an audit log of who made changes. Any delegation of rank administration must specify which scopes and permissions the operator can grant.
+
+### Commands and explanations
+
+Use the typed command system for rank, player, permission, and scope arguments. These commands illustrate the proposed syntax.
+
+```text
+/rank create moderator
+/rank parent add moderator member
+/rank prefix set moderator "[Mod]"
+/rank grant Alice moderator --service lobby
+/perm user deny Alice network.teleport.other --instance tournament
+/perm why Alice network.teleport.other --instance tournament
+```
+
+`/perm why` should explain the effective decision, the winning rule, its scope and inheritance path, and the rules it took precedence over. This makes scoped overrides and inherited permissions practical to debug.
+
+### Host and plugin integration
+
+Built-in commands, scripts, and compiled plugins use the same permission resolver. A plugin can declare a permission in a command schema for host enforcement or use a scoped query such as `player.permissions.allows("bedwars.map.edit", { instance })` for gameplay checks. Completion and target resolution respect the caller’s effective permissions. Recheck access for operations that can outlive a permission change or transfer.
+
+Player permissions and plugin authority are independent. A player with a Network-wide admin rank can invoke an authorized Network command. An Instance-installed plugin still holds only Instance-scoped handles.
+
+The first version should cover rank inheritance, scoped and temporary assignments, per-player overrides, prefixes, suffixes, weights, audit history, and permission explanations. World, Dimension, and custom contexts can follow after the three primary scopes are easy to teach and debug.
 
 ## A mature, agent-first plugin API
 
@@ -135,7 +303,7 @@ Scripts can start at Network or Instance scope. Use the same host permissions, t
 
 ## How to prove the design
 
-1. Define resource identity, scope, event timing, and failure semantics. Prototype Network-wide `/tp` and an Instance-scoped lobby plugin. Demonstrate typed arguments, permission-aware autocomplete, a cross-Instance transfer, and reload while connected.
+1. Ship the standalone and Network layouts, standalone upgrade, and same-connection transfers using the operator-only `/instance` command and `/server` alias. Verify access, isolation, and persistence with two or more Instances on one listener.
 2. Build a single Network plugin that implements a playable lobby → queue → arena → lobby flow, including parties, Template-based Instances, match rules, and cleanup. Publish a tutorial and an end-to-end fixture. Build a split implementation and compare both the developer experience and the tick cost.
 3. Stress that mixed workload with many active arenas, then deliberately overload one. Measure per-Instance impact while the other arenas and lobbies stay active. Use the results to guide worker scheduling, isolation, and eventual multi-Node placement.
 4. Add the Skript-compatible entry point once the corresponding host APIs are solid. Demonstrate a welcome script and Network-wide `/follow` and `/lobby` commands that reload live.

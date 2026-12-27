@@ -23,7 +23,8 @@ These numbers come from the full suite at [checkpoint `b760ef1`](https://github.
 
 ## Features
 
-- **Isolated worlds on a shared listener.** A hostname selects the world. Players can share a world by joining with the same hostname.
+- **Standalone and Network layouts.** Run one server from `server.toml`, or configure multiple isolated Instances behind one listener with `network.toml`.
+- **Instance transfers.** Network operators can use `/instance` or `/server` to switch Instances on the same connection. Each Instance has its own worlds, inventory, and saved player positions.
 - **Wake on join.** Empty worlds can hibernate. Chunk, packet, and storage resources are shared where the engine can safely reuse them.
 - **Survival gameplay.** Overworld, Nether, and End generation, mobs and raids, combat, crafting, villagers, enchanting, redstone, and an implemented Ender Dragon fight.
 - **Persistent world state.** AtomicMC stores world changes in its own sharded storage engine.
@@ -35,12 +36,12 @@ Install a current stable Rust toolchain. On Windows, install the Visual Studio C
 
 ```sh
 cargo build --release -p atomic-server
-cargo run --release -p atomic-server -- --bind 127.0.0.1:25565 --metrics-bind 127.0.0.1:25580 --data-dir ./atomic_data
+cargo run --release -p atomic-server -- --root ./my-server
 ```
 
-Open **Minecraft Java Edition 1.21.8**, choose **Multiplayer → Direct Connection**, and enter **`127.0.0.1:25565`**. Joining creates the world on first use. The example uses loopback listeners and the server’s default offline mode. For available binding, authentication, and control-plane options, run `cargo run -p atomic-server -- --help`.
+Open **Minecraft Java Edition 1.21.8**, choose **Multiplayer → Direct Connection**, and enter **`127.0.0.1:25565`**. The first launch generates `my-server/server.toml` and the standard folders. Joining creates the world. Edit `server.toml` for settings such as the MOTD, difficulty, and operator names. Enable `online_mode` before exposing the listener to players you don’t trust.
 
-To try multiple worlds, point multiple local hostnames at the server and connect using each hostname. Keep using the same address for a world you want to revisit.
+To grow into a Network, stop the server and run `atomic-server --root ./my-server upgrade`. The [layout guide](server_architecture.md#running-phase-1) shows how to add a lobby, grant transfer access, and switch between Instances. Existing hostname-routed deployments and fleet benchmarks use `--data-dir`.
 
 ## Density benchmarks
 

@@ -268,6 +268,9 @@ async fn route(
             hv.flush_all_active();
             return HttpResponse::Json(200, r#"{"ok":true,"action":"flushed"}"#.into());
         }
+        _ if hv.layout.is_some() => {
+            return err_json(404, "This endpoint is available in legacy hostname-routing mode");
+        }
         ("POST", "/provision") => {
             let count = query.get("count").and_then(|s| s.parse::<usize>().ok()).unwrap_or(1000);
             let t0 = Instant::now();

@@ -1,8 +1,9 @@
 mod api;
+mod layout;
 
 use atomic_core::conn::handle_connection;
 use atomic_core::{Hypervisor, HypervisorConfig};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -12,25 +13,32 @@ use tracing::{error, info};
 #[derive(Parser, Debug)]
 #[command(name = "atomic-server", about = "AtomicMC Multi-Tenant Serverless Minecraft 1.21.8 Hypervisor")]
 struct Args {
+    /// Directory containing server.toml or network.toml
+    #[arg(long, default_value = ".", global = true)]
+    root: PathBuf,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+
     /// Minecraft TCP listener address (single port shared by unlimited tenants via SNI hostname)
-    #[arg(long, default_value = "127.0.0.1:25565")]
-    bind: String,
+    #[arg(long)]
+    bind: Option<String>,
 
     /// Lightweight HTTP JSON metrics & control endpoint
-    #[arg(long, default_value = "127.0.0.1:25580")]
-    metrics_bind: String,
+    #[arg(long)]
+    metrics_bind: Option<String>,
 
-    /// Sharded CoW delta storage directory
-    #[arg(long, default_value = "./atomic_data")]
-    data_dir: PathBuf,
+    /// Enable legacy hostname routing with this sharded storage directory
+    #[arg(long)]
+    data_dir: Option<PathBuf>,
 
     /// Number of WAL storage shards (fixed OS FD count for unlimited tenants)
     #[arg(long, default_value_t = 16)]
     storage_shards: usize,
 
     /// Maximum view distance in chunks (radius)
-    #[arg(long, default_value_t = 4)]
-    view_distance: i32,
+    #[arg(long)]
+    view_distance: Option<i32>,
 
     /// Compression threshold bytes (0 disables zlib compression for max throughput)
     #[arg(long, default_value_t = 256)]
@@ -73,8 +81,8 @@ struct Args {
     shared_seed: Option<u64>,
 
     /// `level-type` of newly created worlds: normal or flat
-    #[arg(long, default_value = "normal")]
-    level_type: String,
+    #[arg(long)]
+    level_type: Option<String>,
 
     /// Finished chunks kept in memory for all worlds together (about 25 KB each)
     #[arg(long, default_value_t = 8192)]
@@ -89,8 +97,8 @@ struct Args {
     no_mobs: bool,
 
     /// Default gamemode for newly provisioned worlds (0=Survival, 1=Creative)
-    #[arg(long, default_value_t = 0)]
-    gamemode: u8,
+    #[arg(long)]
+    gamemode: Option<u8>,
 
     /// Enable Mojang online-mode authentication (RSA-1024 + AES-128-CFB8)
     #[arg(long, default_value_t = false)]
@@ -105,15 +113,100 @@ struct Args {
     api_key: Option<String>,
 }
 
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Upgrade a stopped standalone server to a Network with survival/main as its entry
+    Upgrade {
+        /// Describe the upgrade without moving any server data
+        #[arg(long)]
+        preview: bool,
+    },
+}
+
 fn main() {
     let args = Args::parse();
+    if let Err(error) = run(args) {
+        eprintln!("AtomicMC: {error}");
+        std::process::exit(1);
+    }
+}
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "atomic_server=info,atomic_core=info".into()),
-        )
-        .init();
+fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
+    use tracing_subscriber::fmt::writer::MakeWriterExt;
+
+    let has_layout = args.root.join("server.toml").try_exists()?
+        || args.root.join("network.toml").try_exists()?
+        || args.root.join("state/upgrade-in-progress").try_exists()?;
+    let legacy_dir = args.root.join("atomic_data");
+    let explicit_legacy = args.data_dir.is_some();
+    let legacy = explicit_legacy || (args.command.is_none() && !has_layout && legacy_dir.try_exists()?);
+    if legacy && args.command.is_some() {
+        return Err("upgrade expects a managed standalone server in --root. Omit --data-dir.".into());
+    }
+    let _layout_lock = if legacy { None } else { Some(layout::lock(&args.root)?) };
+    if let Some(Command::Upgrade { preview }) = args.command {
+        return layout::upgrade(&args.root, preview);
+    }
+    if !legacy && args.provision_tenants != 0 {
+        return Err("--provision-tenants requires --data-dir and legacy hostname routing.".into());
+    }
+    let managed = if legacy { None } else { Some(layout::load(&args.root)?) };
+    let data_dir = args.data_dir.unwrap_or_else(|| if legacy { legacy_dir } else { args.root.join("state") });
+    let bind = args
+        .bind
+        .unwrap_or_else(|| managed.as_ref().map_or_else(|| "127.0.0.1:25565".into(), |layout| layout.bind.to_string()));
+    let metrics_bind = args.metrics_bind.unwrap_or_else(|| {
+        managed.as_ref().map_or_else(|| "127.0.0.1:25580".into(), |layout| layout.metrics_bind.to_string())
+    });
+    let online_mode = args.online_mode || managed.as_ref().is_some_and(|layout| layout.online_mode);
+    let level_type = args
+        .level_type
+        .as_deref()
+        .map(|name| atomic_world::source::LevelType::from_name(name).ok_or("level type must be normal or flat"))
+        .transpose()?;
+    if args.view_distance.is_some_and(|vd| !(2..=32).contains(&vd)) || args.gamemode.is_some_and(|mode| mode > 3) {
+        return Err("view distance must be 2–32 and gamemode must be 0–3".into());
+    }
+    let topology = managed.map(|mut loaded| {
+        for instance in loaded.topology.services.values_mut().flat_map(|service| service.instances.values_mut()) {
+            if let Some(vd) = args.view_distance {
+                instance.settings.view_distance = vd;
+            }
+            if let Some(mode) = args.gamemode {
+                instance.gamemode = mode;
+            }
+            if let Some(level) = level_type {
+                instance.level_type = level;
+            }
+            if let Some(seed) = args.shared_seed {
+                instance.seed = Some(seed);
+            }
+        }
+        loaded.topology
+    });
+    let max_view_distance = topology
+        .as_ref()
+        .and_then(|layout| {
+            layout
+                .services
+                .values()
+                .flat_map(|service| service.instances.values())
+                .map(|instance| instance.settings.view_distance)
+                .max()
+        })
+        .unwrap_or_else(|| args.view_distance.unwrap_or(4));
+
+    let logging = tracing_subscriber::fmt().with_env_filter(
+        tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| "atomic_server=info,atomic_core=info".into()),
+    );
+    if !legacy {
+        let file =
+            std::fs::OpenOptions::new().create(true).append(true).open(args.root.join("logs/atomic-server.log"))?;
+        logging.with_ansi(false).with_writer(std::io::stdout.and(std::sync::Mutex::new(file))).init();
+    } else {
+        logging.init();
+    }
 
     let boot_t0 = Instant::now();
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -125,11 +218,11 @@ fn main() {
 
     rt.block_on(async move {
         let cfg = HypervisorConfig {
-            bind_addr: args.bind.clone(),
-            data_dir: args.data_dir.clone(),
+            bind_addr: bind.clone(),
+            data_dir: data_dir.clone(),
             storage_shards: args.storage_shards,
-            max_view_distance: args.view_distance,
-            default_gamemode: args.gamemode,
+            max_view_distance,
+            default_gamemode: args.gamemode.unwrap_or(0),
             default_max_players: 20,
             compression_threshold: if args.compression == 0 {
                 None
@@ -149,18 +242,15 @@ fn main() {
                 args.chunk_threads
             },
             spawn_ambient_mobs: !args.no_mobs,
-            online_mode: args.online_mode,
+            online_mode,
             session_server_url: args.session_server.clone(),
             shared_template_seed: args.shared_seed,
-            level_type: atomic_world::source::LevelType::from_name(&args.level_type).unwrap_or_else(|| {
-                eprintln!("unknown level type {:?}, use normal or flat", args.level_type);
-                std::process::exit(2);
-            }),
+            level_type: level_type.unwrap_or(atomic_world::source::LevelType::Normal),
         };
 
         atomic_world::source::set_chunk_cache_size(args.chunk_cache);
-        atomic_world::chunk_store::enable(&std::path::Path::new(&args.data_dir).join("chunks"), args.chunk_disk_mb << 20);
-        let hv = Hypervisor::new(cfg).expect("failed to initialize AtomicMC hypervisor");
+        atomic_world::chunk_store::enable(&data_dir.join("chunks"), args.chunk_disk_mb << 20);
+        let hv = Hypervisor::with_layout(cfg, topology).expect("failed to initialize AtomicMC hypervisor");
 
         if args.provision_tenants > 0 {
             let pt0 = Instant::now();
@@ -176,9 +266,7 @@ fn main() {
         }
 
         // High-backlog TCP listener (4096 backlog vs OS default 128) for burst join storms!
-        let bind_sock_addr: std::net::SocketAddr = args
-            .bind
-            .parse()
+        let bind_sock_addr: std::net::SocketAddr = bind.parse()
             .expect("invalid --bind socket address");
         let mc_sock = tokio::net::TcpSocket::new_v4().expect("failed to create v4 socket");
         let _ = mc_sock.set_reuseaddr(true);
@@ -186,7 +274,7 @@ fn main() {
         let mc_listener = mc_sock
             .listen(4096)
             .expect("failed to listen on Minecraft TCP socket");
-        let metrics_listener = TcpListener::bind(&args.metrics_bind)
+        let metrics_listener = TcpListener::bind(&metrics_bind)
             .await
             .expect("failed to bind metrics TCP listener");
 
@@ -196,8 +284,8 @@ fn main() {
             atomic_protocol::MC_VERSION,
             atomic_protocol::PROTOCOL_VERSION,
             boot_ms,
-            args.bind,
-            args.metrics_bind,
+            bind,
+            metrics_bind,
             hv.store.known_tenant_count(),
             hv.protocol_assets.total_shared_bytes(),
         );
@@ -292,4 +380,5 @@ fn main() {
         hv.flush_all_active();
         info!("Shutdown complete.");
     });
+    Ok(())
 }
