@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "generated_at": "2026-12-08T12:23:08.574541+00:00",
+  "generated_at": "2026-12-26T12:30:00.548286+00:00",
   "source_results": "parity/results.json",
   "oracle_reference": "PaperMC 1.21.8",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
@@ -8,138 +8,288 @@
   "legacy_diff_verified_retired": true,
   "paper_selftest": null,
   "overall": {
-    "exact_match_pct": 55.79,
-    "checks_passed": 2690,
-    "checks_failed": 2132,
-    "checks_total": 4822,
-    "hand_written_match_pct": 23.73,
-    "hand_written_checks_passed": 126,
-    "hand_written_checks_total": 531,
-    "generated_match_pct": 59.75,
-    "generated_checks_passed": 2564,
+    "exact_match_pct": 99.57,
+    "checks_passed": 12626,
+    "checks_failed": 54,
+    "checks_total": 12680,
+    "hand_written_match_pct": 99.36,
+    "hand_written_checks_passed": 8335,
+    "hand_written_checks_total": 8389,
+    "generated_match_pct": 100.0,
+    "generated_checks_passed": 4291,
     "generated_checks_total": 4291,
-    "scenarios_passed": 19,
-    "scenarios_total": 253
+    "scenarios_passed": 1076,
+    "scenarios_total": 1101
   },
   "categories": [
     {
+      "category": "advancements",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 100,
+      "checks_failed": 0,
+      "checks_total": 100,
+      "scenarios_passed": 14,
+      "scenarios_total": 14
+    },
+    {
+      "category": "beasts",
+      "status": "high_parity",
+      "exact_match_pct": 98.88,
+      "checks_passed": 176,
+      "checks_failed": 2,
+      "checks_total": 178,
+      "scenarios_passed": 40,
+      "scenarios_total": 42
+    },
+    {
+      "category": "bees",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 56,
+      "checks_failed": 0,
+      "checks_total": 56,
+      "scenarios_passed": 9,
+      "scenarios_total": 9
+    },
+    {
+      "category": "births",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 346,
+      "checks_failed": 0,
+      "checks_total": 346,
+      "scenarios_passed": 11,
+      "scenarios_total": 11
+    },
+    {
       "category": "blocks",
-      "status": "partial_parity",
-      "exact_match_pct": 52.38,
-      "checks_passed": 33,
-      "checks_failed": 30,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 63,
+      "checks_failed": 0,
       "checks_total": 63,
-      "scenarios_passed": 0,
+      "scenarios_passed": 19,
       "scenarios_total": 19
     },
     {
+      "category": "client_view",
+      "status": "partial_parity",
+      "exact_match_pct": 86.59,
+      "checks_passed": 155,
+      "checks_failed": 24,
+      "checks_total": 179,
+      "scenarios_passed": 9,
+      "scenarios_total": 17
+    },
+    {
       "category": "combat",
-      "status": "early_parity",
-      "exact_match_pct": 9.09,
-      "checks_passed": 9,
-      "checks_failed": 90,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 99,
+      "checks_failed": 0,
       "checks_total": 99,
-      "scenarios_passed": 0,
+      "scenarios_passed": 29,
       "scenarios_total": 29
     },
     {
+      "category": "command_blocks",
+      "status": "high_parity",
+      "exact_match_pct": 99.18,
+      "checks_passed": 121,
+      "checks_failed": 1,
+      "checks_total": 122,
+      "scenarios_passed": 6,
+      "scenarios_total": 7
+    },
+    {
+      "category": "command_output",
+      "status": "high_parity",
+      "exact_match_pct": 99.94,
+      "checks_passed": 1795,
+      "checks_failed": 1,
+      "checks_total": 1796,
+      "scenarios_passed": 37,
+      "scenarios_total": 38
+    },
+    {
       "category": "commands",
-      "status": "early_parity",
-      "exact_match_pct": 18.18,
-      "checks_passed": 8,
-      "checks_failed": 36,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 44,
+      "checks_failed": 0,
       "checks_total": 44,
-      "scenarios_passed": 0,
+      "scenarios_passed": 14,
       "scenarios_total": 14
+    },
+    {
+      "category": "completion",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 570,
+      "checks_failed": 0,
+      "checks_total": 570,
+      "scenarios_passed": 5,
+      "scenarios_total": 5
+    },
+    {
+      "category": "components",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 128,
+      "checks_failed": 0,
+      "checks_total": 128,
+      "scenarios_passed": 26,
+      "scenarios_total": 26
     },
     {
       "category": "crafting",
-      "status": "early_parity",
-      "exact_match_pct": 24.44,
-      "checks_passed": 11,
-      "checks_failed": 34,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 45,
+      "checks_failed": 0,
       "checks_total": 45,
-      "scenarios_passed": 0,
+      "scenarios_passed": 14,
       "scenarios_total": 14
+    },
+    {
+      "category": "dragons",
+      "status": "high_parity",
+      "exact_match_pct": 90.79,
+      "checks_passed": 69,
+      "checks_failed": 7,
+      "checks_total": 76,
+      "scenarios_passed": 5,
+      "scenarios_total": 6
+    },
+    {
+      "category": "enchants",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 129,
+      "checks_failed": 0,
+      "checks_total": 129,
+      "scenarios_passed": 21,
+      "scenarios_total": 21
+    },
+    {
+      "category": "entities",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 1015,
+      "checks_failed": 0,
+      "checks_total": 1015,
+      "scenarios_passed": 148,
+      "scenarios_total": 148
     },
     {
       "category": "entities_physics",
-      "status": "early_parity",
-      "exact_match_pct": 12.12,
-      "checks_passed": 4,
-      "checks_failed": 29,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 33,
+      "checks_failed": 0,
       "checks_total": 33,
-      "scenarios_passed": 0,
+      "scenarios_passed": 14,
       "scenarios_total": 14
     },
     {
+      "category": "entity_use",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 516,
+      "checks_failed": 0,
+      "checks_total": 516,
+      "scenarios_passed": 120,
+      "scenarios_total": 120
+    },
+    {
+      "category": "fishing",
+      "status": "high_parity",
+      "exact_match_pct": 96.43,
+      "checks_passed": 27,
+      "checks_failed": 1,
+      "checks_total": 28,
+      "scenarios_passed": 8,
+      "scenarios_total": 9
+    },
+    {
       "category": "fluids",
-      "status": "early_parity",
-      "exact_match_pct": 36.11,
-      "checks_passed": 13,
-      "checks_failed": 23,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 36,
+      "checks_failed": 0,
       "checks_total": 36,
-      "scenarios_passed": 0,
+      "scenarios_passed": 12,
       "scenarios_total": 12
     },
     {
+      "category": "flying",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 89,
+      "checks_failed": 0,
+      "checks_total": 89,
+      "scenarios_passed": 19,
+      "scenarios_total": 19
+    },
+    {
       "category": "gen_blocks",
-      "status": "high_parity",
-      "exact_match_pct": 98.1,
-      "checks_passed": 1084,
-      "checks_failed": 21,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 1105,
+      "checks_failed": 0,
       "checks_total": 1105,
-      "scenarios_passed": 5,
+      "scenarios_passed": 15,
       "scenarios_total": 15
     },
     {
       "category": "gen_damage_types",
-      "status": "early_parity",
-      "exact_match_pct": 2.04,
-      "checks_passed": 1,
-      "checks_failed": 48,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 49,
+      "checks_failed": 0,
       "checks_total": 49,
-      "scenarios_passed": 0,
+      "scenarios_passed": 2,
       "scenarios_total": 2
     },
     {
       "category": "gen_effects",
-      "status": "unimplemented_or_failing",
-      "exact_match_pct": 0.0,
-      "checks_passed": 0,
-      "checks_failed": 78,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 78,
+      "checks_failed": 0,
       "checks_total": 78,
-      "scenarios_passed": 0,
+      "scenarios_passed": 3,
       "scenarios_total": 3
     },
     {
       "category": "gen_enchantments",
-      "status": "unimplemented_or_failing",
-      "exact_match_pct": 0.0,
-      "checks_passed": 0,
-      "checks_failed": 117,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 117,
+      "checks_failed": 0,
       "checks_total": 117,
-      "scenarios_passed": 0,
+      "scenarios_passed": 3,
       "scenarios_total": 3
     },
     {
       "category": "gen_entities",
-      "status": "early_parity",
-      "exact_match_pct": 42.38,
-      "checks_passed": 64,
-      "checks_failed": 87,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 151,
+      "checks_failed": 0,
       "checks_total": 151,
-      "scenarios_passed": 0,
+      "scenarios_passed": 4,
       "scenarios_total": 4
     },
     {
       "category": "gen_foods",
-      "status": "unimplemented_or_failing",
-      "exact_match_pct": 0.0,
-      "checks_passed": 0,
-      "checks_failed": 40,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 40,
+      "checks_failed": 0,
       "checks_total": 40,
-      "scenarios_passed": 0,
+      "scenarios_passed": 3,
       "scenarios_total": 3
     },
     {
@@ -154,82 +304,282 @@
     },
     {
       "category": "gen_recipes",
-      "status": "unimplemented_or_failing",
-      "exact_match_pct": 0.0,
-      "checks_passed": 0,
-      "checks_failed": 1336,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 1336,
+      "checks_failed": 0,
       "checks_total": 1336,
-      "scenarios_passed": 0,
+      "scenarios_passed": 24,
       "scenarios_total": 24
     },
     {
-      "category": "inventory",
-      "status": "early_parity",
-      "exact_match_pct": 32.56,
-      "checks_passed": 14,
-      "checks_failed": 29,
-      "checks_total": 43,
-      "scenarios_passed": 0,
-      "scenarios_total": 18
+      "category": "hurting",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 346,
+      "checks_failed": 0,
+      "checks_total": 346,
+      "scenarios_passed": 15,
+      "scenarios_total": 15
     },
     {
-      "category": "mob_behavior",
-      "status": "early_parity",
-      "exact_match_pct": 20.0,
-      "checks_passed": 5,
-      "checks_failed": 20,
-      "checks_total": 25,
-      "scenarios_passed": 0,
+      "category": "illagers",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 77,
+      "checks_failed": 0,
+      "checks_total": 77,
+      "scenarios_passed": 10,
       "scenarios_total": 10
     },
     {
-      "category": "persistence",
-      "status": "early_parity",
-      "exact_match_pct": 4.17,
-      "checks_passed": 1,
-      "checks_failed": 23,
-      "checks_total": 24,
-      "scenarios_passed": 0,
-      "scenarios_total": 8
-    },
-    {
-      "category": "redstone",
-      "status": "early_parity",
-      "exact_match_pct": 18.87,
-      "checks_passed": 10,
-      "checks_failed": 43,
-      "checks_total": 53,
-      "scenarios_passed": 0,
+      "category": "inventory",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 43,
+      "checks_failed": 0,
+      "checks_total": 43,
+      "scenarios_passed": 18,
       "scenarios_total": 18
     },
     {
-      "category": "vitals",
-      "status": "early_parity",
-      "exact_match_pct": 35.29,
-      "checks_passed": 18,
-      "checks_failed": 33,
-      "checks_total": 51,
-      "scenarios_passed": 0,
+      "category": "light",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 190,
+      "checks_failed": 0,
+      "checks_total": 190,
+      "scenarios_passed": 19,
+      "scenarios_total": 19
+    },
+    {
+      "category": "loot",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 132,
+      "checks_failed": 0,
+      "checks_total": 132,
+      "scenarios_passed": 10,
+      "scenarios_total": 10
+    },
+    {
+      "category": "lying",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 60,
+      "checks_failed": 0,
+      "checks_total": 60,
+      "scenarios_passed": 9,
+      "scenarios_total": 9
+    },
+    {
+      "category": "machines",
+      "status": "high_parity",
+      "exact_match_pct": 99.43,
+      "checks_passed": 351,
+      "checks_failed": 2,
+      "checks_total": 353,
+      "scenarios_passed": 78,
+      "scenarios_total": 79
+    },
+    {
+      "category": "maps",
+      "status": "high_parity",
+      "exact_match_pct": 92.31,
+      "checks_passed": 36,
+      "checks_failed": 3,
+      "checks_total": 39,
+      "scenarios_passed": 5,
+      "scenarios_total": 6
+    },
+    {
+      "category": "mob_behavior",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 25,
+      "checks_failed": 0,
+      "checks_total": 25,
+      "scenarios_passed": 10,
+      "scenarios_total": 10
+    },
+    {
+      "category": "mob_physics",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 66,
+      "checks_failed": 0,
+      "checks_total": 66,
+      "scenarios_passed": 22,
+      "scenarios_total": 22
+    },
+    {
+      "category": "nether",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 135,
+      "checks_failed": 0,
+      "checks_total": 135,
+      "scenarios_passed": 26,
+      "scenarios_total": 26
+    },
+    {
+      "category": "persistence",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 24,
+      "checks_failed": 0,
+      "checks_total": 24,
+      "scenarios_passed": 8,
+      "scenarios_total": 8
+    },
+    {
+      "category": "pistons",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 117,
+      "checks_failed": 0,
+      "checks_total": 117,
+      "scenarios_passed": 6,
+      "scenarios_total": 6
+    },
+    {
+      "category": "portals",
+      "status": "high_parity",
+      "exact_match_pct": 97.73,
+      "checks_passed": 43,
+      "checks_failed": 1,
+      "checks_total": 44,
+      "scenarios_passed": 6,
+      "scenarios_total": 7
+    },
+    {
+      "category": "recipes",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 81,
+      "checks_failed": 0,
+      "checks_total": 81,
+      "scenarios_passed": 10,
+      "scenarios_total": 10
+    },
+    {
+      "category": "redstone",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 53,
+      "checks_failed": 0,
+      "checks_total": 53,
+      "scenarios_passed": 18,
+      "scenarios_total": 18
+    },
+    {
+      "category": "requests",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 90,
+      "checks_failed": 0,
+      "checks_total": 90,
+      "scenarios_passed": 9,
+      "scenarios_total": 9
+    },
+    {
+      "category": "sculk",
+      "status": "high_parity",
+      "exact_match_pct": 99.66,
+      "checks_passed": 290,
+      "checks_failed": 1,
+      "checks_total": 291,
+      "scenarios_passed": 42,
+      "scenarios_total": 43
+    },
+    {
+      "category": "stats",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 104,
+      "checks_failed": 0,
+      "checks_total": 104,
+      "scenarios_passed": 14,
       "scenarios_total": 14
     },
     {
+      "category": "trials",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 53,
+      "checks_failed": 0,
+      "checks_total": 53,
+      "scenarios_passed": 6,
+      "scenarios_total": 6
+    },
+    {
+      "category": "villagers",
+      "status": "high_parity",
+      "exact_match_pct": 97.45,
+      "checks_passed": 153,
+      "checks_failed": 4,
+      "checks_total": 157,
+      "scenarios_passed": 35,
+      "scenarios_total": 38
+    },
+    {
+      "category": "vitals",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 51,
+      "checks_failed": 0,
+      "checks_total": 51,
+      "scenarios_passed": 14,
+      "scenarios_total": 14
+    },
+    {
+      "category": "wardens",
+      "status": "partial_parity",
+      "exact_match_pct": 88.1,
+      "checks_passed": 37,
+      "checks_failed": 5,
+      "checks_total": 42,
+      "scenarios_passed": 7,
+      "scenarios_total": 9
+    },
+    {
+      "category": "weather",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 92,
+      "checks_failed": 0,
+      "checks_total": 92,
+      "scenarios_passed": 7,
+      "scenarios_total": 7
+    },
+    {
+      "category": "winds",
+      "status": "high_parity",
+      "exact_match_pct": 98.36,
+      "checks_passed": 60,
+      "checks_failed": 1,
+      "checks_total": 61,
+      "scenarios_passed": 10,
+      "scenarios_total": 11
+    },
+    {
       "category": "worldgen",
-      "status": "unimplemented_or_failing",
-      "exact_match_pct": 0.0,
-      "checks_passed": 0,
-      "checks_failed": 15,
+      "status": "high_parity",
+      "exact_match_pct": 93.33,
+      "checks_passed": 14,
+      "checks_failed": 1,
       "checks_total": 15,
-      "scenarios_passed": 0,
+      "scenarios_passed": 14,
       "scenarios_total": 15
     }
   ],
   "worldgen": {
     "minecraft:overworld": {
       "seeds_tested": 5,
-      "avg_block_state_match_pct": 88.79,
-      "avg_biome_match_pct": 82.858,
-      "avg_heightmap_match_pct": 47.246,
-      "avg_heightmap_mae_blocks": 2.569,
+      "avg_block_state_match_pct": 99.978,
+      "avg_biome_match_pct": 100.0,
+      "avg_heightmap_match_pct": 99.883,
+      "avg_heightmap_mae_blocks": 0.001,
       "per_seed": [
         {
           "scenario_id": "worldgen_seed_1_overworld",
@@ -237,17 +587,17 @@
           "dimension": "minecraft:overworld",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 356892,
+          "block_state_matched": 393083,
           "block_state_total": 393216,
-          "block_state_match_pct": 90.7623,
-          "biome_matched": 5856,
+          "block_state_match_pct": 99.9662,
+          "biome_matched": 6144,
           "biome_total": 6144,
-          "biome_match_pct": 95.3125,
+          "biome_match_pct": 100.0,
           "heightmap_matched": 1024,
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 0,
+          "structures_matched": 3,
           "structures_total": 4,
           "structures": {
             "mineshaft": {
@@ -255,23 +605,29 @@
                 -64,
                 0
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                -64,
+                0
+              ],
+              "matched": true
             },
             "ruined_portal": {
               "expected": [
                 304,
                 288
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                304,
+                288
+              ],
+              "matched": true
             },
             "stronghold": {
               "expected": [
                 -1136,
                 848
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": "<NO_RESPONSE>",
               "matched": false
             },
             "village_plains": {
@@ -279,8 +635,11 @@
                 640,
                 816
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                640,
+                816
+              ],
+              "matched": true
             }
           }
         },
@@ -290,17 +649,17 @@
           "dimension": "minecraft:overworld",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 345374,
+          "block_state_matched": 393050,
           "block_state_total": 393216,
-          "block_state_match_pct": 87.8332,
-          "biome_matched": 3082,
+          "block_state_match_pct": 99.9578,
+          "biome_matched": 6144,
           "biome_total": 6144,
-          "biome_match_pct": 50.1628,
-          "heightmap_matched": 703,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 68.6523,
-          "heightmap_mae_blocks": 3.5859,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 2,
           "structures_total": 4,
           "structures": {
             "mineshaft": {
@@ -308,15 +667,21 @@
                 64,
                 0
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                64,
+                0
+              ],
+              "matched": true
             },
             "ruined_portal": {
               "expected": [
                 -304,
                 -608
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": [
+                304,
+                -384
+              ],
               "matched": false
             },
             "stronghold": {
@@ -324,7 +689,7 @@
                 1712,
                 768
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": "<NO_RESPONSE>",
               "matched": false
             },
             "village_plains": {
@@ -332,8 +697,11 @@
                 656,
                 -304
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                656,
+                -304
+              ],
+              "matched": true
             }
           }
         },
@@ -343,17 +711,17 @@
           "dimension": "minecraft:overworld",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 343690,
+          "block_state_matched": 393106,
           "block_state_total": 393216,
-          "block_state_match_pct": 87.4049,
-          "biome_matched": 4996,
+          "block_state_match_pct": 99.972,
+          "biome_matched": 6144,
           "biome_total": 6144,
-          "biome_match_pct": 81.3151,
-          "heightmap_matched": 287,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 28.0273,
-          "heightmap_mae_blocks": 1.2822,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 3,
           "structures_total": 4,
           "structures": {
             "mineshaft": {
@@ -361,7 +729,10 @@
                 -128,
                 96
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": [
+                128,
+                96
+              ],
               "matched": false
             },
             "ruined_portal": {
@@ -369,24 +740,33 @@
                 224,
                 208
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                224,
+                208
+              ],
+              "matched": true
             },
             "stronghold": {
               "expected": [
                 -1312,
                 -2032
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                -1312,
+                -2032
+              ],
+              "matched": true
             },
             "village_plains": {
               "expected": [
                 1680,
                 896
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                1680,
+                896
+              ],
+              "matched": true
             }
           }
         },
@@ -396,17 +776,17 @@
           "dimension": "minecraft:overworld",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 345680,
+          "block_state_matched": 393187,
           "block_state_total": 393216,
-          "block_state_match_pct": 87.911,
-          "biome_matched": 5376,
+          "block_state_match_pct": 99.9926,
+          "biome_matched": 6144,
           "biome_total": 6144,
-          "biome_match_pct": 87.5,
-          "heightmap_matched": 335,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1018,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 32.7148,
-          "heightmap_mae_blocks": 2.5723,
-          "structures_matched": 0,
+          "heightmap_match_pct": 99.4141,
+          "heightmap_mae_blocks": 0.0059,
+          "structures_matched": 4,
           "structures_total": 4,
           "structures": {
             "mineshaft": {
@@ -414,32 +794,44 @@
                 -16,
                 -16
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                -16,
+                -16
+              ],
+              "matched": true
             },
             "ruined_portal": {
               "expected": [
                 96,
                 -480
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                96,
+                -480
+              ],
+              "matched": true
             },
             "stronghold": {
               "expected": [
                 1776,
                 192
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                1776,
+                192
+              ],
+              "matched": true
             },
             "village_plains": {
               "expected": [
                 592,
                 -864
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                592,
+                -864
+              ],
+              "matched": true
             }
           }
         },
@@ -449,17 +841,17 @@
           "dimension": "minecraft:overworld",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 354041,
+          "block_state_matched": 393212,
           "block_state_total": 393216,
-          "block_state_match_pct": 90.0373,
+          "block_state_match_pct": 99.999,
           "biome_matched": 6144,
           "biome_total": 6144,
           "biome_match_pct": 100.0,
-          "heightmap_matched": 70,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 6.8359,
-          "heightmap_mae_blocks": 5.4033,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 2,
           "structures_total": 4,
           "structures": {
             "mineshaft": {
@@ -467,23 +859,29 @@
                 -48,
                 0
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                -48,
+                0
+              ],
+              "matched": true
             },
             "ruined_portal": {
               "expected": [
                 64,
                 336
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                64,
+                336
+              ],
+              "matched": true
             },
             "stronghold": {
               "expected": [
                 2080,
                 -64
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": "<NO_RESPONSE>",
               "matched": false
             },
             "village_plains": {
@@ -491,7 +889,10 @@
                 -208,
                 -496
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": [
+                -320,
+                16
+              ],
               "matched": false
             }
           }
@@ -500,10 +901,10 @@
     },
     "minecraft:the_end": {
       "seeds_tested": 5,
-      "avg_block_state_match_pct": 86.779,
-      "avg_biome_match_pct": 6.875,
-      "avg_heightmap_match_pct": 10.137,
-      "avg_heightmap_mae_blocks": 93.503,
+      "avg_block_state_match_pct": 100.0,
+      "avg_biome_match_pct": 100.0,
+      "avg_heightmap_match_pct": 100.0,
+      "avg_heightmap_mae_blocks": 0.0,
       "per_seed": [
         {
           "scenario_id": "worldgen_seed_1_the_end",
@@ -511,17 +912,17 @@
           "dimension": "minecraft:the_end",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 228551,
+          "block_state_matched": 262144,
           "block_state_total": 262144,
-          "block_state_match_pct": 87.1853,
-          "biome_matched": 320,
+          "block_state_match_pct": 100.0,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 7.8125,
-          "heightmap_matched": 0,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 0.0,
-          "heightmap_mae_blocks": 110.6504,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 1,
           "structures_total": 1,
           "structures": {
             "end_city": {
@@ -529,8 +930,11 @@
                 -1168,
                 -240
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                -1168,
+                -240
+              ],
+              "matched": true
             }
           }
         },
@@ -540,17 +944,17 @@
           "dimension": "minecraft:the_end",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 228116,
+          "block_state_matched": 262144,
           "block_state_total": 262144,
-          "block_state_match_pct": 87.0193,
-          "biome_matched": 256,
+          "block_state_match_pct": 100.0,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 6.25,
-          "heightmap_matched": 11,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 1.0742,
-          "heightmap_mae_blocks": 126.6309,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 1,
           "structures_total": 1,
           "structures": {
             "end_city": {
@@ -558,8 +962,11 @@
                 -896,
                 -560
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                -896,
+                -560
+              ],
+              "matched": true
             }
           }
         },
@@ -569,17 +976,17 @@
           "dimension": "minecraft:the_end",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 226794,
+          "block_state_matched": 262144,
           "block_state_total": 262144,
-          "block_state_match_pct": 86.515,
-          "biome_matched": 256,
+          "block_state_match_pct": 100.0,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 6.25,
-          "heightmap_matched": 297,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 29.0039,
-          "heightmap_mae_blocks": 47.8291,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 1,
           "structures_total": 1,
           "structures": {
             "end_city": {
@@ -587,8 +994,11 @@
                 432,
                 1040
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                432,
+                1040
+              ],
+              "matched": true
             }
           }
         },
@@ -598,16 +1008,16 @@
           "dimension": "minecraft:the_end",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 226339,
+          "block_state_matched": 262144,
           "block_state_total": 262144,
-          "block_state_match_pct": 86.3415,
-          "biome_matched": 320,
+          "block_state_match_pct": 100.0,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 7.8125,
-          "heightmap_matched": 211,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 20.6055,
-          "heightmap_mae_blocks": 79.1221,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
           "structures_matched": 0,
           "structures_total": 1,
           "structures": {
@@ -616,7 +1026,10 @@
                 -896,
                 -928
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": [
+                1008,
+                320
+              ],
               "matched": false
             }
           }
@@ -627,16 +1040,16 @@
           "dimension": "minecraft:the_end",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 227633,
+          "block_state_matched": 262144,
           "block_state_total": 262144,
-          "block_state_match_pct": 86.8351,
-          "biome_matched": 256,
+          "block_state_match_pct": 100.0,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 6.25,
-          "heightmap_matched": 0,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 0.0,
-          "heightmap_mae_blocks": 103.2842,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
           "structures_matched": 0,
           "structures_total": 1,
           "structures": {
@@ -645,7 +1058,10 @@
                 688,
                 1040
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": [
+                960,
+                736
+              ],
               "matched": false
             }
           }
@@ -654,10 +1070,10 @@
     },
     "minecraft:the_nether": {
       "seeds_tested": 5,
-      "avg_block_state_match_pct": 68.855,
-      "avg_biome_match_pct": 8.242,
-      "avg_heightmap_match_pct": 0.0,
-      "avg_heightmap_mae_blocks": 175.863,
+      "avg_block_state_match_pct": 99.996,
+      "avg_biome_match_pct": 100.0,
+      "avg_heightmap_match_pct": 100.0,
+      "avg_heightmap_mae_blocks": 0.0,
       "per_seed": [
         {
           "scenario_id": "worldgen_seed_1_the_nether",
@@ -665,17 +1081,17 @@
           "dimension": "minecraft:the_nether",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 173528,
+          "block_state_matched": 262144,
           "block_state_total": 262144,
-          "block_state_match_pct": 66.1957,
-          "biome_matched": 0,
+          "block_state_match_pct": 100.0,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 0.0,
-          "heightmap_matched": 0,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 0.0,
-          "heightmap_mae_blocks": 175.875,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 2,
           "structures_total": 2,
           "structures": {
             "bastion_remnant": {
@@ -683,16 +1099,22 @@
                 192,
                 0
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                192,
+                0
+              ],
+              "matched": true
             },
             "fortress": {
               "expected": [
                 -96,
                 144
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                -96,
+                144
+              ],
+              "matched": true
             }
           }
         },
@@ -702,17 +1124,17 @@
           "dimension": "minecraft:the_nether",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 176028,
+          "block_state_matched": 262118,
           "block_state_total": 262144,
-          "block_state_match_pct": 67.1494,
-          "biome_matched": 0,
+          "block_state_match_pct": 99.9901,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 0.0,
-          "heightmap_matched": 0,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 0.0,
-          "heightmap_mae_blocks": 175.875,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 1,
           "structures_total": 2,
           "structures": {
             "bastion_remnant": {
@@ -720,7 +1142,10 @@
                 -336,
                 752
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": [
+                304,
+                480
+              ],
               "matched": false
             },
             "fortress": {
@@ -728,8 +1153,11 @@
                 0,
                 0
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                0,
+                0
+              ],
+              "matched": true
             }
           }
         },
@@ -739,17 +1167,17 @@
           "dimension": "minecraft:the_nether",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 150517,
+          "block_state_matched": 262144,
           "block_state_total": 262144,
-          "block_state_match_pct": 57.4177,
-          "biome_matched": 0,
+          "block_state_match_pct": 100.0,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 0.0,
-          "heightmap_matched": 0,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 0.0,
-          "heightmap_mae_blocks": 175.875,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 1,
           "structures_total": 2,
           "structures": {
             "bastion_remnant": {
@@ -757,7 +1185,10 @@
                 -96,
                 -352
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": [
+                -144,
+                224
+              ],
               "matched": false
             },
             "fortress": {
@@ -765,8 +1196,11 @@
                 32,
                 352
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                32,
+                352
+              ],
+              "matched": true
             }
           }
         },
@@ -776,17 +1210,17 @@
           "dimension": "minecraft:the_nether",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 183566,
+          "block_state_matched": 262123,
           "block_state_total": 262144,
-          "block_state_match_pct": 70.0249,
-          "biome_matched": 480,
+          "block_state_match_pct": 99.992,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 11.7188,
-          "heightmap_matched": 0,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 0.0,
-          "heightmap_mae_blocks": 175.875,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 2,
           "structures_total": 2,
           "structures": {
             "bastion_remnant": {
@@ -794,16 +1228,22 @@
                 -272,
                 176
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                -272,
+                176
+              ],
+              "matched": true
             },
             "fortress": {
               "expected": [
                 160,
                 208
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                160,
+                208
+              ],
+              "matched": true
             }
           }
         },
@@ -813,17 +1253,17 @@
           "dimension": "minecraft:the_nether",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 218853,
+          "block_state_matched": 262144,
           "block_state_total": 262144,
-          "block_state_match_pct": 83.4858,
-          "biome_matched": 1208,
+          "block_state_match_pct": 100.0,
+          "biome_matched": 4096,
           "biome_total": 4096,
-          "biome_match_pct": 29.4922,
-          "heightmap_matched": 0,
+          "biome_match_pct": 100.0,
+          "heightmap_matched": 1024,
           "heightmap_total": 1024,
-          "heightmap_match_pct": 0.0,
-          "heightmap_mae_blocks": 175.8125,
-          "structures_matched": 0,
+          "heightmap_match_pct": 100.0,
+          "heightmap_mae_blocks": 0.0,
+          "structures_matched": 1,
           "structures_total": 2,
           "structures": {
             "bastion_remnant": {
@@ -831,15 +1271,21 @@
                 192,
                 112
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
-              "matched": false
+              "actual": [
+                192,
+                112
+              ],
+              "matched": true
             },
             "fortress": {
               "expected": [
                 -352,
                 320
               ],
-              "actual": "Commands: /seed, /who, /list, /getblock, /setblock, /give, /clear, /xp, /weather, /spawnpoint, /summon, /dim, /damage, /",
+              "actual": [
+                448,
+                112
+              ],
               "matched": false
             }
           }
@@ -847,8 +1293,5 @@
       ]
     }
   },
-  "unsupported_commands": {
-    "tick freeze": 238,
-    "tick step": 236
-  }
+  "unsupported_commands": {}
 }

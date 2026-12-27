@@ -797,6 +797,11 @@ impl FlatCaches {
     pub fn new(g: &Graph, quart_x: i32, quart_z: i32, size: i32) -> Self {
         FlatCaches { quart_x, quart_z, size, values: vec![[0.0; 25]; g.flat_slots], valid: vec![0; g.flat_slots] }
     }
+
+    /// A cache that can never hit, with no backing allocation (single-point sampling).
+    pub fn empty() -> Self {
+        FlatCaches { quart_x: i32::MIN / 2, quart_z: i32::MIN / 2, size: -1, values: Vec::new(), valid: Vec::new() }
+    }
 }
 
 impl Graph {

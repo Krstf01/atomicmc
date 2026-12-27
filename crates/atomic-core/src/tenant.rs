@@ -68,6 +68,18 @@ pub struct SubsystemTimings {
     pub chunk_snapshot_ns: u64,
     pub chunk_encode_ns: u64,
     pub chunk_enqueue_ns: u64,
+    pub env_weather_ns: u64,
+    pub env_scheduled_ns: u64,
+    pub env_random_ns: u64,
+    pub env_sky_ns: u64,
+    pub env_flush_ns: u64,
+    pub env_border_ns: u64,
+    pub env_spawning_ns: u64,
+    pub env_visitors_ns: u64,
+    pub env_raids_ns: u64,
+    pub env_fight_ns: u64,
+    pub env_campfires_ns: u64,
+    pub env_effects_ns: u64,
 }
 
 fn profile_elapsed(start: Option<Instant>) -> u64 {
@@ -170,7 +182,7 @@ pub struct ConnectedPlayer {
     /// Item being used (a different item in that hand cancels the use).
     pub use_item_id: i32,
     /// `ItemCooldowns`: (item id, game time the cooldown ends).
-    pub item_cooldowns: Vec<(i32, u64)>,
+    pub item_cooldowns: Vec<(String, u64)>,
     pub pose: u8,
     pub enchant_seed: i32,
     /// Sparse vanilla attribute overrides (base/modifiers); empty = type defaults.
@@ -360,6 +372,8 @@ pub struct TenantInner {
     pub result: Option<i32>,
     /// Cross-dimension player teleports requested by commands; applied after the lock is released.
     pub pending_dim_teleports: Vec<(i32, Dimension, (f64, f64, f64), (f32, f32))>,
+    /// Look targets that belong after a deferred cross-dimension teleport.
+    pub pending_dim_looks: Vec<(i32, bool, (f64, f64, f64), Option<(i32, bool)>)>,
     /// Vanilla scoreboard (empty = no heap).
     pub scoreboard: crate::vanilla::scoreboard::Scoreboard,
     /// Teams, boss bars, world border and force loaded chunks.
@@ -530,7 +544,7 @@ impl TenantInner {
         for p in self.players.values() {
             players_map.insert(
                 p.uuid,
-                build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned),
+                build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned, p.shoulders.as_deref()),
             );
         }
         let mut nether_deltas = Vec::new();
@@ -806,6 +820,7 @@ impl TenantRuntime {
                 unpopulated: Vec::new(),
                 result: None,
                 pending_dim_teleports: Vec::new(),
+                pending_dim_looks: Vec::new(),
                 scoreboard: match std::mem::take(&mut state.objectives) {
                     l if l.is_empty() => std::mem::take(&mut state.board),
                     l => crate::vanilla::scoreboard::from_old(l, std::mem::take(&mut state.scores)),
@@ -942,6 +957,7 @@ impl TenantRuntime {
         let mut restored_attributes = Vec::new();
         let mut restored_respawn = None;
         let mut warned = crate::vanilla::sculk::Warned::default();
+        let mut shoulders = None;
         let mut restored_tags = Vec::new();
         let mut adv = crate::vanilla::advancements::Progress::default();
 
@@ -973,6 +989,7 @@ impl TenantRuntime {
             adv = crate::vanilla::advancements::Progress::load(&sv.advancements, &sv.recipes);
             adv.seen_credits = sv.seen_credits;
             warned = sv.warned;
+            shoulders = crate::vanilla::shoulders::Shoulders::load(&sv.shoulders);
             adv.stats = crate::vanilla::stats::Stats::load(&sv.stats);
             restored_respawn = sv.respawn;
         }
@@ -1075,7 +1092,7 @@ impl TenantRuntime {
                 editing_sign: None,
                 combat: Vec::new(),
                 last_death: None,
-                shoulders: None,
+                shoulders,
                 respawn: restored_respawn,
                 omen_at: None,
                 warned,
@@ -1225,6 +1242,7 @@ impl TenantRuntime {
                 &removed.tags,
                 &removed.adv,
                 removed.warned,
+                removed.shoulders.as_deref(),
             ),
         );
         guard.survival_dirty = true;
@@ -2287,6 +2305,8 @@ impl TenantRuntime {
         let _wait = atomic_world::source::Live::pause();
         let guard = &mut *self.inner.lock();
         guard.exec_source = None;
+        guard.pending_dim_teleports.clear();
+        guard.pending_dim_looks.clear();
         self.run_line(guard, entity_id, cmd_line, interner);
         guard.exec_source = None;
     }
@@ -2311,6 +2331,9 @@ impl TenantRuntime {
             for (eid, dim, pos, rot) in std::mem::take(&mut guard.pending_dim_teleports) {
                 self.change_dimension(guard, eid, dim, [pos.0, pos.1, pos.2], rot, 0);
             }
+            for (eid, eyes, to, at) in std::mem::take(&mut guard.pending_dim_looks) {
+                self.look_at(guard, eid, eyes, to, at);
+            }
             return;
         }
         // Vanilla `CommandSyntaxException` for an unknown root literal; Brigadier leaves the cursor at 0
@@ -2334,6 +2357,13 @@ impl TenantRuntime {
         let mut timings = SubsystemTimings { lock_wait_ns: profile_elapsed(lock_start), ..Default::default() };
         let mut chunk_jobs = Vec::new();
         self.last_active_tick.store(global_tick, Ordering::Relaxed);
+        guard.world.source.touch();
+        if let Some(w) = guard.nether_world.as_deref() {
+            w.source.touch();
+        }
+        if let Some(w) = guard.end_world.as_deref() {
+            w.source.touch();
+        }
 
         if guard.players.is_empty() {
             if self.pinned_hot.load(Ordering::Relaxed) {
@@ -2432,6 +2462,7 @@ impl TenantRuntime {
         }
         timings.chunk_prepare_ns += profile_elapsed(chunk_prepare);
         let environment = profile.then(Instant::now);
+        let timer = profile.then(Instant::now);
         if runs_normally {
             self.tick_weather(&mut guard);
         }
@@ -2453,12 +2484,14 @@ impl TenantRuntime {
             }
         }
         self.tick_sleepers(&mut guard, interner);
+        timings.env_weather_ns += profile_elapsed(timer);
         // World clock for everything below: vanilla game time (frozen while the world is frozen).
         let global_tick: u64 = guard.meta.world_age.max(0) as u64;
 
         self.tell_shoved(&mut guard);
         if runs_normally {
         // 1. Scheduled block and fluid ticks across active dimensions
+        let timer = profile.then(Instant::now);
         self.refresh_level_env_locked(&mut guard);
         for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
             let has_ticks = guard
@@ -2474,8 +2507,10 @@ impl TenantRuntime {
                 self.broadcast_world_events_locked(&mut guard, dim, ev);
             }
         }
+        timings.env_scheduled_ns += profile_elapsed(timer);
 
         // 1b. Random ticks (ServerLevel.tickChunk) in modified sections near players
+        let timer = profile.then(Instant::now);
         let tick_speed = guard.gamerules.get_int(crate::vanilla::gamerules::rule::RANDOM_TICK_SPEED).max(0) as u32;
         if tick_speed > 0 {
             for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
@@ -2492,21 +2527,42 @@ impl TenantRuntime {
                 }
             }
         }
+        timings.env_random_ns += profile_elapsed(timer);
 
+        let timer = profile.then(Instant::now);
         self.tick_sky(&mut guard, interner);
+        timings.env_sky_ns += profile_elapsed(timer);
         // ServerChunkCache.tick: changes up to here go out before entities move.
+        let timer = profile.then(Instant::now);
         self.flush_blocks(&mut guard);
+        timings.env_flush_ns += profile_elapsed(timer);
+        let timer = profile.then(Instant::now);
         self.tick_border(&mut guard);
+        timings.env_border_ns += profile_elapsed(timer);
+        let timer = profile.then(Instant::now);
         self.tick_spawning(&mut guard, global_tick);
+        timings.env_spawning_ns += profile_elapsed(timer);
+        let timer = profile.then(Instant::now);
         self.tick_visitors(&mut guard);
+        timings.env_visitors_ns += profile_elapsed(timer);
+        let timer = profile.then(Instant::now);
         self.tick_raids(&mut guard, interner);
+        timings.env_raids_ns += profile_elapsed(timer);
+        let timer = profile.then(Instant::now);
         self.tick_fight(&mut guard, interner);
+        timings.env_fight_ns += profile_elapsed(timer);
 
+        let timer = profile.then(Instant::now);
         self.tick_campfires(&mut guard, interner);
+        timings.env_campfires_ns += profile_elapsed(timer);
+        let timer = profile.then(Instant::now);
         self.tick_mob_effects(&mut guard);
+        timings.env_effects_ns += profile_elapsed(timer);
 
         } else {
+            let timer = profile.then(Instant::now);
             self.flush_blocks(&mut guard);
+            timings.env_flush_ns += profile_elapsed(timer);
         } // end runs_normally (sections 1-2)
         timings.environment_ns += profile_elapsed(environment);
         self.tick_omens(&mut guard);

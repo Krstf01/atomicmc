@@ -196,7 +196,7 @@ impl NoiseState {
 
     /// `Climate.Sampler.sample` for quart positions, without per-chunk caches.
     fn climate_point(&self, qx: i32, qy: i32, qz: i32) -> [i64; 7] {
-        let mut f = FlatCaches::new(&self.graph, i32::MIN / 2, i32::MIN / 2, -1);
+        let mut f = FlatCaches::empty();
         let mut t = [0i64; 7];
         for (o, n) in t.iter_mut().zip(self.climate) {
             *o = biome::quantize(self.graph.point(n, qx << 2, qy << 2, qz << 2, &mut f) as f32);

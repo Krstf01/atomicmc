@@ -9,6 +9,7 @@ use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_protocol::items::{item_name, ItemStack};
 use atomic_protocol::packets::*;
 use atomic_protocol::types::BlockPos;
+use atomic_world::sculk::Event;
 use atomic_world::physics::Aabb;
 use atomic_world::vredstone::tagged;
 use atomic_world::worldgen::level::HeightmapKind;
@@ -442,6 +443,7 @@ impl TenantRuntime {
             let length = vdata::get(&format!("jukebox_song/{song}")).and_then(|s| s["length_in_seconds"].as_f64()).unwrap_or(0.0);
             // hasFinished: the length and one second
             if t as f64 >= (length * 20.0).ceil() + 20.0 {
+                g.block_event(dim, Event::JukeboxStopPlay, pos, -1);
                 g.level_event(dim, 1011, pos, 0, false, self.compression());
                 let interner = self.interner.clone();
                 self.world_act(g, dim, &interner, |w, cx| {
@@ -453,6 +455,7 @@ impl TenantRuntime {
                 continue;
             }
             if t % 20 == 0 {
+                g.block_event(dim, Event::JukeboxPlay, pos, -1);
                 crate::mob::beasts::hear_music(g, dim, pos, true);
                 let at = [pos.x as f64 + 0.5, pos.y as f64 + 1.2f32 as f64, pos.z as f64 + 0.5];
                 let note = g.world_for_mut(dim).rand_int(4) as f32 / 24.0;

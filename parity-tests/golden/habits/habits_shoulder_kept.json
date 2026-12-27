@@ -1,0 +1,39 @@
+{
+  "category": "habits",
+  "checks": {
+    "lands": {
+      "kind": "exact",
+      "value": true
+    },
+    "leaves": {
+      "kind": "exact",
+      "value": [
+        true,
+        "commands.data.entity.query(entity.minecraft.parrot, 2)"
+      ]
+    },
+    "not_beside": {
+      "kind": "exact",
+      "value": 0
+    },
+    "sits": {
+      "kind": "exact",
+      "value": [
+        true,
+        true,
+        true
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "3cf9e15adee7241c98f9cdd8d132f05249177b89be28155699478a83f729030f",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:48:01.807374+00:00",
+  "scenario_id": "habits_shoulder_kept",
+  "scenario_sha256": "b7e42c165a11e0c9c9d9d896810e116649c30b2412a14d609da7f33d3f62eefa",
+  "schema_version": 1
+}

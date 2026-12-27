@@ -250,6 +250,35 @@ fn step(m: &WorldMob, st: u16, lava: bool) -> Option<(String, f32, f32)> {
     }
 }
 
+/// `processFlappingMovement`: wings are heard, by sculk at least.
+fn flaps(c: &mut Cx) {
+    let name = c.name();
+    let a = c.ai();
+    let t = a.tick_count as i64;
+    let flaps = match name {
+        "bat" => t % 10 == 0 && !matches!(a.special, Special::Bat { resting: true, .. }),
+        "bee" => t % 2 == 0,
+        "vex" => t % 4 == 0,
+        "phantom" => (t + c.id as i64 * 3) % 25 == 0,
+        "allay" => !a.on_ground,
+        "parrot" | "chicken" => a.fly_dist > a.next_flap,
+        _ => false,
+    };
+    if !flaps {
+        return;
+    }
+    if matches!(name, "parrot" | "chicken") {
+        // flapSpeed is at its most for whoever has been in the air for a moment.
+        let a = c.aim();
+        a.next_flap = a.fly_dist + 0.5;
+        if name == "parrot" {
+            c.sound("entity.parrot.fly", 0.15, 1.0);
+        }
+    }
+    let (dim, at, id) = (c.dim, c.pos(), c.id);
+    c.g.game_event(dim, Event::Flap, at, id, 0);
+}
+
 /// `Entity.applyMovementEmissionAndPlaySound` after a move of `d`.
 pub fn steps(c: &mut Cx, d: [f64; 3], legacy: BlockPos, below: BlockPos) {
     let name = c.name();
@@ -265,7 +294,11 @@ pub fn steps(c: &mut Cx, d: [f64; 3], legacy: BlockPos, below: BlockPos) {
     let full = ((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() * k) as f32;
     let a = c.aim();
     a.move_dist += if climbs { full } else { flat };
+    a.fly_dist += full;
     if a.move_dist <= a.next_step || blocks::is_air(under) {
+        if blocks::is_air(under) {
+            flaps(c);
+        }
         return;
     }
     let (walks, wet) = (a.on_ground || climbs, a.in_water);

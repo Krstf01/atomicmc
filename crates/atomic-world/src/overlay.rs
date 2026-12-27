@@ -219,6 +219,8 @@ pub struct TenantWorld {
     settled: FxHashSet<ChunkPos>,
     /// Changed blocks the light has not caught up with.
     pub unlit: FxHashSet<BlockPos>,
+    /// Cached number of overlay entries whose state changes light, per chunk.
+    light_deltas: FxHashMap<ChunkPos, u32>,
     /// Sections whose biomes a command changed.
     pub painted: FxHashMap<(ChunkPos, u8), crate::section::SectionBiomes>,
     pub dirty_deltas: Vec<(BlockPos, u16)>,
@@ -295,6 +297,7 @@ impl TenantWorld {
             lit: FxHashMap::default(),
             settled: FxHashSet::default(),
             unlit: FxHashSet::default(),
+            light_deltas: FxHashMap::default(),
             painted: FxHashMap::default(),
             dirty_deltas: Vec::new(),
             total_mutations: 0,
@@ -487,21 +490,23 @@ impl TenantWorld {
             return blocks::AIR;
         }
         let cpos = ChunkPos::from_block(pos.x, pos.z);
-        if let Some(overlay) = self.chunks.get(&cpos) {
-            let lx = pos.x.rem_euclid(16);
-            let lz = pos.z.rem_euclid(16);
-            match overlay {
-                ChunkOverlay::Sparse(map) => {
-                    let key = pack_local_pos(lx as u8, pos.y, lz as u8, min_y);
-                    if let Some(&state) = map.get(&key) {
-                        return state;
+        if !self.chunks.is_empty() {
+            if let Some(overlay) = self.chunks.get(&cpos) {
+                let lx = pos.x.rem_euclid(16);
+                let lz = pos.z.rem_euclid(16);
+                match overlay {
+                    ChunkOverlay::Sparse(map) => {
+                        let key = pack_local_pos(lx as u8, pos.y, lz as u8, min_y);
+                        if let Some(&state) = map.get(&key) {
+                            return state;
+                        }
                     }
-                }
-                ChunkOverlay::Materialized { sections, .. } => {
-                    let sec_idx = ((pos.y - min_y) / 16) as usize;
-                    let ly = ((pos.y - min_y) % 16) as usize;
-                    if let Some(sec) = sections.get(sec_idx) {
-                        return sec.get(lx as usize, ly, lz as usize);
+                    ChunkOverlay::Materialized { sections, .. } => {
+                        let sec_idx = ((pos.y - min_y) / 16) as usize;
+                        let ly = ((pos.y - min_y) % 16) as usize;
+                        if let Some(sec) = sections.get(sec_idx) {
+                            return sec.get(lx as usize, ly, lz as usize);
+                        }
                     }
                 }
             }
@@ -537,12 +542,16 @@ impl TenantWorld {
                 return b.get((qx & 3) as usize, q & 3, (qz & 3) as usize);
             }
         }
+        if let Some(base) = self.pinned.get(&c) {
+            let q = (qy - min).clamp(0, base.sections.len() as i32 * 4 - 1) as usize;
+            return base.sections[q >> 2].biomes.get((qx & 3) as usize, q & 3, (qz & 3) as usize);
+        }
         if let Some(g) = self.source.generator().filter(|_| !self.is_ready(c)) {
             // Biomes are known long before the blocks are.
             let q = (qy - min).clamp(0, (self.dimension.max_y() + 1 - self.dimension.min_y()) / 4 - 1);
             return g.biomes(c.x, c.z)[(q << 4 | (qz & 3) << 2 | qx & 3) as usize];
         }
-        let base = self.base(c);
+        let base = self.source.chunk_now(c);
         let q = (qy - min).clamp(0, base.sections.len() as i32 * 4 - 1) as usize;
         base.sections[q >> 2].biomes.get((qx & 3) as usize, q & 3, (qz & 3) as usize)
     }
@@ -597,6 +606,43 @@ impl TenantWorld {
 
     /// Make sure the light of a chunk is known. What happened here before it was last loaded is
     /// not remembered, so chunks next to changes are looked at again.
+    fn light_delta_count(&mut self, n: ChunkPos) -> usize {
+        if let Some(&count) = self.light_deltas.get(&n) {
+            return count as usize;
+        }
+        let base = self.pinned.get(&n).cloned().or_else(|| self.source.cached(n));
+        let count = match (self.chunks.get(&n), base) {
+            (None, _) => 0,
+            (Some(o), None) => o.delta_count(),
+            (Some(o), Some(base)) => {
+                let min_y = self.dimension.min_y();
+                let mut count = 0usize;
+                let mut check = |k: u32, st: u16| {
+                    let (lx, y, lz) = unpack_local_pos(k, min_y);
+                    let old = base.get(lx, (y - min_y) as usize, lz);
+                    if crate::lighting::differs(old, st) {
+                        count += 1;
+                    }
+                };
+                match o {
+                    ChunkOverlay::Sparse(map) => {
+                        for (&k, &st) in map {
+                            check(k, st);
+                        }
+                    }
+                    ChunkOverlay::Materialized { deltas, .. } => {
+                        for (&k, &st) in deltas {
+                            check(k, st);
+                        }
+                    }
+                }
+                count
+            }
+        };
+        self.light_deltas.insert(n, count as u32);
+        count
+    }
+
     fn settle_light(&mut self, c: ChunkPos) {
         if !self.is_ready(c) {
             return;
@@ -608,14 +654,22 @@ impl TenantWorld {
         if self.settled.contains(&c) {
             return;
         }
-        let near = || (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z)));
-        let known = |n: &ChunkPos| {
+        let near: Vec<ChunkPos> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z))).collect();
+        let mut all_known = true;
+        for n in &near {
+            if !self.chunks.contains_key(n) {
+                continue;
+            }
             let pending = self.unlit.iter().filter(|p| ChunkPos::from_block(p.x, p.z) == *n).count();
-            self.chunks.get(n).is_none_or(|o| o.delta_count() <= pending)
-        };
-        if !near().all(|n| known(&n)) {
+            if self.light_delta_count(*n) > pending {
+                all_known = false;
+                break;
+            }
+        }
+        if !all_known {
             let own = self.sections(c);
-            let all: Vec<Vec<Arc<ChunkSection>>> = near().map(|n| if self.is_ready(n) { self.sections(n) } else { own.clone() }).collect();
+            let all: Vec<Vec<Arc<ChunkSection>>> =
+                near.iter().map(|n| if self.is_ready(*n) { self.sections(*n) } else { own.clone() }).collect();
             let light = ChunkLight::compute(self.dimension, &std::array::from_fn(|i| all[i].as_slice()), &[]);
             self.lit.insert(c, Arc::new(light));
         }
@@ -668,11 +722,15 @@ impl TenantWorld {
             }
             None => (sky, 0),
         };
-        match (self.lit.get(&c), self.pinned.get(&c)) {
-            (Some(l), _) => read(l),
-            (None, Some(b)) => read(&b.light),
-            _ => read(&self.source.chunk_now(c).light),
+        if !self.lit.is_empty() {
+            if let Some(l) = self.lit.get(&c) {
+                return read(l);
+            }
         }
+        if let Some(b) = self.pinned.get(&c) {
+            return read(&b.light);
+        }
+        read(&self.source.chunk_now(c).light)
     }
 
     pub fn chunk_light(&mut self, c: ChunkPos) -> Arc<ChunkLight> {
@@ -712,9 +770,11 @@ impl TenantWorld {
         if let Some(t) = self.tops.get(&cpos) {
             return t.get(kind)[c] as i32;
         }
-        let base = self.base(cpos);
-        let h = base.heights.get(kind)[c] as i32;
-        if !self.chunks.contains_key(&cpos) {
+        let h = match self.pinned.get(&cpos) {
+            Some(base) => base.heights.get(kind)[c] as i32,
+            None => self.source.chunk_now(cpos).heights.get(kind)[c] as i32,
+        };
+        if self.chunks.is_empty() || !self.chunks.contains_key(&cpos) {
             return h;
         }
         let min_y = self.dimension.min_y();
@@ -763,6 +823,7 @@ impl TenantWorld {
         }
         if crate::lighting::differs(old, new_state) {
             self.unlit.insert(pos);
+            self.light_deltas.remove(&ChunkPos::from_block(pos.x, pos.z));
         }
         let dd = daylight_detector_block();
         if atomic_data::state_to_block_id(new_state) == dd {

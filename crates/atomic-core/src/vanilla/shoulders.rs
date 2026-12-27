@@ -14,6 +14,15 @@ pub struct Shoulders {
 }
 
 impl Shoulders {
+    pub fn save(&self) -> Vec<Option<String>> {
+        self.on.iter().map(|c| c.as_ref().map(|c| super::nbt::to_snbt(&Tag::Compound(c.clone())))).collect()
+    }
+
+    pub fn load(l: &[Option<String>]) -> Option<Box<Self>> {
+        let on = [0, 1].map(|i| l.get(i)?.as_ref().and_then(|s| super::nbt::parse_snbt_compound(s).ok()));
+        on.iter().any(Option::is_some).then(|| Box::new(Shoulders { on, since: 0 }))
+    }
+
     /// Something that changes with who sits there.
     pub fn key(&self, side: usize) -> i32 {
         let name = |c: &Compound| match c.get("UUID") {

@@ -380,8 +380,8 @@ impl TenantRuntime {
         }
         if !died {
             self.after_hurt(g, idx, before, from);
-            self.effects_when_hurt(g, eid);
         }
+        self.effects_when_hurt(g, eid);
         MobHurt { hurt: true, fresh, died, marked: fresh && !is(tag::NO_IMPACT) }
     }
 

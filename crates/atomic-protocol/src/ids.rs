@@ -48,6 +48,7 @@ pub mod config_cb {
 
 pub mod play_sb {
     pub const BLOCK_ENTITY_TAG_QUERY: i32 = 0x01;
+    pub const BUNDLE_ITEM_SELECTED: i32 = 0x02;
     pub const CHANGE_DIFFICULTY: i32 = 0x03;
     pub const COMMAND_SUGGESTION: i32 = 0x0E;
     pub const ENTITY_TAG_QUERY: i32 = 0x18;

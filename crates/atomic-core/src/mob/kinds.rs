@@ -990,6 +990,8 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
         lava_h: 0.0,
         fall_distance: 0.0,
         gallop: 0,
+        fly_dist: 0.0,
+        next_flap: 1.0,
         stuck: [0.0; 3],
         in_powder_snow: false,
         was_in_powder_snow: false,

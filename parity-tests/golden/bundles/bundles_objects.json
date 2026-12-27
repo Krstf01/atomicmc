@@ -1,0 +1,272 @@
+{
+  "category": "bundles",
+  "checks": {
+    "arrow": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "boat": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(5.0, entity.minecraft.oak_boat)"
+        ],
+        0,
+        []
+      ]
+    },
+    "bullet": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(1.0, entity.minecraft.shulker_bullet)"
+        ],
+        0,
+        [
+          "entity.shulker_bullet.hurt"
+        ]
+      ]
+    },
+    "cart_burns": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(5.0, entity.minecraft.minecart)"
+        ],
+        0,
+        []
+      ]
+    },
+    "cloud": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "crystal_blast": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(1.0, entity.minecraft.end_crystal)"
+        ],
+        0,
+        []
+      ]
+    },
+    "display": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "fireball": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "frame": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(1.0, entity.minecraft.item_frame)"
+        ],
+        1,
+        [
+          "entity.item_frame.remove_item"
+        ]
+      ]
+    },
+    "frame_blast": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(1.0, entity.minecraft.item_frame)"
+        ],
+        0,
+        [
+          "entity.item_frame.break"
+        ]
+      ]
+    },
+    "frame_fixed": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "ingot": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "ingot_blast": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(4.0, item.minecraft.netherite_ingot)"
+        ],
+        1,
+        []
+      ]
+    },
+    "interaction": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "marker": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "minecart": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(3.0, entity.minecraft.minecart)"
+        ],
+        1,
+        []
+      ]
+    },
+    "orb": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(3.0, entity.minecraft.experience_orb)"
+        ],
+        1,
+        []
+      ]
+    },
+    "orb_gone": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(5.0, entity.minecraft.experience_orb)"
+        ],
+        0,
+        []
+      ]
+    },
+    "painting": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(1.0, entity.minecraft.painting)"
+        ],
+        0,
+        []
+      ]
+    },
+    "safe_cart": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "safe_cart_void": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(9.0, entity.minecraft.minecart)"
+        ],
+        0,
+        []
+      ]
+    },
+    "sand": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "star": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "tnt": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.invulnerable"
+        ],
+        1,
+        []
+      ]
+    },
+    "tnt_cart": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(1.0, entity.minecraft.tnt_minecart)"
+        ],
+        1,
+        []
+      ]
+    }
+  },
+  "content_sha256": "06be6a1d18a49e4f73dcf54ed140c9ce9c63bebc3a6fb24d362197d971e1298b",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T18:22:04.976050+00:00",
+  "scenario_id": "bundles_objects",
+  "scenario_sha256": "f2222aded1623b86153435d73e5acd8303dbac48e1741e68d205019a426a7f67",
+  "schema_version": 1
+}

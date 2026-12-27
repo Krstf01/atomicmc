@@ -77,6 +77,8 @@ events! {
     ItemInteractStart "item_interact_start" 0,
     TendrilsClicking "sculk_sensor_tendrils_clicking" 0,
     Shriek "shriek" 0,
+    JukeboxPlay "jukebox_play" 0,
+    JukeboxStopPlay "jukebox_stop_play" 0,
 }
 
 impl Event {

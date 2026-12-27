@@ -191,6 +191,9 @@ pub struct MobAi {
     pub fall_distance: f64,
     /// `gallopSoundCounter`
     pub gallop: u16,
+    /// `flyDist`, `nextFlap`
+    pub fly_dist: f32,
+    pub next_flap: f32,
     /// `stuckSpeedMultiplier` (cobweb, berry bushes, powder snow).
     pub stuck: [f64; 3],
     pub in_powder_snow: bool,

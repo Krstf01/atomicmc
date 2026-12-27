@@ -154,6 +154,7 @@ impl TenantRuntime {
             chunks.dedup();
         }
         for c in chunks {
+            let ready = g.world.is_ready(c);
             let w = &mut g.world;
             if g.thundering && w.rand_int(100_000) == 0 {
                 self.strike_somewhere(g, c, interner);
@@ -168,7 +169,7 @@ impl TenantRuntime {
                 }
                 let r = w.rand_int(256) as i32;
                 let (x, z) = (c.x * 16 + (r & 15), c.z * 16 + (r >> 4));
-                if w.is_ready(c) {
+                if ready {
                     self.tick_precipitation(g, x, z, interner);
                 }
             }
@@ -182,8 +183,9 @@ impl TenantRuntime {
         let top = BlockPos::new(x, w.height(HeightmapKind::MotionBlocking, x, z), z);
         let below = BlockPos::new(x, top.y - 1, z);
         let b = w.biome(top);
-        let cold = |p: BlockPos| !biome::warm_enough_to_rain(b, p, SEA_LEVEL);
-        if cold(below) && w.light_at(below).1 < 10 && name(w.get_block(below)) == "water" && prop(w.get_block(below), "level") == Some("0") {
+        let below_st = w.get_block(below);
+        let below_cold = !biome::warm_enough_to_rain(b, below, SEA_LEVEL);
+        if below_cold && w.light_at(below).1 < 10 && name(below_st) == "water" && prop(below_st, "level") == Some("0") {
             let water = |dx: i32, dz: i32| blocks::is_water_or_waterlogged(w.get_block(BlockPos::new(x + dx, below.y, z + dz)));
             if !(water(-1, 0) && water(1, 0) && water(0, -1) && water(0, 1)) {
                 self.set_state(g, dim, interner, below, state("ice"), 3);
@@ -194,7 +196,7 @@ impl TenantRuntime {
         }
         let height = g.gamerules.get_int(rule::SNOW_ACCUMULATION_HEIGHT);
         let w = &g.world;
-        if height > 0 && cold(top) && top.y <= dim.max_y() && w.light_at(top).1 < 10 {
+        if height > 0 && !biome::warm_enough_to_rain(b, top, SEA_LEVEL) && top.y <= dim.max_y() && w.light_at(top).1 < 10 {
             let (here, snow) = (w.get_block(top), state("snow"));
             if name(here) == "snow" {
                 let n: i32 = prop(here, "layers").and_then(|v| v.parse().ok()).unwrap_or(1);
@@ -206,8 +208,8 @@ impl TenantRuntime {
             }
         }
         // Cauldrons: AbstractCauldronBlock.handlePrecipitation
-        let snows = cold(below);
-        let st = g.world.get_block(below);
+        let snows = below_cold;
+        let st = below_st;
         let into = if snows { "powder_snow_cauldron" } else { "water_cauldron" };
         let chance = if snows { 0.1 } else { 0.05 };
         let n = name(st);

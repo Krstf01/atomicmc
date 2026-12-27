@@ -573,6 +573,9 @@ impl TenantRuntime {
         if !won && !g.players.get(&eid).is_some_and(|p| p.vitals.is_dead) {
             return;
         }
+        if !won && g.players[&eid].vitals.death_time < 20 {
+            self.player_gone(g, eid);
+        }
         let left = g.players.get(&eid).map(|p| (p.dimension, [p.x, p.y, p.z]));
         let (dim, at, yaw, missing) = self.find_respawn(g, eid, interner);
         g.world_for_mut(dim);
@@ -736,6 +739,7 @@ impl TenantRuntime {
         }
         for eid in gone {
             g.to_watchers(eid, encode_entity_event(eid, 60, comp));
+            self.player_gone(g, eid);
             // The body leaves the world, and with it everything its client was tracking.
             self.forget_entities(g, eid, true);
         }

@@ -15,10 +15,12 @@ use atomic_world::physics::{block_collisions, Aabb};
 use atomic_world::vredstone::{is_conductor, rel, tagged, Dir};
 use atomic_world::worldgen::level::HeightmapKind;
 use atomic_world::worldgen::random::{slime_chunk_random, RandomSource, WorldgenRandom};
+use atomic_world::worldgen::structure::References;
 use atomic_world::worldgen::{biome, data};
 use atomic_world::{blocks, ChunkPos, Dimension};
 use rustc_hash::FxHashMap;
-use std::sync::OnceLock;
+use std::borrow::Cow;
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 /// Chunks of a tenant that already got their structure mobs and animals, one bit each.
@@ -542,6 +544,8 @@ impl TenantRuntime {
             if now % 20 == 0 {
                 chunks.iter().for_each(|c| *g.inhabited.entry((dim, *c)).or_default() += 20);
             }
+            let ready: Vec<bool> = chunks.iter().map(|c| g.world_for(dim).is_some_and(|w| w.is_ready(*c))).collect();
+            let mut refs_cache: FxHashMap<(i32, i32), Arc<References>> = FxHashMap::default();
             for (ci, cat) in CATEGORIES.iter().enumerate() {
                 let hostile = ci == 0;
                 let allowed = if hostile { g.settings.spawn_monsters && light.difficulty > 0 } else { g.settings.spawn_animals };
@@ -560,7 +564,7 @@ impl TenantRuntime {
                     if room <= 0 || room == i32::MAX {
                         continue;
                     }
-                    let made = self.spawn_in_chunk(g, dim, c, ci, room, &players, &light, &mut r);
+                    let made = self.spawn_in_chunk(g, dim, c, ci, room, &players, &light, &mut r, ready[(start + k) % chunks.len()], &mut refs_cache);
                     if made > 0 {
                         for (i, p) in players.iter().enumerate() {
                             if ((c.x * 16 + 8) as f64 - p.0).abs() <= 136.0 && ((c.z * 16 + 8) as f64 - p.2).abs() <= 136.0 {
@@ -585,8 +589,13 @@ impl TenantRuntime {
         players: &[(f64, f64, f64)],
         light: &Light,
         r: &mut Rng,
+        ready: bool,
+        refs_cache: &mut FxHashMap<(i32, i32), Arc<References>>,
     ) -> i32 {
-        let Some(w) = g.world_for(dim).filter(|w| w.is_ready(c)) else { return 0 };
+        if !ready {
+            return 0;
+        }
+        let Some(w) = g.world_for(dim) else { return 0 };
         // getRandomPosWithin
         let (x, z) = (c.x * 16 + r.int(16), c.z * 16 + r.int(16));
         let top = w.height(HeightmapKind::WorldSurface, x, z) + 1;
@@ -621,17 +630,17 @@ impl TenantRuntime {
                     continue;
                 }
                 let Some(w) = g.world_for(dim).filter(|w| w.is_ready(ChunkPos::from_block(px, pz))) else { continue };
-                let list = mobs_at(w, cat, p, r);
+                let list = mobs_at(w, cat, p, r, refs_cache);
                 let e = match entry {
                     Some(e) => e,
                     None => {
-                        let Some(e) = list.as_ref().and_then(|l| pick(l, |n| r.int(n))) else { break };
+                        let Some(e) = list.as_deref().and_then(|l| pick(l, |n| r.int(n))) else { break };
                         n = e.min + r.int(1 + e.max - e.min);
                         entry = Some(e);
                         e
                     }
                 };
-                let in_list = list.is_some_and(|l| l.iter().any(|x| x.kind == e.kind));
+                let in_list = list.as_deref().is_some_and(|l| l.iter().any(|x| x.kind == e.kind));
                 if d2 > 128.0 * 128.0
                     || !in_list
                     || !placement_ok(w, e.kind, p)
@@ -851,10 +860,21 @@ fn likes(w: &TenantWorld, m: &WorldMob, l: &Light) -> bool {
 }
 
 /// `NaturalSpawner.mobsAt`: the biome's mobs unless a structure has its own.
-fn mobs_at(w: &TenantWorld, cat: usize, p: BlockPos, r: &mut Rng) -> Option<Vec<Entry>> {
+fn mobs_at(
+    w: &TenantWorld,
+    cat: usize,
+    p: BlockPos,
+    r: &mut Rng,
+    refs_cache: &mut FxHashMap<(i32, i32), Arc<References>>,
+) -> Option<Cow<'static, [Entry]>> {
     let category = CATEGORIES[cat].0;
     if let Some(g) = w.source.generator() {
-        for (def, starts) in g.references(p.x >> 4, p.z >> 4).iter() {
+        let key = (p.x >> 4, p.z >> 4);
+        let refs = refs_cache.entry(key).or_insert_with(|| g.spawn_references(key.0, key.1));
+        for (def, starts) in refs.iter() {
+            if !starts.iter().any(|s| s.bb.contains(p)) {
+                continue;
+            }
             let Some(v) = data::get(&format!("worldgen/structure/{}", def.name)) else { continue };
             let o = &v["spawn_overrides"][category];
             if o.is_null() {
@@ -866,7 +886,7 @@ fn mobs_at(w: &TenantWorld, cat: usize, p: BlockPos, r: &mut Rng) -> Option<Vec<
                 s.bb.contains(p) && (!pieces || nether_bricks || s.pieces.iter().any(|x| x.bb.contains(p)))
             });
             if inside {
-                return Some(entries(&o["spawns"]));
+                return Some(Cow::Owned(entries(&o["spawns"])));
             }
         }
     }
@@ -874,7 +894,7 @@ fn mobs_at(w: &TenantWorld, cat: usize, p: BlockPos, r: &mut Rng) -> Option<Vec<
     if category == "water_ambient" && matches!(biome::biome_name(b), "river" | "frozen_river") && r.f32() < 0.98 {
         return None;
     }
-    Some(biome_mobs(b, cat).to_vec())
+    Some(Cow::Borrowed(biome_mobs(b, cat)))
 }
 
 /// `VillagerType.byBiome` at a place.

@@ -167,6 +167,25 @@ impl TenantRuntime {
         }
     }
 
+    /// `ItemStack.onDestroyed`: a box or a bundle leaves behind what is in it.
+    pub(crate) fn spill(&self, g: &mut TenantInner, i: usize) {
+        let it = &g.dropped_items[i];
+        let (dim, at, s) = (it.dimension, [it.x, it.y, it.z], it.item);
+        let l = if super::bundles::is_bundle(&s) {
+            super::bundles::inside(&s).unwrap_or_default()
+        } else if atomic_data::default_state_by_name(item_name(s.item_id)).is_some() {
+            s.extra().map(|x| x.container_items.iter().map(|i| i.item).collect()).unwrap_or_default()
+        } else {
+            return;
+        };
+        for s in l {
+            self.spawn_dropped_item_locked(g, dim, s, at[0], at[1], at[2]);
+            if let Some(i) = g.dropped_items.last_mut() {
+                i.pickup_delay = 0;
+            }
+        }
+    }
+
     /// What blocks and its own fire do to an item that came from `from`, if it moved; false when
     /// there is nothing left of it.
     pub(crate) fn item_suffers(&self, g: &mut TenantInner, i: usize, from: Option<[f64; 3]>) -> bool {
@@ -204,6 +223,9 @@ impl TenantRuntime {
         if hiss {
             let pitch = 2.0 + g.world_for_mut(dim).rand_f32() * 0.4;
             g.play_sound(dim, (at[0], at[1], at[2]), "entity.generic.burn", 8, 0.4, pitch, None, self.compression());
+        }
+        if health <= 0 {
+            self.spill(g, i);
         }
         health > 0
     }

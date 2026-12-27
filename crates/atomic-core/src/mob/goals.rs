@@ -447,10 +447,9 @@ impl Cx<'_> {
         self.nearest_of(all, cond, from, pred)
     }
 
-    pub fn nearest_of(&mut self, all: Vec<Ent>, cond: Cond, from: [f64; 3], pred: Pred) -> Option<Ent> {
-        let mut all: Vec<(f64, Ent)> = all.into_iter().map(|e| (e.dist2(from), e)).collect();
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        all.into_iter().map(|e| e.1).find(|e| self.pred(pred, e) && self.test(cond, e))
+    pub fn nearest_of(&mut self, mut all: Vec<Ent>, cond: Cond, from: [f64; 3], pred: Pred) -> Option<Ent> {
+        all.sort_by(|a, b| a.dist2(from).total_cmp(&b.dist2(from)));
+        all.into_iter().find(|e| self.pred(pred, e) && self.test(cond, e))
     }
 
     pub fn pred(&self, p: Pred, e: &Ent) -> bool {

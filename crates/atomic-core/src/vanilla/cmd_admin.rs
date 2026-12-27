@@ -1110,7 +1110,7 @@ impl Cmd<'_> {
         let mut sum = 0.0;
         for (i, e) in l.iter().enumerate() {
             let k = if teams { groups.iter().position(|t| *t == team(self.g, e)).unwrap_or(0) } else { i };
-            self.rt.teleport_entity_locked(self.g, e, spots[k], None, 0);
+            self.rt.teleport_entity_locked(self.g, e, dim, spots[k], None, 0);
             let d = (0..count).filter(|j| *j != k).map(|j| dist(&at[k], &at[j])).fold(f64::MAX, f64::min);
             sum += d;
         }
@@ -1150,7 +1150,7 @@ impl Cmd<'_> {
                             w.write_f32(pitch);
                         }));
                     }
-                    None => self.rt.teleport_entity_locked(self.g, e, e.pos, Some(turned), 0),
+                    None => self.rt.teleport_entity_locked(self.g, e, e.dim, e.pos, Some(turned), 0),
                 }
             }
             _ => return None,

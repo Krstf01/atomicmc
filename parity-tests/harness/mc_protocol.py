@@ -113,6 +113,7 @@ SB_SET_COMMAND_MINECART = 0x36
 SB_PICK_FROM_BLOCK = 0x23
 SB_PICK_FROM_ENTITY = 0x24
 SB_TELEPORT_TO_ENTITY = 0x3D
+SB_BUNDLE_ITEM_SELECTED = 0x02
 SB_CONTAINER_BUTTON_CLICK = 0x10
 SB_CONTAINER_CLICK = 0x11
 SB_CONTAINER_CLOSE = 0x12
@@ -1667,6 +1668,9 @@ class ProtocolClient:
 
     def send_container_button_click(self, window_id: int, button_id: int) -> None:
         self._send_packet(SB_CONTAINER_BUTTON_CLICK, pack_varint(window_id) + pack_varint(button_id))
+
+    def send_select_bundle_item(self, slot: int, index: int) -> None:
+        self._send_packet(SB_BUNDLE_ITEM_SELECTED, pack_varint(slot) + pack_varint(index))
 
     def send_rename_item(self, name: str) -> None:
         self._send_packet(SB_RENAME_ITEM, pack_str(name))

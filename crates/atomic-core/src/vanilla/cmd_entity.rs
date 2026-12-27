@@ -92,6 +92,7 @@ impl TenantRuntime {
         &self,
         g: &mut TenantInner,
         e: &EntityView,
+        dim: Dimension,
         pos: (f64, f64, f64),
         rot: Option<(f32, f32)>,
         rel: u32,
@@ -111,9 +112,8 @@ impl TenantRuntime {
             )
         };
         match e.kind {
-            EntityKind::Player if g.exec_source.is_some_and(|s| s.dim != e.dim) => {
+            EntityKind::Player if dim != e.dim => {
                 // Cross-dimension: applied after the tenant lock is released (chunk streaming).
-                let dim = g.exec_source.map(|s| s.dim).unwrap_or(e.dim);
                 let cur = g.players.get(&e.eid).map(|p| (p.yaw, p.pitch)).unwrap_or((0.0, 0.0));
                 g.pending_dim_teleports.push((e.eid, dim, pos, rot.unwrap_or(cur)));
             }
@@ -141,6 +141,10 @@ impl TenantRuntime {
                 match e.kind {
                     EntityKind::Mob => {
                         if let Some(m) = g.mobs.iter_mut().find(|m| m.entity_id == e.eid) {
+                            if m.dimension != dim {
+                                m.dimension = dim;
+                                m.ai = None;
+                            }
                             m.x = pos.0;
                             m.y = pos.1;
                             m.z = pos.2;
@@ -155,6 +159,7 @@ impl TenantRuntime {
                     }
                     EntityKind::Vehicle => {
                         if let Some(v) = g.vehicles.iter_mut().find(|v| v.entity_id == e.eid) {
+                            v.dimension = dim;
                             v.x = pos.0;
                             v.y = pos.1;
                             v.z = pos.2;
@@ -163,6 +168,7 @@ impl TenantRuntime {
                     }
                     EntityKind::Item => {
                         if let Some(v) = g.dropped_items.iter_mut().find(|v| v.entity_id == e.eid) {
+                            v.dimension = dim;
                             v.x = pos.0;
                             v.y = pos.1;
                             v.z = pos.2;
@@ -170,6 +176,7 @@ impl TenantRuntime {
                     }
                     EntityKind::Tnt => {
                         if let Some(v) = g.primed_tnts.iter_mut().find(|v| v.entity_id == e.eid) {
+                            v.dimension = dim;
                             v.x = pos.0;
                             v.y = pos.1;
                             v.z = pos.2;
@@ -177,6 +184,7 @@ impl TenantRuntime {
                     }
                     EntityKind::FallingBlock => {
                         if let Some(v) = g.falling_blocks.iter_mut().find(|v| v.entity_id == e.eid) {
+                            v.dimension = dim;
                             v.x = pos.0;
                             v.y = pos.1;
                             v.z = pos.2;
@@ -184,6 +192,7 @@ impl TenantRuntime {
                     }
                     EntityKind::XpOrb => {
                         if let Some(v) = g.xp_orbs.iter_mut().find(|v| v.entity_id == e.eid) {
+                            v.dimension = dim;
                             v.x = pos.0;
                             v.y = pos.1;
                             v.z = pos.2;
@@ -191,6 +200,7 @@ impl TenantRuntime {
                     }
                     EntityKind::Projectile => {
                         if let Some(v) = g.arrows.iter_mut().find(|v| v.entity_id == e.eid) {
+                            v.dimension = dim;
                             v.x = pos.0;
                             v.y = pos.1;
                             v.z = pos.2;
@@ -198,6 +208,7 @@ impl TenantRuntime {
                     }
                     EntityKind::Generic => {
                         if let Some(v) = g.generic_entities.iter_mut().find(|v| v.entity_id == e.eid) {
+                            v.dimension = dim;
                             v.x = pos.0;
                             v.y = pos.1;
                             v.z = pos.2;
@@ -219,7 +230,7 @@ impl TenantRuntime {
         let up = if eyes { g.eye_height(&e) } else { 0.0 };
         let rot = super::cmd_execute::look((e.pos.0, e.pos.1 + up, e.pos.2), to);
         let Some(p) = g.players.get_mut(&eid) else {
-            self.teleport_entity_locked(g, &e, e.pos, Some(rot), 0);
+            self.teleport_entity_locked(g, &e, e.dim, e.pos, Some(rot), 0);
             return;
         };
         (p.yaw, p.pitch) = rot;
@@ -313,7 +324,7 @@ impl TenantRuntime {
             let d = &dest[0];
             let rot = Some(g.rotation(d.eid));
             for t in &targets {
-                self.teleport_entity_locked(g, t, d.pos, rot, 0);
+                self.teleport_entity_locked(g, t, d.dim, d.pos, rot, 0);
             }
             g.result = Some(targets.len() as i32);
             let msg = if targets.len() == 1 {
@@ -380,9 +391,14 @@ impl TenantRuntime {
             b
         };
         for t in &targets {
-            self.teleport_entity_locked(g, t, pos, rot, rel);
+            let deferred = t.kind == EntityKind::Player && t.dim != src.dim;
+            self.teleport_entity_locked(g, t, src.dim, pos, rot, rel);
             if let Some((to, at)) = look {
-                self.look_at(g, t.eid, src.eyes, to, at);
+                if deferred {
+                    g.pending_dim_looks.push((t.eid, src.eyes, to, at));
+                } else {
+                    self.look_at(g, t.eid, src.eyes, to, at);
+                }
             }
         }
         g.result = Some(targets.len() as i32);

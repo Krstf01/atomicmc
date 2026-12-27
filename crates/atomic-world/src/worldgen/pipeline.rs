@@ -30,6 +30,7 @@ pub struct Generator {
     corner_biomes: Mutex<FxHashMap<(i32, i32), u8>>,
     terrain_cache: Shared<Arc<Carved>>,
     reference_cache: Shared<Arc<References>>,
+    spawn_reference_cache: Shared<Arc<References>>,
     /// Decorations that ignore every other chunk's.
     first_cache: Shared<Arc<Decoration>>,
     decoration_cache: Shared<Arc<Decoration>>,
@@ -101,7 +102,7 @@ impl BiomeRegion<'_> {
 const BIOME_CACHE: usize = 2048;
 /// Bound of the carved chunk cache (50 to 100 KB per overworld chunk). The 3x3 chunks somebody
 /// lands on look at the 17x17 around them.
-const TERRAIN_CACHE: usize = 384;
+const TERRAIN_CACHE: usize = 640;
 const CORNER_CACHE: usize = 32_768;
 const DECORATION_CACHE: usize = 1024;
 /// Order in which Paper's chunk system decorates the 5x5 chunks around a loading player
@@ -175,6 +176,7 @@ impl Generator {
             corner_biomes: Mutex::default(),
             terrain_cache: Shared::new(TERRAIN_CACHE),
             reference_cache: Shared::new(BIOME_CACHE),
+            spawn_reference_cache: Shared::new(BIOME_CACHE),
             first_cache: Shared::new(DECORATION_CACHE),
             decoration_cache: Shared::new(DECORATION_CACHE),
             raw_cache: Shared::new(TERRAIN_CACHE),
@@ -194,16 +196,22 @@ impl Generator {
 
     /// Drop all working caches.
     pub fn trim(&self) {
+        self.trim_caches();
+        self.reference_cache.clear();
+        self.spawn_reference_cache.clear();
+        self.structures.trim();
+    }
+
+    /// Drop heavy terrain/decoration caches but keep structure starts and spawn references.
+    pub fn trim_caches(&self) {
         self.biome_cache.clear();
         self.terrain_cache.clear();
-        self.reference_cache.clear();
         self.first_cache.clear();
         self.decoration_cache.clear();
         self.raw_cache.clear();
         self.settle_cache.clear();
         self.corner_biomes.lock().clear();
         self.noise.trim();
-        self.structures.trim();
     }
 
     /// Everything before features: biomes, noise, surface and carvers.
@@ -238,6 +246,11 @@ impl Generator {
     /// Structure starts touching a chunk.
     pub fn references(&self, cx: i32, cz: i32) -> Arc<References> {
         self.reference_cache.get((cx, cz), || Arc::new(self.structures.references(self, cx, cz)))
+    }
+
+    /// Structure starts touching a chunk that override natural spawns.
+    pub fn spawn_references(&self, cx: i32, cz: i32) -> Arc<References> {
+        self.spawn_reference_cache.get((cx, cz), || Arc::new(self.structures.spawn_references(self, cx, cz)))
     }
 
     /// Order in which chunks decorate. Features read what earlier chunks wrote, so the order

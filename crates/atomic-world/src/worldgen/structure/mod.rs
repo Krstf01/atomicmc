@@ -214,6 +214,8 @@ pub struct Def {
     pub adapt: Adapt,
     /// Allowed biomes as a bit mask.
     pub biomes: u128,
+    /// Whether any spawn category is overridden inside the structure.
+    pub spawn_overrides: bool,
     pub shape: Box<dyn Shape>,
 }
 
@@ -249,7 +251,8 @@ pub fn defs() -> &'static [Def] {
                     "encapsulate" => Adapt::Encapsulate,
                     _ => Adapt::None,
                 };
-                Some(Def { name, step, index, adapt, biomes: biome_mask(&v["biomes"]), shape: shape(v)? })
+                let spawn_overrides = v.get("spawn_overrides").and_then(|o| o.as_object()).is_some_and(|o| !o.is_empty());
+                Some(Def { name, step, index, adapt, biomes: biome_mask(&v["biomes"]), spawn_overrides, shape: shape(v)? })
             })
             .collect()
     })
@@ -367,8 +370,11 @@ pub struct Structures {
     seed: i64,
     /// Sets that can generate in this dimension.
     sets: Vec<&'static Set>,
+    /// Subset of `sets` that can override natural spawns.
+    spawn_sets: Vec<&'static Set>,
     rings: Mutex<Vec<Ring>>,
     starts: Mutex<FxHashMap<(i32, i32), Arc<[Arc<Start>]>>>,
+    spawn_starts: Mutex<FxHashMap<(i32, i32), Arc<[Arc<Start>]>>>,
 }
 
 /// Bound of the start cache. Nearly all entries are empty.
@@ -390,6 +396,11 @@ impl Structures {
         } else {
             Vec::new()
         };
+        let spawn_sets: Vec<&'static Set> = sets
+            .iter()
+            .copied()
+            .filter(|s| s.entries.iter().any(|e| defs()[e.0].spawn_overrides))
+            .collect();
         let rings = sets
             .iter()
             .find_map(|s| match s.placement {
@@ -397,10 +408,15 @@ impl Structures {
                 _ => None,
             })
             .unwrap_or_default();
-        Structures { seed: st.seed, sets, rings: Mutex::new(rings), starts: Mutex::default() }
+        Structures { seed: st.seed, sets, spawn_sets, rings: Mutex::new(rings), starts: Mutex::default(), spawn_starts: Mutex::default() }
     }
 
     pub fn trim(&self) {
+        self.starts.lock().clear();
+        self.spawn_starts.lock().clear();
+    }
+
+    pub fn trim_starts(&self) {
         self.starts.lock().clear();
     }
 
@@ -499,17 +515,28 @@ impl Structures {
 
     /// `createStructures` for one chunk, cached.
     pub fn starts(&self, g: &Generator, cx: i32, cz: i32) -> Arc<[Arc<Start>]> {
-        if let Some(s) = self.starts.lock().get(&(cx, cz)) {
+        self.starts_for(g, &self.sets, &self.starts, cx, cz)
+    }
+
+    fn starts_for(
+        &self,
+        g: &Generator,
+        sets: &[&'static Set],
+        cache: &Mutex<FxHashMap<(i32, i32), Arc<[Arc<Start>]>>>,
+        cx: i32,
+        cz: i32,
+    ) -> Arc<[Arc<Start>]> {
+        if let Some(s) = cache.lock().get(&(cx, cz)) {
             return s.clone();
         }
         let mut out = Vec::new();
-        for s in &self.sets {
+        for s in sets {
             if self.is_start(&g.noise, s, cx, cz) {
                 out.extend(self.create(g, s, cx, cz));
             }
         }
         let out: Arc<[Arc<Start>]> = out.into();
-        let mut c = self.starts.lock();
+        let mut c = cache.lock();
         if c.len() >= START_CACHE {
             c.retain(|k, _| (k.0 - cx).abs() <= 24 && (k.1 - cz).abs() <= 24);
         }
@@ -546,10 +573,31 @@ impl Structures {
         if self.sets.is_empty() {
             return Vec::new();
         }
+        self.references_for(g, cx, cz, &self.sets, &self.starts)
+    }
+
+    /// References restricted to structures that override natural spawns. Spawning only needs
+    /// these, and skipping the rest avoids resolving unrelated structure placements (such as
+    /// concentric stronghold rings) from the tick thread.
+    pub fn spawn_references(&self, g: &Generator, cx: i32, cz: i32) -> References {
+        if self.spawn_sets.is_empty() {
+            return Vec::new();
+        }
+        self.references_for(g, cx, cz, &self.spawn_sets, &self.spawn_starts)
+    }
+
+    fn references_for(
+        &self,
+        g: &Generator,
+        cx: i32,
+        cz: i32,
+        sets: &[&'static Set],
+        cache: &Mutex<FxHashMap<(i32, i32), Arc<[Arc<Start>]>>>,
+    ) -> References {
         let mut found: Vec<Arc<Start>> = Vec::new();
         for x in cx - 8..=cx + 8 {
             for z in cz - 8..=cz + 8 {
-                for s in self.starts(g, x, z).iter() {
+                for s in self.starts_for(g, sets, cache, x, z).iter() {
                     if s.bb.intersects_xz(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15) {
                         found.push(s.clone());
                     }

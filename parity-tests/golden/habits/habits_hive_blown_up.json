@@ -1,0 +1,30 @@
+{
+  "category": "habits",
+  "checks": {
+    "bees": {
+      "kind": "exact",
+      "value": [
+        true,
+        2
+      ]
+    },
+    "no_drops": {
+      "kind": "exact",
+      "value": [
+        true,
+        2
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "2786edc824fd0839fb0d61e7249d7bdad8d9f14d7b0d6fcd814d44d7d3fdac7e",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:48:01.801254+00:00",
+  "scenario_id": "habits_hive_blown_up",
+  "scenario_sha256": "59c3234a5acade5da2b1df7acc7c0f9e2afbd52eb807ab58d579041f7f8b83be",
+  "schema_version": 1
+}

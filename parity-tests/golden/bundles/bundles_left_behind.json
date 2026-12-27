@@ -1,0 +1,83 @@
+{
+  "category": "bundles",
+  "checks": {
+    "blown_up": {
+      "kind": "exact",
+      "value": [
+        [
+          "dirt",
+          "stone"
+        ],
+        3,
+        0
+      ]
+    },
+    "box": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(3.0, block.minecraft.shulker_box)"
+        ],
+        [
+          "shulker_box"
+        ],
+        [
+          "egg",
+          "stone"
+        ]
+      ]
+    },
+    "bundle": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(3.0, item.minecraft.bundle)"
+        ],
+        [
+          "bundle"
+        ],
+        [
+          "dirt",
+          "stone"
+        ]
+      ]
+    },
+    "chest": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(3.0, block.minecraft.chest)"
+        ],
+        [
+          "chest"
+        ],
+        [
+          "stone"
+        ]
+      ]
+    },
+    "stick": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.damage.success(3.0, item.minecraft.stick)"
+        ],
+        [
+          "stick"
+        ],
+        []
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "4bf2b459e83a14703bad1430b676b335464c98d3ecce32b5f4519ad98d0099d6",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T18:22:04.975049+00:00",
+  "scenario_id": "bundles_left_behind",
+  "scenario_sha256": "de1ad93fd342fa2a0da64da66b7906ff6f57ad7c75bf8fb20e5c852ead9fac89",
+  "schema_version": 1
+}

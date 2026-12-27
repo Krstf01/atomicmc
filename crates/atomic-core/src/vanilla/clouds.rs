@@ -260,7 +260,7 @@ impl TenantRuntime {
     /// `MobEffect.onMobHurt`: silverfish come out of the infested.
     pub(crate) fn effects_when_hurt(&self, g: &mut TenantInner, id: i32) {
         let (infested, dim, at, h, yaw, pitch) = match g.players.get(&id) {
-            Some(p) => (p.vitals.effects.has(effect("infested")), p.dimension, [p.x, p.y, p.z], 1.8, p.yaw, p.pitch),
+            Some(p) => (p.vitals.effects.has(effect("infested")), p.dimension, [p.x, p.y, p.z], super::player_move::dims(p).1, p.yaw, p.pitch),
             None => {
                 let Some(m) = g.mobs.iter().find(|m| m.entity_id == id) else { return };
                 let Some(x) = m.ext.as_ref().filter(|x| !x.effects.list.is_empty()) else { return };
@@ -287,6 +287,17 @@ impl TenantRuntime {
             let p = (m.x, m.y, m.z);
             self.add_mob(g, m);
             g.play_sound(dim, p, "entity.silverfish.hurt", 5, 1.0, 1.0, None, self.compression());
+        }
+    }
+
+    /// `triggerOnDeathMobEffects` of a player whose body leaves the world.
+    pub(crate) fn player_gone(&self, g: &mut TenantInner, eid: i32) {
+        let Some(p) = g.players.get_mut(&eid) else { return };
+        let wills = last_wills(&p.vitals.effects);
+        p.vitals.effects.clear();
+        let (dim, at, d) = (p.dimension, [p.x, p.y, p.z], super::player_move::dims(p));
+        if wills != 0 {
+            self.effects_when_gone(g, dim, at, (d.0, d.1), wills, true);
         }
     }
 

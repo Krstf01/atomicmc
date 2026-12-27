@@ -139,6 +139,7 @@ def _shoots(ctx: ScenarioContext) -> None:
     ctx.step_ticks(2)
     ctx.bot.send_use_item(0, 0, 0)
     y.check("pillager", y.until(lambda: _has(y, "adventure/whos_the_pillager_now"), 40, 2))
+    ctx.ask("time set 18000")
     for z in (-4.0, -3.0):
         y.ask(f"summon phantom {y.rel(0.5, 1.4, z)} {{{KEPT},NoAI:1b,Health:1f}}")
     ctx.ask(crossbow(",enchantments={piercing:2}"))

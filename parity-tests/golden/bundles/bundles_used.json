@@ -1,0 +1,35 @@
+{
+  "category": "bundles",
+  "checks": {
+    "ends_empty": {
+      "kind": "exact",
+      "value": 1
+    },
+    "not_at_once": {
+      "kind": "exact",
+      "value": false
+    },
+    "nothing_more": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(OracleA, {id: \"minecraft:bundle\", count: 1})"
+    },
+    "sounds": {
+      "kind": "exact",
+      "value": [
+        "item.bundle.drop_contents",
+        "item.bundle.remove_one"
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "6e3a6ec270ab45b4da400263e1220024243807dedca4cdef6c6fbb0fb7ab2b64",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T18:22:04.974049+00:00",
+  "scenario_id": "bundles_used",
+  "scenario_sha256": "6870ce52cfeadc92a9a7fae43fdc6359ae10494d2ad69b47fa58f7d42aad6a59",
+  "schema_version": 1
+}

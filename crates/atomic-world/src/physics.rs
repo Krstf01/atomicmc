@@ -251,15 +251,18 @@ pub fn block_collisions(world: &TenantWorld, query: &Aabb) -> Vec<Aabb> {
 pub fn block_collisions_while(world: &TenantWorld, query: &Aabb, push: Pushing) -> Vec<Aabb> {
     let mut out = Vec::new();
     let moving = world.vr.as_ref().map_or(&[][..], |v| &v.moving[..]);
+    // Static block shapes stay within their own cell, but fences, walls and gates reach half a block
+    // into the one above; only moving pistons spill over to the sides.
+    let pad = if moving.is_empty() { 0 } else { 1 };
     let lo = [
-        (query.min[0] - EPS).floor() as i32 - 1,
+        (query.min[0] - EPS).floor() as i32 - pad,
         (query.min[1] - EPS).floor() as i32 - 1,
-        (query.min[2] - EPS).floor() as i32 - 1,
+        (query.min[2] - EPS).floor() as i32 - pad,
     ];
     let hi = [
-        (query.max[0] + EPS).floor() as i32 + 1,
-        (query.max[1] + EPS).floor() as i32 + 1,
-        (query.max[2] + EPS).floor() as i32 + 1,
+        (query.max[0] + EPS).floor() as i32 + pad,
+        (query.max[1] + EPS).floor() as i32 + pad,
+        (query.max[2] + EPS).floor() as i32 + pad,
     ];
     for x in lo[0]..=hi[0] {
         for y in lo[1]..=hi[1] {

@@ -285,7 +285,10 @@ impl TenantRuntime {
         let hurt = match e.kind {
             EntityKind::Player => self.hurt_player_by(g, e.eid, amount, dtype as i32, &from),
             EntityKind::Mob => self.hurt_mob_locked(g, e.eid, amount, dtype as i32, &from),
-            _ => false,
+            _ => {
+                let interner = self.interner.clone();
+                self.hurt_object(g, e.eid, amount, dtype as i32, attacker, &interner)
+            }
         };
         if !hurt {
             self.cmd_failure(g, src_eid, Text::tr("commands.damage.invulnerable", vec![]));

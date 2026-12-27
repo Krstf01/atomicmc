@@ -292,6 +292,7 @@ pub struct Finder<'a> {
     nodes: Vec<Node>,
     index: FxHashMap<i64, u32>,
     types: FxHashMap<i64, PathType>,
+    raws: FxHashMap<i64, PathType>,
     heap: Vec<u32>,
     ready: Vec<(ChunkPos, bool)>,
     dims: (i32, i32),
@@ -310,6 +311,7 @@ impl<'a> Finder<'a> {
             nodes: Vec::new(),
             index: FxHashMap::default(),
             types: FxHashMap::default(),
+            raws: FxHashMap::default(),
             heap: Vec::new(),
             ready: Vec::new(),
             dims: ((m.width + 1.0).floor() as i32, (m.height + 1.0).floor() as i32),
@@ -332,7 +334,13 @@ impl<'a> Finder<'a> {
     }
 
     fn raw(&mut self, x: i32, y: i32, z: i32) -> PathType {
-        self.state(x, y, z).map_or(PathType::Blocked, state_type)
+        let k = key(x, y, z);
+        if let Some(t) = self.raws.get(&k) {
+            return *t;
+        }
+        let t = self.state(x, y, z).map_or(PathType::Blocked, state_type);
+        self.raws.insert(k, t);
+        t
     }
 
     fn malus(&self, t: PathType) -> f32 {

@@ -1,0 +1,49 @@
+{
+  "category": "habits",
+  "checks": {
+    "boat": {
+      "kind": "exact",
+      "value": [
+        0,
+        true
+      ]
+    },
+    "boat_before": {
+      "kind": "exact",
+      "value": false
+    },
+    "chest": {
+      "kind": "exact",
+      "value": [
+        0,
+        true
+      ]
+    },
+    "chest_before": {
+      "kind": "exact",
+      "value": false
+    },
+    "plain": {
+      "kind": "exact",
+      "value": [
+        0,
+        false
+      ]
+    },
+    "plain_before": {
+      "kind": "exact",
+      "value": false
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "dd1e33d2147ba5446e73e5e55e83c1107b51784c253e325bb492b75eb7bc60b3",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:48:01.802834+00:00",
+  "scenario_id": "habits_cart_robbed",
+  "scenario_sha256": "469f492852ee6affd44bc0cfd33068e0d17e3ce4d5c3088846630922250a5e9b",
+  "schema_version": 1
+}

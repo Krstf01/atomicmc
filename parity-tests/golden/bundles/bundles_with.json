@@ -1,0 +1,220 @@
+{
+  "category": "bundles",
+  "checks": {
+    "and_again": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "37": {
+              "count": 12,
+              "item": "minecraft:cobblestone"
+            },
+            "38": {
+              "count": 12,
+              "item": "minecraft:dirt"
+            },
+            "39": {
+              "count": 18,
+              "item": "minecraft:cobblestone"
+            },
+            "40": {
+              "count": 16,
+              "item": "minecraft:egg"
+            }
+          }
+        },
+        [
+          "item.bundle.remove_one"
+        ]
+      ]
+    },
+    "dirt": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "39": {
+              "count": 30,
+              "item": "minecraft:cobblestone"
+            },
+            "40": {
+              "count": 16,
+              "item": "minecraft:egg"
+            }
+          }
+        },
+        [
+          "item.bundle.insert"
+        ]
+      ]
+    },
+    "full": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "39": {
+              "count": 18,
+              "item": "minecraft:cobblestone"
+            },
+            "40": {
+              "count": 16,
+              "item": "minecraft:egg"
+            }
+          }
+        },
+        [
+          "item.bundle.insert_fail"
+        ]
+      ]
+    },
+    "holds": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "37": {
+              "count": 40,
+              "item": "minecraft:stone"
+            },
+            "38": {
+              "count": 12,
+              "item": "minecraft:dirt"
+            },
+            "39": {
+              "count": 30,
+              "item": "minecraft:cobblestone"
+            },
+            "40": {
+              "count": 16,
+              "item": "minecraft:egg"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "lets_go": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "37": {
+              "count": 12,
+              "item": "minecraft:cobblestone"
+            },
+            "39": {
+              "count": 18,
+              "item": "minecraft:cobblestone"
+            },
+            "40": {
+              "count": 16,
+              "item": "minecraft:egg"
+            }
+          }
+        },
+        [
+          "item.bundle.remove_one"
+        ]
+      ]
+    },
+    "right_on_one": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "37": {
+              "count": 12,
+              "item": "minecraft:cobblestone"
+            },
+            "38": {
+              "count": 12,
+              "item": "minecraft:dirt"
+            },
+            "39": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:red_bundle"
+            },
+            "40": {
+              "count": 16,
+              "item": "minecraft:egg"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "some": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "39": {
+              "count": 18,
+              "item": "minecraft:cobblestone"
+            },
+            "40": {
+              "count": 16,
+              "item": "minecraft:egg"
+            }
+          }
+        },
+        [
+          "item.bundle.insert"
+        ]
+      ]
+    },
+    "stone": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "38": {
+              "count": 12,
+              "item": "minecraft:dirt"
+            },
+            "39": {
+              "count": 30,
+              "item": "minecraft:cobblestone"
+            },
+            "40": {
+              "count": 16,
+              "item": "minecraft:egg"
+            }
+          }
+        },
+        [
+          "item.bundle.insert"
+        ]
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "b760a65970ec1ebf138b72725cda494aab3bd65a7f31dcbb9e6b83717fa59621",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T18:22:04.968031+00:00",
+  "scenario_id": "bundles_with",
+  "scenario_sha256": "1ff2778ba6523c4b5b03bf7e7cd935a32e4723a4f7aa6111efef8284508f6dc5",
+  "schema_version": 1
+}

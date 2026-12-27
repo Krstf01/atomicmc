@@ -194,6 +194,10 @@ pub struct ClickHooks<'a> {
     pub creative: bool,
     /// Result slot `mayPickup` is false (anvil cost not affordable, ...).
     pub result_locked: bool,
+    /// Slot of a bundle and which of the stacks in it is pointed at.
+    pub picked: &'a mut Option<(usize, i32)>,
+    /// What a bundle has to say about the click.
+    pub sound: Option<&'static str>,
 }
 
 /// Quick-craft (drag) state (`quickcraftStatus/Type/Slots`).
@@ -263,7 +267,7 @@ pub fn move_item_stack_to(mt: MenuType, slots: &mut [ItemStack], stack: &mut Ite
 }
 
 /// `Slot.safeInsert(stack, increment)` — returns the remaining carried stack.
-fn safe_insert(mt: MenuType, slots: &mut [ItemStack], i: usize, mut stack: ItemStack, increment: u8) -> ItemStack {
+pub(super) fn safe_insert(mt: MenuType, slots: &mut [ItemStack], i: usize, mut stack: ItemStack, increment: u8) -> ItemStack {
     if stack.is_empty() || !mt.may_place(i, &stack) {
         return stack;
     }
@@ -285,8 +289,13 @@ fn safe_insert(mt: MenuType, slots: &mut [ItemStack], i: usize, mut stack: ItemS
     stack
 }
 
+/// `Slot.allowModification`
+pub(super) fn may_change(mt: MenuType, slots: &[ItemStack], i: usize, locked: bool) -> bool {
+    !(locked && mt.is_result(i)) && !mt.is_result(i) && mt.may_place(i, &slots[i])
+}
+
 /// `Slot.tryRemove(count, decrement)`; result slots only allow taking the whole stack.
-fn try_remove(mt: MenuType, slots: &mut [ItemStack], i: usize, count: u8, decrement: u32, locked: bool) -> Option<ItemStack> {
+pub(super) fn try_remove(mt: MenuType, slots: &mut [ItemStack], i: usize, count: u8, decrement: u32, locked: bool) -> Option<ItemStack> {
     let cur = slots[i];
     if locked && mt.is_result(i) {
         return None;
@@ -676,6 +685,9 @@ pub fn do_click(
                 return drops;
             }
             let primary = button == 0;
+            if super::bundles::click(mt, slots, carried, i, primary, hooks) {
+                return drops;
+            }
             let item = slots[i];
             if item.is_empty() {
                 if !carried.is_empty() {
@@ -936,7 +948,7 @@ mod tests {
         let mut drag = DragState::default();
         let mut off = ItemStack::EMPTY;
         let mut taken = 0;
-        let mut hooks = ClickHooks { on_result_taken: &mut |s: &mut [ItemStack]| { taken += 1; s[0] = ItemStack::EMPTY; }, on_changed: &mut |_| {}, creative: false, result_locked: false };
+        let mut hooks = ClickHooks { on_result_taken: &mut |s: &mut [ItemStack]| { taken += 1; s[0] = ItemStack::EMPTY; }, on_changed: &mut |_| {}, creative: false, result_locked: false, picked: &mut None, sound: None };
         do_click(mt, &mut slots, &mut carried, &mut drag, 0, 0, 1, &mut off, &mut hooks);
         assert_eq!(slots[44].count, 4);
     }
@@ -947,7 +959,7 @@ mod tests {
         let mut slots = vec![ItemStack::EMPTY; 63];
         slots[54] = st("diamond", 12);
         let (mut c, mut d, mut o) = (ItemStack::EMPTY, DragState::default(), ItemStack::EMPTY);
-        let mut hooks = ClickHooks { on_result_taken: &mut |_| {}, on_changed: &mut |_| {}, creative: false, result_locked: false };
+        let mut hooks = ClickHooks { on_result_taken: &mut |_| {}, on_changed: &mut |_| {}, creative: false, result_locked: false, picked: &mut None, sound: None };
         do_click(mt, &mut slots, &mut c, &mut d, 54, 0, 1, &mut o, &mut hooks);
         assert_eq!(slots[0].count, 12);
         assert!(slots[54].is_empty());
@@ -959,7 +971,7 @@ mod tests {
         let mut slots = vec![ItemStack::EMPTY; 46];
         slots[36] = st("cobblestone", 8);
         let (mut c, mut d, mut o) = (ItemStack::EMPTY, DragState::default(), ItemStack::EMPTY);
-        let mut hooks = ClickHooks { on_result_taken: &mut |_| {}, on_changed: &mut |_| {}, creative: false, result_locked: false };
+        let mut hooks = ClickHooks { on_result_taken: &mut |_| {}, on_changed: &mut |_| {}, creative: false, result_locked: false, picked: &mut None, sound: None };
         do_click(mt, &mut slots, &mut c, &mut d, 36, 1, 0, &mut o, &mut hooks);
         assert_eq!((c.count, slots[36].count), (4, 4));
     }

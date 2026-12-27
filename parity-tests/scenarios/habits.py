@@ -327,6 +327,86 @@ def _shoulder(ctx: ScenarioContext) -> None:
     y.ask(f"gamemode creative {ME}")
 
 
+def _shoulder_kept(ctx: ScenarioContext) -> None:
+    """Whoever sits on a shoulder leaves the game with its owner and comes back too."""
+    y = yard(ctx)
+    me = _uuid(y, ME)
+    y.ask(f"gamemode survival {ME}")
+    y.ask(f"tp {ME} {y.rel(0.5, 0, 0.5)}")
+    y.ask(f"summon parrot {y.rel(1.5, 0, 0.5)} {{{KEPT},Owner:{me},Variant:2,Health:4f}}")
+    y.check("lands", y.until(y.has("ShoulderEntityLeft", ME), 6000))
+    ctx.restart_and_reconnect()
+    who = y.get("ShoulderEntityLeft", ME)
+    y.check("sits", ["parrot" in who, "Variant: 2" in who, "Health: 4.0f" in who])
+    y.check("not_beside", y.count("parrot"))
+    ctx.step_ticks(25)
+    y.ask(f"gamemode spectator {ME}")
+    y.check("leaves", [y.until(lambda: y.count("parrot") == 1, 60), y.get("Variant", one("parrot"))])
+    y.ask(f"gamemode creative {ME}")
+
+
+def _hive_blown_up(ctx: ScenarioContext) -> None:
+    """Bees survive the end of their hive, and know who to blame."""
+    y = yard(ctx, "obsidian")
+    bee = "{entity_data:{id:bee,Health:10f},ticks_in_hive:0,min_ticks_in_hive:2400}"
+    for name, rule in (("bees", "true"), ("no_drops", "false")):
+        y.ask(f"gamerule doTileDrops {rule}")
+        y.put(0, 1, 0, f"beehive{{bees:[{bee},{bee}]}}")
+        y.ask(f"summon tnt {y.rel(0.5, 0, 0.5)} {{fuse:3,explosion_power:1f}}")
+        ctx.step_ticks(5)
+        y.check(name, [_is(y, 0, 1, 0, "air"), y.count("bee")])
+        y.ask("kill @e[type=!player]")
+        ctx.step_ticks(22)
+    y.ask("gamerule doTileDrops true")
+
+
+def _cart_robbed(ctx: ScenarioContext) -> None:
+    """Piglins mind when a chest on wheels is broken, a plain cart is nobody's gold."""
+    y = yard(ctx, "stone")
+    y.ask(f"gamemode survival {ME}")
+    y.ask(f"effect give {ME} resistance infinite 4 true")
+    angry = lambda: y.has("Brain.memories.minecraft:angry_at", one("piglin"))()
+    for name, kind in (("plain", "minecart"), ("chest", "chest_minecart"), ("boat", "oak_chest_boat")):
+        y.ask(f"tp {ME} {y.rel(0.5, 0, -1.5)} 0 20")
+        y.ask(f"item replace entity {ME} armor.head with golden_helmet[unbreakable={{}}]")
+        y.ask(f"summon piglin {y.rel(4.5, 0, 3.5)} {{{KEPT},IsImmuneToZombification:1b,CannotHunt:1b}}")
+        y.ask(f"summon {kind} {y.rel(0.5, 0, 0.5)}")
+        ctx.step_ticks(30)
+        y.check(f"{name}_before", angry())
+        y.ask(f"damage {one(kind)} 10 player_attack by {ME}")
+        ctx.step_ticks(3)
+        y.check(name, [y.count(kind), angry()])
+        y.ask("kill @e[type=!player]")
+        ctx.step_ticks(22)
+    y.ask(f"effect clear {ME}")
+    y.ask(f"gamemode creative {ME}")
+
+
+def _flaps(ctx: ScenarioContext) -> None:
+    """Sculk hears wings."""
+    y = yard(ctx, "stone")
+    for name, line in (
+        ("chicken", "summon chicken {} {{PersistenceRequired:1b}}"),
+        ("parrot", "summon parrot {} {{PersistenceRequired:1b}}"),
+        ("bee", "summon bee {} {{PersistenceRequired:1b}}"),
+        ("cow", "summon cow {} {{PersistenceRequired:1b,NoGravity:1b}}"),
+    ):
+        # Wool below, so that nobody is heard to land.
+        y.ask(f"fill {y.rel(-2, 0, -2)} {y.rel(2, 0, 2)} white_wool")
+        y.put(0, 0, 5, "sculk_sensor")
+        ctx.step_ticks(3)
+        y.ask(line.format(y.rel(0.5, 7, 3.5)))
+        heard = lambda: (re.findall(r"-?\d+", y.ask(f"data get block {y.rel(0, 0, 5)} last_vibration_frequency")[-1]) or ["?"])[-1]
+        l = []
+        for _ in range(12):
+            ctx.step_ticks(1)
+            l.append(heard())
+        y.check(name, sorted(set(l) - {"0"}))
+        y.ask("kill @e[type=!player]")
+        y.put(0, 0, 5, "air")
+        ctx.step_ticks(42)
+
+
 def _caravan(ctx: ScenarioContext) -> None:
     """Llamas line up behind one on a lead."""
     y = yard(ctx)
@@ -422,7 +502,11 @@ def get_scenarios() -> list[Scenario]:
         make("dolphin_dry", _dolphin_dry),
         make("splashes", _splashes),
         make("shoulder", _shoulder),
+        make("hive_blown_up", _hive_blown_up),
+        make("cart_robbed", _cart_robbed),
+        make("flaps", _flaps),
         make("caravan", _caravan),
         make("strider", _strider),
         make("heirs", _heirs),
+        Scenario(id="habits_shoulder_kept", category="habits", description="Habits: shoulder kept", run_fn=_shoulder_kept, needs_fresh_server=True),
     ]

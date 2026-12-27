@@ -119,12 +119,7 @@ impl TenantRuntime {
         // Fireballs and wind charges go back where the player looks.
         if let Some(a) = g.arrows.iter_mut().find(|a| a.entity_id == target) {
             if matches!(a.kind, ProjectileKind::ShulkerBullet { .. }) {
-                // ShulkerBullet.hurtServer
-                let (dim, at) = (a.dimension, [a.x, a.y, a.z]);
-                g.arrows.retain(|a| a.entity_id != target);
-                g.play_sound(dim, (at[0], at[1], at[2]), "entity.shulker_bullet.hurt", 5, 1.0, 1.0, None, self.compression());
-                self.send_particles(g, dim, "crit", at, 15, [0.2; 3], 0.0);
-                g.game_event(dim, atomic_world::sculk::Event::EntityDamage, at, eid, 0);
+                self.pop_bullet(g, target);
                 return;
             }
             if matches!(a.kind, ProjectileKind::Fireball { .. } | ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge) {
@@ -271,6 +266,57 @@ impl TenantRuntime {
         self.finish(g, eid, target);
     }
 
+    /// `ShulkerBullet.hurtServer`
+    fn pop_bullet(&self, g: &mut TenantInner, id: i32) {
+        let Some(i) = g.arrows.iter().position(|a| a.entity_id == id) else { return };
+        let a = g.arrows.remove(i);
+        let (dim, at) = (a.dimension, [a.x, a.y, a.z]);
+        g.play_sound(dim, (at[0], at[1], at[2]), "entity.shulker_bullet.hurt", 5, 1.0, 1.0, None, self.compression());
+        self.send_particles(g, dim, "crit", at, 15, [0.2; 3], 0.0);
+        g.game_event(dim, atomic_world::sculk::Event::EntityDamage, at, id, 0);
+    }
+
+    /// `Entity.hurtServer` of what does not live.
+    pub(crate) fn hurt_object(&self, g: &mut TenantInner, id: i32, amount: f32, dtype: i32, by: Option<i32>, interner: &SectionInterner) -> bool {
+        let tags = damage_tags(dtype);
+        if g.vehicles.iter().any(|v| v.entity_id == id) {
+            return self.hurt_vehicle(g, id, amount, tags, by, interner);
+        }
+        let creative = by.and_then(|b| g.players.get(&b)).is_some_and(|p| p.gamemode == 1);
+        let may = creative || tags & tag::BYPASSES_INVULNERABILITY != 0;
+        let safe = !may && g.extras.get(&id).is_some_and(|n| super::entity_state::flag(n, "Invulnerable"));
+        if let Some(i) = g.dropped_items.iter().position(|e| e.entity_id == id) {
+            let by_mob = by.is_some_and(|b| g.mobs.iter().any(|m| m.entity_id == b));
+            if safe || by_mob && !g.gamerules.get_bool(super::gamerules::rule::MOB_GRIEFING) || !super::lying::can_be_hurt(&g.dropped_items[i].item, dtype) {
+                return false;
+            }
+            let it = &mut g.dropped_items[i];
+            it.health = (it.health as f32 - amount) as i16;
+            g.entity_event(atomic_world::sculk::Event::EntityDamage, id, by.unwrap_or(-1));
+            if g.dropped_items[i].health <= 0 {
+                self.spill(g, i);
+                g.dropped_items.remove(i);
+            }
+            return true;
+        }
+        if let Some(i) = g.xp_orbs.iter().position(|e| e.entity_id == id) {
+            if safe {
+                return false;
+            }
+            let o = &mut g.xp_orbs[i];
+            o.health = (o.health as f32 - amount) as i16;
+            if o.health <= 0 {
+                g.xp_orbs.remove(i);
+            }
+            return true;
+        }
+        if g.arrows.iter().any(|a| a.entity_id == id && matches!(a.kind, ProjectileKind::ShulkerBullet { .. })) {
+            self.pop_bullet(g, id);
+            return true;
+        }
+        self.hurt_thing(g, id, tags, by, interner)
+    }
+
     /// `hurtOrSimulate`: damage without looking after the dead yet. Players remember the push.
     fn hit(&self, g: &mut TenantInner, eid: i32, h: &Hit, amount: f32, kind: i32, interner: &SectionInterner) -> bool {
         if g.players.contains_key(&h.id) {
@@ -386,6 +432,7 @@ impl TenantRuntime {
         if safe && !creative && tags & tag::BYPASSES_INVULNERABILITY == 0 {
             return false;
         }
+        g.entity_event(atomic_world::sculk::Event::EntityDamage, id, by.unwrap_or(-1));
         let Some(v) = g.vehicles.iter_mut().find(|v| v.entity_id == id) else { return true };
         let p = &mut v.phys;
         p.hurt_side = !p.hurt_side;
@@ -395,6 +442,11 @@ impl TenantRuntime {
         if creative {
             self.remove_vehicle(g, id, false);
         } else if p.damage > 40.0 || ignites {
+            // ContainerEntity.chestVehicleDestroyed
+            let holds = v.container.is_some();
+            if let Some(by) = by.filter(|b| holds && g.players.contains_key(b) && g.gamerules.get_bool(super::gamerules::rule::DO_ENTITY_DROPS)) {
+                self.anger_piglins(g, by, false);
+            }
             self.destroy_vehicle(g, id, ignites, interner);
         }
         true

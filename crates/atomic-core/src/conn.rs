@@ -675,6 +675,12 @@ fn dispatch_play_packet(
                 tenant.handle_slot_state(entity_id, slot, window, on);
             }
         }
+        play_sb::BUNDLE_ITEM_SELECTED => {
+            let mut r = PacketReader::new(payload);
+            if let (Ok(slot), Ok(index)) = (r.read_varint(), r.read_varint()) {
+                tenant.handle_select_bundle_item(entity_id, slot, index);
+            }
+        }
         play_sb::SET_BEACON => {
             let mut r = PacketReader::new(payload);
             let prim = if r.read_bool().unwrap_or(false) {

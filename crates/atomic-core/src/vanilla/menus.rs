@@ -86,6 +86,8 @@ pub struct Menu {
     remote_data: Vec<i32>,
     state: i32,
     drag: DragState,
+    /// `selectedItem` of a bundle in one of the slots
+    picked: Option<(usize, i32)>,
 }
 
 impl Menu {
@@ -107,6 +109,7 @@ impl Menu {
             remote_data: Vec::new(),
             state: 0,
             drag: DragState::default(),
+            picked: None,
         }
     }
 
@@ -1470,6 +1473,17 @@ impl TenantRuntime {
         };
         let state = RefCell::new((&mut m.kind, Vec::new()));
         let mut drag = std::mem::take(&mut m.drag);
+        let mut hooks = ClickHooks {
+            on_result_taken: &mut |s: &mut [ItemStack]| {
+                let (k, e) = &mut *state.borrow_mut();
+                taken(k, s, &env, e);
+            },
+            on_changed: &mut |s: &mut [ItemStack]| recompute(state.borrow_mut().0, s, &env),
+            creative: env.creative,
+            result_locked: locked,
+            picked: &mut m.picked,
+            sound: None,
+        };
         let drops = do_click(
             mt,
             &mut slots,
@@ -1479,16 +1493,9 @@ impl TenantRuntime {
             pkt.button as i32,
             pkt.mode,
             &mut offhand,
-            &mut ClickHooks {
-                on_result_taken: &mut |s: &mut [ItemStack]| {
-                    let (k, e) = &mut *state.borrow_mut();
-                    taken(k, s, &env, e);
-                },
-                on_changed: &mut |s: &mut [ItemStack]| recompute(state.borrow_mut().0, s, &env),
-                creative: env.creative,
-                result_locked: locked,
-            },
+            &mut hooks,
         );
+        let heard = hooks.sound;
         let effects = state.into_inner().1;
         m.drag = drag;
         self.store_slots(g, eid, &mut m, &before, &slots);
@@ -1533,12 +1540,28 @@ impl TenantRuntime {
                 }
             }
         }
+        if let Some(s) = heard {
+            self.bundle_sound(g, eid, s);
+        }
         for d in drops {
             self.throw_item(g, eid, d, false);
             self.award_dropped(g, eid, &d);
         }
         for e in effects {
             self.menu_effect(g, eid, dim, &kind, e);
+        }
+    }
+
+    /// `handleBundleItemSelectedPacket`
+    pub fn handle_select_bundle_item(&self, eid: i32, slot: i32, index: i32) {
+        let g = &mut *self.inner.lock();
+        let Some(p) = g.players.get(&eid).filter(|_| slot >= 0) else { return };
+        let m = p.menu.as_deref().unwrap_or(&p.own);
+        let slots = self.menu_slots(g, eid, m);
+        let Some(s) = slots.get(slot as usize) else { return };
+        let picked = super::bundles::toggle(m.picked, slot as usize, s, index);
+        if let Some(p) = g.players.get_mut(&eid) {
+            p.menu.as_deref_mut().unwrap_or(&mut p.own).picked = picked;
         }
     }
 

@@ -200,9 +200,16 @@ impl ChunkSection {
         match &self.storage {
             SectionStorage::Uniform(b) => *b,
             SectionStorage::Paletted { bits, palette, data } => {
-                let per_word = 64 / (*bits as usize);
-                let word = idx / per_word;
-                let shift = (idx % per_word) * (*bits as usize);
+                let (word, shift) = match *bits {
+                    1 => (idx >> 6, idx & 63),
+                    2 => (idx >> 5, (idx & 31) << 1),
+                    4 => (idx >> 4, (idx & 15) << 2),
+                    8 => (idx >> 3, (idx & 7) << 3),
+                    bits => {
+                        let per_word = 64 / bits as usize;
+                        (idx / per_word, (idx % per_word) * bits as usize)
+                    }
+                };
                 let mask = (1u64 << *bits) - 1;
                 let pal_idx = ((data[word] >> shift) & mask) as usize;
                 palette[pal_idx]
@@ -230,8 +237,14 @@ impl ChunkSection {
             });
             if let Some(k) = known {
                 let bits = *bits as usize;
-                let shift = index % (64 / bits) * bits;
-                let word = &mut data[index / (64 / bits)];
+                let (word_idx, shift) = match bits {
+                    1 => (index >> 6, index & 63),
+                    2 => (index >> 5, (index & 31) << 1),
+                    4 => (index >> 4, (index & 15) << 2),
+                    8 => (index >> 3, (index & 7) << 3),
+                    bits => (index / (64 / bits), index % (64 / bits) * bits),
+                };
+                let word = &mut data[word_idx];
                 *word = *word & !(((1u64 << bits) - 1) << shift) | (k as u64) << shift;
                 self.non_air_count = self.non_air_count + blocks::is_air(old) as u16 - blocks::is_air(new_block) as u16;
                 if self.non_air_count == 0 {
@@ -464,10 +477,11 @@ impl SectionInterner {
             }
         }
 
-        self.misses.fetch_add(1, Ordering::Relaxed);
+        let misses = self.misses.fetch_add(1, Ordering::Relaxed) + 1;
         let arc = Arc::new(section);
-        // Bound table size lightly to avoid dead-weak accumulation
-        if self.table.len() > 65_536 {
+        // Bound table size lightly to avoid dead-weak accumulation. Scanning the whole DashMap
+        // on every miss above the cliff would make section interning quadratic, so amortize it.
+        if self.table.len() > 65_536 && misses % 1024 == 0 {
             self.gc_dead_entries();
         }
         self.table.insert(hash, Arc::downgrade(&arc));

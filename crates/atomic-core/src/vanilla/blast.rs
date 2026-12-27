@@ -114,7 +114,7 @@ impl TenantRuntime {
                     self.wind_trigger(g, dim, p, interner);
                 }
             } else {
-                self.blast_blocks(g, dim, &positions, b.radius, decay, interner);
+                self.blast_blocks(g, dim, &positions, b.radius, decay, matches!(b.interaction, Interaction::Tnt | Interaction::Mob) && !b.fire, interner);
             }
         }
         if b.fire {
@@ -249,16 +249,40 @@ impl TenantRuntime {
                 continue;
             }
             let seen = seen_fraction(g.world_for_mut(dim), center, &Aabb::of_entity(x, y, z, 0.25, 0.25));
-            let name = atomic_protocol::items::item_name(g.dropped_items[i].item.item_id);
-            if !wind && name != "nether_star" && damage(d, seen) >= 5.0 {
-                g.dropped_items.remove(i);
-                continue;
+            if !wind && super::lying::can_be_hurt(&g.dropped_items[i].item, dtype) {
+                g.game_event(dim, atomic_world::sculk::Event::EntityDamage, [x, y, z], b.attacker.unwrap_or(-1), 0);
+                let it = &mut g.dropped_items[i];
+                it.health = (it.health as f32 - damage(d, seen)) as i16;
+                if it.health <= 0 {
+                    self.spill(g, i);
+                    g.dropped_items.remove(i);
+                    continue;
+                }
             }
             let kb = push(x, y + 0.2125, z, (1.0 - d) * seen as f64 * mult);
             let it = &mut g.dropped_items[i];
             it.vx += kb[0];
             it.vy += kb[1];
             it.vz += kb[2];
+        }
+        for i in (0..g.xp_orbs.len()).rev() {
+            let o = &g.xp_orbs[i];
+            let (odim, x, y, z) = (o.dimension, o.x, o.y, o.z);
+            let d = reach(x, y, z);
+            if odim != dim || d > 1.0 {
+                continue;
+            }
+            let seen = seen_fraction(g.world_for_mut(dim), center, &Aabb::of_entity(x, y, z, 0.5, 0.5));
+            let kb = push(x, y + 0.425, z, (1.0 - d) * seen as f64 * mult);
+            let o = &mut g.xp_orbs[i];
+            if !wind {
+                o.health = (o.health as f32 - damage(d, seen)) as i16;
+                if o.health <= 0 {
+                    g.xp_orbs.remove(i);
+                    continue;
+                }
+            }
+            (o.vx, o.vy, o.vz) = (o.vx + kb[0], o.vy + kb[1], o.vz + kb[2]);
         }
         // Vehicles, frames, paintings and crystals
         let tags = super::living::damage_tags(dtype);
@@ -306,7 +330,7 @@ impl TenantRuntime {
     }
 
     /// `BlockBehaviour.onExplosionHit` for destructive explosions.
-    fn blast_blocks(&self, g: &mut TenantInner, dim: Dimension, positions: &[BlockPos], radius: f32, decay: bool, interner: &SectionInterner) {
+    fn blast_blocks(&self, g: &mut TenantInner, dim: Dimension, positions: &[BlockPos], radius: f32, decay: bool, wakes_bees: bool, interner: &SectionInterner) {
         let mut stacks: Vec<(BlockPos, ItemStack)> = Vec::new();
         let tnt_explodes = g.gamerules.get_bool(rule::TNT_EXPLODES);
         let drops_on = g.gamerules.get_bool(rule::DO_TILE_DROPS);
@@ -320,6 +344,11 @@ impl TenantRuntime {
                 self.lose_protector(g, dim, p, Some(-1));
             }
             let (be, extra) = self.take_block_entity(g, dim, p);
+            // BeehiveBlock.getDrops: what blows up a hive meets its bees.
+            if wakes_bees && block_class(st) == C::BeehiveBlock {
+                let bees = extra.as_ref().map(crate::mob::bees::bees_of).unwrap_or_default();
+                self.release_these(g, dim, p, st, bees, crate::mob::bees::Release::Emergency, None);
+            }
             if !tnt && drops_on {
                 let d = Drop { be: be.as_ref(), extra: extra.as_ref(), explosion: decay.then_some(radius), ..Drop::plain(st) };
                 for s in self.block_drops(g, dim, p, &d) {

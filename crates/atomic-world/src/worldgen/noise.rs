@@ -77,7 +77,11 @@ fn grad(h: u8, x: f64, y: f64, z: f64) -> f64 {
 /// `PerlinNoise.wrap`.
 #[inline(always)]
 pub fn wrap(v: f64) -> f64 {
-    v - (v / 3.355_443_2e7 + 0.5).floor() * 3.355_443_2e7
+    if (-16_777_216.0..16_777_216.0).contains(&v) {
+        v
+    } else {
+        v - (v / 3.355_443_2e7 + 0.5).floor() * 3.355_443_2e7
+    }
 }
 
 #[derive(Debug, Clone)]

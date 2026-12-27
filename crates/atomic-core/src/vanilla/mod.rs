@@ -12,6 +12,7 @@ pub mod block_entities;
 pub mod brigadier;
 pub mod block_sync;
 pub mod brush;
+pub mod bundles;
 pub mod client_requests;
 pub mod clouds;
 pub mod cmd_admin;

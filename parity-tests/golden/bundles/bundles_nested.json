@@ -1,0 +1,344 @@
+{
+  "category": "bundles",
+  "checks": {
+    "alone": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 60,
+                    "item": "minecraft:stone"
+                  },
+                  {
+                    "count": 1,
+                    "item": "minecraft:bundle"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:blue_bundle"
+            },
+            "39": {
+              "count": 36,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "components": {
+                      "bees": "<unparsed_component>"
+                    },
+                    "count": 1,
+                    "item": "minecraft:bee_nest"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        [
+          "item.bundle.insert"
+        ]
+      ]
+    },
+    "bees": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 60,
+                    "item": "minecraft:stone"
+                  },
+                  {
+                    "count": 1,
+                    "item": "minecraft:bundle"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:blue_bundle"
+            },
+            "39": {
+              "count": 36,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "bees_back": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 60,
+                    "item": "minecraft:stone"
+                  },
+                  {
+                    "count": 1,
+                    "item": "minecraft:bundle"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:blue_bundle"
+            },
+            "40": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "components": {
+                      "bees": "<unparsed_component>"
+                    },
+                    "count": 1,
+                    "item": "minecraft:bee_nest"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "blue": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 64,
+              "item": "minecraft:stone"
+            },
+            "39": {
+              "components": {
+                "bees": "<unparsed_component>"
+              },
+              "count": 1,
+              "item": "minecraft:bee_nest"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "in": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "38": {
+              "count": 64,
+              "item": "minecraft:stone"
+            },
+            "39": {
+              "components": {
+                "bees": "<unparsed_component>"
+              },
+              "count": 1,
+              "item": "minecraft:bee_nest"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        [
+          "item.bundle.insert"
+        ]
+      ]
+    },
+    "rest": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 60,
+                    "item": "minecraft:stone"
+                  },
+                  {
+                    "count": 1,
+                    "item": "minecraft:bundle"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:blue_bundle"
+            },
+            "38": {
+              "count": 36,
+              "item": "minecraft:stone"
+            },
+            "39": {
+              "components": {
+                "bees": "<unparsed_component>"
+              },
+              "count": 1,
+              "item": "minecraft:bee_nest"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "rest_back": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 60,
+                    "item": "minecraft:stone"
+                  },
+                  {
+                    "count": 1,
+                    "item": "minecraft:bundle"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:blue_bundle"
+            },
+            "39": {
+              "components": {
+                "bees": "<unparsed_component>"
+              },
+              "count": 1,
+              "item": "minecraft:bee_nest"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "stone": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "38": {
+              "count": 36,
+              "item": "minecraft:stone"
+            },
+            "39": {
+              "components": {
+                "bees": "<unparsed_component>"
+              },
+              "count": 1,
+              "item": "minecraft:bee_nest"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        [
+          "item.bundle.insert"
+        ]
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "weigh_all": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 60,
+                    "item": "minecraft:stone"
+                  },
+                  {
+                    "count": 1,
+                    "item": "minecraft:bundle"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:blue_bundle"
+            },
+            "39": {
+              "count": 36,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        [
+          "item.bundle.insert_fail"
+        ]
+      ]
+    }
+  },
+  "content_sha256": "a46e618c654a0d9582902ffe984209e5bbe370c8af2859063bc06ab92c633d5f",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T18:22:04.971048+00:00",
+  "scenario_id": "bundles_nested",
+  "scenario_sha256": "eb97eb8d0473b34253f2fcfd8ded89ff6cef13db6992bcc176ee1d5e739d4719",
+  "schema_version": 1
+}

@@ -48,8 +48,8 @@ impl TenantInner {
     /// `ItemCooldowns.isOnCooldown`
     pub(crate) fn cools_down(&self, eid: i32, s: &ItemStack) -> bool {
         let Some(p) = self.players.get(&eid).filter(|p| !p.item_cooldowns.is_empty()) else { return false };
-        let (key, now) = (super::traits::cooldown_group(s).0, p.vitals.tick_count as u64);
-        p.item_cooldowns.iter().any(|&(i, t)| i == key && t > now)
+        let (key, now) = (super::traits::cooldown_group(s), p.vitals.tick_count as u64);
+        p.item_cooldowns.iter().any(|(i, t)| *i == key && *t > now)
     }
 }
 
@@ -62,12 +62,12 @@ impl TenantRuntime {
 
     /// `ItemCooldowns.addCooldown`.
     pub(crate) fn add_cooldown(&self, g: &mut TenantInner, eid: i32, s: &ItemStack, ticks: i32) {
-        let (key, group) = super::traits::cooldown_group(s);
+        let group = super::traits::cooldown_group(s);
         if let Some(p) = g.players.get_mut(&eid) {
             let now = p.vitals.tick_count as u64;
-            p.item_cooldowns.retain(|&(i, _)| i != key);
-            p.item_cooldowns.push((key, now + ticks.max(0) as u64));
+            p.item_cooldowns.retain(|(i, _)| *i != group);
             let _ = p.tx.try_send(encode_cooldown(&group, ticks, self.compression));
+            p.item_cooldowns.push((group, now + ticks.max(0) as u64));
         }
     }
 
@@ -222,6 +222,7 @@ impl TenantRuntime {
                 }
                 self.award_used(g, eid, &s);
             }
+            n if n == "bundle" || n.ends_with("_bundle") => self.start_using(g, eid, hand),
             _ => {
                 // Item.use
                 if let Some(c) = super::traits::consumable(&s) {
@@ -469,11 +470,12 @@ impl TenantRuntime {
         for p in g.players.values_mut().filter(|p| !p.item_cooldowns.is_empty()) {
             // ServerItemCooldowns.onCooldownEnded
             let now = p.vitals.tick_count as u64;
-            let over: Vec<i32> = p.item_cooldowns.iter().filter(|c| c.1 <= now).map(|c| c.0).collect();
-            p.item_cooldowns.retain(|c| c.1 > now);
-            for id in over.into_iter().filter(|i| *i >= 0) {
-                let _ = p.tx.try_send(encode_cooldown(&format!("minecraft:{}", items::item_name(id)), 0, self.compression));
-            }
+            p.item_cooldowns.retain(|(group, until)| {
+                if *until <= now {
+                    let _ = p.tx.try_send(encode_cooldown(group, 0, self.compression));
+                }
+                *until > now
+            });
         }
         let active: Vec<(i32, u64, u8, i32, u64)> = g
             .players
@@ -522,6 +524,11 @@ impl TenantRuntime {
                 }
             } else if name_of(&s) == "brush" {
                 self.brush_tick(g, eid, hand, elapsed as i32, interner);
+            } else if super::bundles::is_bundle(&s) {
+                self.bundle_tick(g, eid, hand, elapsed);
+                if elapsed >= super::bundles::USE_TICKS {
+                    self.stop_using(g, eid);
+                }
             } else if name_of(&s) == "goat_horn" && elapsed >= 140 || name_of(&s) == "spyglass" && elapsed >= 1200 {
                 self.stop_using(g, eid);
             }

@@ -506,14 +506,24 @@ impl Schedule {
         let mut l: Vec<(Instant, u64)> = self
             .worlds
             .iter()
-            .filter(|(_, w)| w.open && w.running == 0 && w.jobs.is_empty() && w.idle_since.elapsed() >= after)
+            .filter(|(_, w)| {
+                w.open
+                    && w.running == 0
+                    && w.jobs.is_empty()
+                    && w.idle_since.elapsed() >= after
+                    && !w.source.upgrade().is_some_and(|s| s.touched_within(after))
+            })
             .map(|(k, w)| (w.idle_since, *k))
             .collect();
         l.sort_unstable();
         l.truncate(n);
         for (_, id) in &l {
             if let Some(s) = self.worlds.remove(id).and_then(|w| w.source.upgrade()) {
-                s.trim();
+                if s.touched_within(Duration::from_secs(5)) {
+                    s.trim_caches();
+                } else {
+                    s.trim();
+                }
             }
             self.open -= 1;
         }
@@ -589,6 +599,13 @@ pub struct WorldSource {
     spawn: OnceLock<BlockPos>,
     /// Chunks queued or running on the generation pool.
     in_flight: Mutex<FxHashSet<ChunkPos>>,
+    /// When a tenant last ticked this source, in milliseconds since process start.
+    last_used_ms: AtomicU64,
+}
+
+fn now_ms() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 impl WorldSource {
@@ -611,6 +628,7 @@ impl WorldSource {
             flat: OnceLock::new(),
             spawn: OnceLock::new(),
             in_flight: Mutex::default(),
+            last_used_ms: AtomicU64::new(0),
         });
         *e.value_mut() = Arc::downgrade(&s);
         s
@@ -646,6 +664,7 @@ impl WorldSource {
                 flat: OnceLock::from(Arc::new(base)),
                 spawn: OnceLock::new(),
                 in_flight: Mutex::default(),
+                last_used_ms: AtomicU64::new(0),
             })
         };
         let all = S.get_or_init(|| vec![make(Dimension::Overworld), make(Dimension::TheNether), make(Dimension::TheEnd)]);
@@ -660,6 +679,17 @@ impl WorldSource {
     /// The vanilla generator; `None` for superflat dimensions.
     pub fn generator(&self) -> Option<&Generator> {
         (!self.is_flat()).then(|| self.generator.get_or_init(|| Generator::new(self.dim, self.seed as i64)))
+    }
+
+    /// Mark this source as used by a ticking tenant, so idle trimming keeps its caches warm.
+    #[inline]
+    pub fn touch(&self) {
+        self.last_used_ms.store(now_ms(), Ordering::Relaxed);
+    }
+
+    fn touched_within(&self, after: Duration) -> bool {
+        let last = self.last_used_ms.load(Ordering::Relaxed);
+        last != 0 && now_ms().saturating_sub(last) < after.as_millis() as u64
     }
 
     fn key(&self, p: ChunkPos) -> ChunkKey {
@@ -753,6 +783,13 @@ impl WorldSource {
     pub fn trim(&self) {
         if let Some(g) = self.generator.get() {
             g.trim();
+        }
+    }
+
+    /// Free heavy terrain caches while keeping structure starts and spawn references warm.
+    pub fn trim_caches(&self) {
+        if let Some(g) = self.generator.get() {
+            g.trim_caches();
         }
     }
 

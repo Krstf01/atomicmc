@@ -206,17 +206,13 @@ pub fn cooldown(s: &ItemStack) -> Option<i32> {
     Some((num(t.as_compound()?, "seconds", 0.0) as f32 * 20.0) as i32)
 }
 
-/// `ItemCooldowns.getCooldownGroup`: its name, and a number that stands for it.
-pub fn cooldown_group(s: &ItemStack) -> (i32, String) {
+/// `ItemCooldowns.getCooldownGroup`
+pub fn cooldown_group(s: &ItemStack) -> String {
     let own = changed(s, "use_cooldown").flatten();
-    let name = own.as_ref().and_then(|t| t.as_compound()?.get("cooldown_group")?.as_str().map(str::to_string));
-    match name {
-        None => (s.item_id, format!("minecraft:{}", atomic_protocol::items::item_name(s.item_id))),
-        Some(n) => {
-            let n = if n.contains(':') { n } else { format!("minecraft:{n}") };
-            let id = n.strip_prefix("minecraft:").and_then(atomic_data::item_id_by_name).map(|i| i as i32);
-            (id.unwrap_or_else(|| super::nbt::java_string_hash(&n) | i32::MIN), n)
-        }
+    match own.as_ref().and_then(|t| t.as_compound()?.get("cooldown_group")?.as_str()) {
+        None => format!("minecraft:{}", atomic_protocol::items::item_name(s.item_id)),
+        Some(n) if n.contains(':') => n.to_string(),
+        Some(n) => format!("minecraft:{n}"),
     }
 }
 

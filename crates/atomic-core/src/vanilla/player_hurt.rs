@@ -283,6 +283,9 @@ impl TenantRuntime {
                 self.player_sound(g, eid, "enchant.thorns.hit", 7, 1.0, 1.0, false);
             }
         }
+        if !blocks {
+            self.effects_when_hurt(g, eid);
+        }
         // Advancements
         let (source, direct) = (from.by.and_then(|a| g.subject(a)), from.direct.and_then(|a| g.subject(a)));
         self.criterion(g, eid, "entity_hurt_player", &|g, w, me| {

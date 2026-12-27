@@ -10,6 +10,7 @@ use crate::mob_ai::VehicleKind;
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_protocol::items::{item_name, ItemStack};
 use atomic_protocol::types::BlockPos;
+use atomic_world::sculk::Event;
 use atomic_world::physics::Aabb;
 use atomic_world::vredstone::{tagged, Dir};
 use atomic_world::{blocks, vdata, Dimension};
@@ -475,7 +476,10 @@ impl TenantRuntime {
         let song = super::traits::name(&disc, "jukebox_playable").and_then(|n| atomic_data::jukebox_song_id(&n));
         match song {
             Some(s) => g.level_event(dim, 1010, pos, s, false, self.compression()),
-            None => g.level_event(dim, 1011, pos, 0, false, self.compression()),
+            None => {
+                g.block_event(dim, Event::JukeboxStopPlay, pos, -1);
+                g.level_event(dim, 1011, pos, 0, false, self.compression());
+            }
         }
         g.block_entities.playing(dim, pos, has);
         if !has {

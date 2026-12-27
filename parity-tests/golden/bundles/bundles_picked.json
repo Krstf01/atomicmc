@@ -1,0 +1,278 @@
+{
+  "category": "bundles",
+  "checks": {
+    "down": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "10": {
+              "count": 2,
+              "item": "minecraft:egg"
+            },
+            "11": {
+              "count": 3,
+              "item": "minecraft:stone"
+            },
+            "12": {
+              "count": 4,
+              "item": "minecraft:dirt"
+            },
+            "13": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 5,
+                    "item": "minecraft:stick"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "last_down": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "10": {
+              "count": 2,
+              "item": "minecraft:egg"
+            },
+            "11": {
+              "count": 3,
+              "item": "minecraft:stone"
+            },
+            "12": {
+              "count": 4,
+              "item": "minecraft:dirt"
+            },
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 5,
+                    "item": "minecraft:stick"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "out_of_range": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "10": {
+              "count": 2,
+              "item": "minecraft:egg"
+            },
+            "11": {
+              "count": 3,
+              "item": "minecraft:stone"
+            },
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 5,
+                    "item": "minecraft:stick"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        [
+          "item.bundle.remove_one"
+        ]
+      ]
+    },
+    "put_down": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "10": {
+              "count": 2,
+              "item": "minecraft:egg"
+            },
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 3,
+                    "item": "minecraft:stone"
+                  },
+                  {
+                    "count": 4,
+                    "item": "minecraft:dirt"
+                  },
+                  {
+                    "count": 5,
+                    "item": "minecraft:stick"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "put_down_too": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "10": {
+              "count": 2,
+              "item": "minecraft:egg"
+            },
+            "11": {
+              "count": 3,
+              "item": "minecraft:stone"
+            },
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 4,
+                    "item": "minecraft:dirt"
+                  },
+                  {
+                    "count": 5,
+                    "item": "minecraft:stick"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "third": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 3,
+                    "item": "minecraft:stone"
+                  },
+                  {
+                    "count": 4,
+                    "item": "minecraft:dirt"
+                  },
+                  {
+                    "count": 5,
+                    "item": "minecraft:stick"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        [
+          "item.bundle.remove_one"
+        ]
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "twice_is_none": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "10": {
+              "count": 2,
+              "item": "minecraft:egg"
+            },
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 4,
+                    "item": "minecraft:dirt"
+                  },
+                  {
+                    "count": 5,
+                    "item": "minecraft:stick"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            }
+          }
+        },
+        [
+          "item.bundle.remove_one"
+        ]
+      ]
+    },
+    "up": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "10": {
+              "count": 2,
+              "item": "minecraft:egg"
+            },
+            "11": {
+              "count": 3,
+              "item": "minecraft:stone"
+            },
+            "12": {
+              "count": 4,
+              "item": "minecraft:dirt"
+            }
+          }
+        },
+        []
+      ]
+    }
+  },
+  "content_sha256": "cebbea20a8edb13b7d50edda5a99cf111047ac3f26cf3874497bb213b189740f",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T18:22:04.969040+00:00",
+  "scenario_id": "bundles_picked",
+  "scenario_sha256": "47fac8f2719946aa67ee9123359903aa25edef644bf1754afdbd2e659278f67b",
+  "schema_version": 1
+}

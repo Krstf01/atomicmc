@@ -1,24 +1,24 @@
 {
-  "generated_at": "2026-12-25T15:46:18.199560+00:00",
+  "generated_at": "2026-12-26T12:30:00.350805+00:00",
   "target": "atomic",
   "reference_server": "PaperMC 1.21.8",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "oracle_selftest": {
-    "checks_passed": 1492,
-    "checks_total": 1519,
-    "overall_match_pct": 98.22,
+    "checks_passed": 12633,
+    "checks_total": 12674,
+    "overall_match_pct": 99.68,
     "clean": false
   },
   "summary": {
-    "scenarios_total": 680,
-    "scenarios_passed": 678,
-    "checks_total": 7455,
-    "checks_passed": 7453,
-    "checks_failed": 2,
-    "overall_match_pct": 99.97,
-    "hand_written_checks_total": 3164,
-    "hand_written_checks_passed": 3162,
-    "hand_written_match_pct": 99.94,
+    "scenarios_total": 1101,
+    "scenarios_passed": 1076,
+    "checks_total": 12680,
+    "checks_passed": 12626,
+    "checks_failed": 54,
+    "overall_match_pct": 99.57,
+    "hand_written_checks_total": 8389,
+    "hand_written_checks_passed": 8335,
+    "hand_written_match_pct": 99.36,
     "generated_checks_total": 4291,
     "generated_checks_passed": 4291,
     "generated_match_pct": 100.0
@@ -29,6 +29,36 @@
       "scenarios_passed": 14,
       "checks_total": 100,
       "checks_passed": 100,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "beasts": {
+      "scenarios_total": 42,
+      "scenarios_passed": 40,
+      "checks_total": 178,
+      "checks_passed": 176,
+      "checks_failed": 2,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 98.88
+    },
+    "bees": {
+      "scenarios_total": 9,
+      "scenarios_passed": 9,
+      "checks_total": 56,
+      "checks_passed": 56,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "births": {
+      "scenarios_total": 11,
+      "scenarios_passed": 11,
+      "checks_total": 346,
+      "checks_passed": 346,
       "checks_failed": 0,
       "generated_checks_total": 0,
       "generated_checks_passed": 0,
@@ -45,14 +75,14 @@
       "match_pct": 100.0
     },
     "client_view": {
-      "scenarios_total": 9,
+      "scenarios_total": 17,
       "scenarios_passed": 9,
-      "checks_total": 130,
-      "checks_passed": 130,
-      "checks_failed": 0,
+      "checks_total": 179,
+      "checks_passed": 155,
+      "checks_failed": 24,
       "generated_checks_total": 0,
       "generated_checks_passed": 0,
-      "match_pct": 100.0
+      "match_pct": 86.59
     },
     "combat": {
       "scenarios_total": 29,
@@ -64,15 +94,25 @@
       "generated_checks_passed": 0,
       "match_pct": 100.0
     },
-    "command_output": {
-      "scenarios_total": 15,
-      "scenarios_passed": 15,
-      "checks_total": 240,
-      "checks_passed": 240,
-      "checks_failed": 0,
+    "command_blocks": {
+      "scenarios_total": 7,
+      "scenarios_passed": 6,
+      "checks_total": 122,
+      "checks_passed": 121,
+      "checks_failed": 1,
       "generated_checks_total": 0,
       "generated_checks_passed": 0,
-      "match_pct": 100.0
+      "match_pct": 99.18
+    },
+    "command_output": {
+      "scenarios_total": 38,
+      "scenarios_passed": 37,
+      "checks_total": 1796,
+      "checks_passed": 1795,
+      "checks_failed": 1,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 99.94
     },
     "commands": {
       "scenarios_total": 14,
@@ -84,11 +124,51 @@
       "generated_checks_passed": 0,
       "match_pct": 100.0
     },
+    "completion": {
+      "scenarios_total": 5,
+      "scenarios_passed": 5,
+      "checks_total": 570,
+      "checks_passed": 570,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "components": {
+      "scenarios_total": 26,
+      "scenarios_passed": 26,
+      "checks_total": 128,
+      "checks_passed": 128,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
     "crafting": {
       "scenarios_total": 14,
       "scenarios_passed": 14,
       "checks_total": 45,
       "checks_passed": 45,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "dragons": {
+      "scenarios_total": 6,
+      "scenarios_passed": 5,
+      "checks_total": 76,
+      "checks_passed": 69,
+      "checks_failed": 7,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 90.79
+    },
+    "enchants": {
+      "scenarios_total": 21,
+      "scenarios_passed": 21,
+      "checks_total": 129,
+      "checks_passed": 129,
       "checks_failed": 0,
       "generated_checks_total": 0,
       "generated_checks_passed": 0,
@@ -124,11 +204,31 @@
       "generated_checks_passed": 0,
       "match_pct": 100.0
     },
+    "fishing": {
+      "scenarios_total": 9,
+      "scenarios_passed": 8,
+      "checks_total": 28,
+      "checks_passed": 27,
+      "checks_failed": 1,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 96.43
+    },
     "fluids": {
       "scenarios_total": 12,
       "scenarios_passed": 12,
       "checks_total": 36,
       "checks_passed": 36,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "flying": {
+      "scenarios_total": 19,
+      "scenarios_passed": 19,
+      "checks_total": 89,
+      "checks_passed": 89,
       "checks_failed": 0,
       "generated_checks_total": 0,
       "generated_checks_passed": 0,
@@ -214,11 +314,41 @@
       "generated_checks_passed": 1336,
       "match_pct": 100.0
     },
+    "hurting": {
+      "scenarios_total": 15,
+      "scenarios_passed": 15,
+      "checks_total": 346,
+      "checks_passed": 346,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "illagers": {
+      "scenarios_total": 10,
+      "scenarios_passed": 10,
+      "checks_total": 77,
+      "checks_passed": 77,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
     "inventory": {
       "scenarios_total": 18,
       "scenarios_passed": 18,
       "checks_total": 43,
       "checks_passed": 43,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "light": {
+      "scenarios_total": 19,
+      "scenarios_passed": 19,
+      "checks_total": 190,
+      "checks_passed": 190,
       "checks_failed": 0,
       "generated_checks_total": 0,
       "generated_checks_passed": 0,
@@ -234,15 +364,35 @@
       "generated_checks_passed": 0,
       "match_pct": 100.0
     },
-    "machines": {
-      "scenarios_total": 79,
-      "scenarios_passed": 79,
-      "checks_total": 353,
-      "checks_passed": 353,
+    "lying": {
+      "scenarios_total": 9,
+      "scenarios_passed": 9,
+      "checks_total": 60,
+      "checks_passed": 60,
       "checks_failed": 0,
       "generated_checks_total": 0,
       "generated_checks_passed": 0,
       "match_pct": 100.0
+    },
+    "machines": {
+      "scenarios_total": 79,
+      "scenarios_passed": 78,
+      "checks_total": 353,
+      "checks_passed": 351,
+      "checks_failed": 2,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 99.43
+    },
+    "maps": {
+      "scenarios_total": 6,
+      "scenarios_passed": 5,
+      "checks_total": 39,
+      "checks_passed": 36,
+      "checks_failed": 3,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 92.31
     },
     "mob_behavior": {
       "scenarios_total": 10,
@@ -264,6 +414,16 @@
       "generated_checks_passed": 0,
       "match_pct": 100.0
     },
+    "nether": {
+      "scenarios_total": 26,
+      "scenarios_passed": 26,
+      "checks_total": 135,
+      "checks_passed": 135,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
     "persistence": {
       "scenarios_total": 8,
       "scenarios_passed": 8,
@@ -274,15 +434,35 @@
       "generated_checks_passed": 0,
       "match_pct": 100.0
     },
-    "recipes": {
-      "scenarios_total": 10,
-      "scenarios_passed": 9,
-      "checks_total": 81,
-      "checks_passed": 80,
+    "pistons": {
+      "scenarios_total": 6,
+      "scenarios_passed": 6,
+      "checks_total": 117,
+      "checks_passed": 117,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "portals": {
+      "scenarios_total": 7,
+      "scenarios_passed": 6,
+      "checks_total": 44,
+      "checks_passed": 43,
       "checks_failed": 1,
       "generated_checks_total": 0,
       "generated_checks_passed": 0,
-      "match_pct": 98.77
+      "match_pct": 97.73
+    },
+    "recipes": {
+      "scenarios_total": 10,
+      "scenarios_passed": 10,
+      "checks_total": 81,
+      "checks_passed": 81,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
     },
     "redstone": {
       "scenarios_total": 18,
@@ -294,6 +474,56 @@
       "generated_checks_passed": 0,
       "match_pct": 100.0
     },
+    "requests": {
+      "scenarios_total": 9,
+      "scenarios_passed": 9,
+      "checks_total": 90,
+      "checks_passed": 90,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "sculk": {
+      "scenarios_total": 43,
+      "scenarios_passed": 42,
+      "checks_total": 291,
+      "checks_passed": 290,
+      "checks_failed": 1,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 99.66
+    },
+    "stats": {
+      "scenarios_total": 14,
+      "scenarios_passed": 14,
+      "checks_total": 104,
+      "checks_passed": 104,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "trials": {
+      "scenarios_total": 6,
+      "scenarios_passed": 6,
+      "checks_total": 53,
+      "checks_passed": 53,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "villagers": {
+      "scenarios_total": 38,
+      "scenarios_passed": 35,
+      "checks_total": 157,
+      "checks_passed": 153,
+      "checks_failed": 4,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 97.45
+    },
     "vitals": {
       "scenarios_total": 14,
       "scenarios_passed": 14,
@@ -303,6 +533,36 @@
       "generated_checks_total": 0,
       "generated_checks_passed": 0,
       "match_pct": 100.0
+    },
+    "wardens": {
+      "scenarios_total": 9,
+      "scenarios_passed": 7,
+      "checks_total": 42,
+      "checks_passed": 37,
+      "checks_failed": 5,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 88.1
+    },
+    "weather": {
+      "scenarios_total": 7,
+      "scenarios_passed": 7,
+      "checks_total": 92,
+      "checks_passed": 92,
+      "checks_failed": 0,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 100.0
+    },
+    "winds": {
+      "scenarios_total": 11,
+      "scenarios_passed": 10,
+      "checks_total": 61,
+      "checks_passed": 60,
+      "checks_failed": 1,
+      "generated_checks_total": 0,
+      "generated_checks_passed": 0,
+      "match_pct": 98.36
     },
     "worldgen": {
       "scenarios_total": 15,
@@ -332,7 +592,7 @@
       "heightmap_total": 1024,
       "heightmap_match_pct": 100.0,
       "heightmap_mae_blocks": 0.0,
-      "structures_matched": 4,
+      "structures_matched": 3,
       "structures_total": 4,
       "structures": {
         "mineshaft": {
@@ -362,11 +622,8 @@
             -1136,
             848
           ],
-          "actual": [
-            -1136,
-            848
-          ],
-          "matched": true
+          "actual": "<NO_RESPONSE>",
+          "matched": false
         },
         "village_plains": {
           "expected": [
@@ -472,7 +729,7 @@
       "heightmap_total": 1024,
       "heightmap_match_pct": 100.0,
       "heightmap_mae_blocks": 0.0,
-      "structures_matched": 3,
+      "structures_matched": 2,
       "structures_total": 4,
       "structures": {
         "mineshaft": {
@@ -502,11 +759,8 @@
             1712,
             768
           ],
-          "actual": [
-            1712,
-            768
-          ],
-          "matched": true
+          "actual": "<NO_RESPONSE>",
+          "matched": false
         },
         "village_plains": {
           "expected": [
@@ -1017,14 +1271,175 @@
   "unsupported_commands": {},
   "top_50_mismatches": [
     {
-      "category": "recipes",
-      "scenario_id": "recipe_book_placing",
-      "check": "furnace_ore",
+      "category": "beasts",
+      "scenario_id": "beast_axolotl_finds_water",
+      "check": "swims",
       "kind": "exact",
-      "expected": "{\"inventory\": [\"commands.data.entity.query(OracleA, [{Slot: 1b, id: \\\"minecraft:cobblestone\\\", count: 16}, {Slot: 9b, id: \\\"minecraft:oak_planks\\\", count: 45}, {Slot: 11b, id: \\\"minecraft:iron_ore\\\", count: 2}, {Slot: 12b, id: \\\"minecraf...",
-      "actual": "{\"inventory\": [\"commands.data.entity.query(OracleA, [{Slot: 1b, id: \\\"minecraft:cobblestone\\\", count: 16}, {Slot: 9b, id: \\\"minecraft:oak_planks\\\", count: 45}, {Slot: 11b, id: \\\"minecraft:iron_ore\\\", count: 2}, {Slot: 12b, id: \\\"minecraf...",
-      "diff": "$.seen.events[0][1]: expected='02000300c8' actual='06000300c8'",
-      "repro": "python parity-tests/run.py --target atomic --compare --filter recipe_book_placing"
+      "expected": true,
+      "actual": false,
+      "diff": "$: expected=True actual=False",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter beast_axolotl_finds_water"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_tight",
+      "check": "slab",
+      "kind": "exact",
+      "expected": "{\"self\": {\"blocks\": {\"164,121,3\": 12118}, \"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\": {\"action\": \"suggest_command\", \"command\": \"/tell OracleA\"}, \"hover_event\": {\"action\": ...",
+      "actual": "{\"self\": {\"blocks\": {\"164,121,3\": 12118}, \"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\": {\"action\": \"suggest_command\", \"command\": \"/tell OracleA\"}, \"hover_event\": {\"action\": ...",
+      "diff": "$.watcher: key mismatch missing=['own'] extra=[]",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_tight"
+    },
+    {
+      "category": "command_blocks",
+      "scenario_id": "cblock_answers",
+      "check": "00_scoreboard players set a cb 5_count",
+      "kind": "exact",
+      "expected": [
+        [
+          "commands.data.block.query(160, 120, 2, 1)"
+        ],
+        "minecraft:comparator[facing=north,mode=compare,powered=true]"
+      ],
+      "actual": [
+        [
+          "commands.data.block.query(160, 120, 2, 1)"
+        ],
+        "minecraft:comparator[facing=north,mode=compare,powered=false]"
+      ],
+      "diff": "$[1]: expected='minecraft:comparator[facing=north,mode=compare,powered=true]' actual='minecraft:comparator[facing=north,mode=compare,powered=false]'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter cblock_answers"
+    },
+    {
+      "category": "command_output",
+      "scenario_id": "cmd_output_scoreboard",
+      "check": "10_scoreboard players list",
+      "kind": "exact",
+      "expected": [
+        "commands.scoreboard.players.list.empty"
+      ],
+      "actual": [
+        "commands.scoreboard.players.list.success(1, OracleA)"
+      ],
+      "diff": "$[0]: expected='commands.scoreboard.players.list.empty' actual='commands.scoreboard.players.list.success(1, OracleA)'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter cmd_output_scoreboard"
+    },
+    {
+      "category": "dragons",
+      "scenario_id": "dragons_end",
+      "check": "beams",
+      "kind": "exact",
+      "expected": "arguments.nbtpath.nothing_found(beam_target)",
+      "actual": "commands.data.entity.query(entity.minecraft.end_crystal, [I; 0, 128, 0])",
+      "diff": "$: expected='arguments.nbtpath.nothing_found(beam_target)' actual='commands.data.entity.query(entity.minecraft.end_crystal, [I; 0, 128, 0])'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter dragons_end"
+    },
+    {
+      "category": "fishing",
+      "scenario_id": "fishing_on_land",
+      "check": "wear",
+      "kind": "exact",
+      "expected": [
+        "arguments.nbtpath.nothing_found(SelectedItem.components)"
+      ],
+      "actual": [
+        "commands.data.entity.query(OracleA, {\"minecraft:damage\": 2})"
+      ],
+      "diff": "$[0]: expected='arguments.nbtpath.nothing_found(SelectedItem.components)' actual='commands.data.entity.query(OracleA, {\"minecraft:damage\": 2})'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter fishing_on_land"
+    },
+    {
+      "category": "machines",
+      "scenario_id": "machine_hopper_pot_and_shulker",
+      "check": "after_0_10t",
+      "kind": "exact",
+      "expected": "{\"blocks\": {\"161,120,0\": 9992}, \"data get block ~0 ~-1 ~0 Items\": [\"commands.data.block.invalid\"], \"data get block ~0 ~0 ~0\": [\"commands.data.block.query(160, 120, 0, {z: 0, y: 120, id: \\\"minecraft:decorated_pot\\\", x: 160, item: {id: \\\"m...",
+      "actual": "{\"blocks\": {}, \"data get block ~0 ~-1 ~0 Items\": [\"commands.data.block.invalid\"], \"data get block ~0 ~0 ~0\": [\"commands.data.block.query(160, 120, 0, {z: 0, y: 120, id: \\\"minecraft:decorated_pot\\\", x: 160, item: {id: \\\"minecraft:dirt\\\", ...",
+      "diff": "$.blocks: key mismatch missing=['161,120,0'] extra=[]",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter machine_hopper_pot_and_shulker"
+    },
+    {
+      "category": "maps",
+      "scenario_id": "map_larger",
+      "check": "near_1",
+      "kind": "exact",
+      "expected": "[\"0505050505050505050505050505050505050505050505050505050505050505\", \"0505050505050505050505050505050505050505050505050505050505050505\", \"0505050505050505050505050505050505050505050505050505050505050505\", \"0505050505050505050505050505050...",
+      "actual": "[\"0505050505050505050505050505050505050505050505050505050505050505\", \"0505050505050505050505050505050505050505050505050505050505050505\", \"0505050505050505050505050505050505050505050505050505050505050505\", \"0505050505050505050505050505050...",
+      "diff": "$[18]: expected='0505050505050505050505052d2d2d2d2d2d2d2d2d0505050505050505050505' actual='0505050505050505050505062d2d2d2d2d2d2d2d2d0505050505050505050505'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter map_larger"
+    },
+    {
+      "category": "portals",
+      "scenario_id": "portal_end",
+      "check": "plank",
+      "kind": "exact",
+      "expected": [
+        "commands.execute.conditional.pass_count(1)"
+      ],
+      "actual": [
+        "commands.execute.conditional.fail"
+      ],
+      "diff": "$[0]: expected='commands.execute.conditional.pass_count(1)' actual='commands.execute.conditional.fail'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter portal_end"
+    },
+    {
+      "category": "sculk",
+      "scenario_id": "sculk_stepped_on",
+      "check": "sneaking",
+      "kind": "exact",
+      "expected": [
+        "1",
+        "15"
+      ],
+      "actual": [
+        "1",
+        "0"
+      ],
+      "diff": "$[1]: expected='15' actual='0'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter sculk_stepped_on"
+    },
+    {
+      "category": "villagers",
+      "scenario_id": "villager_restock",
+      "check": "offer",
+      "kind": "exact",
+      "expected": "commands.data.entity.query(entity.minecraft.villager.librarian, {buy: {id: \"minecraft:paper\", count: 24}, sell: {id: \"minecraft:emerald\", count: 1}, demand: -2, priceMultiplier: 0.05f, maxUses: 16})",
+      "actual": "commands.data.entity.query(entity.minecraft.villager.librarian, {buy: {id: \"minecraft:paper\", count: 24}, sell: {id: \"minecraft:emerald\", count: 1}, demand: -32, priceMultiplier: 0.05f, maxUses: 16})",
+      "diff": "$: expected='commands.data.entity.query(entity.minecraft.villager.librarian, {buy: {id: \"minecraft:paper\", count: 24}, sell: {id: \"minecraft:emerald\", count: 1}, demand: -2, priceMultiplier: 0.05f, maxUses: 16})' actual='commands.data.entity.query(entity.minecraft.villager.librarian, {buy: {id: \"minecraft:paper\", count: 24}, sell: {id: \"minecraft:emerald\", count: 1}, demand: -32, priceMultiplier: 0.05f, maxUses: 16})'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter villager_restock"
+    },
+    {
+      "category": "wardens",
+      "scenario_id": "warden_smells",
+      "check": "suspects",
+      "kind": "exact",
+      "expected": 0,
+      "actual": 1,
+      "diff": "$: expected=0 actual=1",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter warden_smells"
+    },
+    {
+      "category": "winds",
+      "scenario_id": "winds_breeze_fights",
+      "check": "sounds",
+      "kind": "exact",
+      "expected": [
+        "entity.breeze.charge",
+        "entity.breeze.inhale",
+        "entity.breeze.jump",
+        "entity.breeze.shoot",
+        "entity.breeze.slide"
+      ],
+      "actual": [
+        "entity.breeze.charge",
+        "entity.breeze.inhale",
+        "entity.breeze.jump",
+        "entity.breeze.land",
+        "entity.breeze.shoot",
+        "entity.breeze.slide"
+      ],
+      "diff": "$: len mismatch expected=5 actual=6",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter winds_breeze_fights"
     },
     {
       "category": "worldgen",
@@ -1035,6 +1450,650 @@
       "actual": "{\"chunks\": {\"-1,-1\": {\"biomes\": [14, 14, 14, 14, 14, 14, 14, 0, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 0, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 0, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,...",
       "diff": "blocks=99.99% biomes=100.00% heightmap=99.41% (MAE=0.01b)",
       "repro": "python parity-tests/run.py --target atomic --compare --filter worldgen_seed_42424242_overworld"
+    },
+    {
+      "category": "beasts",
+      "scenario_id": "beast_allay_note",
+      "check": "one",
+      "kind": "exact",
+      "expected": "commands.data.entity.query(block.minecraft.stone, {id: \"minecraft:stone\", count: 2})",
+      "actual": "commands.data.entity.query(block.minecraft.stone, {id: \"minecraft:stone\", count: 1})",
+      "diff": "$: expected='commands.data.entity.query(block.minecraft.stone, {id: \"minecraft:stone\", count: 2})' actual='commands.data.entity.query(block.minecraft.stone, {id: \"minecraft:stone\", count: 1})'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter beast_allay_note"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_swimming",
+      "check": "dry",
+      "kind": "exact",
+      "expected": "{\"self\": {\"attributes\": {\"B\": {\"22\": [0.1, [[\"minecraft:sprinting\", 0.3, 2]]]}}, \"blocks\": {\"163,120,3\": 0, \"163,120,4\": 0, \"163,120,5\": 0, \"163,121,3\": 0, \"163,121,4\": 0, \"163,121,5\": 0, \"163,122,3\": 0, \"163,122,4\": 0, \"163,122,5\": 0, \"...",
+      "actual": "{\"self\": {\"attributes\": {\"B\": {\"22\": [0.1, [[\"minecraft:sprinting\", 0.3, 2]]]}}, \"blocks\": {\"163,120,3\": 0, \"163,120,4\": 0, \"163,120,5\": 0, \"163,121,3\": 0, \"163,121,4\": 0, \"163,121,5\": 0, \"163,122,3\": 0, \"163,122,4\": 0, \"163,122,5\": 0, \"...",
+      "diff": "$.self.data.B: key mismatch missing=['6'] extra=[]",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_swimming"
+    },
+    {
+      "category": "dragons",
+      "scenario_id": "dragons_end",
+      "check": "gateways",
+      "kind": "exact",
+      "expected": [
+        2
+      ],
+      "actual": [
+        2,
+        18
+      ],
+      "diff": "$: len mismatch expected=1 actual=2",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter dragons_end"
+    },
+    {
+      "category": "machines",
+      "scenario_id": "machine_hopper_pot_and_shulker",
+      "check": "after_2_20t",
+      "kind": "exact",
+      "expected": "{\"blocks\": {\"160,119,0\": 10034, \"161,120,0\": 9993, \"163,119,0\": 10034}, \"data get block ~0 ~-1 ~0 Items\": [\"commands.data.block.query(160, 119, 0, [{Slot: 0b, id: \\\"minecraft:dirt\\\", count: 2}, {Slot: 1b, id: \\\"minecraft:stone\\\", count: ...",
+      "actual": "{\"blocks\": {\"160,119,0\": 10034, \"163,119,0\": 10034}, \"data get block ~0 ~-1 ~0 Items\": [\"commands.data.block.query(160, 119, 0, [{Slot: 0b, id: \\\"minecraft:dirt\\\", count: 2}, {Slot: 1b, id: \\\"minecraft:stone\\\", count: 1}])\"], \"data get b...",
+      "diff": "$.blocks: key mismatch missing=['161,120,0'] extra=[]",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter machine_hopper_pot_and_shulker"
+    },
+    {
+      "category": "maps",
+      "scenario_id": "map_larger",
+      "check": "near_2",
+      "kind": "exact",
+      "expected": "[\"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"0505050505052e2e2e2...",
+      "actual": "[\"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"05050505050505050505050505050505\", \"0505050505052e2e2e2...",
+      "diff": "$[9]: expected='0505050505052d2d2d2d050505050505' actual='0505050505062d2d2d2d050505050505'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter map_larger"
+    },
+    {
+      "category": "villagers",
+      "scenario_id": "villager_restock",
+      "check": "restocks",
+      "kind": "exact",
+      "expected": "commands.data.entity.query(entity.minecraft.villager.librarian, 1)",
+      "actual": "commands.data.entity.query(entity.minecraft.villager.librarian, 0)",
+      "diff": "$: expected='commands.data.entity.query(entity.minecraft.villager.librarian, 1)' actual='commands.data.entity.query(entity.minecraft.villager.librarian, 0)'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter villager_restock"
+    },
+    {
+      "category": "wardens",
+      "scenario_id": "warden_comes_up",
+      "check": "can_be_hurt",
+      "kind": "exact",
+      "expected": "commands.data.entity.query(entity.minecraft.warden, 450.0f)",
+      "actual": "commands.data.entity.query(entity.minecraft.warden, 231.0f)",
+      "diff": "$: expected='commands.data.entity.query(entity.minecraft.warden, 450.0f)' actual='commands.data.entity.query(entity.minecraft.warden, 231.0f)'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter warden_comes_up"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_swimming",
+      "check": "pool",
+      "kind": "exact",
+      "expected": "{\"self\": {\"blocks\": {\"162,120,2\": 562, \"162,120,3\": 562, \"162,120,4\": 562, \"162,120,5\": 562, \"162,120,6\": 562, \"162,121,2\": 562, \"162,121,3\": 562, \"162,121,4\": 562, \"162,121,5\": 562, \"162,121,6\": 562, \"162,122,2\": 562, \"162,122,3\": 562, ...",
+      "actual": "{\"self\": {\"blocks\": {\"162,120,2\": 562, \"162,120,3\": 562, \"162,120,4\": 562, \"162,120,5\": 562, \"162,120,6\": 562, \"162,121,2\": 562, \"162,121,3\": 562, \"162,121,4\": 562, \"162,121,5\": 562, \"162,121,6\": 562, \"162,122,2\": 562, \"162,122,3\": 562, ...",
+      "diff": "$.self: key mismatch missing=['own'] extra=[]",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_swimming"
+    },
+    {
+      "category": "dragons",
+      "scenario_id": "dragons_end",
+      "check": "placed",
+      "kind": "exact",
+      "expected": 3,
+      "actual": 4,
+      "diff": "$: expected=3 actual=4",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter dragons_end"
+    },
+    {
+      "category": "maps",
+      "scenario_id": "map_larger",
+      "check": "near_3",
+      "kind": "exact",
+      "expected": "[\"050505050505050505050505\", \"050505050505050505050505\", \"050505050505050505050505\", \"050505050505050505050505\", \"050505050505050505050505\", \"05050505052e2e0605050505\", \"05050505052d2d0505050505\", \"050505050504040405050505\", \"05050505050...",
+      "actual": "[\"050505050505050505050505\", \"050505050505050505050505\", \"050505050505050505050505\", \"050505050505050505050505\", \"050505050505050505050505\", \"05050505052e2e0605050505\", \"05050505062d2d0505050505\", \"050505050404040405050505\", \"05050505050...",
+      "diff": "$[6]: expected='05050505052d2d0505050505' actual='05050505062d2d0505050505'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter map_larger"
+    },
+    {
+      "category": "villagers",
+      "scenario_id": "villager_gossip",
+      "check": "witness",
+      "kind": "exact",
+      "expected": "commands.data.entity.query(entity.minecraft.villager.none, [{Type: \"major_negative\", Target: <uuid>, Value: 25}])",
+      "actual": "commands.data.entity.query(entity.minecraft.villager.none, [{Type: \"major_negative\", Target: <uuid>, Value: 25}, {Type: \"minor_negative\", Target: <uuid>, Value: 5}])",
+      "diff": "$: expected='commands.data.entity.query(entity.minecraft.villager.none, [{Type: \"major_negative\", Target: <uuid>, Value: 25}])' actual='commands.data.entity.query(entity.minecraft.villager.none, [{Type: \"major_negative\", Target: <uuid>, Value: 25}, {Type: \"minor_negative\", Target: <uuid>, Value: 5}])'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter villager_gossip"
+    },
+    {
+      "category": "wardens",
+      "scenario_id": "warden_comes_up",
+      "check": "cannot_be_hurt",
+      "kind": "exact",
+      "expected": "commands.data.entity.query(entity.minecraft.warden, 500.0f)",
+      "actual": "commands.data.entity.query(entity.minecraft.warden, 333.0f)",
+      "diff": "$: expected='commands.data.entity.query(entity.minecraft.warden, 500.0f)' actual='commands.data.entity.query(entity.minecraft.warden, 333.0f)'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter warden_comes_up"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_swimming",
+      "check": "slow",
+      "kind": "exact",
+      "expected": "{\"self\": {\"attributes\": {\"B\": {\"22\": [0.1, []]}}, \"data\": {\"B\": {\"0\": \"0:00\", \"6\": \"21:05\"}}, \"events\": []}, \"watcher\": {\"attributes\": {\"B\": {\"22\": [0.1, []]}}, \"data\": {\"B\": {\"0\": \"0:00\", \"6\": \"21:00\"}}, \"events\": [], \"own\": {\"waypoints...",
+      "actual": {
+        "self": {
+          "attributes": {
+            "B": {
+              "22": [
+                0.1,
+                []
+              ]
+            }
+          },
+          "data": {
+            "B": {
+              "0": "0:00"
+            }
+          },
+          "events": []
+        },
+        "watcher": {
+          "attributes": {
+            "B": {
+              "22": [
+                0.1,
+                []
+              ]
+            }
+          },
+          "data": {
+            "B": {
+              "0": "0:00"
+            }
+          },
+          "events": []
+        }
+      },
+      "diff": "$.self.data.B: key mismatch missing=['6'] extra=[]",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_swimming"
+    },
+    {
+      "category": "dragons",
+      "scenario_id": "dragons_end",
+      "check": "returns",
+      "kind": "exact",
+      "expected": false,
+      "actual": true,
+      "diff": "$: expected=False actual=True",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter dragons_end"
+    },
+    {
+      "category": "villagers",
+      "scenario_id": "villager_golem",
+      "check": "remembered",
+      "kind": "exact",
+      "expected": "commands.data.entity.query(entity.minecraft.villager.none, 1b)",
+      "actual": "arguments.nbtpath.nothing_found(Brain.memories.minecraft:golem_detected_recently)",
+      "diff": "$: expected='commands.data.entity.query(entity.minecraft.villager.none, 1b)' actual='arguments.nbtpath.nothing_found(Brain.memories.minecraft:golem_detected_recently)'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter villager_golem"
+    },
+    {
+      "category": "wardens",
+      "scenario_id": "warden_comes_up",
+      "check": "health",
+      "kind": "exact",
+      "expected": "commands.data.entity.query(entity.minecraft.warden, 500.0f)",
+      "actual": "commands.data.entity.query(entity.minecraft.warden, 379.0f)",
+      "diff": "$: expected='commands.data.entity.query(entity.minecraft.warden, 500.0f)' actual='commands.data.entity.query(entity.minecraft.warden, 379.0f)'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter warden_comes_up"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_swimming",
+      "check": "up",
+      "kind": "exact",
+      "expected": "{\"self\": {\"events\": []}, \"watcher\": {\"events\": [[\"sound\", 1185, 7, [163.5, 121.875, 3.5], 0.005]], \"own\": {\"waypoints\": {\"ba114a1d-e9cd-3c0f-9329-3719f41fd3c1\": \"116d696e6563726166743a64656661756c740001a3017903\"}}, \"state\": {\"B\": {\"pos\":...",
+      "actual": {
+        "self": {
+          "events": []
+        },
+        "watcher": {
+          "events": [],
+          "own": {
+            "waypoints": {
+              "ba114a1d-e9cd-3c0f-9329-3719f41fd3c1": "116d696e6563726166743a64656661756c740001a3017903"
+            }
+          },
+          "state": {
+            "B": {
+              "pos": [
+                163.5,
+                121.9,
+                3.5
+              ]
+            }
+          }
+        }
+      },
+      "diff": "$.watcher.events: len mismatch expected=1 actual=0",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_swimming"
+    },
+    {
+      "category": "dragons",
+      "scenario_id": "dragons_end",
+      "check": "shut",
+      "kind": "exact",
+      "expected": true,
+      "actual": false,
+      "diff": "$: expected=True actual=False",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter dragons_end"
+    },
+    {
+      "category": "wardens",
+      "scenario_id": "warden_comes_up",
+      "check": "memories",
+      "kind": "exact",
+      "expected": [
+        "dig_cooldown",
+        "is_emerging"
+      ],
+      "actual": [
+        "dig_cooldown"
+      ],
+      "diff": "$: len mismatch expected=2 actual=1",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter warden_comes_up"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_gliding",
+      "check": "glides",
+      "kind": "exact",
+      "expected": "{\"self\": {\"data\": {\"B\": {\"0\": \"0:80\", \"6\": \"21:01\"}}, \"events\": [], \"slots\": {\"0\": {\"6\": \"01ba0601000303\"}}}, \"watcher\": {\"data\": {\"B\": {\"0\": \"0:80\", \"6\": \"21:01\"}}, \"equipment\": {\"B\": {\"4\": \"01ba0601000302\"}}, \"events\": [], \"own\": {\"way...",
+      "actual": {
+        "self": {
+          "data": {
+            "B": {
+              "0": "0:80",
+              "6": "21:01"
+            }
+          },
+          "events": [],
+          "slots": {
+            "0": {
+              "6": "01ba0601000304"
+            }
+          }
+        },
+        "watcher": {
+          "data": {
+            "B": {
+              "0": "0:80",
+              "6": "21:01"
+            }
+          },
+          "equipment": {
+            "B": {
+              "4": "01ba0601000303"
+            }
+          },
+          "events": []
+        }
+      },
+      "diff": "$.self.slots.0.6: expected='01ba0601000303' actual='01ba0601000304'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_gliding"
+    },
+    {
+      "category": "dragons",
+      "scenario_id": "dragons_end",
+      "check": "told_again",
+      "kind": "exact",
+      "expected": [],
+      "actual": [
+        3001
+      ],
+      "diff": "$: len mismatch expected=0 actual=1",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter dragons_end"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_gliding",
+      "check": "jumps",
+      "kind": "exact",
+      "expected": {
+        "self": {
+          "events": []
+        },
+        "watcher": {
+          "events": [],
+          "own": {
+            "waypoints": {
+              "ba114a1d-e9cd-3c0f-9329-3719f41fd3c1": "116d696e6563726166743a64656661756c740001a3017803"
+            }
+          },
+          "state": {
+            "B": {
+              "pos": [
+                163.5,
+                123.0,
+                3.5
+              ]
+            }
+          }
+        }
+      },
+      "actual": {
+        "self": {
+          "events": []
+        },
+        "watcher": {
+          "events": [],
+          "own": {
+            "waypoints": {
+              "ba114a1d-e9cd-3c0f-9329-3719f41fd3c1": "116d696e6563726166743a64656661756c740001a3017b03"
+            }
+          },
+          "state": {
+            "B": {
+              "pos": [
+                163.5,
+                123.0,
+                3.5
+              ]
+            }
+          }
+        }
+      },
+      "diff": "$.watcher.own.waypoints.ba114a1d-e9cd-3c0f-9329-3719f41fd3c1: expected='116d696e6563726166743a64656661756c740001a3017803' actual='116d696e6563726166743a64656661756c740001a3017b03'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_gliding"
+    },
+    {
+      "category": "dragons",
+      "scenario_id": "dragons_end",
+      "check": "towers",
+      "kind": "exact",
+      "expected": 3,
+      "actual": 10,
+      "diff": "$: expected=3 actual=10",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter dragons_end"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_gliding",
+      "check": "lands",
+      "kind": "exact",
+      "expected": "{\"self\": {\"data\": {\"B\": {\"0\": \"0:00\", \"6\": \"21:00\"}}, \"events\": []}, \"watcher\": {\"data\": {\"B\": {\"0\": \"0:00\", \"6\": \"21:00\"}}, \"equipment\": {\"B\": {\"4\": \"01ba0601000306\"}}, \"events\": [[\"sound\", 1451, 7, [163.5, 120.0, 3.75], 0.15], [\"sound\"...",
+      "actual": "{\"self\": {\"data\": {\"B\": {\"0\": \"0:00\", \"6\": \"21:00\"}}, \"events\": []}, \"watcher\": {\"data\": {\"B\": {\"0\": \"0:00\", \"6\": \"21:00\"}}, \"equipment\": {\"B\": {\"4\": \"01ba0601000307\"}}, \"events\": [], \"own\": {\"waypoints\": {\"ba114a1d-e9cd-3c0f-9329-3719f4...",
+      "diff": "$.watcher.equipment.B.4: expected='01ba0601000306' actual='01ba0601000307'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_gliding"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_gliding",
+      "check": "sneaks",
+      "kind": "exact",
+      "expected": "{\"self\": {\"data\": {\"B\": {\"0\": \"0:82\"}}, \"events\": [], \"slots\": {\"0\": {\"6\": \"01ba0601000306\"}}}, \"watcher\": {\"data\": {\"B\": {\"0\": \"0:82\"}}, \"equipment\": {\"B\": {\"4\": \"01ba0601000305\"}}, \"events\": [], \"own\": {\"waypoints\": {\"ba114a1d-e9cd-3c0...",
+      "actual": {
+        "self": {
+          "data": {
+            "B": {
+              "0": "0:82"
+            }
+          },
+          "events": [],
+          "slots": {
+            "0": {
+              "6": "01ba0601000307"
+            }
+          }
+        },
+        "watcher": {
+          "data": {
+            "B": {
+              "0": "0:82"
+            }
+          },
+          "equipment": {
+            "B": {
+              "4": "01ba0601000306"
+            }
+          },
+          "events": []
+        }
+      },
+      "diff": "$.self.slots.0.6: expected='01ba0601000306' actual='01ba0601000307'",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_gliding"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_riptide",
+      "check": "on",
+      "kind": "exact",
+      "expected": "{\"self\": {\"blocks\": {\"158,120,3\": 91, \"159,120,2\": 91, \"159,120,3\": 90, \"159,120,4\": 91, \"160,120,1\": 91, \"160,120,2\": 90, \"160,120,4\": 90, \"160,120,5\": 91, \"161,120,0\": 91, \"161,120,1\": 90, \"161,120,5\": 90, \"161,120,6\": 91, \"162,120,-1\"...",
+      "actual": "{\"self\": {\"blocks\": {\"158,120,3\": 91, \"159,120,2\": 91, \"159,120,3\": 90, \"159,120,4\": 91, \"160,120,1\": 91, \"160,120,2\": 90, \"160,120,4\": 90, \"160,120,5\": 91, \"161,120,0\": 91, \"161,120,1\": 90, \"161,120,5\": 90, \"161,120,6\": 91, \"162,120,-1\"...",
+      "diff": "$.watcher: key mismatch missing=[] extra=['state']",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_riptide"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_riptide",
+      "check": "over",
+      "kind": "exact",
+      "expected": "{\"self\": {\"blocks\": {\"156,120,3\": 93, \"157,120,2\": 93, \"157,120,3\": 92, \"157,120,4\": 93, \"158,120,1\": 93, \"158,120,2\": 92, \"158,120,4\": 92, \"158,120,5\": 93, \"159,120,0\": 93, \"159,120,1\": 92, \"159,120,5\": 92, \"159,120,6\": 93, \"160,120,-1\"...",
+      "actual": "{\"self\": {\"blocks\": {\"156,120,3\": 93, \"157,120,2\": 93, \"157,120,3\": 92, \"157,120,4\": 93, \"158,120,1\": 93, \"158,120,2\": 92, \"158,120,4\": 92, \"158,120,5\": 93, \"159,120,0\": 93, \"159,120,1\": 92, \"159,120,5\": 92, \"159,120,6\": 93, \"160,120,-1\"...",
+      "diff": "$.self.events: len mismatch expected=3 actual=0",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_riptide"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_riptide",
+      "check": "spins",
+      "kind": "exact",
+      "expected": "{\"self\": {\"data\": {\"B\": {\"6\": \"21:00\", \"8\": \"0:00\"}}, \"events\": [[\"sound_entity\", 1470, 7, \"B\", 1.0]], \"slots\": {\"0\": {\"36\": \"01f709020003010a011f02\"}}}, \"watcher\": {\"data\": {\"B\": {\"6\": \"21:00\", \"8\": \"0:00\"}}, \"equipment\": {\"B\": {\"0\": \"0...",
+      "actual": "{\"self\": {\"data\": {\"B\": {\"1\": \"1:ac02\", \"6\": \"21:00\", \"8\": \"0:00\"}}, \"events\": [[\"sound\", 1470, 7, [163.5, 120.0, 3.5], 1.0]], \"slots\": {\"0\": {\"36\": \"01f709020003010a011f02\"}}}, \"watcher\": {\"data\": {\"B\": {\"1\": \"1:ac02\", \"6\": \"21:00\", \"8\"...",
+      "diff": "$.self.data.B: key mismatch missing=[] extra=['1']",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_riptide"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_riptide",
+      "check": "trident",
+      "kind": "exact",
+      "expected": "{\"self\": {\"attributes\": {\"B\": {\"4\": [4.0, [[\"minecraft:base_attack_speed\", -2.9, 0]]]}}, \"blocks\": {\"163,120,3\": 86}, \"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\": {\"action\"...",
+      "actual": "{\"self\": {\"attributes\": {\"B\": {\"4\": [4.0, [[\"minecraft:base_attack_speed\", -2.9, 0]]]}}, \"blocks\": {\"163,120,3\": 86}, \"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\": {\"action\"...",
+      "diff": "$.watcher.events: len mismatch expected=4 actual=3",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_riptide"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_stuck",
+      "check": "arrow",
+      "kind": "exact",
+      "expected": "{\"self\": {\"data\": {\"B\": {\"12\": \"1:01\", \"9\": \"3:41980000\"}}, \"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\": {\"action\": \"suggest_command\", \"command\": \"/tell OracleA\"}, \"hover_e...",
+      "actual": "{\"self\": {\"data\": {\"B\": {\"12\": \"1:01\", \"9\": \"3:41980000\"}}, \"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\": {\"action\": \"suggest_command\", \"command\": \"/tell OracleA\"}, \"hover_e...",
+      "diff": "$.self.events[1][3]: type mismatch expected='type6#1' actual=0",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_stuck"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_souls",
+      "check": "bare",
+      "kind": "exact",
+      "expected": "{\"self\": {\"attributes\": {\"B\": {\"0\": [0.0, []], \"1\": [0.0, []], \"21\": [0.0, []], \"22\": [0.1, []]}}, \"blocks\": {\"169,111,2\": 92}, \"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\":...",
+      "actual": "{\"self\": {\"attributes\": {\"B\": {\"0\": [0.0, []], \"1\": [0.0, []], \"21\": [0.0, []], \"22\": [0.1, []]}}, \"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\": {\"action\": \"suggest_command\"...",
+      "diff": "$.self: key mismatch missing=['blocks'] extra=[]",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_souls"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_souls",
+      "check": "soil",
+      "kind": "exact",
+      "expected": "{\"self\": {\"attributes\": {\"B\": {\"0\": [0.0, [[\"minecraft:armor.boots\", 2.0, 0]]], \"1\": [0.0, [[\"minecraft:armor.boots\", 0.0, 0]]], \"21\": [0.0, [[\"minecraft:enchantment.soul_speed/feet\", 1.0, 0]]], \"22\": [0.1, [[\"minecraft:enchantment.soul_...",
+      "actual": "{\"self\": {\"attributes\": {\"B\": {\"0\": [0.0, [[\"minecraft:armor.boots\", 2.0, 0]]], \"1\": [0.0, [[\"minecraft:armor.boots\", 0.0, 0]]], \"21\": [0.0, [[\"minecraft:enchantment.soul_speed/feet\", 1.0, 0]]], \"22\": [0.1, [[\"minecraft:enchantment.soul_...",
+      "diff": "$.self: key mismatch missing=['own'] extra=[]",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_souls"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_souls",
+      "check": "walks",
+      "kind": "exact",
+      "expected": "{\"self\": {\"events\": [[\"level_particles\", \"0000406467eb7b7a9cfd405e06666668000040125b7979d69540000000003dcccccdbe4ccccd3f8000000000000028\"], [\"level_particles\", \"000040646a5b7d877032405e0666666800004012f7a4163eb1a8000000003dcccccdbe4ccccd...",
+      "actual": {
+        "self": {
+          "events": []
+        },
+        "watcher": {
+          "events": [],
+          "own": {
+            "waypoints": {
+              "ba114a1d-e9cd-3c0f-9329-3719f41fd3c1": "116d696e6563726166743a64656661756c740001a3017804"
+            }
+          },
+          "state": {
+            "B": {
+              "pos": [
+                163.5,
+                120.0,
+                4.5
+              ]
+            }
+          }
+        }
+      },
+      "diff": "$.self.events: len mismatch expected=20 actual=0",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_souls"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_horse",
+      "check": "jumps",
+      "kind": "exact",
+      "expected": "{\"self\": {\"events\": [[\"sound\", 773, 6, [163.5, 120.0, 3.5], 0.4]]}, \"watcher\": {\"events\": [[\"sound\", 773, 6, [163.5, 120.0, 3.5], 0.4]], \"own\": {\"waypoints\": {\"ba114a1d-e9cd-3c0f-9329-3719f41fd3c1\": \"116d696e6563726166743a64656661756c740...",
+      "actual": {
+        "self": {
+          "events": [
+            [
+              "sound",
+              773,
+              6,
+              [
+                163.5,
+                120.0,
+                3.5
+              ],
+              0.4
+            ]
+          ]
+        },
+        "watcher": {
+          "events": [
+            [
+              "sound",
+              773,
+              6,
+              [
+                163.5,
+                120.0,
+                3.5
+              ],
+              0.4
+            ]
+          ]
+        }
+      },
+      "diff": "$.watcher: key mismatch missing=['own'] extra=[]",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_horse"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_horse",
+      "check": "mounts",
+      "kind": "exact",
+      "expected": "{\"self\": {\"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\": {\"action\": \"suggest_command\", \"command\": \"/tell OracleA\"}, \"hover_event\": {\"action\": \"show_entity\", \"id\": \"minecraft:...",
+      "actual": "{\"self\": {\"events\": [[\"chat\", {\"color\": \"gray\", \"italic\": \"1\", \"translate\": \"chat.type.admin\", \"with\": [{\"click_event\": {\"action\": \"suggest_command\", \"command\": \"/tell OracleA\"}, \"hover_event\": {\"action\": \"show_entity\", \"id\": \"minecraft:...",
+      "diff": "$.self.events: len mismatch expected=4 actual=3",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_horse"
+    },
+    {
+      "category": "client_view",
+      "scenario_id": "client_view_camel",
+      "check": "again",
+      "kind": "exact",
+      "expected": {
+        "self": {
+          "events": [
+            [
+              "sound",
+              237,
+              6,
+              [
+                163.5,
+                120.0,
+                3.5
+              ],
+              0.8
+            ]
+          ]
+        },
+        "watcher": {
+          "events": [
+            [
+              "sound",
+              237,
+              6,
+              [
+                163.5,
+                120.0,
+                3.5
+              ],
+              0.8
+            ]
+          ]
+        }
+      },
+      "actual": {
+        "self": {
+          "blocks": {
+            "169,109,3": 89
+          },
+          "events": [
+            [
+              "sound",
+              237,
+              6,
+              [
+                163.5,
+                120.0,
+                3.5
+              ],
+              0.8
+            ]
+          ]
+        },
+        "watcher": {
+          "blocks": {
+            "169,109,3": 89
+          },
+          "events": [
+            [
+              "sound",
+              237,
+              6,
+              [
+                163.5,
+                120.0,
+                3.5
+              ],
+              0.8
+            ]
+          ]
+        }
+      },
+      "diff": "$.self: key mismatch missing=[] extra=['blocks']",
+      "repro": "python parity-tests/run.py --target atomic --compare --filter client_view_camel"
     }
   ],
   "all_scenarios": [
@@ -2708,12 +3767,111 @@
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 14,
-      "checks_passed": 14,
+      "checks_total": 16,
+      "checks_passed": 16,
       "error": null
     },
     {
       "scenario_id": "cmd_output_tag",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 23,
+      "checks_passed": 23,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_spawnpoint",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 15,
+      "checks_passed": 15,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_messages",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 16,
+      "checks_passed": 16,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_team",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 75,
+      "checks_passed": 75,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_bossbar",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 58,
+      "checks_passed": 58,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_worldborder",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 28,
+      "checks_passed": 28,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_title_and_sound",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 33,
+      "checks_passed": 33,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_particle",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 9,
+      "checks_passed": 9,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_forceload",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 20,
+      "checks_passed": 20,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_rotate_and_ride",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 11,
+      "checks_passed": 11,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_trigger",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 35,
+      "checks_passed": 35,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_whitelist",
       "category": "command_output",
       "generated": false,
       "passed": true,
@@ -2722,70 +3880,70 @@
       "error": null
     },
     {
-      "scenario_id": "cmd_output_spawnpoint",
+      "scenario_id": "cmd_output_locate_and_place",
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 8,
-      "checks_passed": 8,
+      "checks_total": 17,
+      "checks_passed": 17,
       "error": null
     },
     {
-      "scenario_id": "cmd_output_messages",
+      "scenario_id": "cmd_output_block_data",
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 10,
-      "checks_passed": 10,
+      "checks_total": 28,
+      "checks_passed": 28,
       "error": null
     },
     {
-      "scenario_id": "cmd_output_team",
+      "scenario_id": "cmd_output_execute_basics",
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 40,
-      "checks_passed": 40,
+      "checks_total": 83,
+      "checks_passed": 83,
       "error": null
     },
     {
-      "scenario_id": "cmd_output_bossbar",
+      "scenario_id": "cmd_output_execute_conditions",
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 30,
-      "checks_passed": 30,
+      "checks_total": 99,
+      "checks_passed": 99,
       "error": null
     },
     {
-      "scenario_id": "cmd_output_worldborder",
+      "scenario_id": "cmd_output_execute_store",
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 22,
-      "checks_passed": 22,
+      "checks_total": 182,
+      "checks_passed": 182,
       "error": null
     },
     {
-      "scenario_id": "cmd_output_title_and_sound",
+      "scenario_id": "cmd_output_execute_relations",
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 19,
-      "checks_passed": 19,
+      "checks_total": 38,
+      "checks_passed": 38,
       "error": null
     },
     {
-      "scenario_id": "cmd_output_particle",
+      "scenario_id": "cmd_output_functions_and_schedule",
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 7,
-      "checks_passed": 7,
+      "checks_total": 21,
+      "checks_passed": 21,
       "error": null
     },
     {
-      "scenario_id": "cmd_output_forceload",
+      "scenario_id": "cmd_output_biomes",
       "category": "command_output",
       "generated": false,
       "passed": true,
@@ -2794,16 +3952,7 @@
       "error": null
     },
     {
-      "scenario_id": "cmd_output_rotate_and_ride",
-      "category": "command_output",
-      "generated": false,
-      "passed": true,
-      "checks_total": 6,
-      "checks_passed": 6,
-      "error": null
-    },
-    {
-      "scenario_id": "cmd_output_trigger",
+      "scenario_id": "cmd_output_spectating",
       "category": "command_output",
       "generated": false,
       "passed": true,
@@ -2812,30 +3961,147 @@
       "error": null
     },
     {
-      "scenario_id": "cmd_output_whitelist",
+      "scenario_id": "cmd_output_transfer",
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 10,
-      "checks_passed": 10,
+      "checks_total": 7,
+      "checks_passed": 7,
       "error": null
     },
     {
-      "scenario_id": "cmd_output_locate_and_place",
+      "scenario_id": "cmd_output_scoreboard",
       "category": "command_output",
       "generated": false,
-      "passed": true,
-      "checks_total": 10,
-      "checks_passed": 10,
+      "passed": false,
+      "checks_total": 120,
+      "checks_passed": 119,
       "error": null
     },
     {
-      "scenario_id": "cmd_output_block_data",
+      "scenario_id": "cmd_output_storage",
       "category": "command_output",
       "generated": false,
       "passed": true,
-      "checks_total": 20,
-      "checks_passed": 20,
+      "checks_total": 76,
+      "checks_passed": 76,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_entity_data",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 35,
+      "checks_passed": 35,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_attributes",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 38,
+      "checks_passed": 38,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_effects_and_xp",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 65,
+      "checks_passed": 65,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_items",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 103,
+      "checks_passed": 103,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_blocks",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 62,
+      "checks_passed": 62,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_entities",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 65,
+      "checks_passed": 65,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_world",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 49,
+      "checks_passed": 49,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_admin",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 39,
+      "checks_passed": 39,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_syntax",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 107,
+      "checks_passed": 107,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_waypoints_and_dialogs",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 36,
+      "checks_passed": 36,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_camera_and_tags",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 49,
+      "checks_passed": 49,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_help",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 35,
+      "checks_passed": 35,
+      "error": null
+    },
+    {
+      "scenario_id": "cmd_output_particle_options",
+      "category": "command_output",
+      "generated": false,
+      "passed": true,
+      "checks_total": 59,
+      "checks_passed": 59,
       "error": null
     },
     {
@@ -2890,6 +4156,78 @@
       "passed": true,
       "checks_total": 10,
       "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "client_view_tight",
+      "category": "client_view",
+      "generated": false,
+      "passed": false,
+      "checks_total": 7,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "client_view_swimming",
+      "category": "client_view",
+      "generated": false,
+      "passed": false,
+      "checks_total": 8,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "client_view_gliding",
+      "category": "client_view",
+      "generated": false,
+      "passed": false,
+      "checks_total": 6,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "client_view_riptide",
+      "category": "client_view",
+      "generated": false,
+      "passed": false,
+      "checks_total": 6,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "client_view_stuck",
+      "category": "client_view",
+      "generated": false,
+      "passed": false,
+      "checks_total": 2,
+      "checks_passed": 1,
+      "error": null
+    },
+    {
+      "scenario_id": "client_view_souls",
+      "category": "client_view",
+      "generated": false,
+      "passed": false,
+      "checks_total": 5,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "client_view_horse",
+      "category": "client_view",
+      "generated": false,
+      "passed": false,
+      "checks_total": 7,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "client_view_camel",
+      "category": "client_view",
+      "generated": false,
+      "passed": false,
+      "checks_total": 8,
+      "checks_passed": 3,
       "error": null
     },
     {
@@ -3007,6 +4345,582 @@
       "passed": true,
       "checks_total": 13,
       "checks_passed": 13,
+      "error": null
+    },
+    {
+      "scenario_id": "light_open_sky",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_roof",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_dark_room",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_torch_in_room",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_torch_removed",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_door_opened",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_roof_opened",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_roof_closed",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_glass_and_leaves",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_tinted_and_ice",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_water",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_slabs",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_stairs",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_slab_box",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_odd_shapes",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_many_lamps",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_every_brightness",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_border_glow",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "light_high_and_low",
+      "category": "light",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "weather_rain_on_plains",
+      "category": "weather",
+      "generated": false,
+      "passed": true,
+      "checks_total": 18,
+      "checks_passed": 18,
+      "error": null
+    },
+    {
+      "scenario_id": "weather_snow_on_snowy_plains",
+      "category": "weather",
+      "generated": false,
+      "passed": true,
+      "checks_total": 18,
+      "checks_passed": 18,
+      "error": null
+    },
+    {
+      "scenario_id": "weather_frost_without_rain",
+      "category": "weather",
+      "generated": false,
+      "passed": true,
+      "checks_total": 18,
+      "checks_passed": 18,
+      "error": null
+    },
+    {
+      "scenario_id": "weather_rain_on_desert",
+      "category": "weather",
+      "generated": false,
+      "passed": true,
+      "checks_total": 18,
+      "checks_passed": 18,
+      "error": null
+    },
+    {
+      "scenario_id": "weather_lightning_on_mobs",
+      "category": "weather",
+      "generated": false,
+      "passed": true,
+      "checks_total": 13,
+      "checks_passed": 13,
+      "error": null
+    },
+    {
+      "scenario_id": "weather_lightning_on_rods",
+      "category": "weather",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "weather_lightning_on_things",
+      "category": "weather",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_armorer",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_butcher",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_cartographer",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_cleric",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_farmer",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_fisherman",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_fletcher",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_leatherworker",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_librarian",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_mason",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_shepherd",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_toolsmith",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_becomes_weaponsmith",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_keeps_job",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_no_job",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_one_job_for_two",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_sleep",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_woken_by_pain",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_woken_by_loss",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_bed_lost",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_meeting",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_door",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_farm",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_composter",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_children",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_no_children",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_restock",
+      "category": "villagers",
+      "generated": false,
+      "passed": false,
+      "checks_total": 3,
+      "checks_passed": 1,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_picks_up",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_shares_food",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_gossip",
+      "category": "villagers",
+      "generated": false,
+      "passed": false,
+      "checks_total": 3,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_golem",
+      "category": "villagers",
+      "generated": false,
+      "passed": false,
+      "checks_total": 4,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_no_golem",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_flees",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_shows_trades",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_hears",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_hero",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_hides",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "villager_types",
+      "category": "villagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 11,
+      "checks_passed": 11,
       "error": null
     },
     {
@@ -3283,9 +5197,9 @@
       "scenario_id": "machine_hopper_pot_and_shulker",
       "category": "machines",
       "generated": false,
-      "passed": true,
+      "passed": false,
       "checks_total": 4,
-      "checks_passed": 4,
+      "checks_passed": 2,
       "error": null
     },
     {
@@ -6406,9 +8320,9 @@
       "scenario_id": "recipe_book_placing",
       "category": "recipes",
       "generated": false,
-      "passed": false,
+      "passed": true,
       "checks_total": 16,
-      "checks_passed": 15,
+      "checks_passed": 16,
       "error": null
     },
     {
@@ -6544,6 +8458,2940 @@
       "passed": true,
       "checks_total": 3,
       "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "portal_walk_x",
+      "category": "portals",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "portal_walk_z",
+      "category": "portals",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "portal_creative",
+      "category": "portals",
+      "generated": false,
+      "passed": true,
+      "checks_total": 1,
+      "checks_passed": 1,
+      "error": null
+    },
+    {
+      "scenario_id": "portal_delay",
+      "category": "portals",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "portal_others",
+      "category": "portals",
+      "generated": false,
+      "passed": true,
+      "checks_total": 12,
+      "checks_passed": 12,
+      "error": null
+    },
+    {
+      "scenario_id": "portal_end",
+      "category": "portals",
+      "generated": false,
+      "passed": false,
+      "checks_total": 9,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "portal_gateway",
+      "category": "portals",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "fishing_on_land",
+      "category": "fishing",
+      "generated": false,
+      "passed": false,
+      "checks_total": 5,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "fishing_in_the_air",
+      "category": "fishing",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "fishing_hooks_pig",
+      "category": "fishing",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "fishing_hooks_cow",
+      "category": "fishing",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "fishing_hooks_minecart",
+      "category": "fishing",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "fishing_hooks_item",
+      "category": "fishing",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "fishing_put_away",
+      "category": "fishing",
+      "generated": false,
+      "passed": true,
+      "checks_total": 1,
+      "checks_passed": 1,
+      "error": null
+    },
+    {
+      "scenario_id": "fishing_too_far",
+      "category": "fishing",
+      "generated": false,
+      "passed": true,
+      "checks_total": 1,
+      "checks_passed": 1,
+      "error": null
+    },
+    {
+      "scenario_id": "fishing_catch",
+      "category": "fishing",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_early",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_riders",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_looks_0",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 28,
+      "checks_passed": 28,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_looks_1",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 64,
+      "checks_passed": 64,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_looks_2",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 64,
+      "checks_passed": 64,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_looks_3",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 54,
+      "checks_passed": 54,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_shares_0",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 38,
+      "checks_passed": 38,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_shares_1",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 19,
+      "checks_passed": 19,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_shares_2",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 32,
+      "checks_passed": 32,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_shares_3",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 34,
+      "checks_passed": 34,
+      "error": null
+    },
+    {
+      "scenario_id": "birth_shares_4",
+      "category": "births",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "cblock_by_hand",
+      "category": "command_blocks",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "cblock_not_allowed",
+      "category": "command_blocks",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "cblock_repeating",
+      "category": "command_blocks",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "cblock_chains",
+      "category": "command_blocks",
+      "generated": false,
+      "passed": true,
+      "checks_total": 13,
+      "checks_passed": 13,
+      "error": null
+    },
+    {
+      "scenario_id": "cblock_answers",
+      "category": "command_blocks",
+      "generated": false,
+      "passed": false,
+      "checks_total": 82,
+      "checks_passed": 81,
+      "error": null
+    },
+    {
+      "scenario_id": "cblock_named",
+      "category": "command_blocks",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "cblock_minecart",
+      "category": "command_blocks",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "piston_pushed",
+      "category": "pistons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 18,
+      "checks_passed": 18,
+      "error": null
+    },
+    {
+      "scenario_id": "piston_lifted",
+      "category": "pistons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 15,
+      "checks_passed": 15,
+      "error": null
+    },
+    {
+      "scenario_id": "piston_by_a_block",
+      "category": "pistons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 46,
+      "checks_passed": 46,
+      "error": null
+    },
+    {
+      "scenario_id": "piston_on_a_block",
+      "category": "pistons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 28,
+      "checks_passed": 28,
+      "error": null
+    },
+    {
+      "scenario_id": "piston_against_a_wall",
+      "category": "pistons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "piston_down",
+      "category": "pistons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "complete_names",
+      "category": "completion",
+      "generated": false,
+      "passed": true,
+      "checks_total": 64,
+      "checks_passed": 64,
+      "error": null
+    },
+    {
+      "scenario_id": "complete_selectors",
+      "category": "completion",
+      "generated": false,
+      "passed": true,
+      "checks_total": 84,
+      "checks_passed": 84,
+      "error": null
+    },
+    {
+      "scenario_id": "complete_places",
+      "category": "completion",
+      "generated": false,
+      "passed": true,
+      "checks_total": 130,
+      "checks_passed": 130,
+      "error": null
+    },
+    {
+      "scenario_id": "complete_things",
+      "category": "completion",
+      "generated": false,
+      "passed": true,
+      "checks_total": 130,
+      "checks_passed": 130,
+      "error": null
+    },
+    {
+      "scenario_id": "complete_names_of_the_world",
+      "category": "completion",
+      "generated": false,
+      "passed": true,
+      "checks_total": 162,
+      "checks_passed": 162,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_moving",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_jumping",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 1,
+      "checks_passed": 1,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_falling",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 1,
+      "checks_passed": 1,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_climbing_and_swimming",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_mining",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_placing",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_dropping",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_crafting",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_using",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_opening_a",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 18,
+      "checks_passed": 18,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_opening_b",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 17,
+      "checks_passed": 17,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_items_on_blocks",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 25,
+      "checks_passed": 25,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_fighting",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "stats_with_animals",
+      "category": "stats",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "ask_pick_blocks_a",
+      "category": "requests",
+      "generated": false,
+      "passed": true,
+      "checks_total": 20,
+      "checks_passed": 20,
+      "error": null
+    },
+    {
+      "scenario_id": "ask_pick_blocks_b",
+      "category": "requests",
+      "generated": false,
+      "passed": true,
+      "checks_total": 20,
+      "checks_passed": 20,
+      "error": null
+    },
+    {
+      "scenario_id": "ask_pick_in_survival",
+      "category": "requests",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "ask_pick_in_creative",
+      "category": "requests",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "ask_pick_entities",
+      "category": "requests",
+      "generated": false,
+      "passed": true,
+      "checks_total": 14,
+      "checks_passed": 14,
+      "error": null
+    },
+    {
+      "scenario_id": "ask_chat",
+      "category": "requests",
+      "generated": false,
+      "passed": true,
+      "checks_total": 12,
+      "checks_passed": 12,
+      "error": null
+    },
+    {
+      "scenario_id": "ask_queries",
+      "category": "requests",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "ask_spectate",
+      "category": "requests",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "ask_brushing",
+      "category": "requests",
+      "generated": false,
+      "passed": true,
+      "checks_total": 9,
+      "checks_passed": 9,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_kinds_a",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 25,
+      "checks_passed": 25,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_kinds_b",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 24,
+      "checks_passed": 24,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_mob_kinds_a",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 50,
+      "checks_passed": 50,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_mob_kinds_b",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 48,
+      "checks_passed": 48,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_mobs",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 80,
+      "checks_passed": 80,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_from_somewhere",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_again_and_again",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_armor",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 24,
+      "checks_passed": 24,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_armor_breaks",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_shield",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 22,
+      "checks_passed": 22,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_shield_then_hit",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_seen_by_others",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 20,
+      "checks_passed": 20,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_totem",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 12,
+      "checks_passed": 12,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_strength",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 14,
+      "checks_passed": 14,
+      "error": null
+    },
+    {
+      "scenario_id": "hurt_protection",
+      "category": "hurting",
+      "generated": false,
+      "passed": true,
+      "checks_total": 9,
+      "checks_passed": 9,
+      "error": null
+    },
+    {
+      "scenario_id": "map_drawing",
+      "category": "maps",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "map_marks",
+      "category": "maps",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "map_banners",
+      "category": "maps",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "map_frames",
+      "category": "maps",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "map_larger",
+      "category": "maps",
+      "generated": false,
+      "passed": false,
+      "checks_total": 14,
+      "checks_passed": 11,
+      "error": null
+    },
+    {
+      "scenario_id": "map_eye",
+      "category": "maps",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "bee_comes_out",
+      "category": "bees",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "bee_with_honey",
+      "category": "bees",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "bee_stays_in",
+      "category": "bees",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "bee_taking_honey",
+      "category": "bees",
+      "generated": false,
+      "passed": true,
+      "checks_total": 13,
+      "checks_passed": 13,
+      "error": null
+    },
+    {
+      "scenario_id": "bee_breaking",
+      "category": "bees",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "bee_fire",
+      "category": "bees",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "bee_nectar",
+      "category": "bees",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "bee_night",
+      "category": "bees",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "bee_dispensers",
+      "category": "bees",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "warden_digs",
+      "category": "wardens",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "warden_stays",
+      "category": "wardens",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "warden_hears",
+      "category": "wardens",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "warden_angry_at",
+      "category": "wardens",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "warden_hit",
+      "category": "wardens",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "warden_booms",
+      "category": "wardens",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "warden_smells",
+      "category": "wardens",
+      "generated": false,
+      "passed": false,
+      "checks_total": 4,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "warden_scares",
+      "category": "wardens",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "warden_comes_up",
+      "category": "wardens",
+      "generated": false,
+      "passed": false,
+      "checks_total": 8,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_goat_tempted",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_camel_tempted",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_sniffer_tempted",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_armadillo_tempted",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_frog_tempted",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_goat_panics",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_camel_panics",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_sniffer_panics",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_armadillo_panics",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_frog_panics",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_allay_panics",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_goat_breeds",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_camel_breeds",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_sniffer_breeds",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_armadillo_breeds",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_goat_child",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_camel_child",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_armadillo_child",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_goat_jumps",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_goat_rams",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_goat_loses_horn",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_armadillo_rolls",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_armadillo_sheds",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_camel_sits",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_camel_gets_up",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_axolotl_hunts",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_axolotl_plays_dead",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_axolotl_finds_water",
+      "category": "beasts",
+      "generated": false,
+      "passed": false,
+      "checks_total": 2,
+      "checks_passed": 1,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_frog_eats_slime",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_frog_eats_magma",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_frog_spares",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_frog_lays_spawn",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_frog_jumps",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_frog_croaks",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_frog_leaves_water",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_tadpole_swims",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_tadpole_grows",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_allay_fetches",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_allay_note",
+      "category": "beasts",
+      "generated": false,
+      "passed": false,
+      "checks_total": 8,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_allay_dances",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_sniffer_digs",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "beast_sniffer_happy",
+      "category": "beasts",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "lying_merges",
+      "category": "lying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 11,
+      "checks_passed": 11,
+      "error": null
+    },
+    {
+      "scenario_id": "lying_merged_state",
+      "category": "lying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "lying_burns",
+      "category": "lying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 12,
+      "checks_passed": 12,
+      "error": null
+    },
+    {
+      "scenario_id": "lying_keeps_burning",
+      "category": "lying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "lying_gets_out",
+      "category": "lying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "lying_ages",
+      "category": "lying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "lying_who_may",
+      "category": "lying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "lying_orbs",
+      "category": "lying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "lying_uuids",
+      "category": "lying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_barters",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_picks_up",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 12,
+      "checks_passed": 12,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_fights_bare",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_angry_for_gold",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_hurt",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_baby_runs",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_shuns_zombified",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_shuns_torch",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_hunts",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_hunts_not",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_celebrates",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_shoots",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_piglin_zombifies",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_brute_zombifies",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_hoglin_zombifies",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_zombifies_not",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_brute",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_hoglin_attacks",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_hoglin_shuns",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_hoglin_retaliates",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_hoglins_breed",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_zoglin_attacks",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_gear_hands",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_gear_armor",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 11,
+      "checks_passed": 11,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_gear_kinds",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "nether_gear_rules",
+      "category": "nether",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_fireball",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_small_fireball",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_wither_skull",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_dragon_fireball",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_fireball_strong",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_wind_charge",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_breeze_wind_charge",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_llama_spit",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_spit",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_llama",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_bullet",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_shulker",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_shulker_moves",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_breath",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 12,
+      "checks_passed": 12,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_lingers",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 14,
+      "checks_passed": 14,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_cloud",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_custom",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_wills",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "flying_infested",
+      "category": "flying",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "components_stacks",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "components_digs",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "components_hits",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_eats",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "components_hungry",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "components_drinks",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 9,
+      "checks_passed": 9,
+      "error": null
+    },
+    {
+      "scenario_id": "components_cools",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "components_wears",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "components_glides",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "components_survives",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "components_blocks",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "components_plays",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "components_adventure",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "components_shoots",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_creative",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 9,
+      "checks_passed": 9,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_chest",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_shulker",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_loot",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_nest",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_head",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_banner",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_pot",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_sign",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_command",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_state",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "components_keeps_beacon",
+      "category": "components",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_breeze_fights",
+      "category": "winds",
+      "generated": false,
+      "passed": false,
+      "checks_total": 6,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_breeze_alone",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_breeze_deflects",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_breeze_falls",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_creaking_stops",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_creaking_glass",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_creaking_dies",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_heart_wakes",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 11,
+      "checks_passed": 11,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_heart_breaks",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_heart_mined",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "winds_heart_rests",
+      "category": "winds",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "trials_empty",
+      "category": "trials",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "trials_fight",
+      "category": "trials",
+      "generated": false,
+      "passed": true,
+      "checks_total": 15,
+      "checks_passed": 15,
+      "error": null
+    },
+    {
+      "scenario_id": "trials_creative",
+      "category": "trials",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "trials_omen",
+      "category": "trials",
+      "generated": false,
+      "passed": true,
+      "checks_total": 10,
+      "checks_passed": 10,
+      "error": null
+    },
+    {
+      "scenario_id": "trials_vault",
+      "category": "trials",
+      "generated": false,
+      "passed": true,
+      "checks_total": 12,
+      "checks_passed": 12,
+      "error": null
+    },
+    {
+      "scenario_id": "trials_vault_other",
+      "category": "trials",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_thorns_mob",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_thorns_player",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_weapons",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 19,
+      "checks_passed": 19,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_knockback",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_breach",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_mending",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 11,
+      "checks_passed": 11,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_frost_walker",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_frost_walker_mob",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_soul_speed",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 13,
+      "checks_passed": 13,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_soul_speed_mob",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_breath",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_alight",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_golem",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_stings",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_ravager",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_ravager_roars",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_leaves",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_unbreaking",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_friends",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_defends",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "enchants_wolf",
+      "category": "enchants",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "dragons_hurt",
+      "category": "dragons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 21,
+      "checks_passed": 21,
+      "error": null
+    },
+    {
+      "scenario_id": "dragons_enough",
+      "category": "dragons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "dragons_dies",
+      "category": "dragons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 9,
+      "checks_passed": 9,
+      "error": null
+    },
+    {
+      "scenario_id": "dragons_pushes",
+      "category": "dragons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "dragons_breaks",
+      "category": "dragons",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "dragons_end",
+      "category": "dragons",
+      "generated": false,
+      "passed": false,
+      "checks_total": 28,
+      "checks_passed": 21,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_hears_blocks",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 53,
+      "checks_passed": 53,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_hears_world",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 20,
+      "checks_passed": 20,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_hears_entities",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 22,
+      "checks_passed": 22,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_hears_hands",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 18,
+      "checks_passed": 18,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_near",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_some_way",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_edge",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_too_far",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_under_water",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_behind_wool",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_calibrated",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_on_the_way",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_calibrated_to",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_comparator",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_resonance",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_stepped_on",
+      "category": "sculk",
+      "generated": false,
+      "passed": false,
+      "checks_total": 3,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_avoided",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_shriek",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 19,
+      "checks_passed": 19,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_shriek_only",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 19,
+      "checks_passed": 19,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_shriek_peaceful",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 19,
+      "checks_passed": 19,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_catalyst",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "sculk_charge",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_trodden_eggs",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_oak_plate_item",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_stone_plate_item",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_stone_plate_pig",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_stone_plate_player",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_gold_plate_items",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_iron_plate_items",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_plate_bat",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_plate_arrow",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_tripwire_item",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_button_arrow",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_stone_button_arrow",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_ore_pig",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_dripleaf_pig",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_dripleaf_item",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 3,
+      "checks_passed": 3,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_farmland_cow",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_farmland_chicken",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_lily_boat",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_crops_ravager",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_cauldron_fire",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "touch_snow_fire",
+      "category": "sculk",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_evoker_summons",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_evoker_bites",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 2,
+      "checks_passed": 2,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_wololo",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_illusioner",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 4,
+      "checks_passed": 4,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_patrol",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 6,
+      "checks_passed": 6,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_born",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_omen",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 7,
+      "checks_passed": 7,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_raid",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 25,
+      "checks_passed": 25,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_raid_lost",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 5,
+      "checks_passed": 5,
+      "error": null
+    },
+    {
+      "scenario_id": "illager_trader",
+      "category": "illagers",
+      "generated": false,
+      "passed": true,
+      "checks_total": 8,
+      "checks_passed": 8,
       "error": null
     },
     {

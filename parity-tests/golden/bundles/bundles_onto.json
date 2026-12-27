@@ -1,0 +1,716 @@
+{
+  "category": "bundles",
+  "checks": {
+    "back": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 6,
+                    "item": "minecraft:ender_pearl"
+                  },
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "back_too": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 6,
+                    "item": "minecraft:ender_pearl"
+                  },
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "box": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "42": {
+              "count": 6,
+              "item": "minecraft:ender_pearl"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "box_back": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            },
+            "42": {
+              "count": 6,
+              "item": "minecraft:ender_pearl"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "full": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 6,
+                    "item": "minecraft:ender_pearl"
+                  },
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            }
+          }
+        },
+        [
+          "item.bundle.insert_fail"
+        ]
+      ]
+    },
+    "in_a_slot": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            },
+            "42": {
+              "count": 6,
+              "item": "minecraft:ender_pearl"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "merges": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 50,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            },
+            "42": {
+              "count": 6,
+              "item": "minecraft:ender_pearl"
+            }
+          }
+        },
+        [
+          "item.bundle.insert"
+        ]
+      ]
+    },
+    "no_boxes": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "42": {
+              "count": 6,
+              "item": "minecraft:ender_pearl"
+            }
+          }
+        },
+        [
+          "item.bundle.insert_fail"
+        ]
+      ]
+    },
+    "no_swords": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 50,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            },
+            "42": {
+              "count": 6,
+              "item": "minecraft:ender_pearl"
+            }
+          }
+        },
+        [
+          "item.bundle.insert_fail"
+        ]
+      ]
+    },
+    "out": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            }
+          }
+        },
+        [
+          "item.bundle.remove_one"
+        ]
+      ]
+    },
+    "put_pearls": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 6,
+                    "item": "minecraft:ender_pearl"
+                  },
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            }
+          }
+        },
+        [
+          "item.bundle.insert"
+        ]
+      ]
+    },
+    "put_stone": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 16,
+              "item": "minecraft:ender_pearl"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            }
+          }
+        },
+        [
+          "item.bundle.insert"
+        ]
+      ]
+    },
+    "room": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            },
+            "42": {
+              "count": 6,
+              "item": "minecraft:ender_pearl"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "sword": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 50,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            },
+            "42": {
+              "count": 6,
+              "item": "minecraft:ender_pearl"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "sword_right": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            },
+            "42": {
+              "count": 6,
+              "item": "minecraft:ender_pearl"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "take_more": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 6,
+                    "item": "minecraft:ender_pearl"
+                  },
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 10,
+              "item": "minecraft:ender_pearl"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "take_pearls": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "components": {
+                "bundle_contents": [
+                  {
+                    "count": 40,
+                    "item": "minecraft:stone"
+                  }
+                ]
+              },
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "take_stone": {
+      "kind": "exact",
+      "value": [
+        {
+          "cursor": null,
+          "slots": {
+            "36": {
+              "count": 1,
+              "item": "minecraft:bundle"
+            },
+            "38": {
+              "count": 16,
+              "item": "minecraft:ender_pearl"
+            },
+            "39": {
+              "count": 10,
+              "item": "minecraft:stone"
+            },
+            "40": {
+              "count": 1,
+              "item": "minecraft:diamond_sword"
+            },
+            "41": {
+              "count": 1,
+              "item": "minecraft:shulker_box"
+            }
+          }
+        },
+        []
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "785e0c03e0ad675f2d38739917a614cca2f49015ebeafcb48e243e2da061dac5",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T18:22:04.964525+00:00",
+  "scenario_id": "bundles_onto",
+  "scenario_sha256": "37c0dd7e33ab906af458c872eb513e3e6c2026083ddd6fcf894fda82eb23c1fa",
+  "schema_version": 1
+}
