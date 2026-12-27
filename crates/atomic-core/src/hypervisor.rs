@@ -253,7 +253,7 @@ impl Hypervisor {
         if let Some(active) = self.active_tenants.get(&h) {
             return active.inner.lock().settings.online_mode;
         }
-        panel::load_settings(&self.config.data_dir, &host).online_mode
+        panel::load_settings(&self.config.data_dir, &host, self.config.max_view_distance).online_mode
     }
 
     pub fn normalize_host(raw: &str) -> String {
@@ -347,16 +347,9 @@ impl Hypervisor {
         }
 
         let cur_tick = self.global_tick.load(Ordering::Relaxed);
-        let (settings, access, survival_save) = if is_new {
-            // Lists somebody put there beforehand count from the start.
-            (TenantSettings::default(), panel::load_access_lists(&self.config.data_dir, &host), None)
-        } else {
-            (
-                panel::load_settings(&self.config.data_dir, &host),
-                panel::load_access_lists(&self.config.data_dir, &host),
-                survival_persist::load_survival_state(&self.config.data_dir, &host),
-            )
-        };
+        let settings = panel::load_settings(&self.config.data_dir, &host, self.config.max_view_distance);
+        let access = panel::load_access_lists(&self.config.data_dir, &host);
+        let survival_save = if is_new { None } else { survival_persist::load_survival_state(&self.config.data_dir, &host) };
         let runtime = TenantRuntime::new(
             h,
             meta,
@@ -1040,7 +1033,7 @@ impl Hypervisor {
     pub fn get_tenant_settings(&self, raw_host: &str) -> (Option<PersistedTenantMeta>, TenantSettings) {
         let host = self.resolve_host(raw_host);
         let h = AtomicStore::tenant_hash(&host);
-        let settings = panel::load_settings(&self.config.data_dir, &host);
+        let settings = panel::load_settings(&self.config.data_dir, &host, self.config.max_view_distance);
         if let Some(entry) = self.active_tenants.get(&h) {
             let meta = entry.value().inner.lock().meta.clone();
             return (Some(meta), settings);
@@ -1104,7 +1097,7 @@ impl Hypervisor {
 
     pub fn get_access_lists(&self, raw_host: &str) -> (bool, AccessLists) {
         let host = self.resolve_host(raw_host);
-        let settings = panel::load_settings(&self.config.data_dir, &host);
+        let settings = panel::load_settings(&self.config.data_dir, &host, self.config.max_view_distance);
         let lists = panel::load_access_lists(&self.config.data_dir, &host);
         (settings.whitelist_enabled, lists)
     }
@@ -1119,7 +1112,7 @@ impl Hypervisor {
         let h = AtomicStore::tenant_hash(&host);
         panel::save_access_lists(&self.config.data_dir, &host, &lists).map_err(|e| e.to_string())?;
 
-        let mut settings = panel::load_settings(&self.config.data_dir, &host);
+        let mut settings = panel::load_settings(&self.config.data_dir, &host, self.config.max_view_distance);
         if let Some(wl) = whitelist_enabled {
             settings.whitelist_enabled = wl;
             let _ = panel::save_settings(&self.config.data_dir, &host, &settings);
@@ -1211,7 +1204,7 @@ impl Hypervisor {
 
         let snap = self.store.load_tenant(h).map_err(|e| e.to_string())?;
         let meta = snap.meta.ok_or_else(|| "tenant not found".to_string())?;
-        let settings = panel::load_settings(&self.config.data_dir, &host);
+        let settings = panel::load_settings(&self.config.data_dir, &host, self.config.max_view_distance);
         let players: Vec<PersistedPlayerState> = snap.players.values().copied().collect();
 
         let summary = panel::create_cow_backup(

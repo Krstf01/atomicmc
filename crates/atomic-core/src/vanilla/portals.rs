@@ -33,6 +33,7 @@ pub enum Gate {
 #[derive(Debug, Clone, Copy)]
 struct Travel {
     gate: Gate,
+    dimension: Dimension,
     at: BlockPos,
     time: i32,
     inside: bool,
@@ -355,13 +356,13 @@ macro_rules! move_thing {
 impl TenantRuntime {
     /// `Entity.handlePortal` and the blocks entities are inside of, for everything there is.
     pub(crate) fn tick_portals(&self, g: &mut TenantInner, interner: &SectionInterner) {
-        let mut inside: Vec<(i32, Gate, BlockPos)> = Vec::new();
+        let mut inside: Vec<(i32, Dimension, Gate, BlockPos)> = Vec::new();
         {
             let g = &*g;
             let mut look = |id: i32, dim: Dimension, p: [f64; 3], w: f64, h: f64| {
                 let Some(world) = g.world_for(dim) else { return };
                 if let Some((gate, at)) = touched(world, &Aabb::of_entity(p[0], p[1], p[2], w, h)) {
-                    inside.push((id, gate, at));
+                    inside.push((id, dim, gate, at));
                 }
             };
             for p in g.players.values().filter(|p| p.gamemode != 3 && !p.vitals.is_dead && !p.won) {
@@ -380,9 +381,9 @@ impl TenantRuntime {
         }
         inside.retain(|i| g.vehicle_of(i.0).is_none());
         // Players leave at the start of their tick, everything else at the end of its own.
-        for (id, gate, at) in &inside {
+        for (id, dim, gate, at) in &inside {
             if !g.players.contains_key(id) {
-                self.enter_portal(g, *id, *gate, *at);
+                self.enter_portal(g, *id, *dim, *gate, *at);
             }
         }
         let mut ids: Vec<i32> = g.portals.crossings.keys().copied().collect();
@@ -390,9 +391,10 @@ impl TenantRuntime {
         for id in ids {
             self.handle_portal(g, id, interner);
         }
-        for (id, gate, at) in &inside {
-            if g.players.contains_key(id) {
-                self.enter_portal(g, *id, *gate, *at);
+        for (id, dim, gate, at) in &inside {
+            // Handling a portal above can already have moved the player to another dimension.
+            if g.players.get(id).is_some_and(|p| p.dimension == *dim) {
+                self.enter_portal(g, *id, *dim, *gate, *at);
             }
         }
         if !g.block_entities.resting.is_empty() {
@@ -415,12 +417,11 @@ impl TenantRuntime {
     }
 
     /// `entityInside` of the portal blocks, `setAsInsidePortal`
-    fn enter_portal(&self, g: &mut TenantInner, id: i32, gate: Gate, at: BlockPos) {
+    fn enter_portal(&self, g: &mut TenantInner, id: i32, dim: Dimension, gate: Gate, at: BlockPos) {
         let kind = g.mobs.iter().find(|m| m.entity_id == id).map_or("", |m| m.def().name);
         if matches!(kind, "ender_dragon" | "wither") {
             return;
         }
-        let Some(dim) = where_is(g, id).map(|b| b.0) else { return };
         if gate == Gate::Gateway {
             if g.block_entities.resting.contains_key(&(dim, at)) {
                 return;
@@ -437,12 +438,12 @@ impl TenantRuntime {
             return;
         }
         match &mut c.travel {
-            Some(t) if t.gate == gate => {
+            Some(t) if t.gate == gate && t.dimension == dim => {
                 if !t.inside {
                     (t.at, t.inside) = (at, true);
                 }
             }
-            t => *t = Some(Travel { gate, at, time: 0, inside: true }),
+            t => *t = Some(Travel { gate, dimension: dim, at, time: 0, inside: true }),
         }
     }
 
@@ -455,9 +456,12 @@ impl TenantRuntime {
 
     fn handle_portal(&self, g: &mut TenantInner, id: i32, interner: &SectionInterner) {
         let Some(mut c) = g.portals.crossings.get(&id).copied() else { return };
-        if where_is(g, id).is_none() {
+        let Some((dim, ..)) = where_is(g, id) else {
             g.portals.crossings.remove(&id);
             return;
+        };
+        if c.travel.is_some_and(|t| t.dimension != dim) {
+            c.travel = None;
         }
         c.cooldown = (c.cooldown - 1).max(0);
         if let Some(mut t) = c.travel {

@@ -636,7 +636,7 @@ impl TenantRuntime {
             encode_change_difficulty(g.settings.difficulty, false, comp),
             encode_set_experience(p.vitals.xp_progress, p.vitals.xp_level, p.vitals.xp_total, comp),
         ];
-        out.extend(self.level_info(g));
+        out.extend(self.level_info(g, dim));
         out.extend(self.permission_packets(g, p));
         out.extend(self.player_info(g, p, true));
         out.push(encode_player_abilities(ability_flags(p.gamemode, p.flying), 0.05, 0.1, comp));
@@ -654,7 +654,7 @@ impl TenantRuntime {
     }
 
     /// `PlayerList.sendLevelInfo`
-    pub(crate) fn level_info(&self, g: &TenantInner) -> Vec<bytes::Bytes> {
+    pub(crate) fn level_info(&self, g: &TenantInner, dim: Dimension) -> Vec<bytes::Bytes> {
         let comp = self.compression;
         let mut out = vec![
             g.state.border.unwrap_or_default().initialize(comp),
@@ -666,7 +666,7 @@ impl TenantRuntime {
             ),
             encode_default_spawn_position(g.spawn_point(), g.spawn_angle(), comp),
         ];
-        if g.raining {
+        if dim == Dimension::Overworld && g.raining {
             out.push(encode_game_event(1, 0.0, comp));
             out.push(encode_game_event(7, g.state.weather.rain_level, comp));
             out.push(encode_game_event(8, g.state.weather.thunder_level, comp));
@@ -701,6 +701,7 @@ impl TenantRuntime {
     /// The client loses every chunk it has (`ChunkMap.updatePlayerStatus` on removal).
     pub(crate) fn forget_chunks(&self, g: &mut TenantInner, eid: i32) {
         let Some(p) = g.players.get_mut(&eid) else { return };
+        p.chunk_sender.epoch += 1;
         for c in std::mem::take(&mut p.loaded_chunks) {
             if !p.chunk_sender.drop_chunk(c) {
                 let _ = p.tx.try_send(encode_unload_chunk(c.x, c.z, self.compression));

@@ -1,0 +1,44 @@
+{
+  "category": "portals",
+  "checks": {
+    "client_sees_fountain": {
+      "kind": "exact",
+      "value": true
+    },
+    "dragon_spawned": {
+      "kind": "exact",
+      "value": true
+    },
+    "entered_end": {
+      "kind": "exact",
+      "value": "minecraft:the_end"
+    },
+    "fountain_at_surface": {
+      "kind": "exact",
+      "value": true
+    },
+    "fountain_closed": {
+      "kind": "exact",
+      "value": true
+    },
+    "no_credits_on_entry": {
+      "kind": "exact",
+      "value": true
+    },
+    "no_rain_in_end": {
+      "kind": "exact",
+      "value": true
+    },
+    "rain_before_entering": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "b7d07bad09c85cd4e4b68970f6b7d08e006ca2d58c24f3bb0e7cbb2a6a641827",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T00:41:03.799022+00:00",
+  "scenario_id": "portal_first_end",
+  "scenario_sha256": "7fa23d62d994042bb6da087f459589608f5b66fdc31470b9dfc8efdf70934ecf",
+  "schema_version": 1
+}

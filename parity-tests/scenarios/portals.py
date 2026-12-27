@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from harness.dsl import Scenario, ScenarioContext
 
@@ -202,6 +203,41 @@ def _gateway(ctx: ScenarioContext) -> None:
     ctx.record_check("cooldown", _cooldown(ask("data get entity @e[tag=p,limit=1] PortalCooldown")))
 
 
+def _first_end(ctx: ScenarioContext) -> None:
+    """Enter an unexplored End from a rainy Overworld through an End portal."""
+    ask = ctx.ask
+    x, z = int(ctx.bot.x // 1), int(ctx.bot.z // 1)
+    ask("gamemode creative")
+    ask(f"fill {x-1} 218 {z-1} {x+1} 218 {z+1} stone")
+    ask(f"fill {x-1} 219 {z-1} {x+1} 219 {z+1} end_portal")
+    ask("weather rain 600s")
+    ctx.record_check("rain_before_entering", ctx.bot.drain_until(lambda c: c.game_events.get(7, 0) >= 1.0, timeout=15))
+    ctx.bot.game_events.clear()
+    ask(f"tp {ME} {x+0.5} 219 {z+0.5}")
+    _settle(ctx, "the_end", timeout=90)
+    ctx.record_check("entered_end", ctx.bot.dimension)
+    ctx.record_check("no_credits_on_entry", 4 not in ctx.bot.game_events)
+    ctx.record_check("no_rain_in_end", ctx.bot.game_events.get(7, 0) == 0)
+
+    def passes(command: str) -> bool:
+        return any("commands.execute.conditional.pass" in line for line in ask(f"execute in the_end {command}"))
+
+    deadline = time.monotonic() + 90
+    dragon_spawned = False
+    while time.monotonic() < deadline:
+        dragon_spawned = passes("positioned 0 128 0 if entity @e[type=ender_dragon,distance=..192]")
+        if dragon_spawned:
+            break
+        ctx.bot.drain(0.25)
+    ctx.record_check("dragon_spawned", dragon_spawned)
+    at_surface = "positioned 0 0 0 positioned over motion_blocking_no_leaves"
+    ctx.record_check("fountain_at_surface", passes(f"{at_surface} if block ~ ~-1 ~ bedrock"))
+    ctx.record_check("fountain_closed", passes(f"{at_surface} if block ~1 ~-4 ~ air"))
+    ask(f"execute in the_end {at_surface} run tp {ME} ~ ~ ~")
+    _settle(ctx, "the_end")
+    ctx.record_check("client_sees_fountain", ctx.bot.get_block_from_chunks(0, int(ctx.bot.y) - 1, 0) == "minecraft:bedrock")
+
+
 def get_scenarios() -> list[Scenario]:
     def make(name: str, run, **kw) -> Scenario:
         kw.setdefault("use_tick_freeze", False)
@@ -215,4 +251,5 @@ def get_scenarios() -> list[Scenario]:
         make("others", _others),
         make("end", _end),
         make("gateway", _gateway),
+        make("first_end", _first_end, level_type="normal", needs_fresh_server=True),
     ]

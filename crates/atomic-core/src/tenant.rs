@@ -194,6 +194,8 @@ pub struct ChunkSender {
     /// Chunks in view whose terrain is still being generated.
     pub waiting: Vec<ChunkPos>,
     pub pending: Vec<ChunkPos>,
+    /// Invalidates batches prepared before a respawn or dimension transition.
+    pub epoch: u64,
     pub desired_per_tick: f32,
     pub quota: f32,
     pub unacked: i32,
@@ -202,7 +204,7 @@ pub struct ChunkSender {
 
 impl Default for ChunkSender {
     fn default() -> Self {
-        ChunkSender { waiting: Vec::new(), pending: Vec::new(), desired_per_tick: 9.0, quota: 0.0, unacked: 0, max_unacked: 1 }
+        ChunkSender { waiting: Vec::new(), pending: Vec::new(), epoch: 0, desired_per_tick: 9.0, quota: 0.0, unacked: 0, max_unacked: 1 }
     }
 }
 
@@ -273,7 +275,6 @@ impl ChunkSender {
         }
         let mut batch: Vec<ChunkPos> = self.pending.drain(..n).collect();
         batch.sort_by_key(d2);
-        self.unacked += 1;
         self.quota -= batch.len() as f32;
         Some(batch)
     }
@@ -1150,7 +1151,7 @@ impl TenantRuntime {
         out.push(encode_server_data(&Text::lit(g.meta.motd.clone()), comp));
         out.push(msg.clone());
         out.push(list_players(g.players.values(), comp));
-        out.extend(self.level_info(g));
+        out.extend(self.level_info(g, dim));
         out.push(encode_set_center_chunk(p.center_chunk.x, p.center_chunk.z, comp));
         out.push(encode_set_render_distance(p.view_distance, comp));
         out.push(encode_set_simulation_distance(login.simulation_distance, comp));
@@ -1601,7 +1602,7 @@ impl TenantRuntime {
         }
         let p = &guard.players[&entity_id];
         let mut out = vec![encode_player_abilities(crate::vanilla::player_sync::ability_flags(gm, p.flying), 0.05, 0.1, comp)];
-        out.extend(self.level_info(guard));
+        out.extend(self.level_info(guard, target_dim));
         out.extend(self.player_info(guard, p, true));
         for b in out {
             let _ = tx.try_send(b);
@@ -2310,7 +2311,7 @@ impl TenantRuntime {
     ) -> TenantTickResult {
         let _live = atomic_world::source::Live::enter();
         let mut guard = self.inner.lock();
-        let mut chunk_jobs: Vec<(i32, crate::net::PacketTx, Arc<WorldSource>, Vec<(ChunkPos, ChunkSnapshot)>)> = Vec::new();
+        let mut chunk_jobs = Vec::new();
         self.last_active_tick.store(global_tick, Ordering::Relaxed);
         let mut timings = SubsystemTimings::default();
 
@@ -2396,8 +2397,7 @@ impl TenantRuntime {
                 p.chunk_sender.poll_generation(p.center_chunk, w);
                 let Some(batch) = p.chunk_sender.next_batch(p.center_chunk) else { continue };
                 fresh.extend(batch.iter().filter(|c| !populated.has(p.dimension, **c)).map(|c| (p.dimension, *c)));
-                let snaps = batch.into_iter().map(|c| (c, w.snapshot(c))).collect();
-                chunk_jobs.push((p.entity_id, p.tx.clone(), w.source.clone(), snaps));
+                chunk_jobs.push((p.entity_id, p.chunk_sender.epoch, batch));
             }
             if !guard.unpopulated.is_empty() && global_tick % 5 == 0 {
                 let mut l = std::mem::take(&mut guard.unpopulated);
@@ -2967,12 +2967,21 @@ impl TenantRuntime {
             }
             guard.last_flush_tick = global_tick;
         }
-        let extra: Vec<Vec<Bytes>> = chunk_jobs
-            .iter()
-            .map(|(eid, _, _, snaps)| {
-                let l: Vec<ChunkPos> = snaps.iter().map(|(c, _)| *c).collect();
-                let dim = guard.players.get(eid).map_or(Dimension::Overworld, |p| p.dimension);
-                crate::vanilla::block_sync::chunk_block_entities(&guard, dim, &l, comp)
+        // A portal can replace the player's world during this tick. Take snapshots
+        // after simulation so the batch includes the latest world changes.
+        let chunk_jobs: Vec<_> = chunk_jobs
+            .into_iter()
+            .filter_map(|(eid, epoch, mut batch)| {
+                let p = guard.players.get(&eid).filter(|p| p.chunk_sender.epoch == epoch)?;
+                batch.retain(|c| p.loaded_chunks.contains(c));
+                if batch.is_empty() {
+                    return None;
+                }
+                let dim = p.dimension;
+                let extra = crate::vanilla::block_sync::chunk_block_entities(&guard, dim, &batch, comp);
+                let w = guard.world_for_mut(dim);
+                let snaps: Vec<_> = batch.into_iter().map(|c| (c, w.snapshot(c))).collect();
+                Some((eid, epoch, w.source.clone(), snaps, extra))
             })
             .collect();
         let player_breaks = std::mem::take(&mut guard.pending_player_breaks);
@@ -2983,16 +2992,20 @@ impl TenantRuntime {
             self.handle_dig(eid, &act, self.game_time.load(Ordering::Relaxed), interner);
         }
         // Chunk encoding happens off the tenant lock.
-        for ((_, tx, source, snaps), extra) in chunk_jobs.into_iter().zip(extra) {
-            let _ = tx.try_send(encode_chunk_batch_start(comp));
+        for (eid, epoch, source, snaps, extra) in chunk_jobs {
             let count = snaps.len() as i32;
-            for (cpos, snap) in &snaps {
-                let _ = tx.try_send(encode_chunk_from_snapshot(&source, *cpos, snap, comp, interner, wire_cache));
+            let chunks = snaps.iter().map(|(c, snap)| encode_chunk_from_snapshot(&source, *c, snap, comp, interner, wire_cache)).collect::<Vec<_>>();
+            // Serialize enqueueing with respawn and dimension changes, which can
+            // also happen from a connection task while the batch is encoding.
+            let mut g = self.inner.lock();
+            if let Some(p) = g.players.get_mut(&eid).filter(|p| p.chunk_sender.epoch == epoch) {
+                p.chunk_sender.unacked += 1;
+                let _ = p.tx.try_send(encode_chunk_batch_start(comp));
+                for pkt in chunks.into_iter().chain(extra) {
+                    let _ = p.tx.try_send(pkt);
+                }
+                let _ = p.tx.try_send(encode_chunk_batch_finished(count, comp));
             }
-            for b in extra {
-                let _ = tx.try_send(b);
-            }
-            let _ = tx.try_send(encode_chunk_batch_finished(count, comp));
         }
 
         TenantTickResult {

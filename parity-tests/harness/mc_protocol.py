@@ -62,6 +62,7 @@ CB_PLAYER_CHAT = 0x3A
 CB_ENTITY_EVENT = 0x1E
 CB_ENTITY_POSITION_SYNC = 0x1F
 CB_EXPLODE = 0x20
+CB_GAME_EVENT = 0x22
 CB_HURT_ANIMATION = 0x24
 CB_KEEP_ALIVE = 0x26
 CB_LEVEL_CHUNK_WITH_LIGHT = 0x27
@@ -78,6 +79,7 @@ CB_REMOVE_ENTITIES = 0x46
 CB_REMOVE_MOB_EFFECT = 0x47
 CB_RESPAWN = 0x4B
 CB_SECTION_BLOCKS_UPDATE = 0x4D
+CB_SET_CHUNK_CACHE_RADIUS = 0x58
 CB_SET_ENTITY_DATA = 0x5C
 CB_SET_ENTITY_MOTION = 0x5E
 CB_SET_EXPERIENCE = 0x60
@@ -676,6 +678,8 @@ class ProtocolClient:
         # Live client state
         self.entity_id: int = 0
         self.dimension: str = "minecraft:overworld"
+        self.view_distance: int = 0
+        self.game_events: dict[int, float] = {}
         self.min_y: int = -64
         self.num_sections: int = 24
         self.x: float = 0.0
@@ -974,6 +978,11 @@ class ProtocolClient:
                 self._send_packet(SB_KEEP_ALIVE, struct.pack(">q", ka_id))
             elif pid == CB_CHUNK_BATCH_FINISHED:
                 self._send_packet(SB_CHUNK_BATCH_RECEIVED, struct.pack(">f", 20.0))
+            elif pid == CB_GAME_EVENT:
+                event, value = struct.unpack(">Bf", payload)
+                self.game_events[event] = value
+            elif pid == CB_SET_CHUNK_CACHE_RADIUS:
+                self.view_distance = PacketReader(payload).read_varint()
             elif pid == CB_LOGIN:
                 r = PacketReader(payload)
                 self.entity_id = r.read_i32()
@@ -982,7 +991,7 @@ class ProtocolClient:
                 for _ in range(dim_cnt):
                     r.read_str()
                 _max_players = r.read_varint()
-                _vd = r.read_varint()
+                self.view_distance = r.read_varint()
                 _sd = r.read_varint()
                 _rdi = r.read_bool()
                 _ers = r.read_bool()

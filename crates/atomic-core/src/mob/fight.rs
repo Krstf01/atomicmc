@@ -11,6 +11,7 @@ use crate::vanilla::nbt::Tag;
 use atomic_protocol::text::Text;
 use atomic_protocol::types::BlockPos;
 use atomic_world::live::{dragon_work, DragonWork};
+use atomic_world::overlay::TenantWorld;
 use atomic_world::physics::Aabb;
 use atomic_world::section::SectionInterner;
 use atomic_world::vredstone::{rel, Dir};
@@ -42,6 +43,8 @@ pub struct Fight {
     /// Gateways still to come, the next one last.
     gateways: Vec<i32>,
     #[serde(skip)]
+    checked_legacy_fountain: bool,
+    #[serde(skip)]
     pub crystals_alive: i32,
     /// Ticks since the dragon was seen, crystals were counted and players were looked for.
     #[serde(skip)]
@@ -69,6 +72,7 @@ impl Fight {
             dragon: None,
             portal: None,
             gateways,
+            checked_legacy_fountain: false,
             crystals_alive: 0,
             since: [0, 0, 20],
             stage: None,
@@ -84,6 +88,19 @@ impl Fight {
 
 fn named(st: u16, n: &str) -> bool {
     atomic_data::block_def_for_state(st).name == n
+}
+
+/// The podium straddles the four chunks at the origin. Require real terrain
+/// before reading its height or placing blocks into any of those chunks.
+fn fountain_chunks_ready(w: &TenantWorld) -> bool {
+    let mut ready = true;
+    for x in -1..=0 {
+        for z in -1..=0 {
+            let c = ChunkPos::new(x, z);
+            ready &= w.pinned.contains_key(&c) || w.source.request(c).is_some();
+        }
+    }
+    ready
 }
 
 /// Whether the fountain stands around this bedrock column.
@@ -190,10 +207,20 @@ impl TenantRuntime {
             g.state.fight = Some(Box::new(f));
             return;
         }
-        let loaded = (-8..=8).all(|x| g.world_for_mut(END).awake((x * 16) as f64, 128.0));
+        let w = g.world_for_mut(END);
+        let fountain_ready = fountain_chunks_ready(w);
+        let mut loaded = fountain_ready;
+        for x in -8..=8 {
+            loaded &= w.awake((x * 16) as f64, 128.0);
+        }
+        if fountain_ready && !f.checked_legacy_fountain {
+            self.repair_legacy_fountain(g, &mut f, interner);
+            f.checked_legacy_fountain = true;
+        }
         if f.needs_scan && loaded {
             self.scan_end(g, &mut f, interner);
             f.needs_scan = false;
+            g.survival_dirty = true;
         }
         if let Some((stage, time)) = f.stage {
             f.stage = Some((stage, time + 1));
@@ -216,6 +243,31 @@ impl TenantRuntime {
             }
         }
         g.state.fight = Some(Box::new(f));
+    }
+
+    /// Old saves could place the podium at the minimum height while the center
+    /// chunk was still generating. Only relocate that pattern under real terrain.
+    fn repair_legacy_fountain(&self, g: &mut TenantInner, f: &mut Fight, interner: &SectionInterner) {
+        let low = END.min_y() + 1;
+        let Some(old) = f.portal().filter(|p| *p == BlockPos::new(0, low, 0)) else { return };
+        let w = g.world_for_mut(END);
+        let surface = w.base(ChunkPos::new(0, 0)).heights.get(HeightmapKind::MotionBlockingNoLeaves)[0] as i32 - 1;
+        let top = w.height(HeightmapKind::MotionBlockingNoLeaves, 0, 0) - 1;
+        if surface <= old.y + 3 || top <= old.y + 3 || !is_fountain(g, old) {
+            return;
+        }
+        let mut active = false;
+        for x in -2..=2 {
+            for z in -2..=2 {
+                let p = BlockPos::new(x, old.y, z);
+                if g.world_for_mut(END).get_block(p) == blocks::END_PORTAL {
+                    self.set_state(g, END, interner, p, blocks::AIR, 3);
+                    active = true;
+                }
+            }
+        }
+        f.portal = None;
+        self.fountain(g, f, active, interner);
     }
 
     /// `scanState`
@@ -262,6 +314,7 @@ impl TenantRuntime {
         let p = BlockPos::new(p.x, p.y.max(low), p.z);
         f.portal = Some((p.x, p.y, p.z));
         self.end_work(g, DragonWork::Fountain { at: p, active }, interner);
+        g.survival_dirty = true;
     }
 
     fn end_work(&self, g: &mut TenantInner, w: DragonWork, interner: &SectionInterner) {

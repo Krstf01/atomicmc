@@ -91,12 +91,12 @@ impl Default for TenantSettings {
     }
 }
 
-pub fn load_settings(data_dir: &Path, host: &str) -> TenantSettings {
+pub fn load_settings(data_dir: &Path, host: &str, default_view_distance: i32) -> TenantSettings {
     let p = atomic_meta_dir(data_dir, host).join("settings.json");
     fs::read_to_string(p)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_else(|| TenantSettings { view_distance: default_view_distance, ..TenantSettings::default() })
 }
 
 pub fn save_settings(data_dir: &Path, host: &str, settings: &TenantSettings) -> std::io::Result<()> {
