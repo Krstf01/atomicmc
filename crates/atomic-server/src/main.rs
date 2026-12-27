@@ -52,6 +52,14 @@ struct Args {
     #[arg(long, default_value_t = 2)]
     tick_threads: usize,
 
+    /// Minimum number of active worlds before using the parallel tick worker pool.
+    #[arg(long, default_value_t = 2)]
+    parallel_tick_min: usize,
+
+    /// Retain recent per-tick timings for GET /api/v1/tick-profile.
+    #[arg(long)]
+    profile_ticks: bool,
+
     /// Dedicated chunk generation & Zlib compression worker threads (0 = auto-detect up to 4 cores)
     #[arg(long, default_value_t = 0)]
     chunk_threads: usize,
@@ -131,6 +139,8 @@ fn main() {
             hibernate_grace_ticks: args.hibernate_ticks,
             wire_cache_entries: args.wire_cache,
             tick_threads: args.tick_threads,
+            parallel_tick_min: args.parallel_tick_min.max(1),
+            profile_ticks: args.profile_ticks,
             chunk_threads: if args.chunk_threads == 0 {
                 std::thread::available_parallelism()
                     .map(|n| n.get().saturating_sub(2).clamp(2, 4))

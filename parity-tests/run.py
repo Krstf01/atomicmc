@@ -34,7 +34,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
-ROOT_OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
+ROOT_OUT = os.path.abspath(os.environ.get("PARITY_ARTIFACT_DIR", os.path.join(os.path.dirname(__file__), "out")))
 
 from harness.comparator import evaluate_check
 from harness.dsl import Scenario, ScenarioContext
@@ -363,6 +363,7 @@ def main() -> int:
                 print(f"GOLDEN INTEGRITY ERROR: {e}", file=sys.stderr)
                 return 3
 
+    os.makedirs(ROOT_OUT, exist_ok=True)
     raw_results = execute_scenarios(args.target, scenarios, jobs=args.jobs, base_port=args.base_port)
 
     if args.record:
@@ -449,10 +450,8 @@ def main() -> int:
         })
 
     # Full per-check dump for engineering triage (gitignored; not part of the published report).
-    _dump_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "out")
-    os.makedirs(_dump_dir, exist_ok=True)
     _suffix = "" if not args.filter else "_" + "".join(ch if ch.isalnum() else "_" for ch in args.filter)[:60]
-    with open(os.path.join(_dump_dir, f"last_{args.target}_compare{_suffix}.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(ROOT_OUT, f"last_{args.target}_compare{_suffix}.json"), "w", encoding="utf-8") as f:
         json.dump(compared_scenarios, f, indent=1, default=str)
 
     # Load Paper-vs-Paper selftest summary if available

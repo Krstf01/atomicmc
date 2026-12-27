@@ -44,9 +44,52 @@ To try multiple worlds, point multiple local hostnames at the server and connect
 
 ## Density benchmarks
 
-A historical Windows 11 run on a six-core Intel i5-9400F recorded **4,000 connected players across 4,000 worlds at 20 TPS**, using **110.53 MB** of resident process memory. A separate SMP workload recorded **1,000 connected players across 100 worlds at 20 TPS**. These numbers describe those workloads and builds. World activity, exploration, view distance, and hardware affect the result.
+**Current cold-world run, December 27, 2026.** AtomicMC `f97fed2` ran on an **Intel Core i5-9400F (6 cores / 6 threads, 2.90 GHz base)** with **32 GiB DDR4-2400**, an **MSI M450 1 TB NVMe SSD**, and **Windows 11 Pro build 26300**. Each tier started a fresh AtomicMC process and data directory with unique seeds, one Java 1.21.8 protocol bot per world, view distance 4, and ambient mobs enabled.
 
-[Density results](benchmarks/results_round3.json) · [SMP results](benchmarks/results_smp.json) · [Reproduce the benchmark](benchmarks/bench_suite.py)
+| Worlds requested | Peak players online | Observed TPS at full load | Mean sampled MSPT at full load | Peak server RAM¹ | Outcome |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 5 | 5 | 19.95 | 7.11 | 686.80 MiB | Completed |
+| 10 | 10 | 19.95 | 14.66 | 701.64 MiB | Completed |
+| 20 | 16 | — | — | 1,074.09 MiB | Stopped after the cold-join run timed out |
+| 20, retry | 6 | — | — | 615.83 MiB | Stopped during joins after eight consecutive host CPU samples at or above 92% |
+
+¹ Peak resident memory of the shared server process across each run, including cold generation.
+
+**Ten worlds is the highest fully verified tier in this run.** Startup was the limiting phase. The 20-world retry hit the CPU guard with at least 14.59 GiB of RAM still available, so the ladder stopped before 50. The maximum number of already-running worlds remains unmeasured.
+
+[Method and detailed results](benchmarks/density_f97fed2.md) · [Raw samples](benchmarks/results_density_f97fed2.json) · [Windows benchmark runner](benchmarks/density_ladder.py)
+
+### Pre-generated worlds
+
+On the same host and server build, **20 pre-generated Survival worlds** completed a 45-second hold with one moving bot per world and ambient mobs enabled. In the final full-load window, the server averaged **19.79 observed TPS** and **28.62 sampled MSPT**, at **390.64 MiB** peak resident memory across the run.
+
+| Worlds | Full-view join ramp | Observed TPS | Mean sampled MSPT | Peak resident RAM |
+| ---: | ---: | ---: | ---: | ---: |
+| 5 | 0.46 s | 20.05 | 7.56 | 305.39 MiB |
+| 10 | 1.12 s | 19.95 | 14.87 | 348.54 MiB |
+| 20 | 2.44 s | 19.79 | 28.62 | 390.64 MiB |
+| 25, paced joins | — | 16.88¹ | 54.52¹ | 418.10 MiB |
+
+¹ Eight seconds with all 25 players connected, ending at the host CPU guard. The 25- and 50-world burst-join attempts hit the tick guard before completing a hold. Twenty is the highest verified tier under the run’s limits.
+
+[Warm-world method and results](benchmarks/density_warm_f97fed2.md) · [Raw warm-world samples](benchmarks/results_density_warm_f97fed2.json)
+
+### Parallel-tick candidate
+
+On the same host, lowering the tick-pool threshold from 32 to **2 active worlds** (working tree on `f97fed2`, uncommitted) changed the pre-generated results to:
+
+| Worlds | Full-view join ramp | Observed TPS | Mean sampled MSPT | Peak resident RAM | Outcome |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 5 | 0.40 s | 20.04 | 4.02 | 237.63 MiB | Completed |
+| 10 | 0.69 s | 20.00 | 7.98 | 322.65 MiB | Completed |
+| 20 | 1.59 s | 19.62 | 18.22 | 479.93 MiB | Completed |
+| 25, paced joins | 8.14 s | 19.58 | 22.63 | 454.81 MiB | Completed |
+| 25, burst joins | 2.27 s | 19.47 | 22.29 | 457.48 MiB | Full hold; just under the 19.5 TPS steady gate |
+| 50, burst joins | — | — | — | 375.04 MiB | Tick guard during joins after all 50 connected |
+
+The candidate cold ladder completed 5 worlds at 19.98 TPS / 4.56 MSPT (9.38 s ramp) and 10 worlds at 20.00 TPS / 9.03 MSPT (43.60 s ramp); 20 worlds stopped with 16 joined and 4 failed. The candidate runs disabled the whole-host CPU guard (`--host-cpu-guard-pct 101`) because background desktop load tripped it on the baseline too; minimum available commit stayed above 9.17 GiB. Repeated parity checks attributed the three flagged full-suite mismatches to baseline flakiness; details and caveats are in the [parallel-tick report](benchmarks/scheduler_tick_parallelism.md) · [candidate cold samples](benchmarks/results_density_scheduler.json) · [candidate warm samples](benchmarks/results_density_warm_scheduler.json).
+
+Earlier builds reached 4,000 connected players across 4,000 worlds in a historical density workload and 1,000 connected players across 100 worlds in a historical SMP workload. The results describe their respective builds and workloads. [Historical density results](benchmarks/results_round3.json) · [Historical SMP results](benchmarks/results_smp.json)
 
 ## Roadmap and contributions
 

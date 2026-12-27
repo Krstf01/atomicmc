@@ -6,7 +6,7 @@ mod survival;
 
 use atomic_protocol::ids::*;
 use atomic_protocol::packets::*;
-use atomic_protocol::types::{try_decode_frame, BlockPos, PacketReader};
+use atomic_protocol::types::{build_packet, try_decode_frame, BlockPos, PacketReader};
 use atomic_protocol::PROTOCOL_VERSION;
 use bytes::BytesMut;
 use clap::{Parser, Subcommand};
@@ -78,6 +78,18 @@ enum Command {
         hold_secs: u64,
         #[arg(long, default_value_t = 64)]
         join_concurrency: usize,
+        /// Time allowed for all cold joins before the hold window starts.
+        #[arg(long, default_value_t = 60)]
+        join_deadline_secs: u64,
+        /// First hostname index, for preparing additional worlds without revisiting earlier ones.
+        #[arg(long, default_value_t = 0)]
+        first_tenant: usize,
+        /// Fill each initial chunk view, then disconnect without the gameplay hold.
+        #[arg(long, conflicts_with = "warm_play")]
+        prepare_view: bool,
+        /// Wait for the full initial view and walk inside it without exploring fresh terrain.
+        #[arg(long)]
+        warm_play: bool,
         #[arg(long, default_value = "d")]
         prefix: String,
     },
@@ -460,6 +472,7 @@ impl BotSession {
                         play_cb::LEVEL_CHUNK_WITH_LIGHT => {
                             self.chunks_received += 1;
                         }
+                        play_cb::DISCONNECT => return Err("server disconnected the bot".into()),
                         play_cb::SYSTEM_CHAT => {
                             if let Some(txt) = extract_nbt_text(&payload) {
                                 self.chat_messages.push(txt);
@@ -482,6 +495,21 @@ impl BotSession {
             }
         }
         Ok(rx_packets)
+    }
+
+    async fn load_view(&mut self, view_distance: i8) -> Result<(), String> {
+        let target = (2 * view_distance.max(2) as usize + 1).pow(2);
+        let loaded = build_packet(play_sb::PLAYER_LOADED, self.compression, |_| {});
+        self.stream.write_all(&loaded).await.map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while self.chunks_received < target {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(format!("initial view incomplete: {}/{target} chunks", self.chunks_received));
+            }
+            self.drain_for(remaining.min(Duration::from_millis(100))).await?;
+        }
+        Ok(())
     }
 }
 
@@ -781,6 +809,10 @@ async fn main() {
             view_distance,
             hold_secs,
             join_concurrency,
+            join_deadline_secs,
+            first_tenant,
+            prepare_view,
+            warm_play,
             prefix,
         } => {
             let total_bots = tenants * players_per_tenant;
@@ -791,12 +823,13 @@ async fn main() {
             let packets_rx = Arc::new(AtomicU64::new(0));
             let actions_sent = Arc::new(AtomicU64::new(0));
             let playable_sum_us = Arc::new(AtomicU64::new(0));
+            let disconnected = Arc::new(AtomicU64::new(0));
 
             let t_start = Instant::now();
-            let barrier = Arc::new(tokio::sync::Notify::new());
+            let (stop, _) = tokio::sync::watch::channel(false);
             let mut handles = Vec::with_capacity(total_bots);
 
-            for t_idx in 0..tenants {
+            for t_idx in first_tenant..first_tenant + tenants {
                 let host = format!("{prefix}{t_idx:06}.atomic.local");
                 for p_idx in 0..players_per_tenant {
                     let addr_c = addr.clone();
@@ -809,15 +842,33 @@ async fn main() {
                     let pkts_c = Arc::clone(&packets_rx);
                     let acts_c = Arc::clone(&actions_sent);
                     let play_c = Arc::clone(&playable_sum_us);
-                    let bar_c = Arc::clone(&barrier);
+                    let disconnected_c = Arc::clone(&disconnected);
+                    let mut stop_c = stop.subscribe();
 
                     handles.push(tokio::spawn(async move {
-                        let permit = sem_c.acquire().await.unwrap();
-                        let bot_res = BotSession::connect(&addr_c, &host_c, &user, view_distance).await;
+                        let permit = tokio::select! {
+                            biased;
+                            _ = stop_c.changed() => return,
+                            permit = sem_c.acquire() => permit.unwrap(),
+                        };
+                        let bot_res = tokio::select! {
+                            biased;
+                            _ = stop_c.changed() => return,
+                            result = async {
+                                let mut bot = BotSession::connect(&addr_c, &host_c, &user, view_distance).await?;
+                                if prepare_view || warm_play {
+                                    bot.load_view(view_distance).await?;
+                                }
+                                Ok::<_, String>(bot)
+                            } => result,
+                        };
                         drop(permit);
                         let mut bot = match bot_res {
                             Ok(b) => b,
-                            Err(_) => {
+                            Err(error) => {
+                                if prepare_view || warm_play {
+                                    eprintln!("{host_c}: {error}");
+                                }
                                 failed_c.fetch_add(1, Ordering::Relaxed);
                                 return;
                             }
@@ -825,19 +876,35 @@ async fn main() {
                         joined_c.fetch_add(1, Ordering::Relaxed);
                         chunks_c.fetch_add(bot.chunks_received as u64, Ordering::Relaxed);
                         play_c.fetch_add((bot.playable_ms * 1000.0) as u64, Ordering::Relaxed);
+                        if prepare_view {
+                            return;
+                        }
 
                         // Realistic active gameplay loop while all tenants run concurrently!
+                        let inward_x = if bot.x.rem_euclid(16.0) < 8.0 { 0.35 } else { -0.35 };
+                        let inward_z = if bot.z.rem_euclid(16.0) < 8.0 { 0.15 } else { -0.15 };
                         let mut seq = 1i32;
                         let mut step = 0u32;
-                        let notified = bar_c.notified();
-                        tokio::pin!(notified);
                         let mut ticker = tokio::time::interval(Duration::from_millis(500));
                         loop {
                             tokio::select! {
-                                _ = &mut notified => break,
+                                biased;
+                                _ = stop_c.changed() => break,
                                 _ = ticker.tick() => {
                                     step += 1;
-                                    // Walk smoothly
+                                    if warm_play {
+                                        let direction = if step % 2 == 1 { 1.0 } else { -1.0 };
+                                        if bot.send_move(inward_x * direction, inward_z * direction, (step as f32 * 15.0) % 360.0).await.is_err() {
+                                            disconnected_c.fetch_add(1, Ordering::Relaxed);
+                                            break;
+                                        }
+                                        acts_c.fetch_add(1, Ordering::Relaxed);
+                                        match bot.drain_for(Duration::from_millis(50)).await {
+                                            Ok(n) => { pkts_c.fetch_add(n as u64, Ordering::Relaxed); }
+                                            Err(_) => { disconnected_c.fetch_add(1, Ordering::Relaxed); break; }
+                                        }
+                                        continue;
+                                    }
                                     let dx = if step % 2 == 0 { 0.35 } else { -0.35 };
                                     let _ = bot.send_move(dx, 0.15, (step as f32 * 15.0) % 360.0).await;
                                     acts_c.fetch_add(1, Ordering::Relaxed);
@@ -865,18 +932,21 @@ async fn main() {
             }
 
             // Wait until all joins settle (or timeout)
-            let join_deadline = Instant::now() + Duration::from_secs(60);
+            let join_deadline = Instant::now() + Duration::from_secs(join_deadline_secs);
+            let mut join_timed_out = false;
             while (joined.load(Ordering::Relaxed) + failed.load(Ordering::Relaxed)) < total_bots as u64 {
                 if Instant::now() >= join_deadline {
+                    join_timed_out = true;
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
             let ramp_secs = t_start.elapsed().as_secs_f64();
 
-            // Hold ALL tenants active simultaneously for `hold_secs`!
-            tokio::time::sleep(Duration::from_secs(hold_secs)).await;
-            barrier.notify_waiters();
+            if !prepare_view {
+                tokio::time::sleep(Duration::from_secs(hold_secs)).await;
+            }
+            stop.send_replace(true);
             for h in handles {
                 let _ = h.await;
             }
@@ -895,6 +965,9 @@ async fn main() {
                 "total_players_requested": total_bots,
                 "players_joined_ok": ok,
                 "players_failed": fail,
+                "players_disconnected_during_hold": disconnected.load(Ordering::Relaxed),
+                "players_pending": (total_bots as u64).saturating_sub(ok + fail),
+                "join_timed_out": join_timed_out,
                 "ramp_up_sec": (ramp_secs * 1000.0).round() / 1000.0,
                 "joins_per_sec": ((ok as f64 / ramp_secs.max(0.001)) * 10.0).round() / 10.0,
                 "avg_playable_join_ms": (avg_play_ms * 1000.0).round() / 1000.0,

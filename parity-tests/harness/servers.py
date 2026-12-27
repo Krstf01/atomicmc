@@ -247,6 +247,8 @@ class ManagedServer:
         if wait_tcp("127.0.0.1", self.port, timeout=0.05):
             raise RuntimeError(f"Port {self.port} is taken, likely by a server a killed run left behind")
         self._ready_event.clear()
+        parallel_tick_min = os.environ.get("PARITY_ATOMIC_PARALLEL_TICK_MIN")
+        tick_args = ["--parallel-tick-min", parallel_tick_min] if parallel_tick_min is not None else []
         self.proc = subprocess.Popen(
             [
                 ATOMIC_BIN,
@@ -267,6 +269,7 @@ class ManagedServer:
                 "--no-mobs",
                 "--hibernate-ticks",
                 "12000",
+                *tick_args,
             ],
             cwd=REPO_ROOT,
             stdin=subprocess.PIPE,

@@ -258,6 +258,12 @@ async fn route(
             let m = hv.metrics();
             return HttpResponse::Json(200, serde_json::to_string(&m).unwrap_or_else(|_| "{}".into()));
         }
+        ("GET", "/api/v1/tick-profile") => {
+            return match hv.tick_profile() {
+                Some(samples) => ok_json(serde_json::json!({ "samples": samples })),
+                None => err_json(404, "Tick profiling is disabled"),
+            };
+        }
         ("POST", "/flush") | ("POST", "/api/v1/fleet/flush") => {
             hv.flush_all_active();
             return HttpResponse::Json(200, r#"{"ok":true,"action":"flushed"}"#.into());
