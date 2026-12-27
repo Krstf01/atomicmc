@@ -166,7 +166,7 @@ impl TenantInner {
             return (p.yaw, p.pitch);
         }
         if let Some(m) = self.mobs.iter().find(|m| m.entity_id == eid) {
-            return (m.yaw, m.ai.as_ref().map_or(0.0, |a| a.pitch));
+            return (m.yaw, m.pitch());
         }
         if let Some(v) = self.vehicles.iter().find(|v| v.entity_id == eid) {
             return (v.yaw, v.pitch);
@@ -448,6 +448,15 @@ pub struct Selector {
     tags: Vec<(bool, String)>,
     /// `nbt=` predicates are kept raw; evaluated by the caller via [`Selector::nbt_filters`].
     nbt: Vec<(bool, String)>,
+    /// Name of a team, empty for none at all
+    teams: Vec<(bool, String)>,
+    scores: Vec<(String, RangeI)>,
+    /// An advancement, one of its criteria or all it needs, and whether it is met
+    advancements: Vec<(String, Option<String>, bool)>,
+    /// Pitch and yaw
+    turns: [Option<(f32, f32)>; 2],
+    /// Asks for a predicate that no data pack has.
+    never: bool,
     pub uses_selector: bool,
 }
 
@@ -497,6 +506,12 @@ fn split_options(inner: &str) -> Vec<(String, String)> {
     out
 }
 
+/// What is between the braces of a value.
+fn braces(v: &str) -> &str {
+    let v = v.trim();
+    v.strip_prefix('{').and_then(|v| v.strip_suffix('}')).unwrap_or(v)
+}
+
 fn gamemode_from_name(s: &str) -> Option<u8> {
     match s {
         "survival" => Some(0),
@@ -541,6 +556,11 @@ impl Selector {
             level: None,
             tags: Vec::new(),
             nbt: Vec::new(),
+            teams: Vec::new(),
+            scores: Vec::new(),
+            advancements: Vec::new(),
+            turns: [None; 2],
+            never: false,
             uses_selector: false,
         };
         let Some(rest) = tok.strip_prefix('@') else {
@@ -685,9 +705,30 @@ impl Selector {
                 "level" => s.level = Some(RangeI::parse(&v).ok_or_else(bad)?),
                 "tag" => s.tags.push((neg, val)),
                 "nbt" => s.nbt.push((neg, val)),
-                "team" | "scores" | "advancements" | "predicate" | "x_rotation" | "y_rotation" => {
-                    // Parsed but not yet evaluated; treated as non-matching to stay honest.
-                    s.nbt.push((neg, format!("<unsupported:{k}>")));
+                "team" => s.teams.push((neg, val)),
+                "scores" => {
+                    for (k, v) in split_options(braces(&v)) {
+                        s.scores.push((k, RangeI::parse(&v).ok_or_else(bad)?));
+                    }
+                }
+                "advancements" => {
+                    // Only players have any.
+                    s.includes_entities = false;
+                    for (k, v) in split_options(braces(&v)) {
+                        let id = k.strip_prefix("minecraft:").unwrap_or(&k).to_string();
+                        if v.starts_with('{') {
+                            let each = split_options(braces(&v));
+                            s.advancements.extend(each.into_iter().map(|(c, yes)| (id.clone(), Some(c), yes == "true")));
+                        } else {
+                            s.advancements.push((id, None, v == "true"));
+                        }
+                    }
+                }
+                "predicate" => s.never = true,
+                "x_rotation" | "y_rotation" => {
+                    let r = RangeF::parse(&v).ok_or_else(bad)?;
+                    let turn = |v: Option<f64>, d: f32| crate::mob::wrap_degrees(v.map_or(d, |v| v as f32));
+                    s.turns[(k == "y_rotation") as usize] = Some((turn(r.min, 0.0), turn(r.max, 359.0)));
                 }
                 other => {
                     return Err(selector_error(
@@ -810,6 +851,37 @@ impl Selector {
             for (neg, t) in &self.tags {
                 let hit = if t.is_empty() { e.tags.is_empty() } else { e.tags.iter().any(|x| x == t) };
                 if hit == *neg {
+                    return false;
+                }
+            }
+            if self.never {
+                return false;
+            }
+            for (neg, team) in &self.teams {
+                let on = g.state.team_of(&super::scoreboard::holder_name(e)).map_or("", |t| t.name.as_str());
+                if (on == team) == *neg {
+                    return false;
+                }
+            }
+            if !self.scores.is_empty() {
+                let who = super::scoreboard::holder_name(e);
+                if !self.scores.iter().all(|(o, r)| g.scoreboard.score(&who, o).is_some_and(|s| r.matches(s.value as i64))) {
+                    return false;
+                }
+            }
+            if !self.advancements.is_empty() {
+                let Some(p) = g.players.get(&e.eid) else { return false };
+                if !self.advancements.iter().all(|(a, c, yes)| p.adv.meets(a, c.as_deref()) == Some(*yes)) {
+                    return false;
+                }
+            }
+            if self.turns != [None; 2] {
+                let (yaw, pitch) = g.rotation(e.eid);
+                let within = |r: Option<(f32, f32)>, v: f32| {
+                    let v = crate::mob::wrap_degrees(v);
+                    r.is_none_or(|(lo, hi)| if lo > hi { v >= lo || v <= hi } else { v >= lo && v <= hi })
+                };
+                if !within(self.turns[0], pitch) || !within(self.turns[1], yaw) {
                     return false;
                 }
             }

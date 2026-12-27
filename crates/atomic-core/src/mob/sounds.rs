@@ -78,6 +78,16 @@ pub fn sound(m: &WorldMob, kind: Kind, r: &mut Rng, bright: bool, trading: bool)
             _ if r.int(4) == 0 => s("purreow"),
             _ => s("ambient"),
         },
+        ("strider", Kind::Ambient)
+            if ai.is_some_and(|a| a.goals.iter().any(|s| s.running && matches!(s.goal, super::goals::Goal::Tempt { .. } | super::goals::Goal::Panic { .. }))) =>
+        {
+            None
+        }
+        ("panda", Kind::Ambient) => match super::pandas::variant(m) {
+            "aggressive" => s("aggressive_ambient"),
+            "worried" => s("worried_ambient"),
+            _ => s("ambient"),
+        },
         ("dolphin", Kind::Ambient) if wet => s("ambient_water"),
         ("shulker", Kind::Hurt) if !m.keep.as_ref().and_then(|k| k.nbt.as_ref()).and_then(|n| n.get("Peek")).is_some_and(|v| v.as_f64() != Some(0.0)) => {
             s("hurt_closed")
@@ -149,7 +159,7 @@ pub fn volume(m: &WorldMob) -> f32 {
 }
 
 /// `getVoicePitch`
-fn pitch(m: &WorldMob, r: &mut Rng) -> f32 {
+pub fn pitch(m: &WorldMob, r: &mut Rng) -> f32 {
     let spread = (r.f32() - r.f32()) * 0.2;
     match m.def().name {
         "happy_ghast" => 1.0,
@@ -292,6 +302,22 @@ pub fn steps(c: &mut Cx, d: [f64; 3], legacy: BlockPos, below: BlockPos) {
         return;
     }
     let lava = c.ai().in_lava;
+    // AbstractHorse.playStepSound of a horse with somebody on it; those that carry chests never gallop.
+    if matches!(name, "horse" | "skeleton_horse" | "zombie_horse") && !c.g.riding.passengers(id).is_empty() {
+        let s = atomic_data::sound_type(st);
+        let a = c.aim();
+        a.gallop = a.gallop.saturating_add(1);
+        let n = a.gallop;
+        if n <= 5 {
+            c.sound("entity.horse.step_wood", s.volume * 0.15, s.pitch);
+        } else if n % 3 == 0 {
+            c.sound("entity.horse.gallop", s.volume * 0.15, s.pitch);
+            if name == "horse" && c.rng().int(10) == 0 {
+                c.sound("entity.horse.breathe", s.volume * 0.6, s.pitch);
+            }
+        }
+        return;
+    }
     match step(c.m(), st, lava) {
         Some((s, v, p)) => c.sound(&s, v, p),
         None => {

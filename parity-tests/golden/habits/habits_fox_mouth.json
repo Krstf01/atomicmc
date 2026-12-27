@@ -1,0 +1,40 @@
+{
+  "category": "habits",
+  "checks": {
+    "eats": {
+      "kind": "exact",
+      "value": true
+    },
+    "leaves_two": {
+      "kind": "exact",
+      "value": true
+    },
+    "rather_food": {
+      "kind": "exact",
+      "value": [
+        true,
+        true
+      ]
+    },
+    "takes": {
+      "kind": "exact",
+      "value": [
+        true,
+        [
+          "1)"
+        ]
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "4b390975780ebd20f9973cec8c3653500dd5c3f946cf56f5ae163a07d2826a7d",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:31:34.297386+00:00",
+  "scenario_id": "habits_fox_mouth",
+  "scenario_sha256": "603d0d14548adaa7c3fe42c39fb037d7aeaa6f6292fd711c91954c7e0770d44f",
+  "schema_version": 1
+}

@@ -1340,7 +1340,7 @@ impl Cx<'_> {
     }
 
     /// `DoorBlock.setOpen`
-    fn set_door(&mut self, p: BlockPos, open: bool) {
+    pub fn set_door(&mut self, p: BlockPos, open: bool) {
         let st = self.state(p);
         let Some(to) = with_property(st, "open", if open { "true" } else { "false" }).filter(|to| *to != st) else { return };
         self.set_block(p, to, 10);

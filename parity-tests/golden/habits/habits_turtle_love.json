@@ -1,0 +1,28 @@
+{
+  "category": "habits",
+  "checks": {
+    "egg": {
+      "kind": "exact",
+      "value": true
+    },
+    "orbs": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "turtles": {
+      "kind": "exact",
+      "value": 2
+    }
+  },
+  "content_sha256": "ea5367f2043f2f6b32daa77e4447e0ac7ff5b12353724b4861ccb43edd6af2ea",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.793057+00:00",
+  "scenario_id": "habits_turtle_love",
+  "scenario_sha256": "538c927e65b3651a4ca569cf7de4403e4a3f866aadfe7d45a09aeaaae65498c7",
+  "schema_version": 1
+}

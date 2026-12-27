@@ -1,0 +1,40 @@
+{
+  "category": "advancements",
+  "checks": {
+    "before": {
+      "kind": "exact",
+      "value": false
+    },
+    "item": {
+      "kind": "exact",
+      "value": 1.8
+    },
+    "lands": {
+      "kind": "exact",
+      "value": false
+    },
+    "slides": {
+      "kind": "exact",
+      "value": true
+    },
+    "speed": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(block.minecraft.stone, -0.12485200242996215d)"
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "unharmed": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(entity.minecraft.pig, 10.0f)"
+    }
+  },
+  "content_sha256": "e0fe65223a2eadea64de5c0655d3ccc30724cb7b99fc6a85d652cb31230f3b40",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:16:48.884511+00:00",
+  "scenario_id": "deeds_honey",
+  "scenario_sha256": "539d7c138339c708d729d421b52dd204ba4dd454af2db0c496ec4bf7bb089983",
+  "schema_version": 1
+}

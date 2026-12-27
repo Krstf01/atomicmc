@@ -360,6 +360,14 @@ impl TenantRuntime {
             }
             self.player_destroyed(g, dim, pos, old, tool, eid, interner);
         }
+        if correct && is_instance(old, C::BeehiveBlock) {
+            let (n, block) = (bees.len(), name_of(old));
+            self.criterion(g, eid, "bee_nest_destroyed", &|_, w, _| {
+                w["block"].as_str().is_none_or(|b| b.trim_start_matches("minecraft:") == block)
+                    && super::advancements::item_matches(&w["item"], &tool)
+                    && super::advancements::within(&w["num_bees_inside"], n as f64)
+            });
+        }
         if is_instance(old, C::BeehiveBlock) && tool.enchant_level_by_name("silk_touch") == 0 {
             self.release_these(g, dim, pos, old, bees, crate::mob::bees::Release::Emergency, Some(eid));
             self.anger_bees(g, dim, pos);

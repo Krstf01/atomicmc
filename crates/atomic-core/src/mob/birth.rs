@@ -2,7 +2,7 @@
 //! and who rides whom.
 
 use super::Rng;
-use crate::mob_ai::{variants, WorldMob};
+use crate::mob_ai::{variants, MobExtra, WorldMob};
 use crate::tenant::{TenantInner, TenantRuntime};
 use crate::vanilla::attributes::{attr, get_mut, Modifier, Op};
 use crate::vanilla::nbt::Tag;
@@ -163,6 +163,38 @@ fn halloween() -> bool {
     (mp, doy - (153 * mp + 2) / 5 + 1) == (7, 31)
 }
 
+/// `Panda.Gene.getRandom`
+pub fn any_gene(r: &mut Rng) -> &'static str {
+    GENES[match r.int(16) {
+        0 => 1,
+        1 => 2,
+        2 => 3,
+        4 => 6,
+        n if n < 9 => 5,
+        n if n < 11 => 4,
+        _ => 0,
+    }]
+}
+
+/// `Rabbit.getRandomRabbitVariant`
+pub fn rabbit_of(b: u8, r: &mut Rng) -> i32 {
+    let i = r.int(100);
+    index(
+        "rabbit",
+        if biome_in(b, "spawns_white_rabbits") {
+            if i < 80 { "white" } else { "white_splotched" }
+        } else if biome_in(b, "spawns_gold_rabbits") {
+            "gold"
+        } else if i < 50 {
+            "brown"
+        } else if i < 90 {
+            "salt"
+        } else {
+            "black"
+        },
+    )
+}
+
 fn note(m: &mut WorldMob, k: &str, v: Tag) {
     m.keep_mut().nbt.get_or_insert_with(Default::default).put(k, v);
 }
@@ -228,6 +260,18 @@ fn enchant(m: &mut WorldMob, b: &Birth, r: &mut Rng) {
         }
         wear(m, slot, s);
     }
+}
+
+/// `VanillaEnchantmentProviders.MOB_SPAWN_EQUIPMENT` on what it wears, instead of what that had
+fn enchant_anew(m: &mut WorldMob, slot: usize, b: &Birth, r: &mut Rng) {
+    let had = worn(m, slot);
+    let mut s = ItemStack::new(had.item_id, had.count);
+    s.damage = had.damage;
+    let cost = 5 + r.int(1 + (b.special * 17.0) as i32);
+    for (id, level) in loot::select_enchantments(&mut LegacyRandom::new(r.next() as i64), &s, cost, loot::enchantment_tag("on_mob_spawn_equipment").as_slice()) {
+        s.set_enchant(id, level);
+    }
+    wear(m, slot, s);
 }
 
 fn pumpkin(m: &mut WorldMob, r: &mut Rng) {
@@ -394,19 +438,8 @@ pub fn be_born(m: &mut WorldMob, b: &Birth, g: &mut Group, r: &mut Rng) -> Optio
             }
         }
         "rabbit" => {
-            let i = r.int(100);
-            let v = if biome_in(b.biome, "spawns_white_rabbits") {
-                if i < 80 { "white" } else { "white_splotched" }
-            } else if biome_in(b.biome, "spawns_gold_rabbits") {
-                "gold"
-            } else if i < 50 {
-                "brown"
-            } else if i < 90 {
-                "salt"
-            } else {
-                "black"
-            };
-            m.variant = *g.variant.get_or_insert(index("rabbit", v));
+            let v = rabbit_of(b.biome, r);
+            m.variant = *g.variant.get_or_insert(v);
             g.babies.get_or_insert(1.0);
         }
         "axolotl" => {
@@ -449,18 +482,7 @@ pub fn be_born(m: &mut WorldMob, b: &Birth, g: &mut Group, r: &mut Rng) -> Optio
             g.babies.get_or_insert(0.0);
         }
         "panda" => {
-            let mut gene = || {
-                GENES[match r.int(16) {
-                    0 => 1,
-                    1 => 2,
-                    2 => 3,
-                    4 => 6,
-                    n if n < 9 => 5,
-                    n if n < 11 => 4,
-                    _ => 0,
-                }]
-            };
-            let (main, hidden) = (gene(), gene());
+            let (main, hidden) = (any_gene(r), any_gene(r));
             note(m, "MainGene", Tag::String(main.into()));
             note(m, "HiddenGene", Tag::String(hidden.into()));
             if main == "weak" && hidden == "weak" {
@@ -750,6 +772,49 @@ impl TenantInner {
 }
 
 impl TenantRuntime {
+    /// `SkeletonTrapGoal.tick`: lightning, and four horsemen.
+    pub(crate) fn spring_trap(&self, g: &mut TenantInner, i: usize) {
+        let m = &mut g.mobs[i];
+        note(m, "SkeletonTrap", Tag::Byte(0));
+        m.extra = MobExtra::Tamed { owner_eid: -1 };
+        (m.age, m.is_baby) = (0, false);
+        let (id, dim, at) = (m.entity_id, m.dimension, [m.x, m.y, m.z]);
+        self.strike(g, dim, at, true, None);
+        let b = g.birth_at(dim, at, Reason::Jockey);
+        let now = g.meta.world_age.max(0) as u64;
+        let (Some(horse), Some(bones)) = (atomic_data::entity_id_by_name("skeleton_horse"), atomic_data::entity_id_by_name("skeleton")) else { return };
+        for k in 0..4 {
+            let mut r = Rng(now.wrapping_mul(0x9E37_79B9) ^ (id as u64) << 8 ^ k);
+            r.next();
+            let mount = if k == 0 {
+                id
+            } else {
+                let mut h = WorldMob::new(self.alloc_entity_id(), Uuid::new_v4(), horse, dim, at[0], at[1], at[2]);
+                be_born(&mut h, &b, &mut Group::default(), &mut r);
+                h.ext_mut().persistence_required = true;
+                h.extra = MobExtra::Tamed { owner_eid: -1 };
+                (h.age, h.is_baby, h.invulnerable_ticks) = (0, false, 60);
+                let mut push = || 1.1485 * (r.f64() - r.f64());
+                (h.vx, h.vz) = (push(), push());
+                let new = h.entity_id;
+                self.add_mob(g, h);
+                new
+            };
+            let mut s = WorldMob::new(self.alloc_entity_id(), Uuid::new_v4(), bones, dim, at[0], at[1], at[2]);
+            be_born(&mut s, &b, &mut Group::default(), &mut r);
+            s.ext_mut().persistence_required = true;
+            s.invulnerable_ticks = 60;
+            if worn(&s, 5).is_empty() {
+                wear(&mut s, 5, stack("iron_helmet"));
+            }
+            enchant_anew(&mut s, 0, &b, &mut r);
+            enchant_anew(&mut s, 5, &b, &mut r);
+            let new = s.entity_id;
+            self.add_mob(g, s);
+            self.start_riding(g, new, mount, true);
+        }
+    }
+
     /// Brings those who come along with mob `id`, once it is in the world.
     pub(crate) fn bring(&self, g: &mut TenantInner, id: i32, j: Jockey, b: &Birth) {
         let Some(m) = g.mobs.iter().find(|m| m.entity_id == id) else { return };

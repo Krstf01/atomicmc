@@ -1,0 +1,24 @@
+{
+  "category": "habits",
+  "checks": {
+    "follows": {
+      "kind": "exact",
+      "value": true
+    },
+    "stays": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "77d644a5252052b2e7c5921dc433bf1e16b71e48a9beb03698ec66cfceb749e0",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.803569+00:00",
+  "scenario_id": "habits_caravan",
+  "scenario_sha256": "314f5d34e6794510402bf8271851b1952bb3c5e6362e54dfdd30ff7768083af6",
+  "schema_version": 1
+}

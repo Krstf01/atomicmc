@@ -1,0 +1,28 @@
+{
+  "category": "habits",
+  "checks": {
+    "eats": {
+      "kind": "exact",
+      "value": true
+    },
+    "no_sticks": {
+      "kind": "exact",
+      "value": 1
+    },
+    "takes": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "5627050eae356e881f262d94e72c7a72da7ea1caa491097623e430df4a50e3bb",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:31:34.298603+00:00",
+  "scenario_id": "habits_panda_eats",
+  "scenario_sha256": "ab19820bed33e6dea97392d41032a52340c7e8102c2f2945175b508314bd87ba",
+  "schema_version": 1
+}

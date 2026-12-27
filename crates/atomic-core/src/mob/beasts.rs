@@ -116,6 +116,7 @@ pub fn sensors(name: &str) -> &'static [Sensor] {
         "allay" => &[Living, Players, HurtBy, Items],
         "armadillo" => &[Living, HurtBy, Tempting, Adult, Scare],
         "camel" => &[Living, HurtBy, Tempting, Adult],
+        "happy_ghast" => &[Living, HurtBy, Tempting, Adult, Players],
         _ => &[Living, HurtBy, Players, Tempting],
     }
 }
@@ -358,6 +359,21 @@ pub fn fill(br: &mut Brain, name: &str) {
                 vec![(0, own(Own::BallUp { peek: 0, near: false }).lasts(6000, 6000))],
             );
         }
+        "happy_ghast" => {
+            let core = vec![beh(B::Swim(0.8)), panic(2.0), look(), move_sink(), count(TemptationCooldown)];
+            br.add(Activity::Core, 0, core.into_iter().map(|b| (0, b)).collect());
+            br.add(
+                Activity::Idle,
+                0,
+                vec![
+                    (1, tempted(1.25, 3.0, 3.0)),
+                    (2, own(Own::Trail(Player, 1.1))),
+                    (3, own(Own::Trail(Adult, 1.1))),
+                    (4, run_one(vec![(own(Own::FlyStroll(1.0)), 1), (to_look(1.0), 1)])),
+                ],
+            );
+            br.add_when(Activity::Panic, needs(&[Panicking], &[], &[]), vec![]);
+        }
         "camel" => {
             let core = vec![beh(B::Swim(0.8)), panic(4.0), look(), move_sink(), count(TemptationCooldown), count(GazeCooldown)];
             br.add(Activity::Core, 0, core.into_iter().map(|b| (0, b)).collect());
@@ -424,6 +440,8 @@ pub fn wants(b: &Own) -> (&'static [Mem], &'static [Mem]) {
         Own::Breed { .. } => (&[Visible], &[Breed, Panicking]),
         Own::Tempted { .. } => (&[TemptingPlayer], &[TemptationCooldown, IsTempted, Breed, Panicking]),
         Own::FollowAdult(_) => (&[Adult], &[WalkTarget]),
+        Own::Trail(Player, _) => (&[Player], &[WalkTarget]),
+        Own::Trail(..) => (&[Adult], &[WalkTarget]),
         Own::MidJump => (&[LongJumpMid], &[]),
         Own::LongJump { .. } => (&[], &[LongJumpCooldown, LongJumpMid]),
         Own::PrepareRam { .. } => (&[Visible], &[RamCooldown, RamTarget]),
@@ -453,6 +471,7 @@ pub fn after(c: &mut Cx) {
     use Activity::*;
     match c.name() {
         "goat" => c.brm().first_valid(&[Ram, LongJump, Idle]),
+        "happy_ghast" => c.brm().first_valid(&[Panic, Idle]),
         "axolotl" => {
             let was = c.br().active;
             if was != PlayDead {
@@ -496,7 +515,7 @@ fn shed(c: &mut Cx) {
     st(c).scute = n;
 }
 
-fn gift(c: &mut Cx, table: &str) -> Vec<ItemStack> {
+pub fn gift(c: &mut Cx, table: &str) -> Vec<ItemStack> {
     let who = crate::vanilla::drops::mob_who(c.m());
     let at = c.block();
     c.rt.roll_at(c.g, table, c.dim, at, who, ItemStack::EMPTY)
@@ -591,7 +610,9 @@ fn edible(c: &Cx, e: &Ent) -> bool {
 
 pub fn sense_adult(c: &mut Cx) {
     let kind = c.m().entity_type_id;
-    let e = c.closest(|_, e| !e.player && e.kind == kind && !e.baby);
+    let any = c.name() == "happy_ghast";
+    let friend = |e: &Ent| atomic_data::entity_def(e.kind).is_some_and(|d| atomic_world::vdata::tag("entity_type", "followable_friendly_mobs").contains(&d.name));
+    let e = c.closest(|_, e| !e.player && !e.baby && if any { friend(e) } else { e.kind == kind });
     c.brm().put(Mem::Adult, e.map(|e| Val::Who(e.id)));
 }
 
@@ -605,6 +626,7 @@ pub fn sense_tempting(c: &mut Cx) {
         "camel" => "camel_food",
         "sniffer" => "sniffer_food",
         "hoglin" => "hoglin_food",
+        "happy_ghast" => "happy_ghast_food",
         _ => return,
     };
     let r = c.attr(attr::TEMPT_RANGE);
@@ -1314,6 +1336,17 @@ pub fn shot(c: &mut Cx, b: &mut Own) -> Option<bool> {
             b.walk_to(Spot::Ent(e.id, false), v, 4);
             true
         }
+        Own::Trail(whom, speed) => {
+            let Some(e) = c.br().who(*whom).and_then(|i| c.ent(i)).filter(|_| c.m().is_baby) else { return Some(false) };
+            let d = c.dist2_to(&e);
+            if d >= 17.0 * 17.0 || d < 9.0 {
+                return Some(false);
+            }
+            let b = c.brm();
+            b.look_to(Spot::Ent(e.id, true));
+            b.walk_to(Spot::Ent(e.id, true), *speed, 2);
+            true
+        }
         Own::StartAttack => {
             if c.br().has(Mem::Breed) {
                 return Some(false);
@@ -1975,6 +2008,8 @@ fn toss(c: &mut Cx, s: ItemStack, to: [f64; 3]) {
     if let Some(i) = c.g.dropped_items.last_mut() {
         (i.vx, i.vy, i.vz) = (d[0] / len * 0.2f32 as f64, d[1] / len * 0.3f32 as f64, d[2] / len * 0.2f32 as f64);
         i.pickup_delay = 10;
+        let (id, u) = (i.entity_id, c.m().uuid);
+        c.g.extras.entry(id).or_default().put("Thrower", crate::vanilla::entity_nbt::uuid_tag(u));
     }
     if c.now % 7 == 0 && c.rng().f64() < 0.9 {
         const PITCHES: [f32; 16] = [0.5625, 0.625, 0.75, 0.9375, 1.0, 1.0, 1.125, 1.25, 1.5, 1.875, 2.0, 2.25, 2.5, 3.0, 3.75, 4.0];

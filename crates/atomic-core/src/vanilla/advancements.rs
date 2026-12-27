@@ -190,6 +190,16 @@ impl Progress {
         !got.is_empty() && tree().all[a as usize].needs.iter().all(|g| g.iter().any(|c| got.iter().any(|x| x.1 == *c)))
     }
 
+    /// Whether an advancement is done, or one of its criteria met; `None` for what does not exist.
+    pub fn meets(&self, a: &str, criterion: Option<&str>) -> Option<bool> {
+        let t = tree();
+        let a = *t.ids.get(a)?;
+        match criterion {
+            None => Some(self.done(a)),
+            Some(c) => t.all[a as usize].criteria.iter().position(|x| x.name == c).map(|c| self.has(a, c as u8)),
+        }
+    }
+
     fn mark(&mut self, a: u16) {
         if !self.changed.contains(&a) {
             self.changed.push(a);
@@ -715,6 +725,31 @@ impl TenantRuntime {
         self.criterion(g, eid, trigger, &|_, w, _| item_matches(&w["item"], s));
     }
 
+    /// `ITEM_DURABILITY_CHANGED`: `s` is about to take `amount` more.
+    pub(crate) fn criterion_wear(&self, g: &mut TenantInner, eid: i32, s: &ItemStack, amount: i32) {
+        if amount != 0 && s.is_damageable() {
+            let left = s.max_damage() as i32 - s.damage as i32 - amount;
+            self.criterion(g, eid, "item_durability_changed", &|_, w, _| {
+                item_matches(&w["item"], s) && within(&w["durability"], left as f64) && within(&w["delta"], -amount as f64)
+            });
+        }
+    }
+
+    /// `KILLED_BY_ARROW`
+    pub(crate) fn criterion_arrow(&self, g: &mut TenantInner, eid: i32, dead: &[Subject], weapon: &ItemStack) {
+        self.criterion(g, eid, "killed_by_arrow", &|g, w, me| {
+            let mut left: Vec<&Subject> = dead.iter().collect();
+            let all = w["victims"].as_array().into_iter().flatten().all(|v| {
+                let found = left.iter().position(|s| about(g, v, s, me.pos));
+                found.map(|i| left.remove(i)).is_some()
+            });
+            let mut kinds: Vec<&str> = dead.iter().map(|s| s.kind).collect();
+            kinds.sort_unstable();
+            kinds.dedup();
+            all && item_matches(&w["fired_from_weapon"], weapon) && within(&w["unique_entity_types"], kinds.len() as f64)
+        });
+    }
+
     /// A trigger about an entity and perhaps an item.
     pub(crate) fn criterion_entity(&self, g: &mut TenantInner, eid: i32, trigger: &str, e: &Subject, s: &ItemStack) {
         self.criterion(g, eid, trigger, &|g, w, me| about(g, &w["entity"], e, me.pos) && item_matches(&w["item"], s));
@@ -775,10 +810,23 @@ impl TenantRuntime {
         let floats = p.vitals.effects.has(crate::combat::effect_id::LEVITATION);
         let from = if floats { Some(*p.adv.rising.get_or_insert(at)) } else { p.adv.rising.take().and(None) };
         // startingToFallPosition
+        if p.vitals.fall_distance <= 0.0 && p.adv.falling.is_some() {
+            self.landed(g, eid);
+        }
+        let Some(p) = g.players.get_mut(&eid) else { return };
         if p.vitals.fall_distance > 0.0 && p.adv.falling.is_none() {
             p.adv.falling = Some(at);
+            if let Some((from, by)) = p.moves.impulse.filter(|i| i.0[1] <= at[1]) {
+                let cause = by.map(|kind| Subject { kind, eid: -1, dim: p.dimension, pos: from, baby: false, gear: [ItemStack::EMPTY; 8], variant: None });
+                self.criterion(g, eid, "fall_after_explosion", &|g, w, me| {
+                    place_matches(g, &w["start_position"], me.dim, from)
+                        && apart(&w["distance"], from, me.pos)
+                        && (w["cause"].is_null() || cause.as_ref().is_some_and(|c| about(g, &w["cause"], c, me.pos)))
+                });
+            }
         }
         // trackEnteredOrExitedLavaOnVehicle
+        let Some(p) = g.players.get_mut(&eid) else { return };
         let vehicle = p.riding_vehicle;
         if wet {
             self.criterion(g, eid, "enter_block", &|_, w, _| w["block"].as_str() == Some("water"));

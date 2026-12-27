@@ -63,7 +63,8 @@ pub fn wants(m: &WorldMob, s: &ItemStack) -> bool {
         "villager" => super::villagers::wants(m, s),
         "allay" => super::beasts::wants_item(m, s),
         "piglin" => super::piglins::wants_item(m, s),
-        "fox" | "dolphin" | "panda" => false,
+        "dolphin" => m.picks_up() && m.worn(0).is_empty(),
+        "panda" => m.picks_up() && m.worn(0).is_empty() && super::goals::Tempt::Tag("panda_eats_from_ground").is(s.item_id),
         _ => m.picks_up() && super::gear::wants(m, s),
     }
 }
@@ -86,7 +87,8 @@ pub fn pick_up(c: &mut super::Cx) {
     while k < c.g.dropped_items.len() {
         let i = &c.g.dropped_items[k];
         let close = i.dimension == c.dim && i.pickup_delay == 0 && Aabb::of_entity(i.x, i.y, i.z, 0.25, 0.25).intersects(&b);
-        if !close || !wants(c.m(), &i.item) {
+        let fits = if name == "fox" { super::foxes::can_hold(c, &i.item) } else { wants(c.m(), &i.item) };
+        if !close || !fits {
             k += 1;
             continue;
         }
@@ -95,7 +97,16 @@ pub fn pick_up(c: &mut super::Cx) {
             "allay" => super::beasts::take_in(c.mm(), item),
             "villager" => c.vm().add_item(item),
             _ => {
-                let n = if name == "piglin" { super::piglins::pick_up(c, item) } else { super::gear::equip(c, item).count };
+                let n = match name {
+                    "piglin" => super::piglins::pick_up(c, item),
+                    "fox" => super::foxes::picks(c, item),
+                    "dolphin" | "panda" => {
+                        c.mm().wear(0, item);
+                        c.mm().always_drop(0);
+                        item.count
+                    }
+                    _ => super::gear::equip(c, item).count,
+                };
                 if n == 0 {
                     k += 1;
                     continue;
@@ -109,6 +120,11 @@ pub fn pick_up(c: &mut super::Cx) {
             }
         };
         let n = item.count - left.count;
+        // onItemPickup
+        let thrower = c.g.thrower_of(id).filter(|t| c.g.players.contains_key(t));
+        if let (Some(p), Some(me)) = (thrower, c.g.subject(c.id)) {
+            c.rt.criterion_entity(c.g, p, "thrown_item_picked_up_by_entity", &me, &item);
+        }
         let p = encode_take_item_entity(id, c.id, n as i32, c.rt.compression());
         c.g.to_watchers(id, p);
         if left.is_empty() {
@@ -326,7 +342,7 @@ impl TenantRuntime {
                 mob_knockback(m, on_ground, 0.4, d, || r.f64());
             }
             super::special::on_hurt(m, attacker.is_some());
-            g.to_watchers(eid, encode_damage_event(eid, dtype, attacker, from.direct, self.compression()));
+            g.to_watchers(eid, encode_damage_event(eid, dtype, attacker.or_else(|| from.cause(dtype)), from.direct, self.compression()));
         }
         let m = &mut g.mobs[idx];
         let died = m.health <= 0.0;
@@ -403,6 +419,11 @@ impl TenantRuntime {
         let mut r = Rng(seed ^ 0x5DEE_CE66);
         let xp = experience(&dead, &mut r);
         let taken = self.died_near(g, dead.entity_id, dead.dimension, [dead.x, dead.y, dead.z], xp);
+        if let Some((p, _)) = dead.last_hurt_by.filter(|(p, _)| taken && xp > 0 && g.players.contains_key(p)) {
+            // tryAwardItSpreadsAdvancement
+            let victim = super::super::vanilla::advancements::mob_subject(&dead);
+            self.criterion_entity(g, p, "kill_mob_near_sculk_catalyst", &victim, &ItemStack::EMPTY);
+        }
         let credit = attacker.filter(|a| g.players.contains_key(a)).or_else(|| {
             dead.hurt_by_player.filter(|(p, t)| now.saturating_sub(*t) < 100 && g.players.contains_key(p)).map(|(p, _)| p)
         });

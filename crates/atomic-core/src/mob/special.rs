@@ -47,6 +47,17 @@ pub enum Special {
     Trader { hidden: bool },
     Beast(super::beasts::State),
     Creaking(super::creaking::Creak),
+    Fox(super::foxes::Fox),
+    Happy(super::ghasts::Happy),
+    Steered(super::steered::Steered),
+    Panda(super::pandas::Panda),
+    Cat { lies: bool, relaxes: bool },
+    /// Who goes ahead of it and who follows it in a caravan
+    Llama { head: Option<i32>, tail: Option<i32>, spat: bool },
+    /// Polar bears on their hind legs
+    Bear { stands: bool, warned: u8 },
+    /// `inflateCounter`, `deflateTimer`
+    Puffer { swells: i32, shrinks: i32 },
 }
 
 /// Goals of single kinds of mobs.
@@ -88,6 +99,13 @@ pub enum SpecialGoal {
     Trading(super::wanderers::Trading),
     Buzz(super::bees::Buzz),
     Shell(super::shulkers::Shell),
+    Fox(super::foxes::Trick),
+    Panda(super::pandas::Mood),
+    Habit(super::habits::Habit),
+    /// `PufferfishPuffGoal`
+    Puff,
+    /// `TemptGoal.ForNonPathfinders`
+    GhastTempt { player: i32, calm: i32 },
 }
 
 impl SpecialGoal {
@@ -118,11 +136,21 @@ impl SpecialGoal {
             Buzz(g) => super::bees::traits(g),
             Shell(g) => super::shulkers::traits(g),
             Golem(d) => super::golem::traits(d),
+            Fox(t) => super::foxes::traits(t),
+            Panda(t) => super::pandas::traits(t),
+            Habit(h) => super::habits::traits(h),
+            Puff => (0, false),
+            GhastTempt { .. } => (MOVE | LOOK, false),
         }
     }
 
     pub fn interruptible(&self) -> bool {
-        true
+        match self {
+            SpecialGoal::Fox(super::foxes::Trick::Pounce) => false,
+            SpecialGoal::Panda(super::pandas::Mood::Roll | super::pandas::Mood::Sneeze) => false,
+            SpecialGoal::Habit(h) => super::habits::interruptible(h),
+            _ => true,
+        }
     }
 }
 
@@ -160,7 +188,9 @@ pub fn melee_allowed(c: &mut Cx, kind: MeleeKind) -> bool {
     match kind {
         MeleeKind::Spider => !c.ridden(),
         MeleeKind::Bee => c.m().anger_ticks > 0 && !matches!(c.ai().special, Special::Bee(b) if b.stung > 0),
-        MeleeKind::PolarBear => !c.m().is_baby,
+        MeleeKind::Fox => !c.m().sitting && !super::foxes::is(c, super::foxes::SLEEPS | super::foxes::CROUCHES | super::foxes::STUCK),
+        MeleeKind::Panda => super::pandas::free(c),
+        MeleeKind::PolarBear => true,
         _ => !sitting(c),
     }
 }
@@ -179,14 +209,48 @@ pub fn melee_continues(c: &mut Cx, kind: MeleeKind, _t: &Ent) -> bool {
     }
 }
 
-pub fn melee_stopped(_c: &mut Cx, _kind: MeleeKind) {}
+pub fn melee_stopped(c: &mut Cx, kind: MeleeKind) {
+    if kind == MeleeKind::PolarBear {
+        super::habits::rears_up(c, false);
+    }
+}
 
 /// `MeleeAttackGoal.checkAndPerformAttack`
 pub fn melee_attack(c: &mut Cx, m: &mut Melee, t: &Ent, in_range: bool) {
+    if m.kind == MeleeKind::PolarBear {
+        let hits = m.attack <= 0 && in_range && c.sees(t);
+        let near = t.w + 3.0;
+        if hits {
+            m.attack = 20;
+            c.attack(t);
+            super::habits::rears_up(c, false);
+        } else if c.dist2_to(t) < near * near {
+            if m.attack <= 0 {
+                super::habits::rears_up(c, false);
+                m.attack = 20;
+            }
+            if m.attack <= 10 {
+                super::habits::rears_up(c, true);
+                super::habits::warns(c);
+            }
+        } else {
+            m.attack = 20;
+            super::habits::rears_up(c, false);
+        }
+        return;
+    }
     if m.attack > 0 || !in_range || !c.sees(t) {
         return;
     }
     m.attack = 20;
+    if m.kind == MeleeKind::Fox {
+        c.attack(t);
+        c.sound("entity.fox.bite", 1.0, 1.0);
+        return;
+    }
+    if m.kind == MeleeKind::Panda && !super::pandas::aggressive(c.m()) {
+        super::pandas::bites(c.mm());
+    }
     c.swing();
     c.attack(t);
 }
@@ -395,6 +459,9 @@ pub fn shoot(c: &mut Cx, t: &Ent, power: f32) {
             projectile(c, from, v, 0.0, ProjectileKind::LlamaSpit, ItemStack::EMPTY);
             let pitch = 1.0 + (c.rng().f32() - c.rng().f32()) * 0.2;
             c.sound("entity.llama.spit", 1.0, pitch);
+            if let Special::Llama { spat, .. } = &mut c.aim().special {
+                *spat = true;
+            }
         }
         _ => {}
     }
@@ -473,8 +540,15 @@ pub fn golem_bump(c: &mut Cx, e: &Ent) {
 /// `playerTouch`: slimes, magma cubes and pufferfish.
 pub fn touch_player(c: &mut Cx, e: &Ent) {
     let MobExtra::Slime { size } = c.m().extra else {
-        if c.name() == "pufferfish" && e.vulnerable_player() && c.hurt(e, 1.0, "mob_attack") {
-            c.rt.add_effect(c.g, e.id, effect_id::POISON, 0, 60);
+        let size = super::habits::puffed(c.m());
+        if c.name() == "pufferfish" && size > 0 && e.vulnerable_player() && c.hurt(e, 1.0 + size as f32, "mob_attack") {
+            if c.m().ext.as_ref().is_none_or(|x| !x.silent) {
+                // PUFFER_FISH_STING
+                if let Some(p) = c.g.players.get(&e.id) {
+                    let _ = p.tx.try_send(encode_game_event(9, 0.0, c.rt.compression()));
+                }
+            }
+            c.rt.add_effect(c.g, e.id, effect_id::POISON, 0, 60 * size);
         }
         return;
     };
@@ -690,6 +764,9 @@ pub fn can_use(c: &mut Cx, g: &mut SpecialGoal, _every: bool) -> bool {
         Buzz(g) => super::bees::can_use(c, g),
         Shell(g) => super::shulkers::can_use(c, g),
         Golem(d) => super::golem::can_use(c, d),
+        Fox(t) => super::foxes::can_use(c, t),
+        Panda(t) => super::pandas::can_use(c, t),
+        Habit(h) => super::habits::can_use(c, h),
         EndermanFreeze { target } => {
             let Some(t) = c.target().filter(|t| t.player) else { return false };
             *target = t.id;
@@ -746,7 +823,7 @@ pub fn can_use(c: &mut Cx, g: &mut SpecialGoal, _every: bool) -> bool {
         PhantomSweep => {
             matches!(c.ai().special, Special::Phantom { swoop: true, .. })
                 && c.target().is_some_and(|t| t.alive && t.vulnerable_player())
-                && (c.ai().tick_count % 20 != 0 || c.around(Class::Is("cat"), 16.0, 16.0).is_empty())
+                && (c.ai().tick_count % 20 != 0 || !hissed_at(c))
         }
         SilverfishFriends => matches!(c.ai().special, Special::Silverfish { friends } if friends > 0),
         SilverfishMerge { dir, merge, to } => {
@@ -770,6 +847,11 @@ pub fn can_use(c: &mut Cx, g: &mut SpecialGoal, _every: bool) -> bool {
             })
         }
         SquidMove => true,
+        Puff => super::habits::puffs(c),
+        GhastTempt { player, calm } => {
+            *player = super::ghasts::tempted(c, calm);
+            *player != 0
+        }
         SquidFlee { .. } => c.ai().in_water && c.m().last_hurt_by.is_some_and(|(id, _)| c.ent(id).is_some_and(|e| c.dist2_to(&e) < 100.0)),
         ToWater { at, tries, .. } => {
             let every = if c.name() == "turtle" { 24 } else { 40 };
@@ -822,6 +904,9 @@ pub fn continues(c: &mut Cx, g: &mut SpecialGoal, every: bool) -> bool {
         Buzz(g) => super::bees::continues(c, g),
         Shell(g) => super::shulkers::continues(c, g),
         Golem(d) => super::golem::continues(c, d),
+        Fox(t) => super::foxes::continues(c, t),
+        Panda(t) => super::pandas::continues(c, t),
+        Habit(h) => super::habits::continues(c, h),
         EndermanStare { pending, .. } => {
             if *pending != 0 {
                 let Some(e) = c.ent(*pending) else { return false };
@@ -869,6 +954,9 @@ pub fn start(c: &mut Cx, g: &mut SpecialGoal, _every: bool) {
         Buzz(g) => super::bees::start(c, g),
         Shell(g) => super::shulkers::start(c, g),
         Golem(d) => super::golem::start(c, d),
+        Fox(t) => super::foxes::start(c, t),
+        Panda(t) => super::pandas::start(c, t),
+        Habit(h) => super::habits::start(c, h),
         EndermanFreeze { .. } => c.aim().nav.stop(),
         EndermanStare { aggro, tp, .. } => {
             *aggro = half(5);
@@ -876,6 +964,7 @@ pub fn start(c: &mut Cx, g: &mut SpecialGoal, _every: bool) {
             c.sound("entity.enderman.stare", 2.5, 1.0);
         }
         SlimeAttack { tired } => *tired = half(300),
+        Puff => super::habits::swells(c, Some(1)),
         GhastShoot { charge } => *charge = 0,
         GhastFloat { near } => {
             let near = *near;
@@ -886,7 +975,8 @@ pub fn start(c: &mut Cx, g: &mut SpecialGoal, _every: bool) {
                 let r = c.rng();
                 let mut f = || (r.f32() * 2.0 - 1.0) as f64 * 16.0;
                 to = [p[0] + f(), p[1] + f(), p[2] + f()];
-                good = near <= 0 || close_to_blocks(c, to, near);
+                let b = BlockPos::new(to[0].floor() as i32, to[1].floor() as i32, to[2].floor() as i32);
+                good = near <= 0 || c.within_home(b) && close_to_blocks(c, to, near);
                 if good {
                     break;
                 }
@@ -994,6 +1084,18 @@ fn infested(c: &Cx, p: BlockPos) -> Option<u16> {
     ok.then(|| atomic_data::default_state_by_name(&format!("infested_{n}"))).flatten()
 }
 
+/// Cats around tell a phantom what they think of it.
+fn hissed_at(c: &mut Cx) -> bool {
+    let cats = c.around(Class::Is("cat"), 16.0, 16.0);
+    for e in &cats {
+        if let Some(m) = super::index_of(c.g, e.id).map(|i| &c.g.mobs[i]).filter(|m| m.ext.as_ref().is_none_or(|x| !x.silent)) {
+            let pitch = super::sounds::pitch(m, &mut super::Rng(c.now ^ (e.id as u64) << 32));
+            c.g.play_sound(c.dim, (e.x, e.y, e.z), "entity.cat.hiss", 6, 1.0, pitch, None, c.rt.compression());
+        }
+    }
+    !cats.is_empty()
+}
+
 fn phantom_anchor(c: &mut Cx) {
     let Some(t) = c.target() else { return };
     let up = 20 + c.rng().int(20);
@@ -1025,6 +1127,9 @@ pub fn stop(c: &mut Cx, g: &mut SpecialGoal) {
         Buzz(g) => super::bees::stop(c, g),
         Shell(g) => super::shulkers::stop(c, g),
         Golem(d) => super::golem::stop(c, d),
+        Fox(t) => super::foxes::stop(c, t),
+        Panda(t) => super::pandas::stop(c, t),
+        Habit(h) => super::habits::stop(c, h),
         EndermanStare { pending, .. } => {
             *pending = 0;
             c.set_target(None);
@@ -1038,6 +1143,11 @@ pub fn stop(c: &mut Cx, g: &mut SpecialGoal) {
             blaze_charged(c, false);
         }
         GhastShoot { .. } => ghast_charging(c, false),
+        Puff => super::habits::swells(c, None),
+        GhastTempt { player, calm } => {
+            (*player, *calm) = (0, super::ghasts::rest());
+            c.aim().mv.wait();
+        }
         GuardianAttack { .. } => {
             guardian_beam(c, 0);
             c.set_target(None);
@@ -1121,6 +1231,10 @@ pub fn tick(c: &mut Cx, g: &mut SpecialGoal, every: bool) {
         Buzz(g) => super::bees::tick(c, g),
         Shell(g) => super::shulkers::run(c, g),
         Golem(d) => super::golem::run(c, d),
+        Fox(t) => super::foxes::run(c, t),
+        Panda(t) => super::pandas::run(c, t),
+        Habit(h) => super::habits::run(c, h),
+        GhastTempt { player, .. } => super::ghasts::follows(c, *player),
         EndermanFreeze { target } => {
             if let Some(t) = c.ent(*target) {
                 c.look_at_ent(&t, 10.0, 40.0);
@@ -1677,7 +1791,7 @@ impl Cx<'_> {
 
 /// `customServerAiStep` and the parts of `aiStep` that come before travelling.
 pub fn server_step(c: &mut Cx) {
-    if c.m().keep.as_ref().is_some_and(|k| k.brain.is_some()) {
+    if c.m().keep.as_ref().is_some_and(|k| k.brain.is_some()) && super::ghasts::thinks(c.m()) {
         super::brain::tick(c);
         if !c.sync() {
             return;
@@ -1769,6 +1883,9 @@ pub fn server_step(c: &mut Cx) {
             witch_step(c, drinking, which)
         }
         Special::Illager { .. } => super::illagers::step(c),
+        Special::Cat { .. } => super::habits::cat_step(c),
+        Special::Happy(_) => super::ghasts::step(c),
+        _ if name == "ocelot" => super::habits::cat_step(c),
         Special::Vex { .. } => {
             c.aim().no_physics = true;
             c.set_no_gravity(true);
@@ -1794,6 +1911,7 @@ pub fn server_step(c: &mut Cx) {
         m.vz += z as f64;
         m.yaw = yaw;
         c.aim().on_ground = false;
+        c.say(&format!("entity.{name}.flop"));
     }
     if matches!(name, "cod" | "salmon" | "pufferfish" | "tropical_fish" | "tadpole") && !c.ai().in_water && c.ai().on_ground {
         // AbstractFish.aiStep: flopping
@@ -1805,6 +1923,8 @@ pub fn server_step(c: &mut Cx) {
         m.vz += z as f64;
         let a = c.aim();
         a.on_ground = false;
+        let kind = if name == "pufferfish" { "puffer_fish" } else { name };
+        c.say(&format!("entity.{kind}.flop"));
     }
 }
 
@@ -1833,6 +1953,14 @@ fn rabbit_step(c: &mut Cx) {
         if !was {
             c.aim().jumping = false;
             delay = if c.ai().mv.speed < 2.2 { 10 } else { 1 };
+        }
+        let prey = if super::habits::evil(c.m()) && delay == 0 { c.target().filter(|t| c.dist2_to(t) < 16.0) } else { None };
+        if let Some(t) = prey {
+            let p = c.pos();
+            let speed = c.ai().mv.speed;
+            c.mm().yaw = yaw_to(t.x - p[0], t.z - p[2]);
+            c.aim().mv.to(t.pos(), speed);
+            rabbit_start_jump(c);
         }
         let a = c.ai();
         if a.mv.has_wanted() && delay == 0 && !a.jumping {

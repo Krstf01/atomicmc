@@ -1,0 +1,28 @@
+{
+  "category": "advancements",
+  "checks": {
+    "empty_slot": {
+      "kind": "exact",
+      "value": false
+    },
+    "opened": {
+      "kind": "exact",
+      "value": false
+    },
+    "taken": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "55377a1fc894ec1773fe57c1ced4c1fc0ad14b935cf68d312789d39ee9ac4551",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:08:01.946264+00:00",
+  "scenario_id": "deeds_brew",
+  "scenario_sha256": "b2064ee82b695162662a648b84eae165d3fc49b82b560c77b9466e683757d7b3",
+  "schema_version": 1
+}

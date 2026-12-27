@@ -50,8 +50,22 @@ pub struct Moves {
     pub boots: atomic_protocol::items::ItemStack,
     pub soul: u8,
     pub swimming: bool,
+    /// `wasTouchingWater`
+    pub wet: bool,
+    /// In water, eyes in water, in lava: as this tick began
+    pub contact: [bool; 3],
+    /// `deltaMovement` as the server sees it
+    pub speed: [f64; 3],
     /// `startAutoSpinAttack`: how long it still spins, and with what.
     pub spin: Option<(u8, atomic_protocol::items::ItemStack)>,
+    /// Where an explosion caught the player, and what kind of thing it was (`currentImpulseImpactPos`)
+    pub impulse: Option<([f64; 3], Option<&'static str>)>,
+    /// Falling back to that place does no harm.
+    pub soft: bool,
+    /// `currentImpulseContextResetGraceTime`
+    pub grace: i32,
+    /// `spawnExtraParticlesOnFall`
+    pub lands_hard: bool,
     /// What hit the player and still sticks out of it.
     pub stuck: super::living::Stuck,
 }
@@ -95,8 +109,33 @@ impl Moves {
             boots: atomic_protocol::items::ItemStack::EMPTY,
             soul: 0,
             swimming: false,
+            wet: true,
+            contact: [false; 3],
+            speed: [0.0; 3],
             spin: None,
+            impulse: None,
+            soft: false,
+            grace: 0,
+            lands_hard: false,
             stuck: Default::default(),
+        }
+    }
+
+    /// Thrown about at `at`; `soft` when what threw the player also breaks the fall.
+    pub fn thrown(&mut self, at: [f64; 3], by: Option<&'static str>, soft: bool) {
+        self.impulse = Some((at, by));
+        (self.soft, self.grace) = (soft, if soft { 40 } else { 0 });
+    }
+
+    /// `resetCurrentImpulseContext`
+    pub fn forget_impulse(&mut self) {
+        (self.impulse, self.soft, self.grace) = (None, false, 0);
+    }
+
+    /// `tryResetCurrentImpulseContext`
+    pub fn let_go(&mut self) {
+        if self.grace == 0 {
+            self.forget_impulse();
         }
     }
 
@@ -230,6 +269,9 @@ pub fn teleport_packet(p: &mut ConnectedPlayer, to: [f64; 3], rot: (f32, f32), r
     (p.x, p.y, p.z) = (pick(0, relative::X), pick(1, relative::Y), pick(2, relative::Z));
     p.yaw = if rel & relative::Y_ROT != 0 { p.yaw + rot.0 } else { rot.0 };
     p.pitch = (if rel & relative::X_ROT != 0 { p.pitch + rot.1 } else { rot.1 }).clamp(-90.0, 90.0);
+    if rel & relative::DELTA_X == 0 {
+        (p.moves.speed, p.shoved) = ([0.0; 3], None);
+    }
     let at = [p.x, p.y, p.z];
     let m = &mut p.moves;
     m.teleport_id = if m.teleport_id == i32::MAX - 1 { 0 } else { m.teleport_id + 1 };
@@ -326,7 +368,9 @@ impl TenantRuntime {
             if p.gamemode == 0 || p.gamemode == 2 {
                 p.vitals.add_exhaustion(e);
             }
+            self.leaps(g, eid);
         }
+        let Some(p) = g.players.get_mut(&eid) else { return false };
         let step = super::living::player_attribute(p, "step_height");
         let old_box = bb(p);
         let (dim, gliding, creative) = (p.dimension, p.is_gliding, p.gamemode == 1);
@@ -386,6 +430,12 @@ impl TenantRuntime {
         if jumped {
             self.award_custom(g, eid, "jump", 1);
         }
+        if g.players.get(&eid).is_some_and(|p| p.moves.impulse.is_some()) {
+            let wet = self.water_contact(g, eid).0;
+            if let Some(p) = g.players.get_mut(&eid).filter(|p| on_ground || wet || gliding || spectator || p.moves.spin.is_some()) {
+                p.moves.let_go();
+            }
+        }
         self.moved(g, eid, [d[0] - from[0], dy, d[2] - from[2]]);
         true
     }
@@ -407,8 +457,9 @@ impl TenantRuntime {
     }
 
     /// `updateSwimming`, `updatePlayerPose` and `checkAutoSpinAttack`
-    pub(crate) fn tick_pose(&self, g: &mut TenantInner, eid: i32, in_water: bool, under: bool) {
-        self.spins(g, eid);
+    pub(crate) fn tick_pose(&self, g: &mut TenantInner, eid: i32, in_water: bool, under: bool, to: super::drift::Carried) {
+        self.spins(g, eid, &to);
+        let at = to.at;
         let Some(p) = g.players.get(&eid).filter(|p| !p.vitals.is_dead) else { return };
         let rides = p.riding_vehicle.is_some();
         let Some(w) = g.world_for(p.dimension) else { return };
@@ -435,7 +486,7 @@ impl TenantRuntime {
                 5 => (0.6, 1.5),
                 _ => (0.6, 1.8),
             };
-            let b = Aabb::of_entity(p.x, p.y, p.z, width as f64 * scale, h as f64 * scale).deflate(1.0e-7);
+            let b = Aabb::of_entity(at[0], at[1], at[2], width as f64 * scale, h as f64 * scale).deflate(1.0e-7);
             !atomic_world::physics::block_collisions(w, &b).iter().any(|o| o.intersects(&b))
         };
         let pose = if p.gamemode == 3 || rides || fits(want) {
@@ -454,11 +505,13 @@ impl TenantRuntime {
     }
 
     /// A riptide carries its player into the first living thing in the way.
-    fn spins(&self, g: &mut TenantInner, eid: i32) {
+    fn spins(&self, g: &mut TenantInner, eid: i32, to: &super::drift::Carried) {
         let Some(p) = g.players.get_mut(&eid) else { return };
         let Some((left, _)) = &mut p.moves.spin else { return };
         *left -= 1;
-        let (over, b, dim) = (*left == 0, bb(p), p.dimension);
+        // From where it was to where it goes
+        let d = [to.at[0] - p.x, to.at[1] - p.y, to.at[2] - p.z];
+        let (over, b, dim) = (*left == 0 || to.hit_wall, bb(p).expand_towards(d), p.dimension);
         let hit = g
             .mobs
             .iter()
@@ -507,6 +560,23 @@ impl TenantRuntime {
             let on = on_pos(w, &b, at, true, 0.2f32 as f64);
             let st = w.get_block(on);
             self.hit_the_ground(g, eid, fall as f64, on);
+            if g.players.get_mut(&eid).is_some_and(|p| std::mem::take(&mut p.moves.lands_hard)) {
+                let n = (50.0 * fall).clamp(0.0, 200.0) as i32;
+                self.particles(g, dim, ("block", Some(st as i32)), [on.x as f64 + 0.5, on.y as f64 + 1.0, on.z as f64 + 0.5], n, [0.3; 3], 0.15);
+            }
+            // Player.causeFallDamage: only the part below where an explosion threw the player counts.
+            let fall = match g.players.get_mut(&eid).map(|p| (p.moves.impulse.filter(|_| p.moves.soft && matches!(p.gamemode, 0 | 2)), p)) {
+                Some((Some((from, _)), p)) => {
+                    let left = (fall as f64).min(from[1] - p.y);
+                    if left <= 0.0 {
+                        p.moves.forget_impulse();
+                    } else {
+                        p.moves.let_go();
+                    }
+                    left.max(0.0) as f32
+                }
+                _ => fall,
+            };
             let p = &g.players[&eid];
             let power = (fall as f64 + 1.0e-6 - super::living::player_attribute(p, "safe_fall_distance")).floor().max(0.0);
             if power > 0.0 && !blocks::is_air(st) {
@@ -515,6 +585,9 @@ impl TenantRuntime {
             }
             let dmg = if matches!(p.gamemode, 0 | 2) { super::living::player_fall_damage(p, fall as f64, st) } else { 0.0 };
             if dmg >= 1.0 && self.damage_player_locked(g, eid, dmg, damage_id("fall"), None) {
+                if let Some(p) = g.players.get_mut(&eid) {
+                    p.moves.forget_impulse();
+                }
                 self.player_sound(g, eid, if dmg > 4.0 { "entity.player.big_fall" } else { "entity.player.small_fall" }, 7, 1.0, 1.0, true);
                 let below = BlockPos::new(at[0].floor() as i32, (at[1] - 0.2f32 as f64).floor() as i32, at[2].floor() as i32);
                 let st = g.world_for_mut(dim).get_block(below);
@@ -563,7 +636,7 @@ impl TenantRuntime {
     }
 
     /// `applyMovementEmissionAndPlaySound`: footsteps and swimming, heard by everyone else.
-    fn player_steps(&self, g: &mut TenantInner, eid: i32, moved: [f64; 3], at: [f64; 3], on_ground: bool) {
+    pub(super) fn player_steps(&self, g: &mut TenantInner, eid: i32, moved: [f64; 3], at: [f64; 3], on_ground: bool) {
         let Some(p) = g.players.get(&eid) else { return };
         if p.flying || p.gamemode == 3 || p.on_ground && p.vitals.is_sneaking {
             return;
@@ -578,7 +651,8 @@ impl TenantRuntime {
             ((moved[0] * moved[0] + moved[1] * moved[1] + moved[2] * moved[2]).sqrt() * 0.6f32 as f64) as f32,
             ((moved[0] * moved[0] + moved[2] * moved[2]).sqrt() * 0.6f32 as f64) as f32,
         );
-        let water = fluid_push(w, &b, &mut [0.0; 3], true, 0.0, false, true).touching;
+        // As its tick began
+        let water = fluid_push(w, &bb(p), &mut [0.0; 3], true, 0.0, false, true).touching;
         let legacy = on_pos(w, &b, at, grounded, 0.2f32 as f64);
         let above = BlockPos::new(legacy.x, legacy.y + 1, legacy.z);
         let (lst, ast) = (w.get_block(legacy), w.get_block(above));
@@ -763,6 +837,7 @@ impl TenantRuntime {
         let Some(p) = g.players.get_mut(&eid) else { return };
         if slow {
             p.vitals.fall_distance = 0.0;
+            p.moves.let_go();
         }
         p.moves.in_powder_snow = snow;
         let can_freeze = !worn;

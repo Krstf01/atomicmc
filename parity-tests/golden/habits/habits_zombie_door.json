@@ -1,0 +1,35 @@
+{
+  "category": "habits",
+  "checks": {
+    "events": {
+      "kind": "exact",
+      "value": [
+        1019,
+        1021
+      ]
+    },
+    "hard": {
+      "kind": "exact",
+      "value": true
+    },
+    "normal": {
+      "kind": "exact",
+      "value": false
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "unable": {
+      "kind": "exact",
+      "value": false
+    }
+  },
+  "content_sha256": "30a3f35468edd7f6a953ec686e8c11e7c729a3faaad58194eb3d70472173877e",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:31:34.300391+00:00",
+  "scenario_id": "habits_zombie_door",
+  "scenario_sha256": "81bad9b6d40a521275e178a98802b4cf766665098eff3c2b323c1160fe105ed1",
+  "schema_version": 1
+}

@@ -1,0 +1,44 @@
+{
+  "category": "habits",
+  "checks": {
+    "calm": {
+      "kind": "exact",
+      "value": 0
+    },
+    "heard": {
+      "kind": "exact",
+      "value": [
+        "entity.puffer_fish.blow_up"
+      ]
+    },
+    "out": {
+      "kind": "exact",
+      "value": [
+        "entity.puffer_fish.blow_out"
+      ]
+    },
+    "shrinks": {
+      "kind": "exact",
+      "value": true
+    },
+    "stings": {
+      "kind": "exact",
+      "value": true
+    },
+    "swells": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "631b3e55d3c5cc3520ff4b78996348d5d7e2db169ec2d94463e346423f7c42ca",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.799568+00:00",
+  "scenario_id": "habits_puffs",
+  "scenario_sha256": "94adbfcd898d7250e2c496eedcf14f3b3af5f32d4ce9995108478414f68cda08",
+  "schema_version": 1
+}

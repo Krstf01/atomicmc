@@ -487,12 +487,7 @@
               },
               false
             ]
-          ],
-          "own": {
-            "waypoints": {
-              "ba114a1d-e9cd-3c0f-9329-3719f41fd3c1": "116d696e6563726166743a64656661756c740001a3017803"
-            }
-          }
+          ]
         }
       }
     },
@@ -501,11 +496,11 @@
       "value": true
     }
   },
-  "content_sha256": "a4ba808e345fcfa17bbb25a9406ac57ff282fa73dbda5646aa94c35d95abb0e6",
+  "content_sha256": "38b49e7b38ffefc2f3201933d56fc63e8ea5f943c67ac278dfddc648549e68dc",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "paper_version": "1.21.8",
-  "recorded_at": "2026-12-26T11:24:58.864433+00:00",
+  "recorded_at": "2026-12-27T16:40:05.401216+00:00",
   "scenario_id": "client_view_tight",
-  "scenario_sha256": "cebca4f86a3db1537a070955249616fecba6d1958949a09a9e5638b3e163783a",
+  "scenario_sha256": "8b10b80adbd54d3abe7c769656d10d245cbeebb782182f039952a99868af97f8",
   "schema_version": 1
 }

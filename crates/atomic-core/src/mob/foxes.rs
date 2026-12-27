@@ -8,9 +8,7 @@ use super::{cos, index_of, sin, Cx, Ent, ItemStack, RAD};
 use crate::mob_ai::WorldMob;
 use crate::vanilla::nbt::Tag;
 use atomic_protocol::types::BlockPos;
-use atomic_world::blocks;
 use atomic_world::physics::Aabb;
-use atomic_world::vredstone::tagged;
 use atomic_world::worldgen::level::HeightmapKind;
 use uuid::Uuid;
 
@@ -32,18 +30,36 @@ pub struct Fox {
 #[derive(Debug, Clone, Copy)]
 pub enum Trick {
     /// `FaceplantGoal`
-    Faceplant { time: i32 },
+    Faceplant {
+        time: i32,
+    },
     Stalk,
     Pounce,
     /// `SeekShelterGoal`
-    Shelter { wait: i32, to: [f64; 3] },
-    Sleep { wait: i32 },
+    Shelter {
+        wait: i32,
+        to: [f64; 3],
+    },
+    Sleep {
+        wait: i32,
+    },
     /// `StrollThroughVillageGoal`
-    Village { to: BlockPos },
+    Village {
+        to: BlockPos,
+    },
     Search,
-    Perch { x: f64, z: f64, time: i32, left: i32 },
+    Perch {
+        x: f64,
+        z: f64,
+        time: i32,
+        left: i32,
+    },
     /// `DefendTrustedTargetGoal`
-    Defend { at: u64, whom: i32, found: i32 },
+    Defend {
+        at: u64,
+        whom: i32,
+        found: i32,
+    },
 }
 
 pub fn traits(t: &Trick) -> (u8, bool) {
@@ -63,7 +79,7 @@ pub fn state(m: &WorldMob) -> Option<Fox> {
     }
 }
 
-fn fox(c: &mut Cx) -> &mut Fox {
+fn fox<'a>(c: &'a mut Cx) -> &'a mut Fox {
     if !matches!(c.ai().special, Special::Fox(_)) {
         c.aim().special = Special::Fox(Fox::default());
     }
@@ -86,6 +102,13 @@ fn set(c: &mut Cx, flag: u8, on: bool) {
     }
 }
 
+/// It stops being curious before it bites.
+pub fn settles(c: &mut Cx) {
+    if matches!(c.ai().special, Special::Fox(_)) {
+        set(c, CURIOUS, false);
+    }
+}
+
 /// `clearStates`
 pub fn clear(c: &mut Cx) {
     set(c, CURIOUS | CROUCHES | SLEEPS | DEFENDS | STUCK, false);
@@ -104,6 +127,20 @@ fn trusted(m: &WorldMob) -> Vec<Uuid> {
     }
 }
 
+/// `addTrustedEntity`; only two fit.
+pub fn befriend(m: &mut WorldMob, who: Uuid) {
+    let mut l = trusted(m);
+    if l.contains(&who) {
+        return;
+    }
+    if l.len() >= 2 {
+        l.truncate(1);
+    }
+    l.push(who);
+    let l = l.into_iter().map(crate::vanilla::entity_nbt::uuid_tag).collect();
+    super::raids::set_note(m, "Trusted", Tag::List(l));
+}
+
 fn trusts(c: &Cx, e: &Ent) -> bool {
     let u = c.g.players.get(&e.id).map(|p| p.uuid).or_else(|| index_of(c.g, e.id).map(|i| c.g.mobs[i].uuid));
     u.is_some_and(|u| trusted(c.m()).contains(&u))
@@ -111,7 +148,12 @@ fn trusts(c: &Cx, e: &Ent) -> bool {
 
 /// Whether it keeps away from somebody.
 pub fn shies(c: &Cx, e: &Ent) -> bool {
-    !is(c, DEFENDS) && if e.player { !trusts(c, e) } else { !index_of(c.g, e.id).is_some_and(|i| c.g.mobs[i].def().name == "wolf" && c.g.mobs[i].tame()) }
+    !is(c, DEFENDS)
+        && if e.player {
+            !trusts(c, e)
+        } else {
+            !index_of(c.g, e.id).is_some_and(|i| c.g.mobs[i].def().name == "wolf" && c.g.mobs[i].tame())
+        }
 }
 
 /// `isPathClear`
@@ -124,7 +166,8 @@ fn clear_way(c: &Cx, t: &Ent) -> bool {
         let z = if k == 0.0 { 0.0 } else { dz * f };
         let x = if k == 0.0 { dx * f } else { z / k };
         (1..4).all(|y| {
-            let q = BlockPos::new((p[0] + x).floor() as i32, (p[1] + y as f64).floor() as i32, (p[2] + z).floor() as i32);
+            let q =
+                BlockPos::new((p[0] + x).floor() as i32, (p[1] + y as f64).floor() as i32, (p[2] + z).floor() as i32);
             atomic_data::state_bits::replaceable(c.state(q))
         })
     })
@@ -133,13 +176,19 @@ fn clear_way(c: &Cx, t: &Ent) -> bool {
 /// `alertable`: somebody is around it would rather keep an eye on.
 fn alert(c: &mut Cx) -> bool {
     let b = c.bb();
-    let b = Aabb { min: [b.min[0] - 12.0, b.min[1] - 6.0, b.min[2] - 12.0], max: [b.max[0] + 12.0, b.max[1] + 6.0, b.max[2] + 12.0] };
+    let b = Aabb {
+        min: [b.min[0] - 12.0, b.min[1] - 6.0, b.min[2] - 12.0],
+        max: [b.max[0] + 12.0, b.max[1] + 6.0, b.max[2] + 12.0],
+    };
     let l: Vec<Ent> = c.mobs_in(&b).chain(c.players().filter(|p| p.bb().intersects(&b))).collect();
     let cond = Cond { see: false, ..COMBAT }.range(12.0);
     for e in l {
         let n = atomic_data::entity_def(e.kind).map_or("", |d| d.name);
         let worries = if e.player {
-            e.vulnerable_player() && !trusts(c, &e) && !e.sneaking && c.g.players.get(&e.id).is_none_or(|p| p.sleep.bed.is_none())
+            e.vulnerable_player()
+                && !trusts(c, &e)
+                && !e.sneaking
+                && c.g.players.get(&e.id).is_none_or(|p| p.sleep.bed.is_none())
         } else {
             let Some(i) = index_of(c.g, e.id) else { continue };
             let m = &c.g.mobs[i];
@@ -167,7 +216,9 @@ fn sheltered(c: &Cx) -> bool {
 /// Things lying around within reach, the first one it comes across.
 pub fn lies_near(c: &Cx, r: f64, ok: impl Fn(&ItemStack) -> bool) -> Option<[f64; 3]> {
     let b = c.bb().inflate(r);
-    let l = c.g.dropped_items.iter().filter(|i| i.dimension == c.dim && i.pickup_delay == 0 && Aabb::of_entity(i.x, i.y, i.z, 0.25, 0.25).intersects(&b));
+    let l = c.g.dropped_items.iter().filter(|i| {
+        i.dimension == c.dim && i.pickup_delay == 0 && Aabb::of_entity(i.x, i.y, i.z, 0.25, 0.25).intersects(&b)
+    });
     l.filter(|i| ok(&i.item)).map(|i| [i.x, i.y, i.z]).next()
 }
 
@@ -225,7 +276,13 @@ pub fn can_use(c: &mut Cx, t: &mut Trick) -> bool {
             a.xxa == 0.0 && a.zza == 0.0 && (may_sleep(c, wait) || is(c, SLEEPS))
         }
         Trick::Village { to } => {
-            if c.ridden() || c.bright_outside() || c.rng().int(half(200)) != 0 || stays(c) || is(c, DEFENDS) || c.ai().target.is_some() {
+            if c.ridden()
+                || c.bright_outside()
+                || c.rng().int(half(200)) != 0
+                || stays(c)
+                || is(c, DEFENDS)
+                || c.ai().target.is_some()
+            {
                 return false;
             }
             let b = c.block();
@@ -237,7 +294,12 @@ pub fn can_use(c: &mut Cx, t: &mut Trick) -> bool {
             true
         }
         Trick::Search => {
-            mouth(c).is_empty() && c.ai().target.is_none() && c.m().last_hurt_by.is_none() && !stays(c) && c.rng().int(half(10)) == 0 && lies_near(c, 8.0, |_| true).is_some()
+            mouth(c).is_empty()
+                && c.ai().target.is_none()
+                && c.m().last_hurt_by.is_none()
+                && !stays(c)
+                && c.rng().int(half(10)) == 0
+                && lies_near(c, 8.0, |_| true).is_some()
         }
         Trick::Perch { .. } => {
             c.m().last_hurt_by.is_none()
@@ -253,7 +315,11 @@ pub fn can_use(c: &mut Cx, t: &mut Trick) -> bool {
             }
             for u in trusted(c.m()) {
                 let p = c.g.players.values().find(|p| p.uuid == u).map(|p| (p.entity_id, p.last_hurt_by));
-                let Some((id, hurt)) = p.or_else(|| c.g.mobs.iter().find(|m| m.uuid == u).map(|m| (m.entity_id, m.last_hurt_by))) else { continue };
+                let Some((id, hurt)) =
+                    p.or_else(|| c.g.mobs.iter().find(|m| m.uuid == u).map(|m| (m.entity_id, m.last_hurt_by)))
+                else {
+                    continue;
+                };
                 *whom = id;
                 let Some((by, when)) = hurt.filter(|h| h.1 != *at) else { return false };
                 let r = c.follow_range();
@@ -375,7 +441,11 @@ pub fn start(c: &mut Cx, t: &mut Trick) {
         }
         Trick::Defend { at, whom, found } => {
             c.set_target(Some(*found));
-            let hurt = c.g.players.get(whom).map(|p| p.last_hurt_by).unwrap_or_else(|| index_of(c.g, *whom).and_then(|i| c.g.mobs[i].last_hurt_by));
+            let hurt =
+                c.g.players
+                    .get(whom)
+                    .map(|p| p.last_hurt_by)
+                    .unwrap_or_else(|| index_of(c.g, *whom).and_then(|i| c.g.mobs[i].last_hurt_by));
             *at = hurt.map_or(0, |h| h.1);
             c.sound("entity.fox.aggro", 1.0, 1.0);
             set(c, DEFENDS, true);
@@ -441,7 +511,11 @@ pub fn run(c: &mut Cx, t: &mut Trick) {
             }
             if let Some(t) = t.filter(|t| c.dist2_to(t) <= 4.0) {
                 c.attack(&t);
-            } else if c.ai().pitch > 0.0 && c.ai().on_ground && c.vel()[1] as f32 != 0.0 && atomic_data::block_def_for_state(c.state(c.block())).name == "snow" {
+            } else if c.ai().pitch > 0.0
+                && c.ai().on_ground
+                && c.vel()[1] as f32 != 0.0
+                && atomic_data::block_def_for_state(c.state(c.block())).name == "snow"
+            {
                 c.aim().pitch = 60.0;
                 c.set_target(None);
                 set(c, STUCK, true);
@@ -507,13 +581,21 @@ pub fn prey(snowy: bool) -> [(i32, Goal); 3] {
 /// The first part of `Fox.aiStep`: what it carries is eaten in time.
 pub fn before(c: &mut Cx) {
     let s = mouth(c);
-    let eats = !s.is_empty() && crate::vanilla::traits::has(&s, "food") && c.ai().target.is_none() && c.ai().on_ground && !is(c, SLEEPS);
+    let eats = !s.is_empty()
+        && crate::vanilla::traits::has(&s, "food")
+        && c.ai().target.is_none()
+        && c.ai().on_ground
+        && !is(c, SLEEPS);
     let f = fox(c);
     f.since_eaten += 1;
     let t = f.since_eaten;
     if eats {
         if t > 600 {
-            let left = c.rt.mob_eats(c, s);
+            let (id, at) = (c.id, c.i);
+            let left = c.rt.mob_eats(c.g, at, s);
+            if !c.sync() || c.id != id {
+                return;
+            }
             c.mm().wear(0, left);
             fox(c).since_eaten = 0;
         } else if t > 560 && c.rng().f32() < 0.1 {
@@ -592,7 +674,8 @@ pub fn picks(c: &mut Cx, s: ItemStack) -> u8 {
 pub fn berries(st: u16) -> bool {
     use atomic_data::block_state::get_property;
     let n = atomic_data::block_def_for_state(st).name;
-    n == "sweet_berry_bush" && matches!(get_property(st, "age"), Some("2" | "3")) || n.starts_with("cave_vines") && get_property(st, "berries") == Some("true")
+    n == "sweet_berry_bush" && matches!(get_property(st, "age"), Some("2" | "3"))
+        || n.starts_with("cave_vines") && get_property(st, "berries") == Some("true")
 }
 
 /// `onReachedTarget`
@@ -622,13 +705,17 @@ pub fn picks_berries(c: &mut Cx, p: BlockPos) {
     } else {
         c.rt.spawn_dropped_item_locked(c.g, c.dim, item("glow_berries", 1), at[0], at[1], at[2]);
         let pitch = 0.8 + c.rng().f32() * 0.4;
-        c.g.play_sound(c.dim, (at[0], at[1], at[2]), "block.cave_vines.pick_berries", 4, 1.0, pitch, None, c.rt.compression());
+        c.g.play_sound(
+            c.dim,
+            (at[0], at[1], at[2]),
+            "block.cave_vines.pick_berries",
+            4,
+            1.0,
+            pitch,
+            None,
+            c.rt.compression(),
+        );
         c.set_block(p, with_property(st, "berries", "false").unwrap_or(st), 2);
     }
     c.g.block_event(c.dim, atomic_world::sculk::Event::BlockChange, p, id);
-}
-
-/// Snow it may land in is as good as air to walk through.
-pub fn passes(st: u16) -> bool {
-    blocks::is_air(st) || tagged(st, "snow")
 }

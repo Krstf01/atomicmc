@@ -55,6 +55,8 @@ pub enum Own {
     Tempted { speed: f32, close: f64, baby: f64 },
     /// `BabyFollowAdult`
     FollowAdult(f32),
+    /// The same of ghastlings: at eye level and close by, and after players, too
+    Trail(Mem, f32),
     /// `LongJumpMidJump`
     MidJump,
     /// `LongJumpToRandomPos`, and `LongJumpToPreferredBlock` for frogs
@@ -163,7 +165,7 @@ pub fn wants(b: &Own) -> (&'static [Mem], &'static [Mem]) {
 
 /// Kinds that think with what is in here.
 pub fn has_mind(name: &str) -> bool {
-    matches!(name, "warden" | "breeze" | "creaking") || beasts::is_beast(name) || piglins::is_one(name)
+    matches!(name, "warden" | "breeze" | "creaking" | "happy_ghast") || beasts::is_beast(name) || piglins::is_one(name)
 }
 
 pub fn sensors(name: &str) -> &'static [Sensor] {

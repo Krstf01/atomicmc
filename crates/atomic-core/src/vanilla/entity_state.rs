@@ -598,7 +598,9 @@ fn attributes_tag(l: &[at::AttrOverride], h: at::AttrHolder) -> Tag {
         let mut o = Compound::new();
         o.put("id", Tag::String(format!("minecraft:{}", at::ATTRIBUTES[a.attr as usize].0)));
         o.put("base", Tag::Double(a.base.unwrap_or_else(|| at::default_base(h, a.attr))));
-        let kept = || a.modifiers.iter().filter(|m| m.id != "minecraft:baby");
+        // AttributeInstance.pack leaves out transient ones.
+        const TRANSIENT: [&str; 8] = ["baby", "evil", "attacking", "sprinting", "powder_snow", "covered", "drinking", "suffocating"];
+        let kept = || a.modifiers.iter().filter(|m| m.id.strip_prefix("minecraft:").is_none_or(|n| !TRANSIENT.contains(&n)));
         if kept().next().is_some() {
             let ms = kept().map(|m| {
                 let mut o = Compound::new();
@@ -713,9 +715,7 @@ fn save_player(p: &crate::tenant::ConnectedPlayer, c: &mut Compound) {
     use at::attr;
     let v = &p.vitals;
     c.0.extend(parse_snbt_compound(&format!("{{{LIVING}}}")).unwrap_or_default().0);
-    // What pulls a player who stands onto the ground
-    let down = if p.on_ground && !p.flying { -0.078_400_001_525_878_9 } else { 0.0 };
-    c.put("Motion", doubles([0.0, down, 0.0]));
+    c.put("Motion", doubles(p.shoved.unwrap_or(p.moves.speed)));
     c.put("Rotation", Tag::List(vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
     c.put("OnGround", Tag::Byte(p.on_ground as i8));
     c.put("fall_distance", Tag::Double(v.fall_distance as f64));
@@ -766,10 +766,13 @@ fn save_player(p: &crate::tenant::ConnectedPlayer, c: &mut Compound) {
     c.put("EnderItems", items_with_slots(&p.inventory.ender_chest));
     c.put("playerGameType", i(p.gamemode as i32));
     c.put("Dimension", Tag::String(p.dimension.registry_name().to_string()));
-    c.put("current_impulse_context_reset_grace_time", i(0));
-    c.put("ignore_fall_damage_from_current_explosion", b(false));
+    c.put("current_impulse_context_reset_grace_time", i(p.moves.grace));
+    c.put("ignore_fall_damage_from_current_explosion", b(p.moves.soft));
+    if let Some((at, _)) = p.moves.impulse {
+        c.put("current_explosion_impact_pos", doubles(at));
+    }
     c.put("seenCredits", b(p.adv.seen_credits));
-    c.put("spawn_extra_particles_on_fall", b(false));
+    c.put("spawn_extra_particles_on_fall", b(p.moves.lands_hard));
     let mut w = Compound::new();
     w.put("ticks_since_last_warning", i(p.warned.since));
     w.put("warning_level", i(p.warned.level));
@@ -784,6 +787,13 @@ fn save_player(p: &crate::tenant::ConnectedPlayer, c: &mut Compound) {
     a.put("invulnerable", b(matches!(p.gamemode, 1 | 3)));
     a.put("mayBuild", b(p.gamemode < 2));
     c.put("abilities", Tag::Compound(a));
+    if let Some(s) = &p.shoulders {
+        for (k, bird) in ["ShoulderEntityLeft", "ShoulderEntityRight"].iter().zip(&s.on) {
+            if let Some(b) = bird {
+                c.put(*k, Tag::Compound(b.clone()));
+            }
+        }
+    }
     if let Some((d, at)) = p.last_death {
         let mut l = Compound::new();
         l.put("pos", Tag::IntArray(vec![at.x, at.y, at.z]));
@@ -800,7 +810,7 @@ fn save_mob(m: &WorldMob, c: &mut Compound, now: i64) {
     let ai = m.ai.as_deref();
     let keep = m.keep.as_deref();
     c.put("Motion", doubles([m.vx, m.vy, m.vz]));
-    c.put("Rotation", Tag::List(vec![Tag::Float(m.yaw), Tag::Float(ai.map_or(0.0, |a| a.pitch))]));
+    c.put("Rotation", Tag::List(vec![Tag::Float(m.yaw), Tag::Float(m.pitch())]));
     c.put("Fire", Tag::Short(m.fire_ticks as i16));
     if let Some(a) = ai {
         c.put("OnGround", Tag::Byte(a.on_ground as i8));
@@ -951,6 +961,17 @@ fn save_mob(m: &WorldMob, c: &mut Compound, now: i64) {
     if m.carried != 0 {
         c.put("carriedBlockState", Tag::Compound(block_state_nbt(m.carried)));
     }
+    if let Some(Special::Turtle { home, eggs, .. }) = ai.map(|a| a.special) {
+        c.put("home_pos", Tag::IntArray(vec![home.x, home.y, home.z]));
+        c.put("has_egg", Tag::Byte(eggs as i8));
+    }
+    if let Some(h) = crate::mob::ghasts::state(m) {
+        c.put("still_timeout", Tag::Int(h.still));
+    }
+    if let Some(Special::Fox(f)) = ai.map(|a| a.special) {
+        c.put("Sleeping", Tag::Byte((f.flags & crate::mob::foxes::SLEEPS != 0) as i8));
+        c.put("Crouching", Tag::Byte((f.flags & crate::mob::foxes::CROUCHES != 0) as i8));
+    }
     if let Some(Special::Bee(b)) = ai.map(|a| a.special) {
         c.put("HasNectar", Tag::Byte(b.nectar as i8));
         c.put("HasStung", Tag::Byte((b.stung > 0) as i8));
@@ -1007,12 +1028,39 @@ fn memory(name: &str, ttl: Option<i32>, value: Tag) -> Tag {
 }
 
 pub fn tags_tag(l: &[String]) -> Tag {
-    // Entity.tags is a hash set of strings
-    let mut o = Compound::new();
-    l.iter().for_each(|t| {
-        o.put(t.clone(), Tag::Byte(1));
-    });
-    Tag::List(o.java_order().iter().map(|(k, _)| Tag::String(k.clone())).collect())
+    Tag::List(hash_order(l).into_iter().map(|t| Tag::String(t.clone())).collect())
+}
+
+/// `Entity.tags` is an `ObjectOpenHashSet`: the order in which it hands out strings that went in one
+/// after the other.
+fn hash_order(l: &[String]) -> Vec<&String> {
+    let spot = |s: &str| {
+        let h = (super::nbt::java_string_hash(s) as u32).wrapping_mul(0x9E37_79B9);
+        (h ^ h >> 16) as usize
+    };
+    let put = |t: &mut Vec<Option<usize>>, i: usize| {
+        let mask = t.len() - 1;
+        let mut p = spot(&l[i]) & mask;
+        while t[p].is_some() {
+            p = p + 1 & mask;
+        }
+        t[p] = Some(i);
+    };
+    let mut table: Vec<Option<usize>> = vec![None; 32];
+    let mut n = 0;
+    for i in 0..l.len() {
+        if l[..i].contains(&l[i]) {
+            continue;
+        }
+        put(&mut table, i);
+        n += 1;
+        if n > table.len() * 3 / 4 {
+            let old = std::mem::replace(&mut table, vec![None; ((n + 1) as f64 / 0.75).ceil() as usize]);
+            table = vec![None; table.len().next_power_of_two()];
+            old.into_iter().rev().flatten().for_each(|i| put(&mut table, i));
+        }
+    }
+    table.into_iter().rev().flatten().map(|i| &l[i]).collect()
 }
 
 /// `Entity.load` of a mob: everything the NBT mentions.
@@ -1023,6 +1071,12 @@ pub fn load_mob(mob: &mut WorldMob, nbt: &Compound) {
     if let Some(Tag::List(r)) = nbt.get("Rotation") {
         if let Some(y) = r.first().and_then(Tag::as_f64) {
             mob.yaw = y as f32;
+        }
+        if let Some(p) = r.get(1).and_then(Tag::as_f64) {
+            mob.laid = (p % 360.0).clamp(-90.0, 90.0) as f32;
+            if let Some(a) = mob.ai.as_mut() {
+                a.pitch = mob.laid;
+            }
         }
     }
     if let Some(Tag::List(l)) = nbt.get("Motion") {
@@ -1100,6 +1154,14 @@ pub fn load_mob(mob: &mut WorldMob, nbt: &Compound) {
     }
     if let Some(v) = num("Variant").or_else(|| num("RabbitType")) {
         mob.variant = v as i32;
+        if crate::mob::habits::evil(mob) {
+            // Rabbit.setVariant
+            let l = &mut mob.ext_mut().attributes;
+            at::get_mut(l, at::attr::ARMOR).base = Some(8.0);
+            let power = &mut at::get_mut(l, at::attr::ATTACK_DAMAGE).modifiers;
+            power.retain(|m| m.id != "minecraft:evil");
+            power.push(at::Modifier { id: "minecraft:evil".into(), amount: 5.0, op: at::Op::AddValue });
+        }
     }
     for k in ["variant", "Type", "type"] {
         if let Some(v) = nbt.get(k).and_then(Tag::as_str) {
@@ -1195,7 +1257,7 @@ pub fn load_mob(mob: &mut WorldMob, nbt: &Compound) {
         x.glowing = on("Glowing").unwrap_or(x.glowing);
         x.invulnerable = on("Invulnerable").unwrap_or(x.invulnerable);
         x.custom_name_visible = on("CustomNameVisible").unwrap_or(x.custom_name_visible);
-        if let Some(n) = nbt.get("CustomName") {
+        if let Some(n) = nbt.get("CustomName").filter(|n| matches!(n, Tag::String(_) | Tag::Compound(_) | Tag::List(_))) {
             x.custom_name = Some(super::server_state::raw_name(n));
         }
         if let Some(Tag::List(tags)) = nbt.get("Tags") {
@@ -1243,6 +1305,10 @@ pub fn load_mob(mob: &mut WorldMob, nbt: &Compound) {
     }
     if let Some(r) = rest.as_mut().filter(|_| super::villager::has_trade_data(kind)) {
         r.remove("Inventory");
+    }
+    // A turtle that is not told where it was born takes the place it is read at, which is nowhere yet.
+    if kind == "turtle" && nbt.get("home_pos").is_none() {
+        rest.get_or_insert_with(Default::default).put("home_pos", Tag::IntArray(vec![0; 3]));
     }
     if let (Some(r), Some(a)) = (rest.as_mut(), mob.ai.as_deref_mut()) {
         a.adopt(r);
@@ -1575,6 +1641,15 @@ pub fn vehicle_kind(name: &str) -> Option<VehicleKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_come_in_the_order_of_their_hashes() {
+        let order = |l: &[&str]| hash_order(&l.iter().map(|s| s.to_string()).collect::<Vec<_>>()).into_iter().cloned().collect::<Vec<_>>();
+        assert_eq!(order(&["s", "s1"]), ["s", "s1"]);
+        assert_eq!(order(&["s", "s2"]), ["s2", "s"]);
+        assert_eq!(order(&["s", "s0"]), ["s", "s0"]);
+        assert_eq!(order(&(0..40).map(|_| "x").collect::<Vec<_>>()), ["x"]);
+    }
 
     #[test]
     fn schemas_parse_and_keep_only_what_is_special() {

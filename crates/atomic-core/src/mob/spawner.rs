@@ -327,6 +327,12 @@ impl TenantRuntime {
     pub(crate) fn add_mob(&self, g: &mut TenantInner, mut m: WorldMob) -> i32 {
         self.parts_too(&mut m);
         let id = m.entity_id;
+        // Its owner may well be here.
+        if let (MobExtra::Tamed { owner_eid }, Some(who)) = (&mut m.extra, m.owner_uuid) {
+            if let Some(p) = g.players.values().find(|p| p.uuid == who) {
+                *owner_eid = p.entity_id;
+            }
+        }
         g.mobs.push(m);
         id
     }
@@ -380,16 +386,35 @@ impl TenantRuntime {
     pub(crate) fn spawn_child_from_breeding(&self, g: &mut TenantInner, a: i32, b: i32) {
         let (Some(i), Some(j)) = (index_of(g, a), index_of(g, b)) else { return };
         let m = &g.mobs[i];
-        let mut baby = WorldMob::new(self.alloc_entity_id(), Uuid::new_v4(), m.entity_type_id, m.dimension, m.x, m.y, m.z);
+        if m.def().name == "turtle" {
+            // TurtleBreedGoal.breed: an egg to lay at home
+            if let Some(super::special::Special::Turtle { eggs, .. }) = g.mobs[i].ai.as_mut().map(|a| &mut a.special) {
+                *eggs = true;
+            }
+            return self.bred(g, a, b, None);
+        }
+        let kind = super::heirs::kind_of(m.def().name, g.mobs[j].def().name);
+        let etype = atomic_data::entity_id_by_name(kind).unwrap_or(m.entity_type_id);
+        let mut baby = WorldMob::new(self.alloc_entity_id(), Uuid::new_v4(), etype, m.dimension, m.x, m.y, m.z);
         baby.age = -24000;
         baby.is_baby = true;
-        baby.color = m.color;
-        if let MobExtra::Tamed { owner_eid } = m.extra {
+        if let (MobExtra::Tamed { owner_eid }, "wolf" | "cat") = (&m.extra, kind) {
+            let owner_eid = *owner_eid;
             baby.extra = MobExtra::Tamed { owner_eid };
             baby.owner_uuid = m.owner_uuid;
         }
         super::beasts::damage_of_age(&mut baby);
-        super::beasts::takes_after(&mut baby, &g.mobs[i], &g.mobs[j]);
+        let at = BlockPos::new(m.x.floor() as i32, m.y.floor() as i32, m.z.floor() as i32);
+        let wild = g.world_for(m.dimension).map_or(0, |w| super::birth::rabbit_of(w.biome(at), &mut Rng(baby.uuid.as_u128() as u64)));
+        super::heirs::takes_after(&mut baby, &g.mobs[i], &g.mobs[j], wild);
+        if kind == "fox" {
+            // Whoever brought them together
+            for k in [i, j] {
+                if let Some(who) = g.mobs[k].keep.as_ref().and_then(|x| x.love_cause) {
+                    super::foxes::befriend(&mut baby, who);
+                }
+            }
+        }
         self.bred(g, a, b, Some(baby));
     }
 

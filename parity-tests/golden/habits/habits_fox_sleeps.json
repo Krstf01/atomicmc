@@ -1,0 +1,24 @@
+{
+  "category": "habits",
+  "checks": {
+    "sleeps": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "wakes": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "0ef69ed8aa1e0c298506b0f0f55397387567c3a0855dd3a5da4ff2afed8b1050",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.787057+00:00",
+  "scenario_id": "habits_fox_sleeps",
+  "scenario_sha256": "bf65995ed8f70761ff2fd22bc0af0f3c4a1eed7e234b95f28f79dd94f58d7e3f",
+  "schema_version": 1
+}

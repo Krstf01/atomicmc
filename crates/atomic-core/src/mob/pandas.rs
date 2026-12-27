@@ -59,7 +59,7 @@ pub fn state_mut(m: &mut WorldMob) -> Option<&mut Panda> {
     }
 }
 
-fn st(c: &mut Cx) -> &mut Panda {
+fn st<'a>(c: &'a mut Cx) -> &'a mut Panda {
     if !matches!(c.ai().special, Special::Panda(_)) {
         c.aim().special = Special::Panda(Panda::default());
     }
@@ -67,6 +67,26 @@ fn st(c: &mut Cx) -> &mut Panda {
         Special::Panda(p) => p,
         _ => unreachable!(),
     }
+}
+
+pub fn aggressive(m: &WorldMob) -> bool {
+    variant(m) == "aggressive"
+}
+
+pub fn worries(c: &Cx) -> bool {
+    like(c, "worried")
+}
+
+/// It has bitten, which is all it wanted.
+pub fn bites(m: &mut WorldMob) {
+    if let Some(p) = state_mut(m) {
+        p.bit = true;
+    }
+}
+
+/// Bamboo or a bite calms it down.
+pub fn had_enough(m: &WorldMob) -> bool {
+    state(m).is_some_and(|p| p.got_bamboo || p.bit)
 }
 
 fn is(c: &Cx, flag: u8) -> bool {
@@ -86,11 +106,21 @@ fn set(c: &mut Cx, flag: u8, on: bool) {
 pub fn variant(m: &WorldMob) -> &'static str {
     const GENES: [&str; 7] = ["normal", "lazy", "worried", "playful", "brown", "weak", "aggressive"];
     let gene = |k: &str| {
-        let n = m.keep.as_ref().and_then(|x| x.nbt.as_ref()).and_then(|n| n.get(k)).and_then(Tag::as_str).unwrap_or("normal");
+        let n = m
+            .keep
+            .as_ref()
+            .and_then(|x| x.nbt.as_ref())
+            .and_then(|n| n.get(k))
+            .and_then(Tag::as_str)
+            .unwrap_or("normal");
         GENES.iter().find(|g| **g == n.trim_start_matches("minecraft:")).copied().unwrap_or("normal")
     };
     let (a, b) = (gene("MainGene"), gene("HiddenGene"));
-    if matches!(a, "brown" | "weak") && a != b { "normal" } else { a }
+    if matches!(a, "brown" | "weak") && a != b {
+        "normal"
+    } else {
+        a
+    }
 }
 
 fn like(c: &Cx, v: &str) -> bool {
@@ -127,10 +157,30 @@ fn sits_down(c: &mut Cx) {
 }
 
 /// Fed by hand while it is not hungry for company.
-pub fn takes_food(c: &mut Cx, s: ItemStack) {
-    sits_down(c);
-    st(c).eats = 1;
-    c.mm().wear(0, s);
+pub fn takes_food(m: &mut WorldMob, s: ItemStack) {
+    if let Some(a) = m.ai.as_mut() {
+        a.zza = 0.0;
+        a.nav.stop();
+    }
+    if let Some(p) = state_mut(m) {
+        p.flags |= SITS;
+        p.eats = 1;
+    }
+    m.wear(0, s);
+}
+
+/// Off its back
+pub fn turns_over(m: &mut WorldMob) {
+    if let Some(p) = state_mut(m) {
+        p.flags &= !LIES;
+    }
+}
+
+/// Bamboo in the middle of a fight
+pub fn comforts(m: &mut WorldMob) {
+    if let Some(p) = state_mut(m) {
+        p.got_bamboo = true;
+    }
 }
 
 pub fn gets_up(m: &mut WorldMob) {
@@ -151,7 +201,9 @@ pub fn can_use(c: &mut Cx, t: &mut Mood) -> bool {
                 && (!mouth(c).is_empty() || super::foxes::lies_near(c, 6.0, food).is_some())
         }
         Mood::Lie { cooldown } => *cooldown < now && like(c, "lazy") && free(c) && c.rng().int(half(400)) == 1,
-        Mood::Sneeze => c.m().is_baby && free(c) && (like(c, "weak") && c.rng().int(half(500)) == 1 || c.rng().int(half(6000)) == 1),
+        Mood::Sneeze => {
+            c.m().is_baby && free(c) && (like(c, "weak") && c.rng().int(half(500)) == 1 || c.rng().int(half(6000)) == 1)
+        }
         Mood::Roll => {
             let playful = like(c, "playful");
             if !(c.m().is_baby || playful) || !c.ai().on_ground || !free(c) {
@@ -237,7 +289,11 @@ pub fn in_the_mood(c: &mut Cx) -> bool {
     }
     let b = c.block();
     let bamboo = (0..3).any(|y| {
-        (-7..=7).any(|x: i32| (-7..=7).any(|z: i32| atomic_data::block_def_for_state(c.state(BlockPos::new(b.x + x, b.y + y, b.z + z))).name == "bamboo"))
+        (-7..=7).any(|x: i32| {
+            (-7..=7).any(|z: i32| {
+                atomic_data::block_def_for_state(c.state(BlockPos::new(b.x + x, b.y + y, b.z + z))).name == "bamboo"
+            })
+        })
     });
     if bamboo {
         return true;
@@ -323,7 +379,11 @@ fn rolls(c: &mut Cx) {
 fn sneezed(c: &mut Cx) {
     c.sound("entity.panda.sneeze", 1.0, 1.0);
     let b = c.bb().inflate(10.0);
-    let near: Vec<i32> = c.mobs_in(&b).filter(|e| atomic_data::entity_def(e.kind).is_some_and(|d| d.name == "panda")).map(|e| e.id).collect();
+    let near: Vec<i32> = c
+        .mobs_in(&b)
+        .filter(|e| atomic_data::entity_def(e.kind).is_some_and(|d| d.name == "panda"))
+        .map(|e| e.id)
+        .collect();
     for id in near {
         let Some(i) = super::index_of(c.g, id) else { continue };
         let mut o = Cx { rt: c.rt, g: &mut *c.g, interner: c.interner, id, i, dim: c.dim, now: c.now };

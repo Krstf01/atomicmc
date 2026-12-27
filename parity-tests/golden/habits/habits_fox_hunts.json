@@ -1,0 +1,24 @@
+{
+  "category": "habits",
+  "checks": {
+    "carries": {
+      "kind": "exact",
+      "value": true
+    },
+    "caught": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "2a57a15833d6e98115cb7dd139f296321377c86de35fc3ad59411e02e58d59e7",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.788057+00:00",
+  "scenario_id": "habits_fox_hunts",
+  "scenario_sha256": "85648520a4b68ec56854b96bfd90b4e963fcfae5362a8e84c8e663835d4596c8",
+  "schema_version": 1
+}

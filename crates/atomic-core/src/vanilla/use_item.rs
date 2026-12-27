@@ -433,7 +433,11 @@ impl TenantRuntime {
                         if let Some(p) = g.players.get_mut(&eid) {
                             p.moves.spin = Some((20, s));
                         }
-                        self.player_sound(g, eid, &format!("item.trident.riptide_{}", riptide.min(3)), 7, 1.0, 1.0, false);
+                        self.hops(g, eid);
+                        let sound = format!("item.trident.riptide_{}", riptide.min(3));
+                        if let Some(p) = g.players.get(&eid) {
+                            g.play_sound_of(eid, p.dimension, (p.x, p.y, p.z), &sound, 7, 1.0, 1.0, self.compression);
+                        }
                     }
                 } else {
                     let mut thrown = s;
@@ -483,6 +487,7 @@ impl TenantRuntime {
                 continue;
             }
             let elapsed = now.saturating_sub(start);
+            self.criterion_item(g, eid, "using_item", &s);
             if let Some(c) = super::traits::consumable(&s) {
                 let left = c.ticks as i64 - elapsed as i64;
                 if left <= 0 {
@@ -494,8 +499,13 @@ impl TenantRuntime {
             } else if name_of(&s) == "crossbow" {
                 let dur = charge_duration(&s).max(1);
                 if elapsed == (dur as f32 * 0.2).ceil() as u64 {
-                    self.player_sound(g, eid, "item.crossbow.loading_start", 7, 0.5, 1.0, false);
-                } else if elapsed == (dur as f32 * 0.5).ceil() as u64 {
+                    // EnchantmentEffectComponents.CROSSBOW_CHARGING_SOUNDS
+                    let sound = match s.enchant_level_by_name("quick_charge") {
+                        0 => "item.crossbow.loading_start".to_string(),
+                        n => format!("item.crossbow.quick_charge_{}", n.min(3)),
+                    };
+                    self.player_sound(g, eid, &sound, 7, 0.5, 1.0, false);
+                } else if elapsed == (dur as f32 * 0.5).ceil() as u64 && s.enchant_level_by_name("quick_charge") == 0 {
                     self.player_sound(g, eid, "item.crossbow.loading_middle", 7, 0.5, 1.0, false);
                 }
                 let loaded = s.extra().is_some_and(|e| !e.charged.is_empty());
@@ -585,6 +595,43 @@ impl TenantRuntime {
         self.cool(g, eid, s);
     }
 
+    /// `ItemStack.finishUsingItem` for a mob; what is left of it.
+    pub(crate) fn mob_eats(&self, g: &mut TenantInner, i: usize, s: ItemStack) -> ItemStack {
+        use super::traits::Outcome;
+        let Some(c) = super::traits::consumable(&s) else { return s };
+        let m = &g.mobs[i];
+        let (id, dim, at) = (m.entity_id, m.dimension, (m.x, m.y, m.z));
+        let r = g.world_for_mut(dim).rand_f32();
+        g.play_sound(dim, at, &c.sound, 6, 1.0, 1.0 + 0.4 * (r - 0.5), None, self.compression);
+        for o in super::traits::outcomes(&c.effects) {
+            match o {
+                Outcome::Give(l, chance) => {
+                    if g.world_for_mut(dim).rand_f32() < chance {
+                        l.into_iter().for_each(|e| self.add_effect(g, id, e.effect_id, e.amplifier, e.duration_ticks));
+                    }
+                }
+                Outcome::Remove(l) => {
+                    if let Some(x) = g.mobs[i].ext.as_mut() {
+                        l.iter().filter_map(|n| atomic_data::status_effect_by_name(n)).for_each(|d| {
+                            x.effects.remove(d.id);
+                        });
+                    }
+                }
+                Outcome::Clear => {
+                    if let Some(x) = g.mobs[i].ext.as_mut() {
+                        x.effects = Default::default();
+                    }
+                }
+                Outcome::Sound(s) => g.play_sound(dim, at, &s, 6, 1.0, 1.0, None, self.compression),
+                Outcome::Teleport(_) => {}
+            }
+        }
+        g.entity_event(if c.drink { Event::Drink } else { Event::Eat }, id, id);
+        let left = ItemStack { count: s.count.saturating_sub(1), ..s };
+        let left = if left.count == 0 { ItemStack::EMPTY } else { left };
+        super::traits::remainder(&s).filter(|_| left.is_empty()).unwrap_or(left)
+    }
+
     /// `ConsumeEffect.apply` of all of them
     pub(crate) fn consumed(&self, g: &mut TenantInner, eid: i32, effects: &[super::nbt::Tag]) {
         use super::traits::Outcome;
@@ -644,6 +691,7 @@ impl TenantRuntime {
             if ground && clear && dry {
                 if let Some(p) = g.players.get_mut(&eid) {
                     p.vitals.fall_distance = 0.0;
+                    p.moves.forget_impulse();
                     let rot = (p.yaw, p.pitch);
                     super::player_move::send_teleport(p, [tx, ny, tz], rot, 0, comp);
                 }

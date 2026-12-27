@@ -348,7 +348,6 @@ impl TenantInner {
 impl TenantRuntime {
     /// `ChunkMap.tick`: movement of the other entities, then who sees what.
     pub(crate) fn track_entities(&self, g: &mut TenantInner) {
-        self.tell_shoved(g);
         let comp = self.compression();
         let seen = others(g, None);
         if !seen.is_empty() || !g.tracked.is_empty() {

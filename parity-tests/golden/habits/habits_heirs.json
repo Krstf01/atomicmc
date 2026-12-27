@@ -1,0 +1,159 @@
+{
+  "category": "habits",
+  "checks": {
+    "cats": {
+      "kind": "exact",
+      "value": [
+        [
+          "cat"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.cat, \"minecraft:black\")",
+          "commands.data.entity.query(entity.minecraft.cat, 3b)"
+        ]
+      ]
+    },
+    "cats_owner": {
+      "kind": "exact",
+      "value": true
+    },
+    "cow_and_mooshroom": {
+      "kind": "exact",
+      "value": [
+        [],
+        []
+      ]
+    },
+    "cows": {
+      "kind": "exact",
+      "value": [
+        [
+          "cow"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.cow, \"minecraft:cold\")"
+        ]
+      ]
+    },
+    "horses": {
+      "kind": "exact",
+      "value": [
+        [
+          "horse"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.horse, 0b)"
+        ]
+      ]
+    },
+    "llamas": {
+      "kind": "exact",
+      "value": [
+        [
+          "llama"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.llama, 2)"
+        ]
+      ]
+    },
+    "mooshrooms": {
+      "kind": "exact",
+      "value": [
+        [
+          "mooshroom"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.mooshroom, \"brown\")"
+        ]
+      ]
+    },
+    "mule": {
+      "kind": "exact",
+      "value": [
+        [
+          "mule"
+        ],
+        [
+          true
+        ]
+      ]
+    },
+    "mule_too": {
+      "kind": "exact",
+      "value": [
+        [
+          "mule"
+        ],
+        [
+          true
+        ]
+      ]
+    },
+    "sheep_gray": {
+      "kind": "exact",
+      "value": [
+        [
+          "sheep"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.sheep, 7b)",
+          "commands.data.entity.query(entity.minecraft.sheep, 0b)"
+        ]
+      ]
+    },
+    "sheep_orange": {
+      "kind": "exact",
+      "value": [
+        [
+          "sheep"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.sheep, 1b)",
+          "commands.data.entity.query(entity.minecraft.sheep, 0b)"
+        ]
+      ]
+    },
+    "strays": {
+      "kind": "exact",
+      "value": [
+        [],
+        []
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "wild_horses": {
+      "kind": "exact",
+      "value": [
+        [],
+        []
+      ]
+    },
+    "wolves": {
+      "kind": "exact",
+      "value": [
+        [
+          "wolf"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.wolf, \"minecraft:pale\")",
+          "commands.data.entity.query(entity.minecraft.wolf, 14b)"
+        ]
+      ]
+    },
+    "wolves_owner": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "58e6336e5754c72c6556cd73f4becbef68e3fc131c89c41f3d635c093cf90a67",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.803569+00:00",
+  "scenario_id": "habits_heirs",
+  "scenario_sha256": "07045021654a1ea87e5a52951ef5b3103b997d1da3dfe469e8cb087bc37b9549",
+  "schema_version": 1
+}

@@ -101,6 +101,8 @@ pub struct WorldMob {
     pub y: f64,
     pub z: f64,
     pub yaw: f32,
+    /// Where it looks up or down before its mind takes over
+    pub laid: f32,
     pub vx: f64,
     pub vy: f64,
     pub vz: f64,
@@ -263,6 +265,7 @@ impl WorldMob {
             y,
             z,
             yaw: 0.0,
+            laid: 0.0,
             vx: 0.0,
             vy: 0.0,
             vz: 0.0,
@@ -321,6 +324,10 @@ impl WorldMob {
 
     pub fn home(&self) -> Option<(BlockPos, i32)> {
         self.home
+    }
+
+    pub fn pitch(&self) -> f32 {
+        self.ai.as_ref().map_or(self.laid, |a| a.pitch)
     }
 
     pub fn owner(&self) -> Option<i32> {
@@ -784,6 +791,10 @@ pub struct ArrowProjectile {
     pub pitch: f32,
     /// `lastDeflectedBy`
     pub turned_by: i32,
+    /// What it went through and killed (`piercedAndKilledEntities`)
+    pub killed: Vec<crate::vanilla::advancements::Subject>,
+    /// `wasTouchingWater`, once it is known
+    pub wet: Option<bool>,
 }
 
 impl ArrowProjectile {
@@ -831,6 +842,8 @@ impl ArrowProjectile {
             yaw,
             pitch,
             turned_by: -1,
+            wet: None,
+            killed: Vec::new(),
         }
     }
 

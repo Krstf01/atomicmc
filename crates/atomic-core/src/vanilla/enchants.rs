@@ -219,10 +219,13 @@ impl TenantRuntime {
                 return;
             }
             let was = *s;
-            if s.apply_durability_damage(amount, seed) {
+            let broke = s.apply_durability_damage(amount, seed);
+            let wear = if broke { amount as i32 } else { s.damage as i32 - was.damage as i32 };
+            if broke {
                 g.to_watchers(id, encode_entity_event(id, EVENTS[slot], comp));
                 self.award_stat(g, id, super::stats::BROKEN, was.item_id as u16, 1);
             }
+            self.criterion_wear(g, id, &was, wear);
             g.survival_dirty = true;
         } else if let Some(e) = g.mobs.iter_mut().find(|m| m.entity_id == id).and_then(|m| m.equipment.as_mut()) {
             if e[slot].is_damageable() && e[slot].apply_durability_damage(amount, seed) {

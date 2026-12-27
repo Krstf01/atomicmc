@@ -107,6 +107,13 @@ pub fn dist2(a: BlockPos, b: BlockPos) -> i64 {
 }
 
 impl TenantInner {
+    /// `ItemEntity.getOwner`: who threw it, as long as they are here.
+    pub fn thrower_of(&self, item: i32) -> Option<i32> {
+        let who = uuid_from(self.extras.get(&item)?.get("Thrower"))?;
+        let player = self.players.values().find(|p| p.uuid == who).map(|p| p.entity_id);
+        player.or_else(|| self.mobs.iter().find(|m| m.uuid == who).map(|m| m.entity_id))
+    }
+
     fn source_of(&self, id: i32) -> Source {
         if id < 0 {
             return Source::default();
@@ -133,8 +140,7 @@ impl TenantInner {
         }
         if let Some(i) = self.dropped_items.iter().find(|i| i.entity_id == id) {
             let dampens = super::interact::item_tagged(&i.item, "dampens_vibrations");
-            let thrower = self.extras.get(&id).and_then(|e| uuid_from(e.get("Thrower")));
-            let player = thrower.and_then(|t| self.players.values().find(|p| p.uuid == t)).map(|p| p.entity_id);
+            let player = self.thrower_of(id).filter(|t| self.players.contains_key(t));
             return Source { uuid: Some(i.uuid), player, dampens, ..Default::default() };
         }
         if let Some(v) = self.vehicles.iter().find(|v| v.entity_id == id) {

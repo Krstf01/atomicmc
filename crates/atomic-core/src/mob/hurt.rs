@@ -71,7 +71,8 @@ impl TenantRuntime {
             }
             "armadillo" if super::beasts::scared(m) => return Some((amount - 1.0) / 2.0),
             "ghast" if struck_by.is_some() && dtype == damage_id("fireball") => return Some(1000.0),
-            "panda" | "bat" => m.sitting = false,
+            "panda" => super::pandas::gets_up(m),
+            "bat" => m.sitting = false,
             "guardian" | "elder_guardian" => {
                 let me = m.entity_id;
                 let moves = m.vx * m.vx + m.vz * m.vz > 1.0e-6;

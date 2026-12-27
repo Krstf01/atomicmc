@@ -3,6 +3,9 @@
 use super::control::{Look, LookKind, Move, MoveKind};
 use super::goals::{avoid, hurt_by, look_at, melee, nearest, slot, stroll, Class, Goal, MeleeKind, Pred, Slot, Tempt};
 use super::bees::Buzz;
+use super::foxes::Trick;
+use super::habits::{errand, Habit, What};
+use super::pandas::Mood;
 use super::illagers::{Raiding, Spell};
 use super::nav::{Nav, NavKind};
 use super::path::{PathType, DEFAULT_MALUS};
@@ -42,8 +45,12 @@ impl B {
             .g(7, look_around())
     }
 
+    fn h(&mut self, prio: i32, h: Habit) -> &mut Self {
+        self.s(prio, S::Habit(h))
+    }
+
     fn zombie(&mut self, villagers: bool) -> &mut Self {
-        self.g(8, look_at(Class::Player, 8.0))
+        self.h(4, errand(What::Trample)).h(1, door(240)).h(6, village()).g(8, look_at(Class::Player, 8.0))
             .g(8, look_around())
             .g(2, melee(1.0, false, MeleeKind::Zombie))
             .g(7, stroll(1.0))
@@ -173,6 +180,21 @@ fn reset_anger(alert: bool) -> Goal {
     Goal::ResetAnger { alert, at: 0 }
 }
 
+fn door(takes: i32) -> Habit {
+    Habit::Door { takes, at: BlockPos::new(0, 0, 0), way: [0.0; 2], time: 0, last: -1, passed: false }
+}
+
+fn village() -> Habit {
+    Habit::Village { to: BlockPos::new(0, 0, 0), seen: [0; 8], n: 0 }
+}
+
+fn avoid_if(class: Class, dist: f32, walk: f64, sprint: f64, pred: Pred) -> Goal {
+    match avoid(class, dist, walk, sprint) {
+        Goal::Avoid { class, dist, walk, sprint, from, path, .. } => Goal::Avoid { class, dist, walk, sprint, pred, from, path },
+        g => g,
+    }
+}
+
 /// AI state of a mob that starts ticking.
 /// `getMaxAirSupply`
 pub fn max_air(name: &str) -> i16 {
@@ -208,6 +230,7 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
             b.animal(2.0, 1.0, 1.25, "cow_food", 1.25, 1.0);
         }
         "pig" => {
+            special = Special::Steered(Default::default());
             b.g(0, Goal::Float)
                 .g(1, panic_goal(1.25))
                 .g(3, breed_goal(1.0))
@@ -279,11 +302,16 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
                 .g(1, panic_goal(2.2))
                 .g(2, breed_goal(0.8))
                 .g(3, tempt_goal(1.0, Tempt::Tag("rabbit_food"), false))
-                .g(4, avoid(Class::Player, 8.0, 2.2, 2.2))
-                .g(4, avoid(Class::Is("wolf"), 10.0, 2.2, 2.2))
-                .g(4, avoid(Class::Monster, 4.0, 2.2, 2.2))
+                .g(4, avoid_if(Class::Player, 8.0, 2.2, 2.2, Pred::Killer))
+                .g(4, avoid_if(Class::Is("wolf"), 10.0, 2.2, 2.2, Pred::Killer))
+                .g(4, avoid_if(Class::Monster, 4.0, 2.2, 2.2, Pred::Killer))
+                .h(5, errand(What::Garden))
                 .g(6, stroll(0.6))
                 .g(11, look_at(Class::Player, 10.0));
+            if super::habits::evil(m) {
+                // Rabbit.setVariant
+                b.g(4, melee(1.4, true, MeleeKind::Plain)).t(1, hurt_by(true)).t(2, nearest(Class::Player, true)).t(2, nearest(Class::Is("wolf"), true));
+            }
         }
         "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" => {
             b.g(1, panic_goal(1.2))
@@ -293,13 +321,16 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
                 .g(7, look_at(Class::Player, 6.0))
                 .g(8, look_around())
                 .s(1, S::Crazy { to: [0.0; 3] });
+            b.h(9, Habit::Rear { next: -400 });
             if !matches!(name, "skeleton_horse" | "zombie_horse") {
                 b.g(0, Goal::Float).g(3, tempt_goal(1.25, Tempt::Tag("horse_tempt_items"), false));
             }
         }
         "llama" | "trader_llama" => {
+            special = Special::Llama { head: None, tail: None, spat: false };
             b.g(0, Goal::Float)
                 .s(1, S::Crazy { to: [0.0; 3] })
+                .h(2, Habit::Caravan { speed: 2.1f32 as f64, wait: 0 })
                 .g(3, ranged(1.25, 40, 20.0))
                 .g(3, panic_goal(1.2))
                 .g(4, breed_goal(1.0))
@@ -320,7 +351,7 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
             b.g(1, Goal::Float)
                 .g(1, Goal::Panic { speed: 1.5, environmental: true, to: [0.0; 3] })
                 .g(2, Goal::Sit)
-                .g(3, avoid(Class::Is("llama"), 24.0, 1.5, 1.5))
+                .g(3, avoid_if(Class::Is("llama"), 24.0, 1.5, 1.5, Pred::Strong))
                 .g(4, leap(0.4))
                 .g(5, melee(1.0, true, MeleeKind::Plain))
                 .g(6, follow_owner(1.0, 10.0, 2.0))
@@ -339,6 +370,8 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
                 .t(8, reset_anger(true));
         }
         "cat" => {
+            special = Special::Cat { lies: false, relaxes: false };
+            b.h(3, Habit::Cuddle { owner: 0, at: BlockPos::new(0, 0, 0), time: 0 }).h(5, errand(What::Bed)).h(7, errand(What::Seat));
             b.g(1, Goal::Float)
                 .g(1, panic_goal(1.5))
                 .g(2, Goal::Sit)
@@ -379,40 +412,61 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
                 .g(1, look_at(Class::Player, 8.0))
                 .g(2, Goal::Sit)
                 .g(2, follow_owner(1.0, 5.0, 1.0))
-                .g(2, Goal::FlyAround { speed: 1.0, to: [0.0; 3] });
+                .g(2, Goal::FlyAround { speed: 1.0, to: [0.0; 3] })
+                .h(3, Habit::Shoulder { sat: false })
+                .h(3, Habit::Follow { whom: 0, recalc: 0, water: 0.0 });
         }
         "fox" => {
+            special = Special::Fox(Default::default());
             cost(PathType::DangerOther, 0.0);
             cost(PathType::DamageOther, 0.0);
             b.g(0, Goal::Float)
                 .g(0, Goal::ClimbPowderSnow)
+                .s(1, S::Fox(Trick::Faceplant { time: 0 }))
                 .g(2, panic_goal(2.2))
                 .g(3, breed_goal(1.0))
-                .g(4, avoid(Class::Player, 16.0, 1.6, 1.4))
-                .g(4, avoid(Class::Is("wolf"), 8.0, 1.6, 1.4))
-                .g(4, avoid(Class::Is("polar_bear"), 8.0, 1.6, 1.4))
-                .g(7, melee(1.2, true, MeleeKind::Fox))
+                .g(4, avoid_if(Class::Player, 16.0, 1.6, 1.4, Pred::Shy))
+                .g(4, avoid_if(Class::Is("wolf"), 8.0, 1.6, 1.4, Pred::Shy))
+                .g(4, avoid_if(Class::Is("polar_bear"), 8.0, 1.6, 1.4, Pred::Shy))
+                .s(5, S::Fox(Trick::Stalk))
+                .s(6, S::Fox(Trick::Pounce))
+                .s(6, S::Fox(Trick::Shelter { wait: 100, to: [0.0; 3] }))
+                .g(7, melee(1.2f32 as f64, true, MeleeKind::Fox))
+                .s(7, S::Fox(Trick::Sleep { wait: rng.int(140) }))
                 .g(8, follow_parent(1.25))
+                .s(9, S::Fox(Trick::Village { to: BlockPos::new(0, 0, 0) }))
+                .h(10, errand(What::Berries))
                 .g(10, leap(0.4))
                 .g(11, stroll(1.0))
+                .s(11, S::Fox(Trick::Search))
                 .g(12, look_at(Class::Player, 24.0))
-                .t(4, nearest(Class::FoxPrey, false))
-                .t(6, nearest(Class::BabyTurtle, false))
-                .t(6, every_scan(Class::SchoolingFish, false, 20, 60));
+                .s(13, S::Fox(Trick::Perch { x: 0.0, z: 0.0, time: 0, left: 0 }))
+                .t(3, Goal::Special(S::Fox(Trick::Defend { at: 0, whom: 0, found: 0 })));
+            for (prio, goal) in super::foxes::prey(m.variant == 1) {
+                b.t(prio, goal);
+            }
         }
         "panda" => {
+            special = Special::Panda(Default::default());
             b.g(0, Goal::Float)
-                .g(2, panic_goal(2.0))
+                .g(2, Goal::Panic { speed: 2.0, environmental: true, to: [0.0; 3] })
                 .g(2, breed_goal(1.0))
-                .g(3, melee(1.2, true, MeleeKind::Plain))
+                .g(3, melee(1.2f32 as f64, true, MeleeKind::Panda))
                 .g(4, tempt_goal(1.0, Tempt::Tag("panda_food"), false))
+                .g(6, avoid_if(Class::Player, 8.0, 2.0, 2.0, Pred::Worries))
+                .g(6, avoid_if(Class::Monster, 4.0, 2.0, 2.0, Pred::Worries))
+                .s(7, S::Panda(Mood::Sit { cooldown: 0 }))
+                .s(8, S::Panda(Mood::Lie { cooldown: 0 }))
+                .s(8, S::Panda(Mood::Sneeze))
                 .g(9, look_at(Class::Player, 6.0))
                 .g(10, look_around())
+                .s(12, S::Panda(Mood::Roll))
                 .g(13, follow_parent(1.25))
                 .g(14, stroll(1.0))
                 .t(1, hurt_by(true));
         }
         "polar_bear" => {
+            special = Special::Bear { stands: false, warned: 0 };
             b.g(0, Goal::Float)
                 .g(1, melee(1.25, true, MeleeKind::PolarBear))
                 .g(1, Goal::Panic { speed: 2.0, environmental: true, to: [0.0; 3] })
@@ -420,7 +474,8 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
                 .g(5, random_stroll(1.0, 120))
                 .g(6, look_at(Class::Player, 6.0))
                 .g(7, look_around())
-                .t(1, hurt_by(true))
+                .t(1, hurt_by(false))
+                .t(2, Goal::Special(S::Habit(Habit::Cubs { found: 0 })))
                 .t(3, nearest_if(Class::Player, true, Pred::Angry))
                 .t(4, nearest(Class::Is("fox"), true))
                 .t(5, reset_anger(false));
@@ -436,14 +491,16 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
             cost(PathType::DoorOpen, -1.0);
             b.g(0, panic_goal(1.2))
                 .g(1, breed_goal(1.0))
+                .h(1, errand(What::Lay))
                 .g(2, tempt_goal(1.1, Tempt::Tag("turtle_food"), false))
                 .s(3, S::ToWater { speed: 1.0, tries: 0, at: None })
                 .s(4, S::TurtleHome { speed: 1.0, stuck: false })
-                .g(7, swim_around(1.0, 40))
+                .h(7, Habit::Travel { to: None, stuck: false })
                 .g(8, look_at(Class::Player, 8.0))
                 .g(9, random_stroll(1.0, 100));
         }
         "strider" => {
+            special = Special::Steered(Default::default());
             cost(PathType::Water, -1.0);
             cost(PathType::Lava, 0.0);
             cost(PathType::DangerFire, 0.0);
@@ -496,6 +553,9 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
             b.g(0, panic_goal(1.25)).g(2, avoid(Class::Player, 8.0, 1.6, 1.4)).g(4, swim_around(1.0, 40));
             if matches!(name, "cod" | "salmon" | "tropical_fish") {
                 b.g(5, Goal::FollowFlock { recalc: 0, next: 0 });
+            } else {
+                special = Special::Puffer { swells: 0, shrinks: 0 };
+                b.s(1, S::Puff);
             }
         }
         "squid" | "glow_squid" => {
@@ -507,11 +567,16 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
             mv = MoveKind::Swim { max_x: 85.0, max_y: 10.0, water: 0.02, land: 0.1, buoyant: true };
             look = LookKind::Swim { max: 10 };
             cost(PathType::Water, 0.0);
-            b.s(0, S::ToWater { speed: 1.0, tries: 0, at: None })
+            b.h(0, Habit::Breathe)
+                .h(0, Habit::Land)
+                .h(1, Habit::Treasure { stuck: false, to: None })
+                .h(2, Habit::SwimWith { whom: 0 })
                 .g(4, swim_around(1.0, 10))
                 .g(4, look_around())
                 .g(5, look_at(Class::Player, 6.0))
-                .g(6, melee(1.2, true, MeleeKind::Plain))
+                .h(5, Habit::Leap { breached: false })
+                .g(6, melee(1.2f32 as f64, true, MeleeKind::Plain))
+                .h(8, Habit::Play { cooldown: 0 })
                 .g(9, avoid(Class::Is("guardian"), 8.0, 1.0, 1.0))
                 .t(1, Goal::HurtBy { ignore: Some(Class::Is("guardian")), alert: true, ignore_alert: None, at: 0, unseen: 0, found: 0 });
         }
@@ -564,7 +629,10 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
             special = Special::Drowned { searching: false };
             mv = MoveKind::Drowned;
             cost(PathType::Water, 0.0);
-            b.s(1, S::ToWater { speed: 1.0, tries: 0, at: None })
+            b.h(4, errand(What::Trample))
+                .h(1, Habit::IntoWater { to: [0.0; 3] })
+                .h(5, errand(What::Beach))
+                .h(6, Habit::Surface { stuck: false })
                 .g(2, ranged(1.0, 40, 10.0))
                 .g(2, melee(1.0, false, MeleeKind::Zombie))
                 .g(7, random_stroll(1.0, 120))
@@ -579,7 +647,9 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
         }
         "zombified_piglin" => {
             cost(PathType::Lava, 8.0);
-            b.g(8, look_at(Class::Player, 8.0))
+            b.h(4, errand(What::Trample))
+                .h(1, door(240))
+                .g(8, look_at(Class::Player, 8.0))
                 .g(8, look_around())
                 .g(2, melee(1.0, false, MeleeKind::Zombie))
                 .g(7, stroll(1.0))
@@ -686,9 +756,20 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
                 .t(1, nearest_if(Class::Player, true, Pred::Level4));
         }
         "happy_ghast" => {
-            mv = MoveKind::Ghast { duration: 0, careful: true };
-            look = LookKind::None;
-            b.g(3, Goal::Float).s(5, S::GhastFloat { near: 16 }).s(7, S::GhastLook);
+            special = Special::Happy(super::ghasts::Happy { baby: m.is_baby, ..Default::default() });
+            float = true;
+            if m.is_baby {
+                // Its brain does the rest.
+                nav = NavKind::Flying;
+                mv = MoveKind::Fly { max_turn: 180.0, hover: true };
+            } else {
+                mv = MoveKind::Ghast { duration: 0, careful: true };
+                look = LookKind::None;
+                b.g(3, Goal::Float)
+                    .s(4, S::GhastTempt { player: 0, calm: 0 })
+                    .s(5, S::GhastFloat { near: 16 })
+                    .s(7, S::GhastLook);
+            }
         }
         "blaze" => {
             special = Special::Blaze { offset: 0.5, next: 0 };
@@ -772,6 +853,9 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
             b.raids()
                 .g(0, Goal::Float)
                 .g(1, avoid(Class::Is("creaking"), 8.0, 1.0, 1.2))
+                .h(2, door(6))
+                .h(3, door(0))
+                .t(4, Goal::Special(S::Habit(Habit::Johnny { found: 0 })))
                 .s(4, S::Raiding(Raiding::Hold))
                 .g(5, melee(1.0, false, MeleeKind::Plain))
                 .g(8, random_stroll(0.6, 120))
@@ -884,6 +968,9 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
     // Baby animals and floaters keep their heads above water.
     let mut n = Nav::new(nav);
     n.can_float = float || name == "villager" || b.goals.iter().any(|s| matches!(s.goal, Goal::Float));
+    if super::hurt::note(m, "CanBreakDoors") != 0.0 {
+        n.open_doors = true;
+    }
     if matches!(name, "wolf" | "villager" | "wandering_trader" | "vindicator" | "piglin" | "piglin_brute") {
         n.open_doors = matches!(name, "villager" | "wandering_trader" | "vindicator" | "piglin" | "piglin_brute");
     }
@@ -891,7 +978,7 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
     MobAi {
         rng,
         tick_count: 0,
-        pitch: 0.0,
+        pitch: m.laid,
         head_yaw: yaw,
         body_yaw: yaw,
         on_ground: false,
@@ -902,6 +989,7 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
         water_h: 0.0,
         lava_h: 0.0,
         fall_distance: 0.0,
+        gallop: 0,
         stuck: [0.0; 3],
         in_powder_snow: false,
         was_in_powder_snow: false,

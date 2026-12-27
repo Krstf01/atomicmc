@@ -1,0 +1,31 @@
+{
+  "category": "habits",
+  "checks": {
+    "born": {
+      "kind": "exact",
+      "value": true
+    },
+    "rests": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "trusts": {
+      "kind": "exact",
+      "value": [
+        true,
+        "commands.data.entity.query(entity.minecraft.fox, \"snow\")"
+      ]
+    }
+  },
+  "content_sha256": "a59f73de75c4e09936cef0e2563487fdd891a9572ffc321172c14b0f6b3fc0a1",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.789060+00:00",
+  "scenario_id": "habits_fox_cubs",
+  "scenario_sha256": "7998a609aee159017a461e0ff11ea6114bd3f953488d0ab5bb98934ef9608af1",
+  "schema_version": 1
+}

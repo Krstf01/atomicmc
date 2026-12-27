@@ -1492,6 +1492,15 @@ impl TenantRuntime {
         let effects = state.into_inner().1;
         m.drag = drag;
         self.store_slots(g, eid, &mut m, &before, &slots);
+        if matches!(m.kind, Kind::Brewing(_)) {
+            // BrewingStandMenu.PotionSlot.onTake
+            for (was, now) in before.iter().zip(&slots).take(3) {
+                if was.potion_id != 0 && now != was {
+                    let brewed = atomic_data::POTIONS.get(was.potion_id as usize - 1).map_or("", |p| p.name);
+                    self.criterion(g, eid, "brewed_potion", &|_, w, _| w["potion"].as_str().is_none_or(|p| p.trim_start_matches("minecraft:") == brewed));
+                }
+            }
+        }
         if let Some(p) = g.players.get_mut(&eid) {
             p.inventory.cursor = cursor;
             if !own {
@@ -2068,6 +2077,11 @@ impl TenantRuntime {
 }
 
 impl ConnectedPlayer {
+    /// Whether a player has the container at a place open.
+    pub fn looks_into(&self, p: BlockPos) -> bool {
+        self.gamemode != 3 && self.menu.as_ref().is_some_and(|m| matches!(&m.kind, Kind::Storage(l) if l.contains(&Store::Block(p))))
+    }
+
     /// The merchant a player is trading with.
     pub fn trading_with(&self) -> Option<i32> {
         match self.menu.as_ref().map(|m| &m.kind) {

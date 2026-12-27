@@ -336,6 +336,15 @@ impl<'a> Reader<'a> {
 
     /// `MinMaxBounds.fromReader`
     fn range(&mut self, ints: bool) -> Res<(Option<f64>, Option<f64>)> {
+        let from = self.i;
+        match self.span(ints)? {
+            (Some(a), Some(b)) if a > b => self.err_at(from, tr("argument.range.swapped", &[])),
+            r => Ok(r),
+        }
+    }
+
+    /// Two numbers, whichever is larger.
+    fn span(&mut self, ints: bool) -> Res<(Option<f64>, Option<f64>)> {
         if !self.more() {
             return self.err(tr("argument.range.empty", &[]));
         }
@@ -369,7 +378,6 @@ impl<'a> Reader<'a> {
         };
         match (lo, hi) {
             (None, None) => self.err_at(from, tr("argument.range.empty", &[])),
-            (Some(a), Some(b)) if a > b => self.err_at(from, tr("argument.range.swapped", &[])),
             r => Ok(r),
         }
     }
@@ -565,7 +573,7 @@ impl<'a> Reader<'a> {
                 self.double()?;
             }
             "x_rotation" | "y_rotation" => {
-                self.range(false).or_else(|e| if e.0.to_plain() == "argument.range.swapped" { Ok((None, None)) } else { Err(e) })?;
+                self.span(false)?;
             }
             "limit" => {
                 let v = self.int()?;

@@ -1,0 +1,39 @@
+{
+  "category": "advancements",
+  "checks": {
+    "dragons": {
+      "kind": "exact",
+      "value": [
+        [
+          "dragon_breath",
+          "glass_bottle"
+        ],
+        "commands.data.entity.query(entity.minecraft.area_effect_cloud, 2.5f)",
+        [
+          "item.bottle.fill_dragonbreath"
+        ]
+      ]
+    },
+    "nobodys": {
+      "kind": "exact",
+      "value": [
+        [
+          "glass_bottle"
+        ],
+        "commands.data.entity.query(entity.minecraft.area_effect_cloud, 3.0f)",
+        []
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "36b203a0148f9a135c831b4222f1fc7ff36e4ac066beb7b2ebd912dcb37eaa9b",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:08:01.952402+00:00",
+  "scenario_id": "deeds_breath",
+  "scenario_sha256": "e831b6433ecb5386d839d7e68dddb249ac0c7a401ea33919bd1ac3645a0a97dd",
+  "schema_version": 1
+}

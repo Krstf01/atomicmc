@@ -1,0 +1,40 @@
+{
+  "category": "habits",
+  "checks": {
+    "cold": {
+      "kind": "exact",
+      "value": [
+        "commands.attribute.value.get.success(attribute.name.movement_speed, entity.minecraft.strider, 0.11549999740719796)"
+      ]
+    },
+    "comes_up": {
+      "kind": "exact",
+      "value": true
+    },
+    "height": {
+      "kind": "exact",
+      "value": 1.5
+    },
+    "stands": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(entity.minecraft.strider, 1b)"
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "warm": {
+      "kind": "exact",
+      "value": [
+        "commands.attribute.value.get.success(attribute.name.movement_speed, entity.minecraft.strider, 0.17499999701976776)"
+      ]
+    }
+  },
+  "content_sha256": "97f594b3268a270f6226e4cc24791492263f96e3a4d0bac36d14b5527ceeeac8",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:16:48.883011+00:00",
+  "scenario_id": "habits_strider",
+  "scenario_sha256": "23b99e7167c1a28c2defde3626f933bbcd627553fab257851ba2fcf2a8cc9a3c",
+  "schema_version": 1
+}

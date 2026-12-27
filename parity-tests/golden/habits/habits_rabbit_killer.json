@@ -1,0 +1,36 @@
+{
+  "category": "habits",
+  "checks": {
+    "armor": {
+      "kind": "exact",
+      "value": [
+        "commands.attribute.base_value.get.success(attribute.name.armor, entity.minecraft.killer_bunny, 8.0)"
+      ]
+    },
+    "bites": {
+      "kind": "exact",
+      "value": true
+    },
+    "power": {
+      "kind": "exact",
+      "value": [
+        "commands.attribute.value.get.success(attribute.name.attack_damage, entity.minecraft.killer_bunny, 8.0)"
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "type": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(entity.minecraft.killer_bunny, 99)"
+    }
+  },
+  "content_sha256": "4721748641d0b99386f3ffaa105a8b9971a111f367464b9a2d8303f7cb8c722a",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.795055+00:00",
+  "scenario_id": "habits_rabbit_killer",
+  "scenario_sha256": "9d129e4aeb1ca6cd9d955efe209b53427372a57c3114e377f967b8efda1f1d6e",
+  "schema_version": 1
+}

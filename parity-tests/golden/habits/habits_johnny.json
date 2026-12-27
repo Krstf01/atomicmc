@@ -1,0 +1,24 @@
+{
+  "category": "habits",
+  "checks": {
+    "johnny": {
+      "kind": "exact",
+      "value": true
+    },
+    "tame": {
+      "kind": "exact",
+      "value": false
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "b7b85d042d5ba67843338b9f9c662af43ba0b3701d2ae6ddcdbec76c53854884",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.798569+00:00",
+  "scenario_id": "habits_johnny",
+  "scenario_sha256": "ca36fd2c0b233f94041cc60ef633d6b68ca748f74a2c2168ac51b8d470e61c87",
+  "schema_version": 1
+}

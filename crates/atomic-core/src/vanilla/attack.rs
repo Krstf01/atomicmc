@@ -329,6 +329,13 @@ impl TenantRuntime {
         let comp = self.compression();
         let Some(p) = g.players.get_mut(&eid) else { return };
         let dim = p.dimension;
+        // calculateImpactPosition
+        let at = [p.x, p.y, p.z];
+        let from = p.moves.impulse.filter(|i| p.moves.soft && i.0[1] <= p.y).map_or(at, |i| i.0);
+        let by = p.moves.impulse.and_then(|i| i.1);
+        p.moves.thrown(from, by, true);
+        p.moves.speed[1] = 0.01f32 as f64;
+        p.moves.lands_hard |= h.on_ground;
         let _ = p.tx.try_send(encode_set_entity_motion(eid, 0.0, 0.01f32 as f64, 0.0, comp));
         let s = match (h.on_ground, fall > 5.0) {
             (true, true) => "item.mace.smash_ground_heavy",

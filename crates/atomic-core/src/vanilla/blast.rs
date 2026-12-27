@@ -195,10 +195,11 @@ impl TenantRuntime {
             if g.players.get(&eid).is_some_and(|p| p.hurt_marked) {
                 g.shift_player(eid, kb);
             }
-            if wind {
-                if let Some(p) = g.players.get_mut(&eid) {
-                    p.vitals.fall_distance = 0.0;
-                }
+            // ServerPlayer.onExplosionHit
+            let by = b.source.and_then(|s| g.arrows.iter().find(|a| a.entity_id == s)).map(|a| a.type_name());
+            if let Some(p) = g.players.get_mut(&eid) {
+                let at = [p.x, p.y, p.z];
+                p.moves.thrown(at, by, by == Some("wind_charge"));
             }
         }
 

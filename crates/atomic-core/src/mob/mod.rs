@@ -14,10 +14,14 @@ pub mod control;
 pub mod creaking;
 pub mod dragon;
 pub mod fight;
+pub mod foxes;
 pub mod gear;
+pub mod ghasts;
 pub mod goals;
 pub mod golem;
+pub mod habits;
 pub mod kinds;
+pub mod heirs;
 pub mod hurt;
 pub mod illagers;
 pub mod life;
@@ -25,6 +29,7 @@ pub mod living;
 pub mod meta;
 pub mod minds;
 pub mod nav;
+pub mod pandas;
 pub mod path;
 pub mod piglins;
 pub mod raids;
@@ -33,6 +38,7 @@ pub mod shulkers;
 pub mod sounds;
 pub mod spawner;
 pub mod special;
+pub mod steered;
 pub mod villagers;
 pub mod warden;
 pub mod wander;
@@ -183,6 +189,8 @@ pub struct MobAi {
     pub water_h: f64,
     pub lava_h: f64,
     pub fall_distance: f64,
+    /// `gallopSoundCounter`
+    pub gallop: u16,
     /// `stuckSpeedMultiplier` (cobweb, berry bushes, powder snow).
     pub stuck: [f64; 3],
     pub in_powder_snow: bool,
@@ -262,6 +270,8 @@ pub struct Sent {
     pub vel: [f64; 3],
     pub on_ground: bool,
     pub since_teleport: u16,
+    /// `wasRiding`
+    pub rode: bool,
     /// Send at the next opportunity (`hasImpulse`).
     pub impulse: bool,
     pub data: meta::Meta,
@@ -350,6 +360,10 @@ pub fn dims(m: &WorldMob) -> (f64, f64, f64) {
     }
     if d.name == "shulker" {
         return (s, shulkers::height(m) * s, d.eye_height as f64 * s);
+    }
+    if d.name == "pufferfish" {
+        let k = ([0.5, 0.7, 1.0][habits::puffed(m) as usize] * attribute(m, crate::vanilla::attributes::attr::SCALE) as f32) as f64;
+        return (d.width as f64 * k, d.height as f64 * k, d.eye_height as f64 * k);
     }
     if let Some([w, h, eye]) = beasts::dims(m, d.name) {
         return (w * s, h * s, eye * s);
@@ -595,7 +609,7 @@ pub fn mob_ent(m: &WorldMob) -> Ent {
         h,
         eye,
         yaw: m.yaw,
-        pitch: m.ai.as_ref().map_or(0.0, |a| a.pitch),
+        pitch: m.pitch(),
         alive: m.health > 0.0,
         gamemode: 0,
         baby: m.is_baby,
@@ -642,6 +656,24 @@ impl MobAi {
             if let Some(Tag::List(l)) = n.remove("Inventory") {
                 b.bag = l.first().and_then(Tag::as_compound).and_then(crate::vanilla::cmd_data::item_from_nbt).unwrap_or(ItemStack::EMPTY);
             }
+            return;
+        }
+        if let special::Special::Happy(h) = &mut self.special {
+            h.still = take("still_timeout").map_or(h.still, |v| v as i32);
+        }
+        if let special::Special::Fox(f) = &mut self.special {
+            for (k, flag) in [("Sleeping", foxes::SLEEPS), ("Crouching", foxes::CROUCHES)] {
+                if take(k).is_some_and(|v| v != 0.0) {
+                    f.flags |= flag;
+                }
+            }
+        }
+        if let special::Special::Turtle { eggs, home, .. } = &mut self.special {
+            *eggs |= take("has_egg").is_some_and(|v| v != 0.0);
+            if let Some(crate::vanilla::nbt::Tag::IntArray(p)) = n.get("home_pos").filter(|t| matches!(t, crate::vanilla::nbt::Tag::IntArray(a) if a.len() == 3)) {
+                *home = atomic_protocol::types::BlockPos::new(p[0], p[1], p[2]);
+            }
+            n.remove("home_pos");
             return;
         }
         if let special::Special::Bee(b) = &mut self.special {

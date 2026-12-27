@@ -1,0 +1,24 @@
+{
+  "category": "habits",
+  "checks": {
+    "mouth": {
+      "kind": "exact",
+      "value": true
+    },
+    "picked": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "718ba8826ca1751b740687a3f244e29308a84c83e04116d9e9204913baf07678",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.786058+00:00",
+  "scenario_id": "habits_fox_berries",
+  "scenario_sha256": "2333c925dbdf91f123f7d6b5608c3f637cdab35cd3bb79a520f9ffecf9800f66",
+  "schema_version": 1
+}

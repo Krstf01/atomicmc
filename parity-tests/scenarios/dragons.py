@@ -172,6 +172,9 @@ def _end(ctx: ScenarioContext) -> None:
     # From where it stands: next to the fountain one falls into it.
     ask(f"attribute {ME} block_interaction_range base set 64")
     ran("fill -4 %d -4 4 %d 4 air replace fire" % (top - 2, top - 2))
+    # Nothing may lie where a crystal goes.
+    ask("kill @e[type=experience_orb]")
+    ask("kill @e[type=item]")
     ctx.step_ticks(3)
     ctx.bot.events.clear()
     for x, z in ((3, 0), (-3, 0), (0, 3), (0, -3)):

@@ -60,7 +60,7 @@ fn has_tag(m: &WorldMob, tag: &str) -> bool {
 }
 
 fn water_animal(name: &str) -> bool {
-    matches!(name, "cod" | "salmon" | "pufferfish" | "tropical_fish" | "tadpole" | "squid" | "glow_squid" | "dolphin")
+    matches!(name, "cod" | "salmon" | "pufferfish" | "tropical_fish" | "tadpole" | "squid" | "glow_squid")
 }
 
 /// Mobs that ignore falls (`checkFallDamage` is empty).
@@ -81,6 +81,15 @@ pub fn tick(c: &mut Cx, no_ai: bool) {
     if a.swing > 0 {
         a.swing -= 1;
     }
+    if matches!(c.ai().special, Special::Steered(_)) {
+        super::steered::begin(c, no_ai);
+    }
+    if super::ghasts::state(c.m()).is_some_and(|h| h.baby != c.m().is_baby) {
+        // ageBoundaryReached
+        let new = super::kinds::create_ai(c.m(), c.now);
+        let a = c.aim();
+        (a.goals, a.targets, a.nav, a.mv, a.look, a.special) = (new.goals, new.targets, new.nav, new.mv, new.look, new.special);
+    }
     if c.ai().tick_count == 1 && super::angry::is_neutral(c.name()) {
         super::angry::begin(c);
     }
@@ -99,6 +108,9 @@ pub fn tick(c: &mut Cx, no_ai: bool) {
     }
     if !stand {
         super::life::sun_burn(c);
+    }
+    if !no_ai && c.name() == "fox" {
+        super::foxes::before(c);
     }
     if !ai_step(c, no_ai || stand, stand) {
         return;
@@ -145,6 +157,16 @@ pub fn tick(c: &mut Cx, no_ai: bool) {
     if super::beasts::is_beast(c.name()) {
         super::beasts::tick(c, no_ai);
     }
+    match c.name() {
+        "fox" if !no_ai => super::foxes::after(c),
+        "happy_ghast" => super::ghasts::tick(c),
+        "strider" => super::steered::after(c),
+        "panda" => super::pandas::tick(c),
+        _ => {}
+    }
+    if !super::habits::tick(c, no_ai) {
+        return;
+    }
     c.aim().unsent = true;
 }
 
@@ -186,7 +208,7 @@ fn base_tick(c: &mut Cx) -> bool {
         || matches!(name, "iron_golem" | "happy_ghast")
         || c.m().ext.as_ref().is_some_and(|e| e.effects.has(effect_id::WATER_BREATHING));
     let water_animal = water_animal(name);
-    let drowns = if name == "dolphin" { false } else if water_animal { !c.ai().in_water } else { in_water && !bubble && !breathes };
+    let drowns = if water_animal { !c.ai().in_water } else { in_water && !bubble && !breathes };
     let held = drowns && {
         let bonus = crate::vanilla::attributes::attr_id("oxygen_bonus").map_or(0.0, |a| c.attr(a));
         bonus > 0.0 && crate::vanilla::enchants::holds_breath(bonus, c.rng().f64())
@@ -203,7 +225,7 @@ fn base_tick(c: &mut Cx) -> bool {
                 return false;
             }
         }
-    } else if water_animal && name != "dolphin" {
+    } else if water_animal {
         a.air = 300;
     } else if a.air < super::kinds::max_air(name) {
         a.air = if name == "dolphin" { 4800 } else { (a.air + 4).min(super::kinds::max_air(name)) };
@@ -267,6 +289,20 @@ fn update_fluids(c: &mut Cx) {
     let w = fluid_push(c.w(), &bb, &mut v, true, WATER_PUSH, pushed, false);
     let l = fluid_push(c.w(), &bb, &mut v, false, lava_push(c.dim), pushed, false);
     c.set_vel(v);
+    let first = c.ai().tick_count <= 1;
+    if w.touching && !c.ai().in_water && !first {
+        let sound = match name {
+            "axolotl" => "entity.axolotl.splash",
+            "dolphin" => "entity.dolphin.splash",
+            _ if c.m().is_hostile() && !matches!(name, "slime" | "magma_cube" | "ghast" | "phantom" | "shulker" | "ender_dragon") => "entity.hostile.splash",
+            _ => "entity.generic.splash",
+        };
+        let p = c.pos();
+        if c.m().ext.as_ref().is_none_or(|e| !e.silent) {
+            let source = if c.m().is_hostile() { 5 } else { 6 };
+            c.rt.splash(c.g, c.dim, p, v, c.id, sound, source);
+        }
+    }
     let a = c.aim();
     a.in_water = w.touching;
     a.water_h = w.height;
@@ -491,8 +527,18 @@ fn server_ai_step(c: &mut Cx) {
         a.jumping = false;
         return;
     }
-    c.tick_move();
-    c.tick_look();
+    // FoxMoveControl, PandaMoveControl, FoxLookControl
+    let stays = match c.name() {
+        "fox" => super::foxes::stays(c),
+        "panda" => !super::pandas::free(c),
+        _ => false,
+    };
+    if !stays {
+        c.tick_move();
+    }
+    if !super::foxes::is(c, super::foxes::SLEEPS) {
+        c.tick_look();
+    }
     // JumpControl.tick
     let a = c.aim();
     if !matches!(a.special, Special::Rabbit { .. }) {
@@ -663,7 +709,10 @@ pub fn do_move(c: &mut Cx) -> bool {
     }
     let bb = c.bb();
     let step = c.attr(attr::STEP_HEIGHT);
-    let v = if mv == [0.0; 3] { mv } else { collide_with_step(c.w(), &bb, mv, c.ai().on_ground, step) };
+    let mut v = if mv == [0.0; 3] { mv } else { collide_with_step(c.w(), &bb, mv, c.ai().on_ground, step) };
+    if v[1] < 0.0 && c.name() == "strider" {
+        v[1] = super::steered::floats(c.w(), &bb.moved([v[0], 0.0, v[2]]), v[1]);
+    }
     let d = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     let full = mv[0] * mv[0] + mv[1] * mv[1] + mv[2] * mv[2];
     if d > 1.0e-7 || full - d < 1.0e-7 {
@@ -716,6 +765,15 @@ pub fn do_move(c: &mut Cx) -> bool {
         m.vz *= f;
     }
     true
+}
+
+/// Moved by its rider: what is heard of it.
+pub fn ridden(c: &mut Cx, d: [f64; 3]) {
+    let b = c.bb();
+    let down = collide_with_step(c.w(), &b, [0.0, -0.08, 0.0], true, 0.0)[1];
+    c.aim().on_ground = down > -0.08;
+    let (legacy, below) = (on_pos(c, 0.2f32 as f64), on_pos(c, 1.0e-5f32 as f64));
+    super::sounds::steps(c, d, legacy, below);
 }
 
 /// `Entity.checkFallDamage` and `Block.fallOn`.
@@ -1069,6 +1127,20 @@ fn block_effects(c: &mut Cx) -> bool {
                             a.frozen_ticks = (a.frozen_ticks + 1).min(140 + 1);
                         }
                         seen |= bit(1);
+                    }
+                    "honey_block" => {
+                        let (w, v) = (c.dims().0, c.vel());
+                        let q = BlockPos::new(x, y, z);
+                        if !c.ai().on_ground && crate::vanilla::entity_tick::slides_down(q, &p, w, v[1]) {
+                            c.set_vel(crate::vanilla::entity_tick::slid(v));
+                            c.aim().fall_distance = 0.0;
+                            if c.rng().int(5) == 0 {
+                                c.sound("block.honey_block.slide", 1.0, 1.0);
+                            }
+                            if c.rng().int(5) == 0 {
+                                c.event(53);
+                            }
+                        }
                     }
                     "cactus" => seen |= bit(2),
                     "fire" => seen |= bit(3),

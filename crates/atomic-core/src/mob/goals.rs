@@ -131,6 +131,14 @@ pub enum Pred {
     GuardianRange,
     /// Not far along the way a shulker opens
     ShellReach,
+    /// Whom a fox does not trust
+    Shy,
+    /// Everybody, for a panda that worries
+    Worries,
+    /// Everybody, unless it is the killer bunny
+    Killer,
+    /// Llamas a wolf had better leave alone
+    Strong,
 }
 
 #[derive(Debug, Clone)]
@@ -182,6 +190,7 @@ pub enum MeleeKind {
     Spider,
     PolarBear,
     Fox,
+    Panda,
     Bee,
 }
 
@@ -416,6 +425,8 @@ impl Cx<'_> {
                 let made = matches!(self.ai().special, Special::IronGolem { player_created: true });
                 !(made && t.player) && n != "creeper"
             }
+            // Dolphins and turtles that are small leave everybody alone.
+            "dolphin" if self.m().is_baby => false,
             _ => t.player || n != "ghast",
         }
     }
@@ -457,6 +468,13 @@ impl Cx<'_> {
                 e.min[k] < b.max[k] + 4.0 && e.max[k] > b.min[k] - 4.0
             }
             Pred::GuardianRange => self.dist2_to(e) > 9.0,
+            Pred::Shy => super::foxes::shies(self, e),
+            Pred::Worries => super::pandas::worries(self) && super::pandas::free(self),
+            Pred::Killer => !super::habits::evil(self.m()),
+            Pred::Strong => {
+                let strength = super::index_of(self.g, e.id).map_or(0, |i| self.g.mobs[i].strength() as i32);
+                !self.m().tame() && strength >= super::Rng(self.now ^ (self.id as u64) << 32).int(5)
+            }
         }
     }
 
@@ -488,12 +506,12 @@ impl Cx<'_> {
         match &mut s.goal {
             Goal::Float => {
                 let a = self.ai();
-                let threshold = if self.dims().2 < 0.4 { 0.0 } else { 0.4 };
+                let threshold = if self.name() == "fox" { 0.25 } else if self.dims().2 < 0.4 { 0.0 } else { 0.4 };
                 a.in_water && a.water_h > threshold || a.in_lava
             }
             Goal::Panic { environmental, to, .. } => {
                 let baby_bear = self.name() == "polar_bear" && self.m().is_baby;
-                if !self.panics(*environmental && !baby_bear) {
+                if super::foxes::is(self, super::foxes::DEFENDS) || !self.panics(*environmental && !baby_bear) {
                     return false;
                 }
                 if self.m().fire_ticks > 0 {
@@ -515,9 +533,18 @@ impl Cx<'_> {
                     return false;
                 }
                 let me = self.name();
+                if !super::heirs::may_parent(self.m()) || matches!(self.ai().special, Special::Turtle { eggs: true, .. }) {
+                    return false;
+                }
                 let mut best: Option<(f64, i32)> = None;
-                for e in self.around(Class::Is(me), 8.0, 8.0) {
-                    let love = super::index_of(self.g, e.id).is_some_and(|i| self.g.mobs[i].love_ticks > 0);
+                for e in self.around(Class::Mob, 8.0, 8.0) {
+                    if !atomic_data::entity_def(e.kind).is_some_and(|d| super::heirs::suits(me, d.name)) {
+                        continue;
+                    }
+                    let love = super::index_of(self.g, e.id).is_some_and(|i| {
+                        let o = &self.g.mobs[i];
+                        o.love_ticks > 0 && super::heirs::may_parent(o)
+                    });
                     if love && !self.is_panicking(e.id) && self.test(PEACEFUL.range(8.0).blind(), &e) {
                         let d = self.dist2_to(&e);
                         if best.is_none_or(|b| d < b.0) {
@@ -526,7 +553,7 @@ impl Cx<'_> {
                     }
                 }
                 *partner = best.map_or(0, |b| b.1);
-                best.is_some()
+                best.is_some() && (me != "panda" || super::pandas::in_the_mood(self))
             }
             Goal::Tempt { item, player, calm, .. } => {
                 if *calm > 0 {
@@ -541,7 +568,7 @@ impl Cx<'_> {
                 *player != 0
             }
             Goal::FollowParent { parent, .. } => {
-                if self.m().age >= 0 {
+                if self.m().age >= 0 || super::foxes::is(self, super::foxes::DEFENDS) || matches!(self.ai().special, Special::Llama { head: Some(_), .. }) {
                     return false;
                 }
                 let me = self.name();
@@ -602,7 +629,7 @@ impl Cx<'_> {
                 })
             }
             Goal::LookAt { class, dist, prob, at, .. } => {
-                if self.rng().f32() >= *prob {
+                if self.rng().f32() >= *prob || super::foxes::is(self, super::foxes::STUCK | super::foxes::CURIOUS) || self.name() == "panda" && !super::pandas::free(self) {
                     return false;
                 }
                 let cond = PEACEFUL.range(*dist as f64);
@@ -836,6 +863,10 @@ impl Cx<'_> {
     fn goal_continues(&mut self, s: &mut Slot) -> bool {
         let every = s.every_tick;
         match &mut s.goal {
+            Goal::Panic { .. } if super::pandas::state(self.m()).is_some_and(|p| p.flags & super::pandas::SITS != 0) => {
+                self.aim().nav.stop();
+                false
+            }
             Goal::Panic { .. } | Goal::FleeSun { .. } | Goal::ToHome { .. } | Goal::Avoid { .. } => !self.ai().nav.done(),
             Goal::Breed { partner, time, .. } => {
                 let love = super::index_of(self.g, *partner).is_some_and(|i| self.g.mobs[i].love_ticks > 0 && self.g.mobs[i].health > 0.0);
@@ -906,6 +937,16 @@ impl Cx<'_> {
                 let (see, memory, found) = (*see, *memory, *found);
                 self.keep_target(unseen, memory, see, found)
             }
+            Goal::HurtBy { .. } if matches!(self.ai().special, Special::Llama { spat: true, .. }) => {
+                if let Special::Llama { spat, .. } = &mut self.aim().special {
+                    *spat = false;
+                }
+                false
+            }
+            Goal::HurtBy { .. } if super::pandas::had_enough(self.m()) => {
+                self.set_target(None);
+                false
+            }
             Goal::HurtBy { unseen, found, .. } => {
                 let found = *found;
                 self.keep_target(unseen, 300, true, found)
@@ -956,7 +997,16 @@ impl Cx<'_> {
                 let (speed, to) = (*speed, *to);
                 self.go_to(to, speed);
             }
-            Goal::Breed { time, .. } => *time = 0,
+            Goal::Breed { time, .. } => {
+                *time = 0;
+                self.clears();
+            }
+            Goal::Float | Goal::FollowParent { .. } if self.name() == "fox" => {
+                if let Goal::FollowParent { recalc, .. } = &mut s.goal {
+                    *recalc = 0;
+                }
+                self.clears();
+            }
             Goal::Tempt { player, seen, .. } => {
                 if let Some(e) = self.ent(*player) {
                     *seen = e.pos();
@@ -970,6 +1020,7 @@ impl Cx<'_> {
                 *time = 20 + self.rng().int(20);
             }
             Goal::Melee(m) => {
+                super::foxes::settles(self);
                 let (path, speed) = (m.path.take(), m.speed);
                 self.follow(path, speed);
                 self.aim().aggressive = true;
@@ -1029,6 +1080,10 @@ impl Cx<'_> {
                     let ignore = *ignore_alert;
                     self.alert_others(id, ignore);
                 }
+                if self.name() == "polar_bear" && self.m().is_baby {
+                    self.alert_others(id, None);
+                    self.set_target(None);
+                }
             }
             Goal::OwnerHurtBy { found, .. } | Goal::OwnerHurt { found, .. } | Goal::DefendVillage { found } => {
                 self.set_target(Some(*found));
@@ -1039,6 +1094,13 @@ impl Cx<'_> {
             }
             Goal::Special(g) => super::special::start(self, g, every),
             _ => {}
+        }
+    }
+
+    /// Foxes and what they were up to
+    fn clears(&mut self) {
+        if self.name() == "fox" {
+            super::foxes::clear(self);
         }
     }
 
@@ -1062,6 +1124,11 @@ impl Cx<'_> {
                     && (m.y - p[1] - 0.5).abs() < 11.0
                     && m.owner() == owner
                     && !ignore.is_some_and(|c| c.matches(&super::mob_ent(m)))
+                    && match m.def().name {
+                        "polar_bear" => !m.is_baby,
+                        "panda" => super::pandas::aggressive(m),
+                        _ => true,
+                    }
             })
             .map(|m| m.entity_id)
             .collect();

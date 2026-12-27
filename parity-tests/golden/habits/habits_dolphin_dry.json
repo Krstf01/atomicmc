@@ -1,0 +1,34 @@
+{
+  "category": "habits",
+  "checks": {
+    "dry": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(entity.minecraft.dolphin, -10)",
+        "commands.data.entity.query(entity.minecraft.dolphin, 8.0f)"
+      ]
+    },
+    "moist": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(entity.minecraft.dolphin, 10)"
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "wet": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(entity.minecraft.dolphin, 2400)",
+        "commands.data.entity.query(entity.minecraft.dolphin, 4780s)"
+      ]
+    }
+  },
+  "content_sha256": "bf058f1d18a536b378979e7700f94a840e959ab205cc33b7a60951ec1722f600",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.800568+00:00",
+  "scenario_id": "habits_dolphin_dry",
+  "scenario_sha256": "82376a2b22a93f930905196125b1d2204440a7f0d453e501d7c4933c5f252236",
+  "schema_version": 1
+}

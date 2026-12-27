@@ -46,6 +46,9 @@
                         "color": "light_purple",
                         "hover_event": {
                           "action": "show_item",
+                          "components": {
+                            "minecraft:unbreakable": {}
+                          },
                           "count": "1",
                           "id": "minecraft:elytra"
                         },
@@ -125,14 +128,14 @@
           ],
           "slots": {
             "0": {
-              "6": "01ba060000"
+              "6": "01ba06010004"
             }
           }
         },
         "watcher": {
           "equipment": {
             "B": {
-              "4": "01ba060000"
+              "4": "01ba06010004"
             }
           },
           "events": [
@@ -202,6 +205,9 @@
                     "color": "light_purple",
                     "hover_event": {
                       "action": "show_item",
+                      "components": {
+                        "minecraft:unbreakable": {}
+                      },
                       "count": "1",
                       "id": "minecraft:elytra"
                     },
@@ -242,35 +248,20 @@
         "self": {
           "data": {
             "B": {
-              "0": "0:80",
-              "6": "21:01"
+              "0": "0:00",
+              "6": "21:00"
             }
           },
-          "events": [],
-          "slots": {
-            "0": {
-              "6": "01ba0601000303"
-            }
-          }
+          "events": []
         },
         "watcher": {
           "data": {
             "B": {
-              "0": "0:80",
-              "6": "21:01"
+              "0": "0:00",
+              "6": "21:00"
             }
           },
-          "equipment": {
-            "B": {
-              "4": "01ba0601000302"
-            }
-          },
-          "events": [],
-          "own": {
-            "waypoints": {
-              "ba114a1d-e9cd-3c0f-9329-3719f41fd3c1": "116d696e6563726166743a64656661756c740001a3017b03"
-            }
-          }
+          "events": []
         }
       }
     },
@@ -282,17 +273,16 @@
         },
         "watcher": {
           "events": [],
-          "own": {
-            "waypoints": {
-              "ba114a1d-e9cd-3c0f-9329-3719f41fd3c1": "116d696e6563726166743a64656661756c740001a3017803"
-            }
-          },
           "state": {
             "B": {
               "pos": [
                 163.5,
                 123.0,
                 3.5
+              ],
+              "rot": [
+                0,
+                64
               ]
             }
           }
@@ -318,40 +308,7 @@
               "6": "21:00"
             }
           },
-          "equipment": {
-            "B": {
-              "4": "01ba0601000306"
-            }
-          },
-          "events": [
-            [
-              "sound",
-              1451,
-              7,
-              [
-                163.5,
-                120.0,
-                3.75
-              ],
-              0.15
-            ],
-            [
-              "sound",
-              1451,
-              7,
-              [
-                163.5,
-                120.0,
-                5.125
-              ],
-              0.15
-            ]
-          ],
-          "own": {
-            "waypoints": {
-              "ba114a1d-e9cd-3c0f-9329-3719f41fd3c1": "116d696e6563726166743a64656661756c740001a3017803"
-            }
-          },
+          "events": [],
           "state": {
             "B": {
               "pos": [
@@ -370,33 +327,20 @@
         "self": {
           "data": {
             "B": {
-              "0": "0:82"
+              "0": "0:02",
+              "6": "21:05"
             }
           },
-          "events": [],
-          "slots": {
-            "0": {
-              "6": "01ba0601000306"
-            }
-          }
+          "events": []
         },
         "watcher": {
           "data": {
             "B": {
-              "0": "0:82"
+              "0": "0:02",
+              "6": "21:05"
             }
           },
-          "equipment": {
-            "B": {
-              "4": "01ba0601000305"
-            }
-          },
-          "events": [],
-          "own": {
-            "waypoints": {
-              "ba114a1d-e9cd-3c0f-9329-3719f41fd3c1": "116d696e6563726166743a64656661756c740001a3017b03"
-            }
-          }
+          "events": []
         }
       }
     },
@@ -405,11 +349,11 @@
       "value": true
     }
   },
-  "content_sha256": "9f57e472624fd8d0500b5cfa8f8405c75749f8e272a028733a21934620dcf2d5",
+  "content_sha256": "43a88b56e93506e5d5d20cde83e1fb36e6f204242679b65b32da85e3c01b15dc",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "paper_version": "1.21.8",
-  "recorded_at": "2026-12-26T11:24:58.870860+00:00",
+  "recorded_at": "2026-12-27T16:40:05.404215+00:00",
   "scenario_id": "client_view_gliding",
-  "scenario_sha256": "dd45e0b43ced753eb066f94166879bb723a8fd1883070ee1527b0f2641816b0f",
+  "scenario_sha256": "0b83a3ac3a15f54c9487e00cfe2cfa12fcba0daa82bd36799121376faca4f821",
   "schema_version": 1
 }

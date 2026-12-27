@@ -399,6 +399,13 @@ impl TenantRuntime {
         if a.dim != b.dim {
             return;
         }
+        // Leashable.tickLeash: a ghast knows what hangs on it by four leads.
+        if let Some(i) = crate::mob::index_of(g, holder) {
+            let quad = super::riding::body(g, id).is_some_and(|b| b.kind.contains("boat") || b.kind.contains("raft") || matches!(b.kind, "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" | "sniffer"));
+            if let Some(h) = crate::mob::ghasts::state_mut(&mut g.mobs[i]).filter(|_| quad) {
+                h.holds = 5;
+            }
+        }
         let d = dist(a.mid(), b.mid());
         let (snap, elastic) = lengths(g, id);
         // PathfinderMob.whenLeashedTo

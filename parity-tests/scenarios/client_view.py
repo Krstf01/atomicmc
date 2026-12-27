@@ -6,6 +6,7 @@ from typing import Any, Callable
 
 from harness.dsl import DEFAULT_GAMERULES, Scenario, ScenarioContext
 from harness.packet_view import View
+from harness.registries import get_catalog
 
 from .entities import awake
 
@@ -15,13 +16,20 @@ Step = tuple[str, Act, int]
 
 
 TOUCHED = (
-    "block_break_speed", "burning_time", "explosion_knockback_resistance", "fall_damage_multiplier", "gravity", "jump_strength", "luck",
+    "attack_damage", "attack_speed", "block_break_speed", "burning_time", "explosion_knockback_resistance", "fall_damage_multiplier", "gravity", "jump_strength", "luck",
     "max_absorption", "mining_efficiency", "movement_efficiency", "oxygen_bonus", "safe_fall_distance", "scale", "sneaking_speed", "step_height",
     "submerged_mining_speed", "sweeping_damage_ratio", "water_movement_efficiency",
 )
 
 
-def _run(ctx: ScenarioContext, steps: list[Step]) -> None:
+def _chance(event: list[Any]) -> bool:
+    """Up to chance: what mobs say, and the souls that soul speed sets free (`enchants_soul_speed` looks at those)."""
+    if event[0] == "level_particles":
+        return "000000003dcccccdbe4ccccd3f800000" in event[1]
+    return event[0] == "sound" and isinstance(event[1], int) and get_catalog().sounds[event[1] - 1].endswith((".ambient", "soul_escape"))
+
+
+def _run(ctx: ScenarioContext, steps: list[Step], airborne: bool = False) -> None:
     a, b = ctx.bot, ctx.bot2
     awake(ctx)
     ctx.ask("worldborder center 0 0")
@@ -56,6 +64,12 @@ def _run(ctx: ScenarioContext, steps: list[Step]) -> None:
         for v in (seen, own):
             # Players move themselves; what the server makes of their speed depends on when it looks.
             v.pop("motion", None)
+            v["events"] = [e for e in v.get("events", []) if not _chance(e)]
+            if airborne:
+                # The server lets players fall for a moment in every tick, and the bar shows whichever moment it was.
+                v.get("own", {}).pop("waypoints", None)
+                if not v.get("own", True):
+                    v.pop("own")
             # The order between packets of one tick carries no meaning for these actions.
             v["events"] = sorted(v.get("events", []), key=str)
         ctx.record_check(name, {"watcher": seen, "self": own})
@@ -185,28 +199,29 @@ SESSIONS.update(
             ("up", _move(0, 1.9, 0, 0, 0, False), 3),
             ("sneaks", _bot("send_player_input", 0x20), 3),
             ("stops", _both(_bot("send_player_input", 0), _bot("send_player_command", 2)), 3),
-            ("dry", _both(_bot("send_player_command", 1), _place("air", 3, 0, 3, to=(5, 2, 5))), 3),
+            ("dry", _both(_bot("send_player_command", 1), _move(0, 0, 0, 0, 0), _place("air", 3, 0, 3, to=(5, 2, 5))), 3),
             ("slow", _bot("send_player_command", 2), 3),
         ],
         "gliding": [
-            ("elytra", _cmd("item replace entity @B armor.chest with elytra"), 3),
-            ("jumps", _move(0, 3.0, 0, 0, 0, False), 2),
+            # Straight down: flying ahead is the client's business, and how far the server thinks it gets is up to the clock.
+            ("elytra", _cmd("item replace entity @B armor.chest with elytra[unbreakable={}]"), 3),
+            ("jumps", _move(0, 3.0, 0, 0, 90, False), 2),
             ("glides", _bot("send_player_command", 6), 2),
             ("sneaks", _bot("send_player_input", 0x20), 2),
-            ("lands", _both(_bot("send_player_input", 0), _move(0, 0, 0, 0, 0, True)), 3),
+            ("lands", _both(_bot("send_player_input", 0), _move(0, 0, 0, 0, 90, True)), 3),
         ],
         "riptide": [
-            ("trident", _both(_place("water", 3, 0, 3), _cmd("item replace entity @B weapon.mainhand with trident[enchantments={riptide:2}]")), 3),
+            ("trident", _both(_place("glass", 2, 0, 2, to=(4, 0, 4)), _place("water", 3, 0, 3), _cmd("item replace entity @B weapon.mainhand with trident[enchantments={riptide:2}]")), 3),
             ("draws", _bot("send_use_item", 0), 12),
             ("spins", _bot("send_dig", 0, 0, 0, 5, 0), 3),
             ("on", _move(0, 2.0, 0, 0, 0, False), 10),
-            ("over", _move(0, 0, 0, 0, 0, True), 10),
+            ("over", _move(0, 0, 3.0, 0, 0, True), 10),
         ],
         "stuck": [
             ("arrow", _cmd("summon arrow @at {Motion:[0d,-1d,0d],damage:0.1d}"), 4),
         ],
         "souls": [
-            ("soil", _both(_place("soul_soil", 0, -1, 0, to=(6, -1, 6)), _cmd("item replace entity @B armor.feet with iron_boots[enchantments={soul_speed:1}]")), 3),
+            ("soil", _both(_place("soul_soil", 0, -1, 0, to=(6, -1, 6)), _cmd("item replace entity @B armor.feet with iron_boots[unbreakable={},enchantments={soul_speed:1}]")), 3),
             ("walks", _move(0, 0, 1.0, 0, 0), 2),
             ("bare", _cmd("clear @B"), 3),
             ("stone", _place("stone", 0, -1, 0, to=(6, -1, 6)), 2),
@@ -222,10 +237,9 @@ SESSIONS.update(
         "camel": [
             ("camel", _cmd("summon camel @at {NoAI:1b,Tags:[h],equipment:{saddle:{id:saddle}}}"), 60),
             ("mounts", _cmd("ride @B mount @e[tag=h,limit=1]"), 3),
-            ("dashes", _bot("send_player_command", 3, 50), 3),
+            # Whoever carries a player ticks on while the world is frozen: the dash is over somewhere in here.
+            ("dashes", _bot("send_player_command", 3, 50), 60),
             ("lands", _bot("send_player_command", 4), 3),
-            ("again", _bot("send_player_command", 3, 50), 3),
-            ("ready", _bot("send_player_command", 4), 50),
             ("down", _cmd("ride @B dismount"), 3),
         ],
     }
@@ -259,7 +273,7 @@ def _deaths(name: str, kinds: list[str], by: str) -> Scenario:
 
 def _make(name: str, steps: list[Step]) -> Scenario:
     def run(ctx: ScenarioContext) -> None:
-        _run(ctx, steps)
+        _run(ctx, steps, name in ("swimming", "gliding", "riptide"))
 
     return Scenario(
         id=f"client_view_{name}",

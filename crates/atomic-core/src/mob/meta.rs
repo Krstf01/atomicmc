@@ -171,6 +171,9 @@ pub fn meta(m: &WorldMob) -> Meta {
             o.add(23, WOLF_SOUND, word("sound_variant", &["angry", "big", "classic", "cute", "grumpy", "puglin", "sad"], 2));
         }
         ("cat", _) => {
+            let (lies, relaxes) = if let Special::Cat { lies, relaxes } = special { (*lies, *relaxes) } else { (false, false) };
+            o.add(20, BOOL, lies as i32);
+            o.add(21, BOOL, relaxes as i32);
             o.add(19, CAT_VARIANT, m.variant);
             o.add(22, INT, m.color as i32);
         }
@@ -197,7 +200,15 @@ pub fn meta(m: &WorldMob) -> Meta {
             o.add(17, SNIFFER_STATE, beast.state as i32);
             o.add(18, INT, beast.drop_at);
         }
-        ("pig", _) => o.add(18, PIG_VARIANT, m.variant),
+        ("pig", _) => {
+            o.add(17, INT, super::steered::state(m).map_or(0, |s| s.total));
+            o.add(18, PIG_VARIANT, m.variant);
+        }
+        ("strider", _) => {
+            let s = super::steered::state(m).unwrap_or_default();
+            o.add(17, INT, s.total);
+            o.add(18, BOOL, s.cold as i32);
+        }
         ("mooshroom" | "rabbit" | "tropical_fish" | "salmon", _) => o.add(17, INT, m.variant),
         ("axolotl", _) => {
             o.add(17, INT, m.variant);
@@ -206,7 +217,8 @@ pub fn meta(m: &WorldMob) -> Meta {
         }
         ("fox", _) => {
             o.add(17, INT, m.variant);
-            o.add(18, BYTE, m.sitting as i32 | x("Crouching", 0) << 2 | x("Sleeping", 0) << 5);
+            let flags = super::foxes::state(m).map_or(x("Crouching", 0) << 2 | x("Sleeping", 0) << 5, |f| f.flags as i32);
+            o.add(18, BYTE, m.sitting as i32 | flags);
             for i in 0..2 {
                 o.add(19 + i, OPT_LIVING_REF, trusted(m, i as usize).map_or(0, |u| u as i32 | 1));
             }
@@ -223,7 +235,18 @@ pub fn meta(m: &WorldMob) -> Meta {
             o.add(18, BOOL, x("HasLeftHorn", 1));
             o.add(19, BOOL, x("HasRightHorn", 1));
         }
+        ("happy_ghast", _) => {
+            let h = super::ghasts::state(m).unwrap_or_default();
+            o.add(17, BOOL, (h.holds > 0) as i32);
+            o.add(18, BOOL, (h.still > 0) as i32);
+        }
+        ("polar_bear", _) => o.add(17, BOOL, matches!(special, Special::Bear { stands: true, .. }) as i32),
         ("panda", _) => {
+            let p = super::pandas::state(m).unwrap_or_default();
+            o.add(17, INT, p.unhappy);
+            o.add(18, INT, p.sneezes);
+            o.add(19, INT, p.eats);
+            o.add(22, BYTE, p.flags as i32);
             const GENES: [&str; 7] = ["normal", "lazy", "worried", "playful", "brown", "weak", "aggressive"];
             o.add(20, BYTE, word("MainGene", &GENES, 0));
             o.add(21, BYTE, word("HiddenGene", &GENES, 0));
@@ -442,7 +465,7 @@ impl TenantRuntime {
     /// Everything a client needs to show a mob (`ServerEntity.sendPairingData`).
     pub(crate) fn mob_spawn_packets(&self, m: &WorldMob) -> Vec<Bytes> {
         let comp = self.compression();
-        let pitch = m.ai.as_ref().map_or(0.0, |a| a.pitch);
+        let pitch = m.pitch();
         // Relative moves build on the position sent last.
         let [x, y, z] = m.ai.as_ref().map_or([m.x, m.y, m.z], |a| a.sent.pos);
         let born = if super::warden::pose(m) == super::warden::EMERGING {
@@ -541,9 +564,9 @@ pub fn move_packets(id: i32, s: &mut Sent, now: &Now, refresh: bool, riding: boo
     let enc = |v: f64| (v * 4096.0).round() as i64;
     let d = [0, 1, 2].map(|i| enc(p[i]) - enc(s.pos[i]));
     let far = d.iter().any(|d| !(-32768..=32767).contains(d));
-    if !riding && (far || s.since_teleport > 400 || now.on_ground != s.on_ground) {
+    if !riding && (far || s.rode || s.since_teleport > 400 || now.on_ground != s.on_ground) {
         s.on_ground = now.on_ground;
-        s.since_teleport = 0;
+        (s.since_teleport, s.rode) = (0, false);
         out.push(build_packet(play_cb::ENTITY_POSITION_SYNC, comp, |w| {
             w.write_varint(id);
             p.iter().chain(&now.vel).for_each(|v| w.write_f64(*v));
@@ -577,7 +600,7 @@ pub fn move_packets(id: i32, s: &mut Sent, now: &Now, refresh: bool, riding: boo
         }
     }
     if riding {
-        s.pos = p;
+        (s.pos, s.rode) = (p, true);
     }
     let h = angle(now.head);
     if h != s.head {

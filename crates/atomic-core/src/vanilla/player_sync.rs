@@ -84,6 +84,7 @@ impl Default for Pending {
 
 const OPT_POS: u8 = 11;
 const POSE: u8 = 21;
+const COMPOUND: u8 = 16;
 
 fn player_meta(p: &ConnectedPlayer) -> Meta {
     let mut o = Meta::default();
@@ -118,6 +119,8 @@ fn player_meta(p: &ConnectedPlayer) -> Meta {
     o.add(16, meta::INT, v.score);
     o.add(17, meta::BYTE, p.client.skin as i32);
     o.add(18, meta::BYTE, !p.client.left_handed as i32);
+    o.add(19, COMPOUND, super::shoulders::key(p, 0));
+    o.add(20, COMPOUND, super::shoulders::key(p, 1));
     o
 }
 
@@ -138,6 +141,13 @@ fn write_entry(w: &mut PacketWriter, e: &(u8, u8, i32), p: &ConnectedPlayer) {
         if let Some(b) = p.sleep.bed {
             w.write_position(b);
         }
+    } else if e.1 == COMPOUND {
+        w.write_u8(e.0);
+        w.write_varint(COMPOUND as i32);
+        let mut out = vec![10];
+        let on = p.shoulders.as_ref().and_then(|s| s.on[(e.0 - 19) as usize].clone()).unwrap_or_default();
+        super::nbt::Tag::Compound(on).write_payload(&mut out);
+        w.write_bytes(&out);
     } else {
         meta::write_entry(w, e, Some(&p.vitals.effects));
     }

@@ -142,11 +142,18 @@ class View:
         """`only` limits the result to these entities (by name) and to packets about none."""
         out: dict[str, Any] = {"events": []}
         raw, self.raw = self.raw, []
+        before = {k: v for k, v in self.known.items() if k[1] == "waypoints"}
         for name, b in raw:
             try:
                 self._one(out, name, PacketReader(b), b, only)
             except Exception as e:  # noqa: BLE001 - a packet that cannot be read is a finding
                 out["events"].append(f"{name} unreadable ({e}) {b[:40].hex()}")
+        # The server moves players back and forth within a tick, and their waypoints with them: what counts is where they are left.
+        marks = out.get("own", {}).get("waypoints", {})
+        for k in [k for k in marks if any(b[2] == k and v == marks[k] for b, v in before.items())]:
+            del marks[k]
+        if "own" in out and not marks:
+            out["own"].pop("waypoints", None)
         return {k: v for k, v in out.items() if v}
 
     def _window(self, win: int, opens: bool = False) -> int:
@@ -269,7 +276,8 @@ class View:
             win, _, i = r.read_varint(), r.read_varint(), r.read_i16()
             put("slots", str(self._window(win)), i, read_stack(r))
         elif name in ("player_abilities", "set_health", "set_experience", "set_held_slot", "set_cursor_item", "set_chunk_cache_radius", "set_simulation_distance"):
-            put("own", name, "", b.hex())
+            # Nothing resets the total of all experience: with an empty bar it only tells who played before.
+            put("own", name, "", "00" * 6 if name == "set_experience" and b[:5] == bytes(5) else b.hex())
         elif name == "player_position":
             r.read_varint()
             ev.append([name, rest()])

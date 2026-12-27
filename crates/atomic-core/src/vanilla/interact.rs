@@ -266,6 +266,7 @@ impl TenantRuntime {
         let seed = g.world_for_mut(Dimension::Overworld).rand_u64();
         let broke = s.apply_durability_damage(amount, seed);
         let worn = self.hand_item(g, eid, hand);
+        self.criterion_wear(g, eid, &worn, if broke { amount as i32 } else { s.damage as i32 - worn.damage as i32 });
         self.set_hand_item(g, eid, hand, s);
         if broke {
             self.award_stat(g, eid, super::stats::BROKEN, worn.item_id as u16, 1);
@@ -1748,7 +1749,32 @@ impl TenantRuntime {
                 let c = Click { eid, hand, dim, pos: rel(h.pos, Dir::Up), face: dir_of(h.face as i32), loc: h.loc, inside: false };
                 Some(self.place_block_item(g, &c, dflt(iname), iname, interner))
             }
+            "carrot_on_a_stick" | "warped_fungus_on_a_stick" => {
+                // FoodOnAStickItem.use
+                let (kind, wear) = if iname.starts_with("carrot") { ("pig", 7) } else { ("strider", 1) };
+                let mount = g.vehicle_of(eid).filter(|v| g.driver(*v) == Some(eid)).and_then(|v| crate::mob::index_of(g, v));
+                let mut r = crate::mob::Rng(g.world_for_mut(dim).rand_u64() | 1);
+                let runs = mount.is_some_and(|i| g.mobs[i].def().name == kind && crate::mob::steered::boost(&mut g.mobs[i], &mut r));
+                if !runs {
+                    self.award_used(g, eid, &item(iname, 1));
+                    return Some(Use::Pass);
+                }
+                let had = self.hand_item(g, eid, hand);
+                self.hurt_hand(g, eid, hand, wear);
+                if self.hand_item(g, eid, hand).is_empty() {
+                    // hurtAndConvertOnBreak
+                    let mut rod = ItemStack { item_id: item("fishing_rod", 1).item_id, ..had };
+                    rod.damage = 0;
+                    self.set_hand_item(g, eid, hand, rod);
+                }
+                Some(Use::Success)
+            }
             "glass_bottle" => {
+                if self.bottles_breath(g, eid) {
+                    self.award_used(g, eid, &item("glass_bottle", 1));
+                    self.fill_result(g, eid, hand, item("dragon_breath", 1));
+                    return Some(Use::Success);
+                }
                 let Some(h) = self.player_pick(g, eid, ClipFluid::SourceOnly) else { return Some(Use::Pass) };
                 let f = Fluid::of(g.world_for_mut(dim).get_block(h.pos));
                 if f.kind != fluids::WATER {

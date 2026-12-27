@@ -59,6 +59,11 @@ impl Move {
             }
         }
     }
+    /// `setWait`
+    pub fn wait(&mut self) {
+        self.op = Op::Wait;
+    }
+
     pub fn strafe(&mut self, forward: f32, right: f32) {
         self.op = Op::Strafe;
         self.forward = forward;

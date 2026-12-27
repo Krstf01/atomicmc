@@ -1,0 +1,28 @@
+{
+  "category": "advancements",
+  "checks": {
+    "riding": {
+      "kind": "exact",
+      "value": false
+    },
+    "steering": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "worn": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(OracleA, {\"minecraft:damage\": 1})"
+    }
+  },
+  "content_sha256": "097c8d3e33740069a95e2abf3fafc4567fb82786c184f1bb4391582cd2b24e9a",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:08:01.949403+00:00",
+  "scenario_id": "deeds_strider",
+  "scenario_sha256": "eedf9258dbf53e4a6ce25da13b52d10f0d45ea2f36574afd01311deca8fcf451",
+  "schema_version": 1
+}

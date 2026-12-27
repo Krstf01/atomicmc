@@ -1,0 +1,52 @@
+{
+  "category": "habits",
+  "checks": {
+    "arrow": {
+      "kind": "exact",
+      "value": [
+        "entity.generic.splash"
+      ]
+    },
+    "cow": {
+      "kind": "exact",
+      "value": [
+        "entity.generic.splash"
+      ]
+    },
+    "iron_golem": {
+      "kind": "exact",
+      "value": [
+        "entity.generic.splash"
+      ]
+    },
+    "item": {
+      "kind": "exact",
+      "value": [
+        "entity.generic.splash"
+      ]
+    },
+    "slime": {
+      "kind": "exact",
+      "value": [
+        "entity.generic.splash"
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "zombie": {
+      "kind": "exact",
+      "value": [
+        "entity.hostile.splash"
+      ]
+    }
+  },
+  "content_sha256": "c2fdb6b631c96436d3366150c89998c742963a1962545776fcfb98896a70b386",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:28:04.356736+00:00",
+  "scenario_id": "habits_splashes",
+  "scenario_sha256": "29b46c2e4d8f11a5340a51f22ae4fe4c1757ad18acbd8dbfb663e2915616cb8a",
+  "schema_version": 1
+}

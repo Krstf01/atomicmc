@@ -924,8 +924,8 @@
   "content_sha256": "854885e49b9c03a18a642490f552c8864804ca118dca670c9506c99e8ed9ebfa",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "paper_version": "1.21.8",
-  "recorded_at": "2026-12-26T11:24:58.861829+00:00",
+  "recorded_at": "2026-12-27T16:40:05.398217+00:00",
   "scenario_id": "client_view_damage",
-  "scenario_sha256": "bc90fc5fdda25cd51097f2642202c9ef35fea8cfb583552fe7eec083a4c3190a",
+  "scenario_sha256": "877c4ad13372138483476b382cc3e887fe41cb7f2dbc1e2373b0522885f8f8c2",
   "schema_version": 1
 }

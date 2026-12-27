@@ -87,6 +87,23 @@ pub fn entity_move(
     MoveResult { on_ground, horizontal_collision: hx || hz, vertical_collision: vert }
 }
 
+/// `HoneyBlock.isSlidingDown`: something `width` wide falls along the side of the honey at `p`.
+pub fn slides_down(p: BlockPos, at: &[f64; 3], width: f64, vy: f64) -> bool {
+    let fell = vy / 0.98f32 as f64 + 0.08;
+    if at[1] > p.y as f64 + 0.9375 - 1.0e-7 || fell >= -0.08 {
+        return false;
+    }
+    let d = 0.4375 + (width as f32 / 2.0) as f64;
+    (p.x as f64 + 0.5 - at[0]).abs() + 1.0e-7 > d || (p.z as f64 + 0.5 - at[2]).abs() + 1.0e-7 > d
+}
+
+/// `HoneyBlock.doSlideMovement`
+pub fn slid(v: [f64; 3]) -> [f64; 3] {
+    let fell = v[1] / 0.98f32 as f64 + 0.08;
+    let k = if fell < -0.13 { -0.05 / fell } else { 1.0 };
+    [v[0] * k, (-0.05 - 0.08) * 0.98f32 as f64, v[2] * k]
+}
+
 /// `Entity.applyEffectsFromBlocks` subset: bubble columns push vertically.
 pub fn apply_block_effects(world: &TenantWorld, pos: &[f64; 3], vel: &mut [f64; 3], dims: (f64, f64)) {
     apply_block_effects_between(world, pos, pos, vel, dims);
@@ -107,6 +124,9 @@ pub fn apply_block_effects_between(world: &TenantWorld, from: &[f64; 3], pos: &[
             for z in bb.min[2].floor() as i32..=bb.max[2].floor() as i32 {
                 let st = world.get_block(BlockPos::new(x, y, z));
                 if !blocks::is_bubble_column(st) {
+                    if vel[1] < -0.15 && block_name(st) == "honey_block" && slides_down(BlockPos::new(x, y, z), pos, dims.0, vel[1]) {
+                        *vel = slid(*vel);
+                    }
                     continue;
                 }
                 let drag = st == blocks::BUBBLE_COLUMN_DOWN;
@@ -232,6 +252,8 @@ pub enum HitTarget {
 /// What happened to a projectile during one tick.
 #[derive(Debug, Default)]
 pub struct ProjectileStep {
+    /// It has just come into water, that fast.
+    pub splash: Option<[f64; 3]>,
     /// Position at the start of the tick (`oldPosition()`).
     pub old_pos: [f64; 3],
     /// Entities hit this tick, in hit order (several only for piercing arrows).
@@ -310,6 +332,10 @@ pub fn tick_projectile(world: &TenantWorld, a: &mut ArrowProjectile, targets: &[
     let tick_count = a.age_ticks as f64;
     let dims = projectile_size(&a.kind);
     let mut step = ProjectileStep { old_pos: [a.x, a.y, a.z], ..Default::default() };
+    if !a.in_ground {
+        let wet = projectile_in_water(world, step.old_pos, dims);
+        step.splash = (a.wet.replace(wet) == Some(false) && wet).then_some([a.vx, a.vy, a.vz]);
+    }
     let margin = ((tick_count - 2.0) / 20.0).clamp(0.0, 0.3) as f32 as f64;
     let mut pos = [a.x, a.y, a.z];
     let mut v = [a.vx, a.vy, a.vz];

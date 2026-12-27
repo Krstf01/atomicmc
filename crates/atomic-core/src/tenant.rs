@@ -131,6 +131,7 @@ pub struct ConnectedPlayer {
     /// `CombatTracker` entries of the current fight.
     pub combat: Vec<crate::vanilla::death::CombatEntry>,
     pub last_death: Option<(Dimension, BlockPos)>,
+    pub shoulders: Option<Box<crate::vanilla::shoulders::Shoulders>>,
     pub respawn: Option<crate::vanilla::respawn::RespawnConfig>,
     /// `raidOmenPosition`
     pub omen_at: Option<BlockPos>,
@@ -1074,6 +1075,7 @@ impl TenantRuntime {
                 editing_sign: None,
                 combat: Vec::new(),
                 last_death: None,
+                shoulders: None,
                 respawn: restored_respawn,
                 omen_at: None,
                 warned,
@@ -1314,6 +1316,11 @@ impl TenantRuntime {
         let it = g.dropped_items.last_mut().unwrap();
         (it.vx, it.vy, it.vz) = (v[0] as f64, v[1] as f64, v[2] as f64);
         it.pickup_delay = 40;
+        let id = it.entity_id;
+        // setThrower
+        if let Some(u) = g.players.get(&eid).map(|p| p.uuid) {
+            g.extras.entry(id).or_default().put("Thrower", crate::vanilla::entity_nbt::uuid_tag(u));
+        }
     }
 
     /// `TntBlock.prime`; TNT set off by an explosion makes no sound.
@@ -2449,6 +2456,7 @@ impl TenantRuntime {
         // World clock for everything below: vanilla game time (frozen while the world is frozen).
         let global_tick: u64 = guard.meta.world_age.max(0) as u64;
 
+        self.tell_shoved(&mut guard);
         if runs_normally {
         // 1. Scheduled block and fluid ticks across active dimensions
         self.refresh_level_env_locked(&mut guard);
@@ -2534,12 +2542,14 @@ impl TenantRuntime {
                     g.world_for(dim).map_or(blocks::AIR, |w| w.get_block(BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32)))
                 };
                 let (in_water, eyes) = self.water_contact(&guard, eid);
-                self.tick_pose(&mut guard, eid, in_water, eyes);
-                let eye_in_water = eyes && !blocks::is_bubble_column(at_eyes(&guard));
                 let in_lava = guard.world_for(dim).is_some_and(|w| {
                     let b = crate::vanilla::player_move::bb(&guard.players[&eid]);
                     atomic_world::physics::fluid_push(w, &b, &mut [0.0; 3], false, 0.0, false, true).touching
                 });
+                if let Some(p) = guard.players.get_mut(&eid) {
+                    p.moves.contact = [in_water, eyes, in_lava];
+                }
+                let eye_in_water = eyes && !blocks::is_bubble_column(at_eyes(&guard));
                 let in_wall = self.player_in_wall(&guard, &guard.players[&eid]);
                 let void_y = dim.min_y() as f64 - 64.0;
 
@@ -2781,6 +2791,22 @@ impl TenantRuntime {
                         }
                     }
                     self.vehicle_moved(&mut guard, id, from);
+                    if boat && guard.vehicles.get(vi).is_some_and(|v| v.entity_id == id && (v.phys.paddles != [false; 2] || v.phys.strokes != [0.0; 2])) {
+                        guard.world_for_mut(vdim);
+                        let g = &mut *guard;
+                        let w = match vdim {
+                            Dimension::Overworld => Some(&g.world),
+                            Dimension::TheNether => g.nether_world.as_deref(),
+                            Dimension::TheEnd => g.end_world.as_deref(),
+                        };
+                        let v = &mut g.vehicles[vi];
+                        let at = [v.x, v.y, v.z];
+                        for (d, wet) in w.map(|w| crate::vanilla::vehicle::paddle(w, v)).unwrap_or_default() {
+                            let sound = if wet { "entity.boat.paddle_water" } else { "entity.boat.paddle_land" };
+                            let pitch = 0.8 + 0.4 * rnd_unit(global_tick ^ (id as u64) << 24) as f32;
+                            guard.play_sound(vdim, (at[0] + d[0], at[1], at[2] + d[1]), sound, 6, 1.0, pitch, None, comp);
+                        }
+                    }
                     if eject {
                         self.eject_passengers(&mut guard, id);
                     }
@@ -2834,9 +2860,15 @@ impl TenantRuntime {
                     continue;
                 }
                 let was = [it.x, it.y, it.z];
+                let dry = !it.in_water && it.tick_count > 0;
                 {
                     let (dropped, w) = guard.dropped_items_and_world(cur_dim);
                     crate::vanilla::entity_tick::tick_item(w, &mut dropped[i]);
+                }
+                let it = &guard.dropped_items[i];
+                if dry && it.in_water {
+                    let (at, v, id) = ([it.x, it.y, it.z], [it.vx, it.vy, it.vz], it.entity_id);
+                    self.splash(&mut guard, cur_dim, at, v, id, "entity.generic.splash", 6);
                 }
                 let step = guard.dropped_items[i].step.take();
                 let came = step.as_ref().map(|s| s.from);
@@ -2907,6 +2939,10 @@ impl TenantRuntime {
                     .unwrap_or(stack.count);
                 if rem < stack.count {
                     let collected = stack.count - rem;
+                    // ServerPlayer.onItemPickup
+                    if let Some(by) = guard.thrower_of(item_eid).and_then(|t| guard.subject(t)) {
+                        self.criterion_entity(&mut guard, player_eid, "thrown_item_picked_up_by_player", &by, &stack);
+                    }
                     guard.to_watchers(item_eid, encode_take_item_entity(item_eid, player_eid, collected as i32, comp));
                     self.award_stat(&mut guard, player_eid, crate::vanilla::stats::PICKED_UP, stack.item_id as u16, collected as i32);
                     if rem == 0 {
@@ -2942,6 +2978,9 @@ impl TenantRuntime {
         timings.furnaces_ns += t0.elapsed().as_nanos() as u64;
         } // end runs_normally (sections 4-6)
         self.tick_cameras(&mut guard);
+        // Whatever pushed them, players are carried along once everything else has moved.
+        self.carry_players(&mut guard);
+        self.tick_shoulders(&mut guard);
         self.track_entities(&mut guard);
         // ServerPlayer.doTick: health and experience when they changed
         for p in guard.players.values_mut() {

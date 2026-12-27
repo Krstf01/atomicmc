@@ -121,6 +121,29 @@ impl TenantRuntime {
 
     /// The breath a dragon leaves where its fireball lands.
     #[allow(clippy::too_many_arguments)]
+    /// `BottleItem.use` within a dragon's breath: whether some of it was there to take.
+    pub(crate) fn bottles_breath(&self, g: &mut TenantInner, eid: i32) -> bool {
+        let Some(p) = g.players.get(&eid) else { return false };
+        let (dim, at, b) = (p.dimension, [p.x, p.y, p.z], super::player_move::bb(p).inflate(2.0));
+        let breath = |g: &TenantInner, e: &crate::mob_ai::GenericEntity| {
+            let r = e.value("Radius");
+            let owner = super::entity_state::uuid_from(e.nbt.as_ref().and_then(|n| n.get("Owner")));
+            e.dimension == dim
+                && Aabb::of_entity(e.x, e.y, e.z, r * 2.0, 0.5).intersects(&b)
+                && owner.is_some_and(|u| g.mobs.iter().any(|m| m.uuid == u && m.def().name == "ender_dragon"))
+        };
+        let Some(id) = g.generic_entities.iter().find(|e| atomic_data::entity_def(e.entity_type_id).is_some_and(|d| d.name == "area_effect_cloud") && breath(g, e)).map(|e| e.entity_id) else {
+            return false;
+        };
+        if let Some(e) = g.generic_entities.iter_mut().find(|e| e.entity_id == id) {
+            let r = (e.value("Radius") as f32 - 0.5).clamp(0.0, 32.0);
+            e.nbt_mut().put("Radius", Tag::Float(r));
+        }
+        g.play_sound(dim, (at[0], at[1], at[2]), "item.bottle.fill_dragonbreath", 6, 1.0, 1.0, None, self.compression());
+        g.game_event(dim, atomic_world::sculk::Event::FluidPickup, at, eid, 0);
+        true
+    }
+
     pub(crate) fn spread_breath(&self, g: &mut TenantInner, dim: Dimension, at: [f64; 3], owner: Option<i32>, radius: f32, duration: i32, grows: f32, strength: i32) -> i32 {
         let mut e = Compound::new();
         e.put("id", Tag::String("minecraft:instant_damage".into()));
@@ -241,7 +264,7 @@ impl TenantRuntime {
             None => {
                 let Some(m) = g.mobs.iter().find(|m| m.entity_id == id) else { return };
                 let Some(x) = m.ext.as_ref().filter(|x| !x.effects.list.is_empty()) else { return };
-                let pitch = m.ai.as_ref().map_or(0.0, |a| a.pitch);
+                let pitch = m.pitch();
                 (x.effects.has(effect("infested")), m.dimension, [m.x, m.y, m.z], crate::mob::dims(m).1, m.yaw, pitch)
             }
         };

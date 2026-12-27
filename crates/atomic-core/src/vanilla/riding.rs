@@ -417,7 +417,7 @@ impl TenantInner {
         let steers = match m.def().name {
             "pig" => m.saddled() && holds("carrot_on_a_stick"),
             "strider" => m.saddled() && holds("warped_fungus_on_a_stick"),
-            "happy_ghast" => m.equipment.as_ref().is_some_and(|e| !e[6].is_empty()),
+            "happy_ghast" => !m.worn(6).is_empty() && !crate::mob::ghasts::waits(m),
             "llama" | "trader_llama" => false,
             "horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse" | "camel" => m.saddled(),
             _ => false,
@@ -492,6 +492,7 @@ impl TenantRuntime {
             send_teleport(p, at, (0.0, 0.0), relative::X_ROT | relative::Y_ROT, comp);
         }
         self.send_effects_of(g, vehicle, rider, true);
+        self.ghast_ridden(g, vehicle, true);
         self.tell_passengers(g, vehicle, None);
         let players: Vec<i32> = g.riding.passengers(vehicle).iter().copied().filter(|p| g.players.contains_key(p)).collect();
         players.into_iter().for_each(|p| self.criterion(g, p, "started_riding", &|_, _, _| true));
@@ -543,6 +544,7 @@ impl TenantRuntime {
             g.riding.wait.insert(rider, g.meta.world_age + 60);
         }
         self.send_effects_of(g, vehicle, rider, false);
+        self.ghast_ridden(g, vehicle, false);
         self.tell_passengers(g, vehicle, Some(rider));
         g.entity_event(Event::EntityDismount, vehicle, rider);
         Some(vehicle)
@@ -723,6 +725,12 @@ impl TenantRuntime {
             if let Some(a) = m.ai.as_mut() {
                 (a.pitch, a.head_yaw, a.body_yaw) = (pitch, yaw, yaw);
                 a.fall_distance = 0.0;
+                let d = [x - v.pos[0], y - v.pos[1], z - v.pos[2]];
+                let (interner, now) = (self.interner.clone(), g.meta.world_age.max(0) as u64);
+                if let Some(i) = crate::mob::index_of(g, root) {
+                    let mut c = crate::mob::Cx { rt: self, g, interner: &interner, id: root, i, dim: v.dim, now };
+                    crate::mob::living::ridden(&mut c, d);
+                }
             }
         }
         for r in g.riding.passengers(root).to_vec() {

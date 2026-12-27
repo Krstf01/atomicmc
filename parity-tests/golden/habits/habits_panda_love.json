@@ -1,0 +1,24 @@
+{
+  "category": "habits",
+  "checks": {
+    "bamboo": {
+      "kind": "exact",
+      "value": true
+    },
+    "no_bamboo": {
+      "kind": "exact",
+      "value": 2
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "6c4e5e3cd99e68990babe5b879f8d40f5273344fa7aa913dcc3468661fe60d55",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.791058+00:00",
+  "scenario_id": "habits_panda_love",
+  "scenario_sha256": "c83e2beab5d263fd4e0cf84455ea09d6e66d25123f9c04795d55249c37808c17",
+  "schema_version": 1
+}

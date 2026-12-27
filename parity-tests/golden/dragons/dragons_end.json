@@ -19,7 +19,7 @@
     },
     "beams": {
       "kind": "exact",
-      "value": "arguments.nbtpath.nothing_found(beam_target)"
+      "value": "commands.data.entity.query(entity.minecraft.end_crystal, [I; 0, 128, 0])"
     },
     "beaten": {
       "kind": "exact",
@@ -136,7 +136,8 @@
     "gateways": {
       "kind": "exact",
       "value": [
-        2
+        2,
+        18
       ]
     },
     "gone": {
@@ -260,11 +261,11 @@
     },
     "placed": {
       "kind": "exact",
-      "value": 3
+      "value": 4
     },
     "returns": {
       "kind": "exact",
-      "value": false
+      "value": true
     },
     "safe": {
       "kind": "exact",
@@ -272,7 +273,7 @@
     },
     "shut": {
       "kind": "exact",
-      "value": true
+      "value": false
     },
     "sits": {
       "kind": "exact",
@@ -284,18 +285,20 @@
     },
     "told_again": {
       "kind": "exact",
-      "value": []
+      "value": [
+        3001
+      ]
     },
     "towers": {
       "kind": "exact",
-      "value": 3
+      "value": 10
     }
   },
-  "content_sha256": "0af503cf4092cd736fb0d4b34604774d34828b05344898c11fceac32216dc967",
+  "content_sha256": "69af39c6f26452334c2406e9ad92a4c97f8585f3bafc101d14985db4e783266b",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "paper_version": "1.21.8",
-  "recorded_at": "2026-12-26T11:24:58.891692+00:00",
+  "recorded_at": "2026-12-27T16:18:38.039904+00:00",
   "scenario_id": "dragons_end",
-  "scenario_sha256": "1332f98f7d3ecb59bb142937bbfbf1768189e5e9aabb6038ecfc191e13dbf22b",
+  "scenario_sha256": "7fc6a340e0365d7d9980ce26df38e665a1e4b99e6215f0d98f935e5428148fa3",
   "schema_version": 1
 }

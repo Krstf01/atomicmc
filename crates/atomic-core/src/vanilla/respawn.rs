@@ -643,6 +643,14 @@ impl TenantRuntime {
         for b in out {
             let _ = p.tx.try_send(b);
         }
+        // A respawn anchor gives up one of its charges.
+        if let Some((d, b)) = g.players.get(&eid).filter(|_| !won).and_then(|p| p.respawn.as_ref()).map(|r| (Dimension::from_u8(r.dim), r.block())) {
+            let anchor = g.world_for(d).is_some_and(|w| atomic_data::block_def_for_state(w.get_block(b)).name == "respawn_anchor");
+            if let (true, Some(id)) = (anchor, atomic_data::sound_event_id("block.respawn_anchor.deplete")) {
+                let at = (b.x as f64, b.y as f64, b.z as f64);
+                let _ = g.players[&eid].tx.try_send(encode_sound(id, crate::tenant::SOUND_BLOCKS, at, 1.0, 1.0, g.meta.world_age, comp));
+            }
+        }
         if let Some(p) = g.players.get_mut(&eid) {
             super::player_sync::mark_sent(p);
         }

@@ -31,6 +31,8 @@ pub struct VehiclePhys {
     pub next_step: f32,
     /// `DATA_ID_PADDLE_LEFT`, `DATA_ID_PADDLE_RIGHT`
     pub paddles: [bool; 2],
+    /// `paddlePositions`
+    pub strokes: [f32; 2],
     /// When its command last ran.
     pub last_activated: i64,
     pub on_ground: bool,
@@ -209,6 +211,32 @@ fn no_collision(w: &TenantWorld, b: &Aabb) -> bool {
 }
 
 /// `AbstractBoat.tick` for a boat the server simulates (no player at the oars).
+/// One stroke of the paddles: how far to the side each one is heard, and whether in water.
+pub fn paddle(w: &TenantWorld, v: &mut VehicleEntity) -> Vec<([f64; 2], bool)> {
+    use std::f32::consts::{FRAC_PI_4, FRAC_PI_8, TAU};
+    let mut out = Vec::new();
+    for i in 0..2 {
+        if !v.phys.paddles[i] {
+            v.phys.strokes[i] = 0.0;
+            continue;
+        }
+        let at = v.phys.strokes[i];
+        if at % TAU <= FRAC_PI_4 && (at + FRAC_PI_8) % TAU >= FRAC_PI_4 {
+            let wet = match boat_status(w, v) {
+                BoatStatus::InWater | BoatStatus::UnderWater | BoatStatus::UnderFlowingWater => Some(true),
+                BoatStatus::OnLand => Some(false),
+                _ => None,
+            };
+            let yaw = (v.yaw as f64).to_radians();
+            let view = [-yaw.sin(), yaw.cos()];
+            let side = if i == 1 { [-view[1], view[0]] } else { [view[1], -view[0]] };
+            out.extend(wet.map(|w| (side, w)));
+        }
+        v.phys.strokes[i] = at + FRAC_PI_8;
+    }
+    out
+}
+
 pub fn tick_boat(w: &TenantWorld, v: &mut VehicleEntity) -> VehicleStep {
     let mut step = VehicleStep::default();
     let old = v.phys.status;

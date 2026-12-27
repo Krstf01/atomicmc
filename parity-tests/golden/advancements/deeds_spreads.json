@@ -1,0 +1,20 @@
+{
+  "category": "advancements",
+  "checks": {
+    "spreads": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "11eb53fb6221d2dc249172c4ba5e85b8363fa2a958a5b0cb95f71ecba4c0a150",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:08:01.951402+00:00",
+  "scenario_id": "deeds_spreads",
+  "scenario_sha256": "f82c6ae510339facd694159679dadab6fe54922c5bab0b0973deeb3d9e623a99",
+  "schema_version": 1
+}

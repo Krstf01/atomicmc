@@ -1,0 +1,28 @@
+{
+  "category": "advancements",
+  "checks": {
+    "delivered": {
+      "kind": "exact",
+      "value": true
+    },
+    "distracted": {
+      "kind": "exact",
+      "value": true
+    },
+    "thrower": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "ec3517fb800672a7f601d1e2aa166abd1bb253f8a89546ebefc73f0a2467c2ff",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:08:01.950404+00:00",
+  "scenario_id": "deeds_gives",
+  "scenario_sha256": "834ec0817dab620b6b2bf03190f6b226dd5dad176036754735d80d55e63af58d",
+  "schema_version": 1
+}

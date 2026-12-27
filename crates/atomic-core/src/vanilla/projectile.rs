@@ -109,6 +109,9 @@ impl TenantRuntime {
                     None => continue,
                 }
             };
+            if let Some(v) = step.splash {
+                self.splash(g, dim, step.old_pos, v, id, "entity.generic.splash", 6);
+            }
             // Projectile.tick comes last in what the others do.
             if g.arrows[i].age_ticks == 1 {
                 g.entity_event(Event::ProjectileShoot, id, g.arrows[i].shooter_id);
@@ -311,8 +314,19 @@ impl TenantRuntime {
                 if fire && mob_name != "enderman" {
                     self.ignite(g, t, 100);
                 }
+                let victim = g.subject(target_id);
                 let hurt = self.hurt_target(g, t, dmg as f32, "arrow", &from);
                 if hurt {
+                    let alive = g.players.get(&target_id).map_or_else(|| g.mobs.iter().any(|m| m.entity_id == target_id && m.health > 0.0), |p| !p.vitals.is_dead);
+                    if let (false, Some(v)) = (alive, victim) {
+                        if let Some(a) = g.arrows.iter_mut().find(|a| a.entity_id == id) {
+                            a.killed.push(v);
+                            let (dead, weapon) = (a.killed.clone(), a.weapon);
+                            if let Some(p) = attacker.filter(|a| g.players.contains_key(a)) {
+                                self.criterion_arrow(g, p, &dead, &weapon);
+                            }
+                        }
+                    }
                     if mob_name == "enderman" {
                         return false;
                     }

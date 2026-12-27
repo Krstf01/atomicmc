@@ -1,0 +1,374 @@
+{
+  "category": "commands",
+  "checks": {
+    "@a[advancements={minecraft:story/root=false}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@a[advancements={nowhere/at_all=false}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@a[advancements={nowhere/at_all=true}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@a[advancements={story/mine_stone={get_stone=false},story/root=true}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@a[advancements={story/mine_stone={get_stone=true}}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        []
+      ]
+    },
+    "@a[advancements={story/root=true}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        []
+      ]
+    },
+    "@a[advancements={story/root={nonsense=true}}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@a[advancements={}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        []
+      ]
+    },
+    "@a[scores={points=7}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        []
+      ]
+    },
+    "@a[scores={points=8..}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@a[team=red]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        []
+      ]
+    },
+    "@e[advancements={story/root=true}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        []
+      ]
+    },
+    "@e[tag=s,predicate=!some:thing]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@e[tag=s,predicate=some:thing]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@e[tag=s,scores={nothing=1}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@e[tag=s,scores={points=..100},team=!red,y_rotation=0..179,limit=1]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s1\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,scores={points=..3}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(3)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s0\"])",
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s1\"])",
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s2\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,scores={points=1..,other=..5}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s1\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,scores={points=3}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s2\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,scores={points=4..,other=1}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@e[tag=s,scores={}]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(4)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s0\"])",
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s1\"])",
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s2\", \"s\"])",
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s3\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,team=!]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(3)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s0\"])",
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s1\"])",
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s3\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,team=!red,team=!blue]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s2\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,team=!red]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(2)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s1\"])",
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s2\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,team=]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s2\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,team=nobody]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@e[tag=s,team=red]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(2)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s0\"])",
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s3\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,x_rotation=-90..-1]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s2\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,x_rotation=..0]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s0\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,x_rotation=10..30]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s1\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,y_rotation=-10..10]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s0\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,y_rotation=170..-170]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s2\", \"s\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,y_rotation=350..]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        []
+      ]
+    },
+    "@e[tag=s,y_rotation=80..100]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s1\"])"
+        ]
+      ]
+    },
+    "@e[tag=s,y_rotation=90]": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(1)"
+        ],
+        [
+          "commands.data.entity.query(entity.minecraft.armor_stand, [\"s\", \"s1\"])"
+        ]
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "f48c9529705f3a7743de1ce8b740be3e1fe7a741e4cba7a68803971c7f88cb8d",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:16:48.889456+00:00",
+  "scenario_id": "command_selector_options",
+  "scenario_sha256": "246af54991f8b62ff172faf668d2ac3749baa83854f2bb68dab0e95e75d18666",
+  "schema_version": 1
+}

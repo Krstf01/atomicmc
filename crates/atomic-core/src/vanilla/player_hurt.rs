@@ -26,6 +26,12 @@ pub struct Blame {
 }
 
 impl Blame {
+    /// `getEntity` as clients are told: arrows without a shooter are their own.
+    pub fn cause(&self, dtype: i32) -> Option<i32> {
+        let own = || dtype == super::living::damage_id("arrow") || dtype == super::living::damage_id("trident");
+        self.by.or_else(|| self.direct.filter(|_| own()))
+    }
+
     /// Somebody hits by themselves.
     pub fn of(g: &TenantInner, by: Option<i32>) -> Self {
         Self::through(g, by, by)
@@ -81,8 +87,8 @@ fn disables_shields(g: &TenantInner, id: i32) -> f32 {
 
 impl TenantInner {
     /// The speed a player has for the server: what pushed it since the last tick, and gravity.
-    fn speed_of(&self, eid: i32) -> [f64; 3] {
-        self.players.get(&eid).map_or([0.0; 3], |p| p.shoved.unwrap_or([0.0, if p.on_ground { -0.078_400_001_525_878_9 } else { 0.0 }, 0.0]))
+    pub(crate) fn speed_of(&self, eid: i32) -> [f64; 3] {
+        self.players.get(&eid).map_or([0.0; 3], |p| p.shoved.unwrap_or(p.moves.speed))
     }
 
     /// `Entity.push`
@@ -118,6 +124,9 @@ impl TenantRuntime {
             let v = g.speed_of(eid);
             let Some(p) = g.players.get_mut(&eid) else { continue };
             let impulse = p.shoved.take().is_some();
+            if impulse {
+                p.moves.speed = v;
+            }
             let marked = std::mem::take(&mut p.hurt_marked);
             let differs = (0..3).map(|i| (v[i] - p.told_speed[i]).powi(2)).sum::<f64>() > 1.0e-7;
             let pkt = encode_set_entity_motion(eid, v[0], v[1], v[2], self.compression());
@@ -237,7 +246,7 @@ impl TenantRuntime {
                     self.player_sound(g, eid, s, 7, 1.0, pitch, false);
                 }
             } else {
-                g.to_watchers(eid, encode_damage_event(eid, dtype, from.by, from.direct, comp));
+                g.to_watchers(eid, encode_damage_event(eid, dtype, from.cause(dtype), from.direct, comp));
             }
             let Some(p) = g.players.get_mut(&eid) else { return true };
             let d = from.from(p.x, p.z);

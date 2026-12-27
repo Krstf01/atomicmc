@@ -1,0 +1,48 @@
+{
+  "category": "advancements",
+  "checks": {
+    "harmed": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(OracleA, 11.0f)"
+    },
+    "none": {
+      "kind": "exact",
+      "value": "arguments.nbtpath.nothing_found(current_explosion_impact_pos)"
+    },
+    "over": {
+      "kind": "exact",
+      "value": "arguments.nbtpath.nothing_found(current_explosion_impact_pos)"
+    },
+    "place": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(OracleA, [160.5d, 120.0d, 0.5d])"
+    },
+    "rockets": {
+      "kind": "exact",
+      "value": true
+    },
+    "soft": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(OracleA, 1b)"
+    },
+    "thrown": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "unharmed": {
+      "kind": "exact",
+      "value": "commands.data.entity.query(OracleA, 20.0f)"
+    }
+  },
+  "content_sha256": "6db9b7af3a4606f5cc938ff25182c206b06c87fe05777bc925189689b28bed37",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:16:48.886525+00:00",
+  "scenario_id": "deeds_soft",
+  "scenario_sha256": "199487e3fd33bc0972d34ec1507c837cbcc25f45888158c908f2cc2a0280c24c",
+  "schema_version": 1
+}

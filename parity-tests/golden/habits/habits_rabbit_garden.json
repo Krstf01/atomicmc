@@ -1,0 +1,20 @@
+{
+  "category": "habits",
+  "checks": {
+    "raids": {
+      "kind": "exact",
+      "value": true
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "40705e1c198a4707471bce66676c5ce921fc2278f83eeac71e49e811039f1186",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T16:27:23.794057+00:00",
+  "scenario_id": "habits_rabbit_garden",
+  "scenario_sha256": "a836885245e2cd133b3ebf882d0759382a697358d11a44779c12fc450e24df54",
+  "schema_version": 1
+}

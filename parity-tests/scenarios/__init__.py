@@ -23,6 +23,9 @@ from .winds import get_scenarios as get_winds
 from .trials import get_scenarios as get_trials
 from .enchants import get_scenarios as get_enchants
 from .dragons import get_scenarios as get_dragons
+from .habits import get_scenarios as get_habits
+from .deeds import get_scenarios as get_deeds
+from .selectors import get_scenarios as get_selectors
 from .stats import get_scenarios as get_stats
 from .requests import get_scenarios as get_requests
 from .illagers import get_scenarios as get_illagers
@@ -98,6 +101,9 @@ def get_handwritten_scenarios() -> list[Scenario]:
     out.extend(get_trials())
     out.extend(get_enchants())
     out.extend(get_dragons())
+    out.extend(get_habits())
+    out.extend(get_deeds())
+    out.extend(get_selectors())
     out.extend(get_sculk())
     out.extend(get_illagers())
     return out

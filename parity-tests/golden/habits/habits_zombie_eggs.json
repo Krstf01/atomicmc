@@ -1,0 +1,26 @@
+{
+  "category": "habits",
+  "checks": {
+    "heard": {
+      "kind": "exact",
+      "value": [
+        "entity.turtle.egg_break"
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    },
+    "tramples": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "44fc2d3bcc16e73c459ebb3d6fbf6541b142f34dc28a00e3a6c5d8ee6a053e47",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-27T17:37:58.996068+00:00",
+  "scenario_id": "habits_zombie_eggs",
+  "scenario_sha256": "6daf6f14f065b6254c42e671aa353cd7b7509b72156b0dbbcf0e2d6a1c01bced",
+  "schema_version": 1
+}

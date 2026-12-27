@@ -429,6 +429,11 @@ impl TenantRuntime {
             b.age = -24000;
             crate::mob::beasts::came_of_age(&mut b);
         }
+        if u.kind() == "fox" {
+            if let Some(who) = u.g.players.get(&u.eid).map(|p| p.uuid) {
+                crate::mob::foxes::befriend(&mut b, who);
+            }
+        }
         self.add_mob(u.g, b);
         self.use_up(u);
         true
@@ -756,15 +761,44 @@ impl TenantRuntime {
                 R::Pass
             }
             "panda" => {
-                if u.m().sitting && !is_food(kind, &u.s) {
+                use crate::mob::pandas;
+                let p = pandas::state(u.m()).unwrap_or_default();
+                let scared = u.g.thundering && pandas::variant(u.m()) == "worried";
+                if scared {
                     return R::Pass;
                 }
-                let r = self.feed(u);
-                if r == R::Success {
-                    R::Server
-                } else {
-                    r
+                if p.flags & pandas::LIES != 0 {
+                    pandas::turns_over(u.mm());
+                    return R::Success;
                 }
+                if !is_food(kind, &u.s) {
+                    return R::Pass;
+                }
+                if u.m().ai.as_ref().is_some_and(|a| a.target.is_some()) {
+                    pandas::comforts(u.mm());
+                }
+                if u.m().is_baby {
+                    let left = -u.m().age;
+                    self.use_up(u);
+                    self.age_up(u, (left / 20) / 10, true);
+                } else if u.m().age == 0 && u.m().love_ticks <= 0 {
+                    self.use_up(u);
+                    self.fall_in_love(u);
+                } else {
+                    if p.flags & pandas::SITS != 0 || u.m().ai.as_ref().is_some_and(|a| a.in_water) {
+                        return R::Pass;
+                    }
+                    let s = one(&u.s);
+                    let old = u.m().worn(0);
+                    let at = u.at();
+                    let creative = u.g.players.get(&u.eid).is_some_and(|p| p.gamemode == 1);
+                    if !old.is_empty() && !creative {
+                        self.spawn_dropped_item_locked(u.g, u.dim(), old, at.0, at.1, at.2);
+                    }
+                    pandas::takes_food(u.mm(), s);
+                    self.use_up(u);
+                }
+                R::Server
             }
             "piglin" => {
                 let s = one(&u.s);
