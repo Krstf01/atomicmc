@@ -53,7 +53,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use uuid::Uuid;
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy, Serialize)]
 pub struct SubsystemTimings {
     pub fluids_ns: u64,
     pub redstone_ns: u64,
@@ -61,6 +61,17 @@ pub struct SubsystemTimings {
     pub vitals_ns: u64,
     pub mob_ai_ns: u64,
     pub items_ns: u64,
+    pub lock_wait_ns: u64,
+    pub chunk_prepare_ns: u64,
+    pub environment_ns: u64,
+    pub save_snapshot_ns: u64,
+    pub chunk_snapshot_ns: u64,
+    pub chunk_encode_ns: u64,
+    pub chunk_enqueue_ns: u64,
+}
+
+fn profile_elapsed(start: Option<Instant>) -> u64 {
+    start.map_or(0, |t| t.elapsed().as_nanos() as u64)
 }
 
 pub struct TenantTickResult {
@@ -2308,12 +2319,14 @@ impl TenantRuntime {
         hibernate_grace_ticks: u64,
         interner: &SectionInterner,
         wire_cache: &SharedChunkWireCache,
+        profile: bool,
     ) -> TenantTickResult {
         let _live = atomic_world::source::Live::enter();
+        let lock_start = profile.then(Instant::now);
         let mut guard = self.inner.lock();
+        let mut timings = SubsystemTimings { lock_wait_ns: profile_elapsed(lock_start), ..Default::default() };
         let mut chunk_jobs = Vec::new();
         self.last_active_tick.store(global_tick, Ordering::Relaxed);
-        let mut timings = SubsystemTimings::default();
 
         if guard.players.is_empty() {
             if self.pinned_hot.load(Ordering::Relaxed) {
@@ -2376,6 +2389,7 @@ impl TenantRuntime {
         let runs_normally = guard.tick_rate.begin_run();
         let server_tick = guard.tick_rate.server_ticks;
         // ServerGamePacketListenerImpl.tick -> PlayerChunkSender.sendNextChunks (every server tick)
+        let chunk_prepare = profile.then(Instant::now);
         {
             let mut fresh: Vec<(Dimension, ChunkPos)> = Vec::new();
             let TenantInner { players, world, nether_world, end_world, populated, .. } = &mut *guard;
@@ -2409,6 +2423,8 @@ impl TenantRuntime {
                 self.adopt_generated(&mut guard, dim, c);
             }
         }
+        timings.chunk_prepare_ns += profile_elapsed(chunk_prepare);
+        let environment = profile.then(Instant::now);
         if runs_normally {
             self.tick_weather(&mut guard);
         }
@@ -2484,6 +2500,7 @@ impl TenantRuntime {
         } else {
             self.flush_blocks(&mut guard);
         } // end runs_normally (sections 1-2)
+        timings.environment_ns += profile_elapsed(environment);
         self.tick_omens(&mut guard);
         // Neither what players use nor how they fly stands still when the world does.
         self.tick_using(&mut guard, interner);
@@ -2953,6 +2970,7 @@ impl TenantRuntime {
         let global_tick = outer_global_tick;
 
         // Periodic durability flush every 200 ticks (10s)
+        let save_snapshot = profile.then(Instant::now);
         let mut deltas_out = Vec::new();
         let mut meta_out = None;
         let mut sv_out = None;
@@ -2967,8 +2985,10 @@ impl TenantRuntime {
             }
             guard.last_flush_tick = global_tick;
         }
+        timings.save_snapshot_ns += profile_elapsed(save_snapshot);
         // A portal can replace the player's world during this tick. Take snapshots
         // after simulation so the batch includes the latest world changes.
+        let chunk_snapshot = profile.then(Instant::now);
         let chunk_jobs: Vec<_> = chunk_jobs
             .into_iter()
             .filter_map(|(eid, epoch, mut batch)| {
@@ -2984,6 +3004,7 @@ impl TenantRuntime {
                 Some((eid, epoch, w.source.clone(), snaps, extra))
             })
             .collect();
+        timings.chunk_snapshot_ns += profile_elapsed(chunk_snapshot);
         let player_breaks = std::mem::take(&mut guard.pending_player_breaks);
         let access = std::mem::take(&mut guard.access_dirty).then(|| (guard.settings.clone(), guard.access.clone()));
         drop(guard);
@@ -2994,9 +3015,12 @@ impl TenantRuntime {
         // Chunk encoding happens off the tenant lock.
         for (eid, epoch, source, snaps, extra) in chunk_jobs {
             let count = snaps.len() as i32;
+            let chunk_encode = profile.then(Instant::now);
             let chunks = snaps.iter().map(|(c, snap)| encode_chunk_from_snapshot(&source, *c, snap, comp, interner, wire_cache)).collect::<Vec<_>>();
+            timings.chunk_encode_ns += profile_elapsed(chunk_encode);
             // Serialize enqueueing with respawn and dimension changes, which can
             // also happen from a connection task while the batch is encoding.
+            let chunk_enqueue = profile.then(Instant::now);
             let mut g = self.inner.lock();
             if let Some(p) = g.players.get_mut(&eid).filter(|p| p.chunk_sender.epoch == epoch) {
                 p.chunk_sender.unacked += 1;
@@ -3006,6 +3030,7 @@ impl TenantRuntime {
                 }
                 let _ = p.tx.try_send(encode_chunk_batch_finished(count, comp));
             }
+            timings.chunk_enqueue_ns += profile_elapsed(chunk_enqueue);
         }
 
         TenantTickResult {

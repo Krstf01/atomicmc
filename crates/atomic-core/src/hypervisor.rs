@@ -18,9 +18,11 @@ use atomic_storage::{AtomicStore, PersistedPlayerState, PersistedTenantMeta};
 use atomic_world::overlay::SharedChunkWireCache;
 use atomic_world::section::SectionInterner;
 use dashmap::DashMap;
+use parking_lot::Mutex;
 use rayon::prelude::*;
 use rustc_hash::FxBuildHasher;
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use atomic_world::source::LevelType;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,6 +41,8 @@ pub struct HypervisorConfig {
     pub hibernate_grace_ticks: u64,
     pub wire_cache_entries: usize,
     pub tick_threads: usize,
+    pub parallel_tick_min: usize,
+    pub profile_ticks: bool,
     pub chunk_threads: usize,
     pub spawn_ambient_mobs: bool,
     /// Enable Mojang online-mode RSA-1024 + AES-128-CFB8 authentication globally.
@@ -66,6 +70,8 @@ impl Default for HypervisorConfig {
             hibernate_grace_ticks: 20, // 1 second grace after last player leaves
             wire_cache_entries: 4096,
             tick_threads: 2,
+            parallel_tick_min: 2,
+            profile_ticks: false,
             chunk_threads: 2,
             spawn_ambient_mobs: true,
             online_mode: false,
@@ -120,6 +126,28 @@ pub struct TenantListPage {
     pub items: Vec<TenantSummary>,
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub struct TenantTickSample {
+    pub tenant_hash: u64,
+    pub wall_ns: u64,
+    pub phases: SubsystemTimings,
+}
+
+#[derive(Clone, Copy, Serialize)]
+pub struct TickSample {
+    pub tick: u64,
+    pub start_ns: u64,
+    pub wall_ns: u64,
+    pub maintenance_ns: u64,
+    pub tenant_phase_ns: u64,
+    pub commit_phase_ns: u64,
+    pub active_worlds: usize,
+    pub parallel: bool,
+    pub slowest_tenant: Option<TenantTickSample>,
+}
+
+const TICK_PROFILE_CAPACITY: usize = 16_384;
+
 pub struct Hypervisor {
     pub config: HypervisorConfig,
     pub started_at: Instant,
@@ -152,6 +180,7 @@ pub struct Hypervisor {
     pub recent_tick_ns_sum: AtomicU64,
     pub recent_tick_count: AtomicU64,
     pub max_tick_ns: AtomicU64,
+    tick_profile: Option<Mutex<VecDeque<TickSample>>>,
     // Per-subsystem nanosecond accumulators (rolling 200-tick window)
     pub sub_fluids_ns: AtomicU64,
     pub sub_redstone_ns: AtomicU64,
@@ -206,6 +235,7 @@ impl Hypervisor {
             .build()
             .expect("failed to build reqwest client");
 
+        let tick_profile = config.profile_ticks.then(|| Mutex::new(VecDeque::with_capacity(TICK_PROFILE_CAPACITY)));
         Ok(Arc::new(Self {
             config,
             started_at: Instant::now(),
@@ -228,6 +258,7 @@ impl Hypervisor {
             recent_tick_ns_sum: AtomicU64::new(0),
             recent_tick_count: AtomicU64::new(0),
             max_tick_ns: AtomicU64::new(0),
+            tick_profile,
             sub_fluids_ns: AtomicU64::new(0),
             sub_redstone_ns: AtomicU64::new(0),
             sub_furnaces_ns: AtomicU64::new(0),
@@ -415,6 +446,7 @@ impl Hypervisor {
     /// Execute ONE global 20 TPS tick across ONLY currently active (Hot) tenants!
     /// Frozen tenants cost literally 0 CPU cycles.
     pub fn tick_all_active(&self) {
+        let profile_start = self.tick_profile.as_ref().map(|_| Instant::now());
         let tick = self.global_tick.fetch_add(1, Ordering::Relaxed) + 1;
 
         if tick % 40 == 0 {
@@ -434,24 +466,28 @@ impl Hypervisor {
 
         let grace = self.config.hibernate_grace_ticks;
         let interner = &self.interner;
-
-        let results: Vec<(u64, String, crate::tenant::TenantTickResult)> =
-            if active_list.len() >= 32 {
-                self.tick_pool.install(|| {
-                    active_list
-                        .par_iter()
-                        .map(|t| (t.tenant_hash, t.host.clone(), t.tick(tick, grace, interner, &self.wire_cache)))
-                        .collect()
-                })
-            } else {
-                active_list
-                    .iter()
-                    .map(|t| (t.tenant_hash, t.host.clone(), t.tick(tick, grace, interner, &self.wire_cache)))
-                    .collect()
-            };
+        let parallel = active_list.len() >= self.config.parallel_tick_min;
+        let run_tenant = |(index, t): (usize, &Arc<TenantRuntime>)| {
+            let start = profile_start.map(|_| Instant::now());
+            let result = t.tick(tick, grace, interner, &self.wire_cache, start.is_some());
+            let wall_ns = start.map_or(0, |s| s.elapsed().as_nanos() as u64);
+            (index, result, wall_ns)
+        };
+        let results: Vec<_> = if parallel {
+            self.tick_pool.install(|| active_list.par_iter().enumerate().map(&run_tenant).collect())
+        } else {
+            active_list.iter().enumerate().map(run_tenant).collect()
+        };
+        let commit_start = profile_start.map(|_| Instant::now());
 
         let mut tick_sub = SubsystemTimings::default();
-        for (h, host, res) in results {
+        let mut slowest_tenant: Option<TenantTickSample> = None;
+        for (index, res, wall_ns) in results {
+            let tenant = &active_list[index];
+            let (h, host) = (tenant.tenant_hash, &tenant.host);
+            if profile_start.is_some() && slowest_tenant.is_none_or(|s| s.wall_ns < wall_ns) {
+                slowest_tenant = Some(TenantTickSample { tenant_hash: h, wall_ns, phases: res.timings });
+            }
             tick_sub.fluids_ns += res.timings.fluids_ns;
             tick_sub.redstone_ns += res.timings.redstone_ns;
             tick_sub.furnaces_ns += res.timings.furnaces_ns;
@@ -466,11 +502,11 @@ impl Hypervisor {
                 let _ = self.store.save_tenant_meta(h, &m);
             }
             if let Some((settings, lists)) = res.access {
-                let _ = crate::panel::save_settings(&self.config.data_dir, &host, &settings);
-                let _ = crate::panel::save_access_lists(&self.config.data_dir, &host, &lists);
+                let _ = crate::panel::save_settings(&self.config.data_dir, host, &settings);
+                let _ = crate::panel::save_access_lists(&self.config.data_dir, host, &lists);
             }
             if let Some(sv) = res.survival_save {
-                let _ = survival_persist::save_survival_state(&self.config.data_dir, &host, &sv);
+                let _ = survival_persist::save_survival_state(&self.config.data_dir, host, &sv);
             }
             if res.should_hibernate {
                 let removed = self
@@ -483,6 +519,24 @@ impl Hypervisor {
         }
 
         let dt_ns = t0.elapsed().as_nanos() as u64;
+        if let (Some(samples), Some(start), Some(commit)) = (&self.tick_profile, profile_start, commit_start) {
+            let end = Instant::now();
+            let mut samples = samples.lock();
+            if samples.len() == TICK_PROFILE_CAPACITY {
+                samples.pop_front();
+            }
+            samples.push_back(TickSample {
+                tick,
+                start_ns: start.duration_since(self.started_at).as_nanos() as u64,
+                wall_ns: end.duration_since(start).as_nanos() as u64,
+                maintenance_ns: t0.duration_since(start).as_nanos() as u64,
+                tenant_phase_ns: commit.duration_since(t0).as_nanos() as u64,
+                commit_phase_ns: end.duration_since(commit).as_nanos() as u64,
+                active_worlds: active_list.len(),
+                parallel,
+                slowest_tenant,
+            });
+        }
         self.recent_tick_ns_sum.fetch_add(dt_ns, Ordering::Relaxed);
         self.sub_fluids_ns.fetch_add(tick_sub.fluids_ns, Ordering::Relaxed);
         self.sub_redstone_ns.fetch_add(tick_sub.redstone_ns, Ordering::Relaxed);
@@ -507,6 +561,10 @@ impl Hypervisor {
             self.recent_tick_count.store(1, Ordering::Relaxed);
             self.max_tick_ns.store(dt_ns, Ordering::Relaxed);
         }
+    }
+
+    pub fn tick_profile(&self) -> Option<Vec<TickSample>> {
+        self.tick_profile.as_ref().map(|samples| samples.lock().iter().copied().collect())
     }
 
     /// Flush all active tenants to disk cleanly (used on shutdown).
