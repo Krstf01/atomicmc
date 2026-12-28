@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/icon.svg" width="72" alt="AtomicMC logo"></p>
+<p align="center"><img src="assets/readme-banner.webp" alt="AtomicMC" width="100%"></p>
 
 # AtomicMC
 
