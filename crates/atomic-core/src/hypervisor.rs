@@ -476,6 +476,7 @@ impl Hypervisor {
             settings.spawn_monsters = instance.settings.spawn_monsters;
             settings.spawn_animals = instance.settings.spawn_animals;
             settings.allow_nether = instance.settings.allow_nether;
+            settings.spawn_protection = instance.settings.spawn_protection;
             settings.online_mode = self.config.online_mode;
             layout.command_settings(instance).apply(&mut settings, &mut meta.gamemode);
             // Ranks took their place.

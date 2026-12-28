@@ -407,6 +407,41 @@ class LayoutTest(unittest.TestCase):
         self.start()
         self.assertIn("rank admin for the Network", self.console("perm user info Boss", "rank default"))
 
+    def test_the_spawn_is_protected_from_those_without_a_rank(self):
+        (self.root / "server.toml").write_text(
+            f'bind = "{HOST}:{PORT}"\nmetrics_bind = "{HOST}:{METRICS}"\n[gameplay]\nlevel_type = "flat"\n'
+            'gamemode = "creative"\ndifficulty = "peaceful"\nspawn_protection = 16\n', encoding="utf-8")
+        self.start()
+        self.console(f"op {ADMIN}", ADMIN)
+        admin, guest = self.connect(), self.connect("Guest")
+        self.command(admin, "setworldspawn 0 -60 0", "commands.setworldspawn.success")
+
+        def digs(player, x):
+            admin.send_command(f"setblock {x} -61 0 air")
+            self.command(admin, f"setblock {x} -61 0 stone", "commands.setblock.success")
+            self.command(admin, f"tp {player.username} {x + 0.5} -60 1.5", "commands.teleport.success")
+            player.drain(0.3)
+            player.send_move(x + 0.5, -60.0, 1.5, 0.0, 0.0, True)
+            player.send_dig(x, -61, 0, 0)
+            player.drain(0.3)
+            admin.clear_capture()
+            admin.send_command(f"execute if block {x} -61 0 air")
+            self.wait(admin, lambda c: any("execute.conditional" in m for m in c.chat_log), "Looked at the block")
+            return any("conditional.pass" in m for m in admin.chat_log)
+
+        self.assertEqual([digs(guest, x) for x in (4, 16, 17)], [False, False, True])
+        self.assertTrue(digs(admin, 4))
+        # Changes of ranks count at once.
+        self.console("perm user allow Guest minecraft.gamemaster", "Guest")
+        self.assertTrue(digs(guest, 4))
+        self.console("perm user unset Guest minecraft.gamemaster", "Guest")
+        self.assertFalse(digs(guest, 4))
+        # So does a new radius.
+        config = self.root / "server.toml"
+        config.write_text(config.read_text(encoding="utf-8").replace("spawn_protection = 16", "spawn_protection = 3"), encoding="utf-8")
+        self.console("network reload", "spawn_protection 16 → 3")
+        self.assertEqual([digs(guest, x) for x in (3, 4)], [False, True])
+
     def test_the_network_has_a_message_of_its_own(self):
         self.install_network(survival='motd = "Entry"\n', lobby="")
         self.start()

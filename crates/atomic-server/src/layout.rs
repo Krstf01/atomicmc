@@ -38,6 +38,7 @@ struct Gameplay {
     spawn_monsters: bool,
     spawn_animals: bool,
     allow_nether: bool,
+    spawn_protection: u16,
     /// From before there were ranks, see [`migrate`].
     #[serde(skip_serializing)]
     operators: Option<Vec<String>>,
@@ -59,6 +60,7 @@ impl Default for Gameplay {
             spawn_monsters: true,
             spawn_animals: true,
             allow_nether: true,
+            spawn_protection: 0,
             operators: None,
         }
     }
@@ -92,6 +94,7 @@ impl Gameplay {
                 spawn_monsters: self.spawn_monsters,
                 spawn_animals: self.spawn_animals,
                 allow_nether: self.allow_nether,
+                spawn_protection: self.spawn_protection,
                 ..TenantSettings::default()
             },
             commanded: Commanded::new(CommandSettings {

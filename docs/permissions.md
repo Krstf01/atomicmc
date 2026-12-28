@@ -21,7 +21,7 @@ Everybody has the rank `default`. It allows the commands everybody has in vanill
 | Permission | Allows |
 | --- | --- |
 | `minecraft.command.<name>` | A vanilla command, such as `minecraft.command.gamemode`. Other names of a command count as the command: `/tp` is `minecraft.command.teleport`. |
-| `minecraft.gamemaster` | Editing command blocks in creative mode, the game mode switcher, placing items with block data |
+| `minecraft.gamemaster` | Editing command blocks in creative mode, the game mode switcher, placing items with block data, changing blocks within `spawn_protection` |
 | `minecraft.admin.command_feedback` | Seeing in chat what others do with their commands |
 | `atomicmc.instance.use` | `/instance` and `/server` |
 | `atomicmc.join.<service>.<instance>` | Going to a [private destination](#private-destinations) |

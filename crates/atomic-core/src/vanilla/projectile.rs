@@ -698,11 +698,17 @@ impl TenantRuntime {
 
     /// `BlockBehaviour.onProjectileHit`.
     #[allow(clippy::too_many_arguments)]
-    fn block_projectile_hit(&self, g: &mut TenantInner, dim: Dimension, h: &BlockHit, st: u16, kind: ProjectileKind, fire: bool, _owner: i32, interner: &SectionInterner) {
+    fn block_projectile_hit(&self, g: &mut TenantInner, dim: Dimension, h: &BlockHit, st: u16, kind: ProjectileKind, fire: bool, owner: i32, interner: &SectionInterner) {
         let pos = h.pos;
         let prop = |n: &str| atomic_data::block_state::get_property(st, n);
         let with = |n: &str, v: &str| atomic_data::block_state::with_property(st, n, v).unwrap_or(st);
         let face = Dir::ALL[h.face as usize % 6];
+        // Projectile.mayInteract
+        let may = if g.players.contains_key(&owner) {
+            g.may_interact(owner, dim, pos)
+        } else {
+            !g.mobs.iter().any(|m| m.entity_id == owner) || g.gamerules.get_bool(super::gamerules::rule::MOB_GRIEFING)
+        };
         match block_class(st) {
             C::TargetBlock => {
                 // TargetBlock.getRedstoneStrength
@@ -723,11 +729,11 @@ impl TenantRuntime {
                     }
                 });
             }
-            C::TntBlock if fire => {
+            C::TntBlock if fire && may => {
                 self.prime_tnt(g, dim, pos);
                 self.set_state(g, dim, interner, pos, blocks::AIR, 3);
             }
-            C::CampfireBlock if fire && prop("lit") == Some("false") && prop("waterlogged") == Some("false") => {
+            C::CampfireBlock if fire && may && prop("lit") == Some("false") && prop("waterlogged") == Some("false") => {
                 self.set_state(g, dim, interner, pos, with("lit", "true"), 11);
             }
             C::CandleBlock | C::CandleCakeBlock if fire && prop("lit") == Some("false") && prop("waterlogged") != Some("true") => {
@@ -736,18 +742,18 @@ impl TenantRuntime {
             C::BellBlock => {
                 let proper = face.axis() != 1 && h.loc[1] - pos.y as f64 <= 0.8124;
                 if proper {
-                    self.world_act(g, dim, interner, |w, cx| behavior::ring_bell(w, cx, pos, st, face, _owner));
+                    self.world_act(g, dim, interner, |w, cx| behavior::ring_bell(w, cx, pos, st, face, owner));
                 }
             }
             C::BigDripleafBlock => {
                 self.world_act(g, dim, interner, |w, cx| behavior::dripleaf_tilt(w, cx, pos, st, "full"));
             }
             C::ChorusFlowerBlock | C::DecoratedPotBlock => {
-                if g.gamerules.get_bool(super::gamerules::rule::PROJECTILES_CAN_BREAK_BLOCKS) {
+                if may && g.gamerules.get_bool(super::gamerules::rule::PROJECTILES_CAN_BREAK_BLOCKS) {
                     self.world_act(g, dim, interner, |w, cx| eng::destroy_block(w, cx, pos, true, UPDATE_LIMIT));
                 }
             }
-            C::PointedDripstoneBlock if matches!(kind, ProjectileKind::Trident { .. }) => {
+            C::PointedDripstoneBlock if may && matches!(kind, ProjectileKind::Trident { .. }) => {
                 self.world_act(g, dim, interner, |w, cx| eng::destroy_block(w, cx, pos, true, UPDATE_LIMIT));
             }
             C::AmethystBlock | C::AmethystClusterBlock | C::BuddingAmethystBlock => {

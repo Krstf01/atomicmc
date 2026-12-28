@@ -26,7 +26,7 @@ If you only work on a plugin, `plugins reload` is enough. See [Running plugins](
 
 | Change | While the server runs? |
 | --- | --- |
-| `motd`, `max_players`, `difficulty`, `whitelist`, `pvp`, `spawn_monsters`, `spawn_animals`, `allow_nether`, `view_distance`, `gamemode` | Yes, at once. `gamemode` is for players who join for the first time |
+| `motd`, `max_players`, `difficulty`, `whitelist`, `pvp`, `spawn_monsters`, `spawn_animals`, `allow_nether`, `spawn_protection`, `view_distance`, `gamemode` | Yes, at once. `gamemode` is for players who join for the first time |
 | `hardcore` | Yes. Players see the other hearts when they join again |
 | `entry_service`, `routing`, `private` | Yes, for the next time somebody joins or goes somewhere |
 | Plugins and their settings | Yes. If anything about plugins is different, all of them start anew, as with `plugins reload` |

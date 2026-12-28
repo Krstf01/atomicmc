@@ -73,6 +73,22 @@ fn find(g: &TenantInner, id: i32, dim: Dimension) -> Option<Hit> {
     Some(thing([a.x, a.y, a.z], (1.0, 1.0)))
 }
 
+/// The block of what players may only hit where they may touch blocks: armor stands and what hangs.
+fn attached_to(g: &TenantInner, id: i32) -> Option<(Dimension, BlockPos)> {
+    if let Some(m) = g.mobs.iter().find(|m| m.entity_id == id) {
+        return (m.def().name == "armor_stand").then(|| (m.dimension, super::sculk::block_of([m.x, m.y, m.z])));
+    }
+    let e = g.generic_entities.iter().find(|e| e.entity_id == id)?;
+    if !matches!(e.kind(), "item_frame" | "glow_item_frame" | "painting" | "leash_knot") {
+        return None;
+    }
+    let pos = match e.nbt.as_ref().and_then(|n| n.get("block_pos")) {
+        Some(Tag::IntArray(p)) if p.len() == 3 => BlockPos::new(p[0], p[1], p[2]),
+        _ => super::sculk::block_of([e.x, e.y, e.z]),
+    };
+    Some((e.dimension, pos))
+}
+
 /// `getAttackStrengthScale(0.5)`
 fn strength_scale(p: &ConnectedPlayer, now: u64) -> f32 {
     let ticks = if p.last_attack_tick == 0 { 1000 } else { now.saturating_sub(p.last_attack_tick) };
@@ -500,6 +516,9 @@ impl TenantRuntime {
 
     /// `Entity.skipAttackInteraction`: frames come down and interactions take note.
     fn skips_attack(&self, g: &mut TenantInner, eid: i32, id: i32, interner: &SectionInterner) -> bool {
+        if attached_to(g, id).is_some_and(|(dim, pos)| !g.may_interact(eid, dim, pos)) {
+            return true;
+        }
         let Some(e) = g.generic_entities.iter_mut().find(|e| e.entity_id == id) else { return false };
         match e.kind() {
             "item_frame" | "glow_item_frame" | "painting" | "leash_knot" => {

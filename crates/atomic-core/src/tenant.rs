@@ -509,10 +509,32 @@ pub struct TenantInner {
     pub inhabited: FxHashMap<(Dimension, atomic_world::ChunkPos), u32>,
 }
 
+/// Whether `pos` is at most `radius` blocks from `mid` along both axes, at any height.
+fn in_square(mid: BlockPos, pos: BlockPos, radius: u16) -> bool {
+    mid.x.abs_diff(pos.x).max(mid.z.abs_diff(pos.z)) <= radius as u32
+}
+
 impl TenantInner {
     /// For worlds without ranks: whether somebody is on their list of operators, or there is no list.
     pub fn is_op(&self, name: &str) -> bool {
         self.everybody_is_op() || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name))
+    }
+
+    /// `ServerLevel.mayInteract`: whether a player may touch the block there, which nobody may beyond
+    /// the world border, and not everybody near the spawn.
+    pub(crate) fn may_interact(&self, eid: i32, dim: Dimension, pos: BlockPos) -> bool {
+        self.state.in_border(pos) && !self.under_spawn_protection(eid, dim, pos)
+    }
+
+    /// `DedicatedServer.isUnderSpawnProtection`: only the Overworld is. Without ranks, there have to be
+    /// operators as well.
+    fn under_spawn_protection(&self, eid: i32, dim: Dimension, pos: BlockPos) -> bool {
+        let radius = self.settings.spawn_protection;
+        radius > 0
+            && dim == Dimension::Overworld
+            && in_square(self.spawn_point(), pos, radius)
+            && self.players.contains_key(&eid)
+            && !self.allows(eid, crate::permissions::GAME_MASTER)
     }
 
     fn take_access(&mut self) -> Option<(TenantSettings, AccessLists, u8)> {
@@ -1870,6 +1892,7 @@ impl TenantRuntime {
             let held = p.inventory.hotbar_slot(p.held_slot);
             let st = guard.world_for(dim).map_or(blocks::AIR, |w| w.get_block(action.location));
             let may = gamemode < 2 || gamemode == 2 && crate::vanilla::traits::allows(&held, "can_break", st);
+            let may = may && guard.may_interact(entity_id, dim, action.location);
             if far >= range * range || !may && action.status == 0 {
                 if far < range * range {
                     let _ = p.tx.try_send(encode_block_update(action.location, st as i32, comp));
@@ -1975,7 +1998,7 @@ impl TenantRuntime {
             loc: [pos.x as f64 + pkt.cursor_x as f64, pos.y as f64 + pkt.cursor_y as f64, pos.z as f64 + pkt.cursor_z as f64],
             inside: pkt.inside_block,
         };
-        if pos.y <= dim.max_y() {
+        if pos.y <= dim.max_y() && guard.may_interact(entity_id, dim, pos) {
             let mut menu = |g: &mut TenantInner| self.open_block_menu(g, entity_id, pos);
             self.use_item_on(&mut guard, &click, interner, &mut menu);
         }
@@ -3652,4 +3675,17 @@ pub(crate) fn sky_darken_and_angle(g: &TenantInner) -> (i32, f64) {
     let d2 = 0.5 + 2.0 * ((celestial * std::f64::consts::TAU).cos()).clamp(-0.25, 0.25);
     let sky_darken = ((1.0 - d2 * (1.0 - rain * 5.0 / 16.0) * (1.0 - thunder * 5.0 / 16.0)) * 11.0) as i32;
     (sky_darken, celestial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_protection_is_a_square_of_any_height() {
+        let mid = BlockPos::new(-5, 64, 20);
+        let safe = |x: i32, y: i32, z: i32| in_square(mid, BlockPos::new(x, y, z), 16);
+        assert!(safe(-5, 64, 20) && safe(11, -64, 36) && safe(-21, 319, 4));
+        assert!(!safe(12, 64, 20) && !safe(-22, 64, 20) && !safe(-5, 64, 37) && !safe(-5, 64, 3));
+    }
 }

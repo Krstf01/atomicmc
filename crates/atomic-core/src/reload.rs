@@ -81,6 +81,7 @@ fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edit
         ("spawn_monsters", on(a.spawn_monsters), on(b.spawn_monsters)),
         ("spawn_animals", on(a.spawn_animals), on(b.spawn_animals)),
         ("allow_nether", on(a.allow_nether), on(b.allow_nether)),
+        ("spawn_protection", a.spawn_protection.to_string(), b.spawn_protection.to_string()),
         ("private", on(old.private), on(new.private)),
         ("seed", seed(old.seed), seed(new.seed)),
         ("level_type", level(old), level(new)),
@@ -392,6 +393,7 @@ impl TenantRuntime {
         now.spawn_monsters = set.spawn_monsters;
         now.spawn_animals = set.spawn_animals;
         now.allow_nether = set.allow_nether;
+        now.spawn_protection = set.spawn_protection;
         if now.view_distance != set.view_distance {
             now.view_distance = set.view_distance;
             let packet = encode_set_simulation_distance(set.view_distance.clamp(2, 10), comp);

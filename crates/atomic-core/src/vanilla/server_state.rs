@@ -282,6 +282,12 @@ impl Border {
         (z - (self.z - h)).min(self.z + h - z).min(x - (self.x - h)).min(self.x + h - x)
     }
 
+    fn holds(&self, x: f64, z: f64) -> bool {
+        let h = self.size() / 2.0;
+        let within = |v: f64, mid: f64| v >= mid - h && v < mid + h;
+        within(x, self.x) && within(z, self.z)
+    }
+
     pub fn initialize(&self, comp: Option<usize>) -> Bytes {
         build_packet(play_cb::INITIALIZE_BORDER, comp, |w| {
             w.write_f64(self.x);
@@ -353,9 +359,9 @@ mod snbt_list {
 }
 
 impl ServerState {
-    /// `WorldBorder.isWithinBounds`
+    /// `WorldBorder.isWithinBounds`: the corner of a block with the lowest coordinates counts.
     pub fn in_border(&self, p: atomic_protocol::types::BlockPos) -> bool {
-        self.border.is_none_or(|b| b.distance(p.x as f64 + 0.5, p.z as f64 + 0.5) > 0.0)
+        self.border.is_none_or(|b| b.holds(p.x as f64, p.z as f64))
     }
 
     pub fn box_in_border(&self, b: &atomic_world::physics::Aabb) -> bool {
@@ -381,5 +387,22 @@ impl ServerState {
             && self.raids.is_empty()
             && self.fight.is_none()
             && self.map_ids == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use atomic_protocol::types::BlockPos;
+
+    #[test]
+    fn the_corner_of_a_block_decides_whether_it_is_in_the_border() {
+        // `/worldborder center 160 0` and `/worldborder set 10`
+        let border = Some(Border { x: 160.5, z: 0.5, from: 10.0, to: 10.0, ..Border::default() });
+        let state = ServerState { border, ..ServerState::default() };
+        let within = |x: i32, z: i32| state.in_border(BlockPos::new(x, 64, z));
+        assert!(within(165, 0) && within(156, 0) && within(160, 5) && within(160, -4));
+        assert!(!within(166, 0) && !within(155, 0) && !within(160, 6) && !within(160, -5));
+        assert!(ServerState::default().in_border(BlockPos::new(29_999_983, 64, 0)));
     }
 }
