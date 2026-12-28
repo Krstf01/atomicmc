@@ -5,7 +5,18 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bundle_contents": [
+                {
+                  "count": 5,
+                  "item": "minecraft:stick"
+                }
+              ]
+            },
+            "count": 1,
+            "item": "minecraft:bundle"
+          },
           "slots": {
             "10": {
               "count": 2,
@@ -40,7 +51,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 4,
+            "item": "minecraft:dirt"
+          },
           "slots": {
             "10": {
               "count": 2,
@@ -75,7 +89,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 4,
+            "item": "minecraft:dirt"
+          },
           "slots": {
             "10": {
               "count": 2,
@@ -108,7 +125,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 2,
+            "item": "minecraft:egg"
+          },
           "slots": {
             "10": {
               "count": 2,
@@ -143,7 +163,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 3,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "10": {
               "count": 2,
@@ -178,7 +201,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 2,
+            "item": "minecraft:egg"
+          },
           "slots": {
             "36": {
               "components": {
@@ -215,7 +241,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 3,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "10": {
               "count": 2,
@@ -248,7 +277,18 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bundle_contents": [
+                {
+                  "count": 5,
+                  "item": "minecraft:stick"
+                }
+              ]
+            },
+            "count": 1,
+            "item": "minecraft:bundle"
+          },
           "slots": {
             "10": {
               "count": 2,
@@ -268,10 +308,10 @@
       ]
     }
   },
-  "content_sha256": "cebbea20a8edb13b7d50edda5a99cf111047ac3f26cf3874497bb213b189740f",
+  "content_sha256": "492cc8d38daa45c9cf52945929d659b2a264eadc657817f3c99ce5565d411251",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "paper_version": "1.21.8",
-  "recorded_at": "2026-12-27T18:22:04.969040+00:00",
+  "recorded_at": "2026-12-28T18:07:22.473797+00:00",
   "scenario_id": "bundles_picked",
   "scenario_sha256": "47fac8f2719946aa67ee9123359903aa25edef644bf1754afdbd2e659278f67b",
   "schema_version": 1

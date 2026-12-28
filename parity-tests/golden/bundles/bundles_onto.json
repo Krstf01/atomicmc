@@ -5,7 +5,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 10,
+            "item": "minecraft:ender_pearl"
+          },
           "slots": {
             "36": {
               "components": {
@@ -48,7 +51,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 10,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "36": {
               "components": {
@@ -91,7 +97,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 1,
+            "item": "minecraft:shulker_box"
+          },
           "slots": {
             "36": {
               "components": {
@@ -130,7 +139,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 1,
+            "item": "minecraft:shulker_box"
+          },
           "slots": {
             "36": {
               "components": {
@@ -173,7 +185,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 10,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "36": {
               "components": {
@@ -214,7 +229,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 6,
+            "item": "minecraft:ender_pearl"
+          },
           "slots": {
             "36": {
               "components": {
@@ -257,7 +275,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 10,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "36": {
               "components": {
@@ -298,7 +319,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 1,
+            "item": "minecraft:shulker_box"
+          },
           "slots": {
             "36": {
               "components": {
@@ -339,7 +363,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 1,
+            "item": "minecraft:diamond_sword"
+          },
           "slots": {
             "36": {
               "components": {
@@ -376,7 +403,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 6,
+            "item": "minecraft:ender_pearl"
+          },
           "slots": {
             "36": {
               "components": {
@@ -417,7 +447,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 10,
+            "item": "minecraft:ender_pearl"
+          },
           "slots": {
             "36": {
               "components": {
@@ -458,7 +491,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 40,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "36": {
               "components": {
@@ -499,7 +535,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 10,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "36": {
               "components": {
@@ -538,7 +577,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 1,
+            "item": "minecraft:diamond_sword"
+          },
           "slots": {
             "36": {
               "components": {
@@ -573,7 +615,18 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bundle_contents": [
+                {
+                  "count": 50,
+                  "item": "minecraft:stone"
+                }
+              ]
+            },
+            "count": 1,
+            "item": "minecraft:bundle"
+          },
           "slots": {
             "36": {
               "count": 1,
@@ -600,7 +653,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 10,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "36": {
               "components": {
@@ -639,7 +695,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 16,
+            "item": "minecraft:ender_pearl"
+          },
           "slots": {
             "36": {
               "components": {
@@ -674,7 +733,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 40,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "36": {
               "count": 1,
@@ -706,10 +768,10 @@
       "value": true
     }
   },
-  "content_sha256": "785e0c03e0ad675f2d38739917a614cca2f49015ebeafcb48e243e2da061dac5",
+  "content_sha256": "2f2b6e71fd2aaae280318262f222dcd7420b3174977c9c2111e25bd8121cad41",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "paper_version": "1.21.8",
-  "recorded_at": "2026-12-27T18:22:04.964525+00:00",
+  "recorded_at": "2026-12-28T18:07:22.472375+00:00",
   "scenario_id": "bundles_onto",
   "scenario_sha256": "37c0dd7e33ab906af458c872eb513e3e6c2026083ddd6fcf894fda82eb23c1fa",
   "schema_version": 1

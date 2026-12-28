@@ -80,6 +80,7 @@ CB_REMOVE_MOB_EFFECT = 0x47
 CB_RESPAWN = 0x4B
 CB_SECTION_BLOCKS_UPDATE = 0x4D
 CB_SET_CHUNK_CACHE_RADIUS = 0x58
+CB_SET_CURSOR_ITEM = 0x59
 CB_SET_ENTITY_DATA = 0x5C
 CB_SET_ENTITY_MOTION = 0x5E
 CB_SET_EXPERIENCE = 0x60
@@ -1376,6 +1377,8 @@ class ProtocolClient:
                 elif wid == self.open_window_id and 0 <= slot_idx < len(self.open_window_slots):
                     self.open_window_slots[slot_idx] = item
                 self._emit("container_set_slot", window_id=wid, slot=slot_idx, item=item)
+            elif pid == CB_SET_CURSOR_ITEM:
+                self.cursor = read_slot(PacketReader(payload))
             elif pid == CB_CONTAINER_SET_DATA:
                 r = PacketReader(payload)
                 wid = r.read_varint()
