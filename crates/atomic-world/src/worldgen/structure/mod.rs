@@ -651,7 +651,8 @@ impl Structures {
                     continue;
                 };
                 let offset = if s.name == "buried_treasures" { 9 } else { 0 };
-                for i in -ring..=ring {
+                // Vanilla takes the first one of a ring, whichever is nearer.
+                'ring: for i in -ring..=ring {
                     let edge = i.abs() == ring;
                     for k in -ring..=ring {
                         if !edge && k.abs() != ring {
@@ -671,6 +672,7 @@ impl Structures {
                                     best = Some((dist(p), p, st.def.name));
                                 }
                                 any = true;
+                                break 'ring;
                             }
                         }
                     }
@@ -786,4 +788,31 @@ fn long_set_order(keys: &[i64]) -> Vec<usize> {
         }
     }
     zero.into_iter().chain(table.into_iter().rev().filter(|i| *i != EMPTY)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Dimension::{self, Overworld, TheEnd, TheNether};
+
+    /// Where Paper 1.21.8 sends `/locate structure` from (8, 8), as recorded in the worldgen goldens.
+    #[test]
+    fn locate_takes_the_first_of_a_ring() {
+        let found: [(i64, Dimension, &str, (i32, i32)); 9] = [
+            (1, Overworld, "mineshaft", (-64, 0)),
+            (42, Overworld, "ruined_portal", (-304, -608)),
+            (42, TheNether, "bastion_remnant", (-336, 752)),
+            (1337, Overworld, "mineshaft", (-128, 96)),
+            (1337, TheNether, "bastion_remnant", (-96, -352)),
+            (42424242, TheEnd, "end_city", (-896, -928)),
+            (-123456789, Overworld, "village_plains", (-208, -496)),
+            (-123456789, TheNether, "fortress", (-352, 320)),
+            (-123456789, TheEnd, "end_city", (688, 1040)),
+        ];
+        for (seed, dim, name, at) in found {
+            let g = Generator::new(dim, seed);
+            let p = g.structures.locate(&g, &[name], 8, 8, 100).map(|f| (f.0.x, f.0.z));
+            assert_eq!(p, Some(at), "{name} of {seed}");
+        }
+    }
 }
