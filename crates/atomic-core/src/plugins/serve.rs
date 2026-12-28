@@ -546,7 +546,7 @@ impl TenantRuntime {
         // This may run in the middle of another command.
         let before = (
             g.exec_source.replace(source),
-            g.speaker.replace(Speaker { name, listens: false, heard: None, runs: 0 }),
+            g.speaker.replace(Speaker { name, listens: false, heard: None, runs: 0, silent: true }),
             g.quiet,
             g.outcome,
             g.result.take(),

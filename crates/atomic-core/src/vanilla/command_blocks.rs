@@ -32,6 +32,8 @@ pub struct Speaker {
     pub listens: bool,
     pub heard: Option<Tag>,
     pub runs: i32,
+    /// Plugins: operators do not hear of it either.
+    pub silent: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -258,7 +260,7 @@ impl TenantRuntime {
         if g.settings.enable_command_block && !line.is_empty() {
             c.remove("LastOutput");
             let name = c.get("CustomName").map_or_else(|| Text::lit("@"), component);
-            let before = (g.exec_source.replace(src), g.speaker.replace(Speaker { name, listens, heard: None, runs: 0 }), g.quiet);
+            let before = (g.exec_source.replace(src), g.speaker.replace(Speaker { silent: false, name, listens, heard: None, runs: 0 }), g.quiet);
             g.quiet = false;
             self.run_line(g, BLOCK, line.strip_prefix('/').unwrap_or(&line), interner);
             let after = std::mem::replace(&mut g.speaker, before.1);
@@ -300,7 +302,7 @@ impl TenantRuntime {
             c.put("extra", Tag::List(vec![text_tag(&msg)]));
             s.heard = Some(Tag::Compound(c));
         }
-        if tell && !failed {
+        if tell && !failed && !s.silent {
             let who = g.exec_source.as_ref().and_then(|s| s.entity);
             let name = who.and_then(|e| g.entity_view(e)).map_or(speaks, |v| v.display_name());
             let pkt = encode_system_chat_text(&Text::tr("chat.type.admin", vec![name, msg]).color("gray").flag("italic"), false, self.compression());

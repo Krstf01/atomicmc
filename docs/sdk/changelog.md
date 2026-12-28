@@ -46,6 +46,7 @@ The first version. It is **experimental**: the shape has been tried with the [re
 What changed on servers without a change to the SDK. Plugins built with 1.0 work on all of them.
 
 - **After 1.21.8-103:** `network reload` can add, remove and rename Services and Instances while plugins run. Every copy starts anew when an Instance got another name. `/network` belongs to the server, so a plugin cannot have a command with that name any more.
+- **After 1.21.8-107:** operators do not hear of the commands plugins run with `server::run_command` any more, as the reference always said.
 
 ## How this is kept up to date
 
