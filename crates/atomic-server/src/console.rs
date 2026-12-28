@@ -17,7 +17,7 @@ const HELP: [&str; 11] = [
     "network reload – read all configuration files again: settings, Services, Instances and plugins",
     "network reload --preview – only say what that would change",
     "list – who is online, and where",
-    "save-all – save everything now",
+    "save-all – save everything now, and write region files for other programs",
     "stop – save everything and stop",
     "help – this list. `rank` or `perm` alone show how they go on",
 ];
@@ -89,7 +89,7 @@ pub fn run(hv: &Hypervisor, line: &str) -> Said {
         }
         ["stop"] => {
             println!("Stopping the server");
-            hv.save_all_vanilla();
+            // The region files of `save-all` are for other programs, and can take minutes in a large world.
             hv.stop();
             stop = true;
             vec!["Saved the game".into()]

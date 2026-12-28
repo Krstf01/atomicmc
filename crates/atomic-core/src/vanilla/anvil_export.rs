@@ -1,11 +1,11 @@
-//! Vanilla Anvil (`.mca`) export of one tenant, triggered by `save-all` / `stop`.
+//! Vanilla Anvil (`.mca`) export of one tenant, triggered by `save-all`.
 //!
 //! Layout mirrors a Bukkit/Paper server directory so external tools (and the parity harness)
 //! read AtomicMC worlds exactly like Paper's: `world/`, `world_nether/DIM-1/`,
 //! `world_the_end/DIM1/`, each with `region/r.x.z.mca` (blocks + `block_entities`) and
 //! `entities/r.x.z.mca`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use atomic_protocol::types::BlockPos;
@@ -38,9 +38,25 @@ fn block_entity_id(state: u16) -> String {
 impl TenantRuntime {
     /// Export this tenant's worlds to `root` (a per-tenant server directory).
     pub fn export_anvil(&self, root: &Path) -> std::io::Result<usize> {
+        // Generating what is missing can take long. Nobody waits for it, and it is done on all threads.
+        let wanted: Vec<_> = {
+            let g = self.inner.lock();
+            let dims = [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd];
+            dims.into_iter().filter_map(|dim| Some((g.world_for(dim)?.source.clone(), chunks_of(&g, dim)))).collect()
+        };
+        for (source, chunks) in wanted {
+            source.make(chunks);
+        }
         let g = self.inner.lock();
         export_inner(&g, root)
     }
+}
+
+/// Modified chunks, and those with block entities.
+fn chunks_of(g: &TenantInner, dim: Dimension) -> BTreeSet<(i32, i32)> {
+    let changed = g.world_for(dim).into_iter().flat_map(|w| w.chunks.keys().map(|c| (c.x, c.z)));
+    let holding = g.block_entities.iter().filter(|(k, _)| k.0 == dim).map(|(k, _)| (k.1.x >> 4, k.1.z >> 4));
+    changed.chain(holding).collect()
 }
 
 fn export_inner(g: &TenantInner, root: &Path) -> std::io::Result<usize> {
@@ -50,7 +66,6 @@ fn export_inner(g: &TenantInner, root: &Path) -> std::io::Result<usize> {
         let Some(world) = g.world_for(dim) else { continue };
         let base = dim_dir(root, dim);
 
-        // Chunk set: modified chunks + chunks holding block entities.
         let mut chunk_bes: BTreeMap<(i32, i32), Vec<Tag>> = BTreeMap::new();
         for (&(bdim, pos), be) in g.block_entities.iter() {
             if bdim != dim {
@@ -70,13 +85,8 @@ fn export_inner(g: &TenantInner, root: &Path) -> std::io::Result<usize> {
             c.put("keepPacked", Tag::Byte(0));
             chunk_bes.entry((pos.x.div_euclid(16), pos.z.div_euclid(16))).or_default().push(Tag::Compound(c));
         }
-        let mut chunks: BTreeMap<(i32, i32), ()> = world.chunks.keys().map(|c| ((c.x, c.z), ())).collect();
-        for k in chunk_bes.keys() {
-            chunks.insert(*k, ());
-        }
-
         let mut regions: BTreeMap<(i32, i32), Vec<(ChunkPos, Vec<u8>)>> = BTreeMap::new();
-        for &(cx, cz) in chunks.keys() {
+        for (cx, cz) in chunks_of(g, dim) {
             let mut extra = Vec::new();
             let bes = chunk_bes.remove(&(cx, cz)).unwrap_or_default();
             write_named("block_entities", &Tag::List(bes), &mut extra);

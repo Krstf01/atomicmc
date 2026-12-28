@@ -443,6 +443,23 @@ class LayoutTest(unittest.TestCase):
         self.assertFalse(config.exists())
         config.write_text(first, encoding="utf-8")
 
+    def test_stop_saves_and_save_all_exports(self):
+        (self.root / "server.toml").write_text('[gameplay]\nlevel_type = "flat"\n', encoding="utf-8")
+        self.start()
+        self.console(f"rank grant {ADMIN} admin", "admin")
+        self.command(self.connect(), "setblock 1 100 1 diamond_block", "commands.setblock.success")
+        # Right after the change, and with somebody online.
+        self.server.stdin.write("stop\n")
+        self.server.stdin.flush()
+        self.server.wait(timeout=20)
+        self.stop()
+        self.assertEqual(list(self.root.rglob("*.mca")), [])
+
+        self.start()
+        self.command(self.connect(), "execute if block 1 100 1 diamond_block", "commands.execute.conditional.pass")
+        self.console("save-all", "region files)")
+        self.assertIn("r.0.0.mca", [f.name for f in self.root.rglob("*.mca")])
+
     def test_reloads_while_players_hop(self):
         """Instances come, go and get other names while players move between them. Nothing hangs, and nothing is lost."""
         self.install_network(survival="", lobby="", arena="")
