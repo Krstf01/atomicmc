@@ -1,0 +1,4538 @@
+{
+  "abi": 1,
+  "server_to_plugin": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Call",
+    "description": "What the server asks of a plugin.",
+    "oneOf": [
+      {
+        "description": "The first message to every copy of a plugin. Answered with a [`Registration`].",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "setup"
+          }
+        },
+        "$ref": "#/$defs/Setup",
+        "required": [
+          "type"
+        ]
+      },
+      {
+        "description": "Something is about to happen, or did. Answered with an [`EventReply`].",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "event"
+          },
+          "phase": {
+            "$ref": "#/$defs/Phase"
+          },
+          "event": {
+            "$ref": "#/$defs/Event"
+          }
+        },
+        "required": [
+          "type",
+          "phase",
+          "event"
+        ]
+      },
+      {
+        "description": "Somebody ran a command. `handler` is the number the plugin gave it.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "command"
+          },
+          "handler": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArgValue"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "handler",
+          "player",
+          "args"
+        ]
+      },
+      {
+        "description": "Somebody is typing a [`ArgKind::Dynamic`] argument. Answered with a list of [`Suggestion`]s.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "suggest"
+          },
+          "provider": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "input": {
+            "type": "string"
+          },
+          "previous": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ArgValue"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "type",
+          "provider",
+          "player",
+          "input",
+          "previous"
+        ]
+      },
+      {
+        "description": "An operation that takes a while is done: a transfer, a timer, a job or a message.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "complete"
+          },
+          "op": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "result": {
+            "$ref": "#/$defs/Result_of_AnyValue_or_Error"
+          }
+        },
+        "required": [
+          "type",
+          "op",
+          "result"
+        ]
+      },
+      {
+        "description": "A repeating timer of the registration is due.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "timer"
+          },
+          "id": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "type",
+          "id"
+        ]
+      },
+      {
+        "description": "Work for a background copy of the plugin. Answered with the output of the job.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "job"
+          },
+          "name": {
+            "type": "string"
+          },
+          "input": true
+        },
+        "required": [
+          "type",
+          "name",
+          "input"
+        ]
+      },
+      {
+        "description": "Another plugin calls something this one exports. Answered with the result.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "export"
+          },
+          "name": {
+            "type": "string"
+          },
+          "caller": {
+            "$ref": "#/$defs/Caller"
+          },
+          "input": true
+        },
+        "required": [
+          "type",
+          "name",
+          "caller",
+          "input"
+        ]
+      },
+      {
+        "description": "A copy of this plugin in another Instance sent something. Answered with the reply.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "message"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "payload": true
+        },
+        "required": [
+          "type",
+          "topic",
+          "from",
+          "payload"
+        ]
+      },
+      {
+        "description": "Somebody clicked in a menu of this plugin.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "menu_click"
+          },
+          "menu": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "slot": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "click": {
+            "$ref": "#/$defs/Click"
+          }
+        },
+        "required": [
+          "type",
+          "menu",
+          "player",
+          "slot",
+          "click"
+        ]
+      },
+      {
+        "description": "A menu is gone from the player's screen.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "menu_closed"
+          },
+          "menu": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          }
+        },
+        "required": [
+          "type",
+          "menu",
+          "player"
+        ]
+      },
+      {
+        "description": "The Instance falls asleep, the server stops, or a new version of the plugin takes over.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "stop"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      }
+    ],
+    "$defs": {
+      "Scope": {
+        "description": "Where a plugin is installed, which decides how far it reaches.",
+        "type": "string",
+        "enum": [
+          "network",
+          "service",
+          "instance"
+        ]
+      },
+      "InstanceName": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "instance"
+        ]
+      },
+      "Setup": {
+        "description": "What a copy of a plugin knows about where it runs.",
+        "type": "object",
+        "properties": {
+          "plugin": {
+            "description": "Name of the plugin in the configuration.",
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/$defs/Scope"
+          },
+          "instance": {
+            "$ref": "#/$defs/InstanceName"
+          },
+          "config": {
+            "description": "`[plugin.<name>.config]`"
+          },
+          "background": {
+            "description": "Whether this copy runs in the background and cannot touch the world.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "plugin",
+          "scope",
+          "instance",
+          "config",
+          "background"
+        ]
+      },
+      "Phase": {
+        "description": "When a handler hears of an event.",
+        "oneOf": [
+          {
+            "description": "It has not happened yet. The handler may deny it, and change it where the event says so.",
+            "type": "string",
+            "const": "before"
+          },
+          {
+            "description": "It happened.",
+            "type": "string",
+            "const": "after"
+          }
+        ]
+      },
+      "Event": {
+        "description": "Something that happens in an Instance.",
+        "oneOf": [
+          {
+            "description": "A player breaks a block. Before and after.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "block_break"
+              }
+            },
+            "$ref": "#/$defs/BlockBreak",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player places a block or empties a bucket. Before and after.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "block_place"
+              }
+            },
+            "$ref": "#/$defs/BlockPlace",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player clicks a block with the use button: a chest, a door, a lever, or any block with an\nitem in the hand. Denying it also keeps the item from being used on the block. Before and after;\nafterwards only if the block or item did something.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "block_use"
+              }
+            },
+            "$ref": "#/$defs/BlockUse",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player presses the use button with an item in the hand, and no block or entity took the\nclick. Before and after.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "item_use"
+              }
+            },
+            "$ref": "#/$defs/ItemUse",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "item_drop"
+              }
+            },
+            "$ref": "#/$defs/ItemDrop",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player clicks an entity with the use button. Before only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "entity_use"
+              }
+            },
+            "$ref": "#/$defs/EntityUse",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player hits an entity, another player among them. Before only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "entity_attack"
+              }
+            },
+            "$ref": "#/$defs/EntityAttack",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "Something other than a player dies. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "entity_death"
+              }
+            },
+            "$ref": "#/$defs/EntityDeath",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player gets hurt. Before and after. A `before` handler may change `amount`.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_damage"
+              }
+            },
+            "$ref": "#/$defs/PlayerDamage",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player dies. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_death"
+              }
+            },
+            "$ref": "#/$defs/PlayerDeath",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player comes back after dying. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_respawn"
+              }
+            },
+            "$ref": "#/$defs/PlayerRespawn",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player is in this Instance now: from outside, or from another Instance. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_join"
+              }
+            },
+            "$ref": "#/$defs/PlayerJoin",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player left this Instance. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_leave"
+              }
+            },
+            "$ref": "#/$defs/PlayerLeave",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player says something. Before and after. A `before` handler may change `message`.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "chat"
+              }
+            },
+            "$ref": "#/$defs/Chat",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player runs any command. Before only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_command"
+              }
+            },
+            "$ref": "#/$defs/PlayerCommand",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "Something explodes. Before only. A handler may take positions out of `blocks` to spare them.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "explosion"
+              }
+            },
+            "$ref": "#/$defs/Explosion",
+            "required": [
+              "event"
+            ]
+          }
+        ]
+      },
+      "Player": {
+        "description": "Somebody, by id and name.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "PlayerId": {
+        "description": "Stays the same across transfers, reconnects and renames.",
+        "type": "string",
+        "format": "uuid"
+      },
+      "World": {
+        "description": "A World of an Instance by its name, such as `farms`. The first one, `survival`, is always there. Since 1.1.",
+        "type": "string",
+        "pattern": "^[a-z0-9_-]{1,32}$"
+      },
+      "Dimension": {
+        "type": "string",
+        "enum": [
+          "overworld",
+          "the_nether",
+          "the_end"
+        ]
+      },
+      "BlockPos": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "z": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z"
+        ]
+      },
+      "Block": {
+        "description": "A block with its properties, such as `minecraft:oak_log[axis=y]`.",
+        "type": "string"
+      },
+      "BlockBreak": {
+        "description": "A player breaks a block. Before and after.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "required": [
+          "player",
+          "dimension",
+          "pos",
+          "block"
+        ]
+      },
+      "Hand": {
+        "type": "string",
+        "enum": [
+          "main",
+          "off"
+        ]
+      },
+      "BlockPlace": {
+        "description": "A player places a block or empties a bucket. Before and after.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "description": "Where the new block goes. Large blocks such as doors take up more than this.",
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "description": "The new block. Before it is placed, its properties are those of a fresh one.",
+            "$ref": "#/$defs/Block"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          }
+        },
+        "required": [
+          "player",
+          "dimension",
+          "pos",
+          "block",
+          "hand"
+        ]
+      },
+      "Item": {
+        "description": "A stack of items. An empty slot is `None` wherever items are listed.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Such as `minecraft:diamond`; the server also takes `diamond`.",
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 1
+          },
+          "components": {
+            "description": "Vanilla item components as in `/give`, by name: `minecraft:unbreakable` → `{}`.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "description": "Values of plugins, which stay with the item and which players do not see.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "BlockUse": {
+        "description": "A player clicks a block with the use button: a chest, a door, a lever, or any block with an\nitem in the hand. Denying it also keeps the item from being used on the block. Before and after;\nafterwards only if the block or item did something.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "$ref": "#/$defs/Block"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "description": "What is in that hand.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Item"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "dimension",
+          "pos",
+          "block",
+          "hand"
+        ]
+      },
+      "ItemUse": {
+        "description": "A player presses the use button with an item in the hand, and no block or entity took the\nclick. Before and after.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "$ref": "#/$defs/Item"
+          }
+        },
+        "required": [
+          "player",
+          "hand",
+          "item"
+        ]
+      },
+      "ItemDrop": {
+        "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "item": {
+            "$ref": "#/$defs/Item"
+          }
+        },
+        "required": [
+          "player",
+          "item"
+        ]
+      },
+      "Entity": {
+        "description": "An entity as an event saw it. Somebody else may have changed it since.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Number of the entity while it is loaded.",
+            "type": "integer",
+            "format": "int32"
+          },
+          "uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "description": "Such as `minecraft:zombie`.",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/$defs/Position"
+          },
+          "player": {
+            "description": "Set when it is a player.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Player"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "uuid",
+          "kind",
+          "position"
+        ]
+      },
+      "Position": {
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension",
+            "default": "overworld"
+          },
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          },
+          "z": {
+            "type": "number",
+            "format": "double"
+          },
+          "yaw": {
+            "type": "number",
+            "format": "float",
+            "default": 0.0
+          },
+          "pitch": {
+            "type": "number",
+            "format": "float",
+            "default": 0.0
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z"
+        ]
+      },
+      "EntityUse": {
+        "description": "A player clicks an entity with the use button. Before only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "entity": {
+            "$ref": "#/$defs/Entity"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Item"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "entity",
+          "hand"
+        ]
+      },
+      "EntityAttack": {
+        "description": "A player hits an entity, another player among them. Before only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "entity": {
+            "$ref": "#/$defs/Entity"
+          },
+          "item": {
+            "description": "What is in the main hand.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Item"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "entity"
+        ]
+      },
+      "EntityDeath": {
+        "description": "Something other than a player dies. After only.",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/Entity"
+          },
+          "killer": {
+            "description": "The player who killed it.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Player"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "entity"
+        ]
+      },
+      "PlayerDamage": {
+        "description": "A player gets hurt. Before and after. A `before` handler may change `amount`.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "amount": {
+            "description": "Half hearts, before armor and effects.",
+            "type": "number",
+            "format": "float"
+          },
+          "cause": {
+            "description": "Damage type such as `minecraft:fall`.",
+            "type": "string"
+          },
+          "attacker": {
+            "description": "Who is behind it, such as the archer rather than the arrow.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Entity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "amount",
+          "cause"
+        ]
+      },
+      "PlayerDeath": {
+        "description": "A player dies. After only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "attacker": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Entity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "cause"
+        ]
+      },
+      "PlayerRespawn": {
+        "description": "A player comes back after dying. After only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          }
+        },
+        "required": [
+          "player"
+        ]
+      },
+      "PlayerJoin": {
+        "description": "A player is in this Instance now: from outside, or from another Instance. After only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "first_time": {
+            "description": "Whether the player has never been in this Instance before.",
+            "type": "boolean"
+          },
+          "from": {
+            "description": "The Instance the player came from.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "first_time"
+        ]
+      },
+      "PlayerLeave": {
+        "description": "A player left this Instance. After only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "to": {
+            "description": "The Instance the player went to; `None` when the player is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "player"
+        ]
+      },
+      "Chat": {
+        "description": "A player says something. Before and after. A `before` handler may change `message`.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "player",
+          "message"
+        ]
+      },
+      "PlayerCommand": {
+        "description": "A player runs any command. Before only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "line": {
+            "description": "Without the slash.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "player",
+          "line"
+        ]
+      },
+      "Explosion": {
+        "description": "Something explodes. Before only. A handler may take positions out of `blocks` to spare them.",
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          },
+          "z": {
+            "type": "number",
+            "format": "double"
+          },
+          "blocks": {
+            "description": "The blocks that break.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockPos"
+            }
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Entity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "dimension",
+          "x",
+          "y",
+          "z",
+          "blocks"
+        ]
+      },
+      "ArgValue": {
+        "description": "An argument as the handler gets it.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "integer"
+              },
+              "value": {
+                "type": "integer",
+                "format": "int64"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "decimal"
+              },
+              "value": {
+                "type": "number",
+                "format": "double"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "boolean"
+              },
+              "value": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "description": "Of [`Word`](ArgKind::Word), [`Text`](ArgKind::Text), [`Choice`](ArgKind::Choice),\n[`Dynamic`](ArgKind::Dynamic), [`Destination`](ArgKind::Destination), [`Item`](ArgKind::Item) and\n[`Block`](ArgKind::Block).",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "text"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "description": "Of [`Player`](ArgKind::Player) and [`KnownPlayer`](ArgKind::KnownPlayer).",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "player"
+              },
+              "value": {
+                "$ref": "#/$defs/Player"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "block_pos"
+              },
+              "value": {
+                "$ref": "#/$defs/BlockPos"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "dimension"
+              },
+              "value": {
+                "$ref": "#/$defs/Dimension"
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "seconds"
+              },
+              "value": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "kind",
+              "value"
+            ]
+          }
+        ]
+      },
+      "Result_of_AnyValue_or_Error": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "Ok": true
+            },
+            "required": [
+              "Ok"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "Err": {
+                "$ref": "#/$defs/Error"
+              }
+            },
+            "required": [
+              "Err"
+            ]
+          }
+        ]
+      },
+      "Error": {
+        "description": "What went wrong, for the program and for people.",
+        "type": "object",
+        "properties": {
+          "code": {
+            "$ref": "#/$defs/ErrorCode"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "ErrorCode": {
+        "oneOf": [
+          {
+            "description": "The player left, the menu closed, or nothing has that name.",
+            "type": "string",
+            "const": "gone"
+          },
+          {
+            "description": "The plugin was not given access to this.",
+            "type": "string",
+            "const": "forbidden"
+          },
+          {
+            "description": "An argument makes no sense.",
+            "type": "string",
+            "const": "invalid"
+          },
+          {
+            "description": "Not possible from here, such as touching the world in a background job.",
+            "type": "string",
+            "const": "unavailable"
+          },
+          {
+            "description": "Too much is going on already. Try again later.",
+            "type": "string",
+            "const": "busy"
+          },
+          {
+            "description": "Stored data changed in the meantime.",
+            "type": "string",
+            "const": "conflict"
+          },
+          {
+            "description": "A plugin gave this error.",
+            "type": "string",
+            "const": "failed"
+          },
+          {
+            "description": "The server does not know this operation: it is older than the plugin.",
+            "type": "string",
+            "const": "unsupported"
+          }
+        ]
+      },
+      "Caller": {
+        "description": "The plugin that calls an export.",
+        "type": "object",
+        "properties": {
+          "plugin": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/$defs/Scope"
+          },
+          "instance": {
+            "description": "Address of the Instance the call comes from.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plugin",
+          "scope",
+          "instance"
+        ]
+      },
+      "Click": {
+        "description": "How somebody clicked a slot.",
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "left",
+              "right",
+              "shift_left",
+              "shift_right"
+            ]
+          },
+          {
+            "description": "A number key, the drop key or anything else.",
+            "type": "string",
+            "const": "other"
+          }
+        ]
+      }
+    }
+  },
+  "registration": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Registration",
+    "description": "What a plugin wants to do and hear.",
+    "type": "object",
+    "properties": {
+      "version": {
+        "description": "Version of the plugin.",
+        "type": "string",
+        "default": ""
+      },
+      "sdk": {
+        "description": "The SDK it was built with, for diagnostics.",
+        "type": "string",
+        "default": ""
+      },
+      "commands": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/CommandSpec"
+        },
+        "default": []
+      },
+      "events": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/Subscription"
+        },
+        "default": []
+      },
+      "permissions": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/PermissionSpec"
+        },
+        "default": []
+      },
+      "timers": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/TimerSpec"
+        },
+        "default": []
+      },
+      "jobs": {
+        "description": "Names of the jobs that run in the background.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": []
+      },
+      "exports": {
+        "description": "What other plugins may call.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": []
+      },
+      "topics": {
+        "description": "Topics this plugin listens to from its copies in other Instances.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "default": []
+      }
+    },
+    "$defs": {
+      "CommandSpec": {
+        "description": "A command or a subcommand. It either has `subcommands`, or `args`; with subcommands it may also run\nby itself without any argument.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "description": "Lower case, without the slash.",
+            "type": "string",
+            "default": ""
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "description": {
+            "type": "string",
+            "default": ""
+          },
+          "permission": {
+            "description": "Who lacks it neither sees nor runs the command. It counts for the subcommands as well.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "args": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/ArgSpec"
+            },
+            "default": []
+          },
+          "handler": {
+            "description": "What [`Call::Command`](crate::Call::Command) names when this one is run.",
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 0,
+            "default": null
+          },
+          "subcommands": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/CommandSpec"
+            },
+            "default": []
+          }
+        }
+      },
+      "ArgSpec": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/$defs/ArgKind"
+          },
+          "optional": {
+            "description": "May be left out. Only optional arguments can follow.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ]
+      },
+      "ArgKind": {
+        "description": "What may stand for an argument.",
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "integer"
+              },
+              "min": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              },
+              "max": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "decimal"
+              },
+              "min": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              },
+              "max": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "boolean"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "description": "One word, or several in quotes.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "word"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "description": "Everything up to the end of the line. Has to come last.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "text"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "description": "One of a fixed list of words.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "choice"
+              },
+              "values": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "values"
+            ]
+          },
+          {
+            "description": "One word the plugin proposes and checks itself.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "dynamic"
+              },
+              "provider": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "kind",
+              "provider"
+            ]
+          },
+          {
+            "description": "Somebody who is in this Instance.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "player"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "description": "Anybody who has been on the Network, whether online or not.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "known_player"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "description": "A Service or Instance the sender may go to.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "destination"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "item"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "block"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "description": "Three whole numbers, also relative ones such as `~ ~1 ~`.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "block_pos"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "dimension"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "description": "Such as `90s`, `15m`, `12h`, `7d` or `1d12h`.",
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "duration"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          }
+        ]
+      },
+      "Subscription": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "$ref": "#/$defs/EventKind"
+          },
+          "phase": {
+            "$ref": "#/$defs/Phase"
+          }
+        },
+        "required": [
+          "event",
+          "phase"
+        ]
+      },
+      "EventKind": {
+        "type": "string",
+        "enum": [
+          "block_break",
+          "block_place",
+          "block_use",
+          "item_use",
+          "item_drop",
+          "entity_use",
+          "entity_attack",
+          "entity_death",
+          "player_damage",
+          "player_death",
+          "player_respawn",
+          "player_join",
+          "player_leave",
+          "chat",
+          "player_command",
+          "explosion"
+        ]
+      },
+      "Phase": {
+        "description": "When a handler hears of an event.",
+        "oneOf": [
+          {
+            "description": "It has not happened yet. The handler may deny it, and change it where the event says so.",
+            "type": "string",
+            "const": "before"
+          },
+          {
+            "description": "It happened.",
+            "type": "string",
+            "const": "after"
+          }
+        ]
+      },
+      "PermissionSpec": {
+        "description": "A permission the plugin asks for, and who has it while no rule says otherwise.",
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "default": ""
+          },
+          "default": {
+            "$ref": "#/$defs/Access",
+            "default": "granted"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "Access": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "everyone"
+            ]
+          },
+          {
+            "description": "Only who gets it from a rank or a rule; `admin` has everything.",
+            "type": "string",
+            "const": "granted"
+          }
+        ]
+      },
+      "TimerSpec": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "ticks": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "ticks"
+        ]
+      }
+    }
+  },
+  "event_reply": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "EventReply",
+    "description": "What a plugin makes of an event. Only a `before` handler has a say.",
+    "type": "object",
+    "properties": {
+      "deny": {
+        "description": "It must not happen. No later handler is asked.",
+        "type": "boolean"
+      },
+      "message": {
+        "description": "Shown to the player above the hotbar when it is denied.",
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Text"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "event": {
+        "description": "The event with the changes the plugin made to it.",
+        "anyOf": [
+          {
+            "$ref": "#/$defs/Event"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "$defs": {
+      "Text": {
+        "description": "Text with colors and actions, in the form of Minecraft's own text components.",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "translate": {
+            "description": "A key of the client's language, instead of `text`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "with": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Text"
+            }
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bold": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "italic": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "underlined": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "strikethrough": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "obfuscated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "click_event": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ClickEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hover_event": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HoverEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extra": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Text"
+            }
+          }
+        }
+      },
+      "ClickEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "run_command"
+              },
+              "command": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "command"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "suggest_command"
+              },
+              "command": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "command"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "open_url"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "url"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "copy_to_clipboard"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "value"
+            ]
+          }
+        ]
+      },
+      "HoverEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "show_text"
+              },
+              "value": {
+                "$ref": "#/$defs/Text"
+              }
+            },
+            "required": [
+              "action",
+              "value"
+            ]
+          }
+        ]
+      },
+      "Event": {
+        "description": "Something that happens in an Instance.",
+        "oneOf": [
+          {
+            "description": "A player breaks a block. Before and after.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "block_break"
+              }
+            },
+            "$ref": "#/$defs/BlockBreak",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player places a block or empties a bucket. Before and after.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "block_place"
+              }
+            },
+            "$ref": "#/$defs/BlockPlace",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player clicks a block with the use button: a chest, a door, a lever, or any block with an\nitem in the hand. Denying it also keeps the item from being used on the block. Before and after;\nafterwards only if the block or item did something.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "block_use"
+              }
+            },
+            "$ref": "#/$defs/BlockUse",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player presses the use button with an item in the hand, and no block or entity took the\nclick. Before and after.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "item_use"
+              }
+            },
+            "$ref": "#/$defs/ItemUse",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "item_drop"
+              }
+            },
+            "$ref": "#/$defs/ItemDrop",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player clicks an entity with the use button. Before only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "entity_use"
+              }
+            },
+            "$ref": "#/$defs/EntityUse",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player hits an entity, another player among them. Before only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "entity_attack"
+              }
+            },
+            "$ref": "#/$defs/EntityAttack",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "Something other than a player dies. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "entity_death"
+              }
+            },
+            "$ref": "#/$defs/EntityDeath",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player gets hurt. Before and after. A `before` handler may change `amount`.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_damage"
+              }
+            },
+            "$ref": "#/$defs/PlayerDamage",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player dies. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_death"
+              }
+            },
+            "$ref": "#/$defs/PlayerDeath",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player comes back after dying. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_respawn"
+              }
+            },
+            "$ref": "#/$defs/PlayerRespawn",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player is in this Instance now: from outside, or from another Instance. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_join"
+              }
+            },
+            "$ref": "#/$defs/PlayerJoin",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player left this Instance. After only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_leave"
+              }
+            },
+            "$ref": "#/$defs/PlayerLeave",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player says something. Before and after. A `before` handler may change `message`.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "chat"
+              }
+            },
+            "$ref": "#/$defs/Chat",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player runs any command. Before only.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_command"
+              }
+            },
+            "$ref": "#/$defs/PlayerCommand",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "Something explodes. Before only. A handler may take positions out of `blocks` to spare them.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "explosion"
+              }
+            },
+            "$ref": "#/$defs/Explosion",
+            "required": [
+              "event"
+            ]
+          }
+        ]
+      },
+      "Player": {
+        "description": "Somebody, by id and name.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "PlayerId": {
+        "description": "Stays the same across transfers, reconnects and renames.",
+        "type": "string",
+        "format": "uuid"
+      },
+      "World": {
+        "description": "A World of an Instance by its name, such as `farms`. The first one, `survival`, is always there. Since 1.1.",
+        "type": "string",
+        "pattern": "^[a-z0-9_-]{1,32}$"
+      },
+      "Dimension": {
+        "type": "string",
+        "enum": [
+          "overworld",
+          "the_nether",
+          "the_end"
+        ]
+      },
+      "BlockPos": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "z": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z"
+        ]
+      },
+      "Block": {
+        "description": "A block with its properties, such as `minecraft:oak_log[axis=y]`.",
+        "type": "string"
+      },
+      "BlockBreak": {
+        "description": "A player breaks a block. Before and after.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "required": [
+          "player",
+          "dimension",
+          "pos",
+          "block"
+        ]
+      },
+      "Hand": {
+        "type": "string",
+        "enum": [
+          "main",
+          "off"
+        ]
+      },
+      "BlockPlace": {
+        "description": "A player places a block or empties a bucket. Before and after.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "description": "Where the new block goes. Large blocks such as doors take up more than this.",
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "description": "The new block. Before it is placed, its properties are those of a fresh one.",
+            "$ref": "#/$defs/Block"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          }
+        },
+        "required": [
+          "player",
+          "dimension",
+          "pos",
+          "block",
+          "hand"
+        ]
+      },
+      "Item": {
+        "description": "A stack of items. An empty slot is `None` wherever items are listed.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Such as `minecraft:diamond`; the server also takes `diamond`.",
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 1
+          },
+          "components": {
+            "description": "Vanilla item components as in `/give`, by name: `minecraft:unbreakable` → `{}`.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "description": "Values of plugins, which stay with the item and which players do not see.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "BlockUse": {
+        "description": "A player clicks a block with the use button: a chest, a door, a lever, or any block with an\nitem in the hand. Denying it also keeps the item from being used on the block. Before and after;\nafterwards only if the block or item did something.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "$ref": "#/$defs/Block"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "description": "What is in that hand.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Item"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "dimension",
+          "pos",
+          "block",
+          "hand"
+        ]
+      },
+      "ItemUse": {
+        "description": "A player presses the use button with an item in the hand, and no block or entity took the\nclick. Before and after.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "$ref": "#/$defs/Item"
+          }
+        },
+        "required": [
+          "player",
+          "hand",
+          "item"
+        ]
+      },
+      "ItemDrop": {
+        "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "item": {
+            "$ref": "#/$defs/Item"
+          }
+        },
+        "required": [
+          "player",
+          "item"
+        ]
+      },
+      "Entity": {
+        "description": "An entity as an event saw it. Somebody else may have changed it since.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Number of the entity while it is loaded.",
+            "type": "integer",
+            "format": "int32"
+          },
+          "uuid": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "description": "Such as `minecraft:zombie`.",
+            "type": "string"
+          },
+          "position": {
+            "$ref": "#/$defs/Position"
+          },
+          "player": {
+            "description": "Set when it is a player.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Player"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "uuid",
+          "kind",
+          "position"
+        ]
+      },
+      "Position": {
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension",
+            "default": "overworld"
+          },
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          },
+          "z": {
+            "type": "number",
+            "format": "double"
+          },
+          "yaw": {
+            "type": "number",
+            "format": "float",
+            "default": 0.0
+          },
+          "pitch": {
+            "type": "number",
+            "format": "float",
+            "default": 0.0
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z"
+        ]
+      },
+      "EntityUse": {
+        "description": "A player clicks an entity with the use button. Before only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "entity": {
+            "$ref": "#/$defs/Entity"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Item"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "entity",
+          "hand"
+        ]
+      },
+      "EntityAttack": {
+        "description": "A player hits an entity, another player among them. Before only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "entity": {
+            "$ref": "#/$defs/Entity"
+          },
+          "item": {
+            "description": "What is in the main hand.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Item"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "entity"
+        ]
+      },
+      "EntityDeath": {
+        "description": "Something other than a player dies. After only.",
+        "type": "object",
+        "properties": {
+          "entity": {
+            "$ref": "#/$defs/Entity"
+          },
+          "killer": {
+            "description": "The player who killed it.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Player"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "entity"
+        ]
+      },
+      "PlayerDamage": {
+        "description": "A player gets hurt. Before and after. A `before` handler may change `amount`.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "amount": {
+            "description": "Half hearts, before armor and effects.",
+            "type": "number",
+            "format": "float"
+          },
+          "cause": {
+            "description": "Damage type such as `minecraft:fall`.",
+            "type": "string"
+          },
+          "attacker": {
+            "description": "Who is behind it, such as the archer rather than the arrow.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Entity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "amount",
+          "cause"
+        ]
+      },
+      "PlayerDeath": {
+        "description": "A player dies. After only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "attacker": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Entity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "cause"
+        ]
+      },
+      "PlayerRespawn": {
+        "description": "A player comes back after dying. After only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          }
+        },
+        "required": [
+          "player"
+        ]
+      },
+      "PlayerJoin": {
+        "description": "A player is in this Instance now: from outside, or from another Instance. After only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "first_time": {
+            "description": "Whether the player has never been in this Instance before.",
+            "type": "boolean"
+          },
+          "from": {
+            "description": "The Instance the player came from.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "player",
+          "first_time"
+        ]
+      },
+      "PlayerLeave": {
+        "description": "A player left this Instance. After only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "to": {
+            "description": "The Instance the player went to; `None` when the player is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "player"
+        ]
+      },
+      "Chat": {
+        "description": "A player says something. Before and after. A `before` handler may change `message`.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "player",
+          "message"
+        ]
+      },
+      "PlayerCommand": {
+        "description": "A player runs any command. Before only.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "line": {
+            "description": "Without the slash.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "player",
+          "line"
+        ]
+      },
+      "Explosion": {
+        "description": "Something explodes. Before only. A handler may take positions out of `blocks` to spare them.",
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          },
+          "z": {
+            "type": "number",
+            "format": "double"
+          },
+          "blocks": {
+            "description": "The blocks that break.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockPos"
+            }
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Entity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "dimension",
+          "x",
+          "y",
+          "z",
+          "blocks"
+        ]
+      }
+    }
+  },
+  "suggestions": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Array_of_Suggestion",
+    "type": "array",
+    "items": {
+      "$ref": "#/$defs/Suggestion"
+    },
+    "$defs": {
+      "Suggestion": {
+        "description": "What could be typed next.",
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string"
+          },
+          "tooltip": {
+            "description": "Shown next to it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "value"
+        ]
+      }
+    }
+  },
+  "plugin_to_server": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Request",
+    "oneOf": [
+      {
+        "description": "Write to the log of the server.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "log"
+          },
+          "level": {
+            "$ref": "#/$defs/Level"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "level",
+          "message"
+        ]
+      },
+      {
+        "description": "Milliseconds since 1970 → number.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "now"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      {
+        "description": "→ [`Stats`](crate::Stats)",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "stats"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      {
+        "description": "Where the time of the latest tick went. The server only measures it while somebody asks → [`Timings`](crate::Timings)",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "timings"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      {
+        "description": "Where players appear for the first time, in the overworld → [`BlockPos`]",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "spawn"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      {
+        "description": "Everybody in this Instance → list of [`Player`](crate::Player).",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "players"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      {
+        "description": "→ [`PlayerInfo`](crate::PlayerInfo)",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "player"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          }
+        },
+        "required": [
+          "op",
+          "player"
+        ]
+      },
+      {
+        "description": "Find somebody in this Instance by name → [`Player`](crate::Player) or null.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "find_player"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "name"
+        ]
+      },
+      {
+        "description": "A line of chat, to one player or to everybody in this Instance.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "tell"
+          },
+          "player": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PlayerId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "$ref": "#/$defs/Text"
+          }
+        },
+        "required": [
+          "op",
+          "text"
+        ]
+      },
+      {
+        "description": "Text above the hotbar.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "action_bar"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "text": {
+            "$ref": "#/$defs/Text"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "text"
+        ]
+      },
+      {
+        "description": "Large text in the middle of the screen. Times are in ticks.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "title"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "title": {
+            "$ref": "#/$defs/Text"
+          },
+          "subtitle": {
+            "$ref": "#/$defs/Text"
+          },
+          "fade_in": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "stay": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "fade_out": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "title",
+          "subtitle",
+          "fade_in",
+          "stay",
+          "fade_out"
+        ]
+      },
+      {
+        "description": "Heard by this player only.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "sound"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "sound": {
+            "type": "string"
+          },
+          "volume": {
+            "type": "number",
+            "format": "float"
+          },
+          "pitch": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "sound",
+          "volume",
+          "pitch"
+        ]
+      },
+      {
+        "description": "Within this Instance.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "teleport"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "to": {
+            "$ref": "#/$defs/Position"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "to"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "kick"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "reason": {
+            "$ref": "#/$defs/Text"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "reason"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "set_game_mode"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "mode": {
+            "$ref": "#/$defs/GameMode"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "mode"
+        ]
+      },
+      {
+        "description": "Half hearts, from 0 up to the player's maximum. 0 kills.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "set_health"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "health": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "health"
+        ]
+      },
+      {
+        "description": "From 0 to 20.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "set_food"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "food": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "food"
+        ]
+      },
+      {
+        "description": "→ true or false, by the rules that count in this Instance.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "has_permission"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "permission": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "permission"
+        ]
+      },
+      {
+        "description": "The 41 slots: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand → list of\n[`Item`](crate::Item) or null.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "inventory"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          }
+        },
+        "required": [
+          "op",
+          "player"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "set_slot"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "slot": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Item"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "slot"
+        ]
+      },
+      {
+        "description": "How many of these would fit → number.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "fits"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "item": {
+            "$ref": "#/$defs/Item"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "item"
+        ]
+      },
+      {
+        "description": "→ how many did not fit.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "give"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "item": {
+            "$ref": "#/$defs/Item"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "item"
+        ]
+      },
+      {
+        "description": "Take items with this id and data → how many were taken. With `all_or_nothing`, none are taken\nunless there are enough.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "take"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "item": {
+            "$ref": "#/$defs/Item"
+          },
+          "all_or_nothing": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "item",
+          "all_or_nothing"
+        ]
+      },
+      {
+        "description": "Send a player to a Service or Instance → operation, done with a [`Moved`] or a [`TransferError`].",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "transfer"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "destination": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "destination"
+        ]
+      },
+      {
+        "description": "Rows of nine slots. Replaces whatever the player has open → number of the menu.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "open_menu"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "title": {
+            "$ref": "#/$defs/Text"
+          },
+          "rows": {
+            "type": "integer",
+            "format": "uint8",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Item"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "title",
+          "rows",
+          "items"
+        ]
+      },
+      {
+        "description": "Change slots of an open menu.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "update_menu"
+          },
+          "menu": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "format": "uint16",
+                  "minimum": 0,
+                  "maximum": 65535
+                },
+                {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/Item"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "required": [
+          "op",
+          "menu",
+          "items"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "close_menu"
+          },
+          "menu": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "op",
+          "menu"
+        ]
+      },
+      {
+        "description": "The list at the right edge of the screen, at most 15 lines. No lines take it away.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "sidebar"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "title": {
+            "$ref": "#/$defs/Text"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Text"
+            }
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "title",
+          "lines"
+        ]
+      },
+      {
+        "description": "→ [`Block`]",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "block"
+          },
+          "world": {
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "$ref": "#/$defs/BlockPos"
+          }
+        },
+        "required": [
+          "op",
+          "dimension",
+          "pos"
+        ]
+      },
+      {
+        "description": "Fires no events → whether it changed anything.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "set_blocks"
+          },
+          "world": {
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "$ref": "#/$defs/BlockPos"
+                },
+                {
+                  "$ref": "#/$defs/Block"
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "required": [
+          "op",
+          "dimension",
+          "blocks"
+        ]
+      },
+      {
+        "description": "A box of up to 32,768 blocks, both corners included → how many changed.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "fill"
+          },
+          "world": {
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "from": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "to": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "required": [
+          "op",
+          "dimension",
+          "from",
+          "to",
+          "block"
+        ]
+      },
+      {
+        "description": "A box of up to 32,768 blocks → [`Area`]",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "read_area"
+          },
+          "world": {
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "from": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "to": {
+            "$ref": "#/$defs/BlockPos"
+          }
+        },
+        "required": [
+          "op",
+          "dimension",
+          "from",
+          "to"
+        ]
+      },
+      {
+        "description": "The Worlds of this Instance that are open, the first one first → list of [`WorldInfo`](crate::WorldInfo).\nSince 1.1.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "worlds"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      {
+        "description": "Make a World → operation, done with its [`WorldInfo`](crate::WorldInfo). Since 1.1.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "make_world"
+          },
+          "world": {
+            "$ref": "#/$defs/World"
+          },
+          "from": {
+            "$ref": "#/$defs/WorldSource"
+          }
+        },
+        "required": [
+          "op",
+          "world",
+          "from"
+        ]
+      },
+      {
+        "description": "Make a World as it was in the beginning. Who is in it goes to the spawn of the Instance. Since 1.1.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "reset_world"
+          },
+          "world": {
+            "$ref": "#/$defs/World"
+          }
+        },
+        "required": [
+          "op",
+          "world"
+        ]
+      },
+      {
+        "description": "Take a World away. Who is in it goes to the spawn of the Instance. Since 1.1.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "delete_world"
+          },
+          "world": {
+            "$ref": "#/$defs/World"
+          }
+        },
+        "required": [
+          "op",
+          "world"
+        ]
+      },
+      {
+        "description": "Run a vanilla command as a command block at the spawn would → [`CommandResult`]",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "run_command"
+          },
+          "line": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "line"
+        ]
+      },
+      {
+        "description": "Wait for some ticks of this Instance → operation.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "wait"
+          },
+          "ticks": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "op",
+          "ticks"
+        ]
+      },
+      {
+        "description": "Run a job of this plugin in the background → operation, done with its output.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "run_job"
+          },
+          "name": {
+            "type": "string"
+          },
+          "input": true
+        },
+        "required": [
+          "op",
+          "name",
+          "input"
+        ]
+      },
+      {
+        "description": "In a job: how the Instance was when the job was handed over → [`Snapshot`](crate::Snapshot)",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "snapshot"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      {
+        "description": "In a job: do nothing for a while.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "sleep"
+          },
+          "ms": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "op",
+          "ms"
+        ]
+      },
+      {
+        "description": "→ [`Stored`] for each key",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "storage_get"
+          },
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "op",
+          "keys"
+        ]
+      },
+      {
+        "description": "→ list of keys that begin with this, in order; at most `limit`, after `after`.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "storage_list"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "op",
+          "prefix",
+          "limit"
+        ]
+      },
+      {
+        "description": "Write everything or nothing. Fails with `conflict` when a key in `expect` has another version by now.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "storage_commit"
+          },
+          "expect": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "write": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                true
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "required": [
+          "op",
+          "expect",
+          "write"
+        ]
+      },
+      {
+        "description": "Call what another plugin exports → its answer.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "call_export"
+          },
+          "plugin": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "input": true
+        },
+        "required": [
+          "op",
+          "plugin",
+          "name",
+          "input"
+        ]
+      },
+      {
+        "description": "Network and Service plugins: the Instances within reach → list of [`InstanceInfo`](crate::InstanceInfo).",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "instances"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      {
+        "description": "Network and Service plugins: everybody within reach → list of [`Located`].",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "network_players"
+          }
+        },
+        "required": [
+          "op"
+        ]
+      },
+      {
+        "description": "Network and Service plugins: tell the copy of this plugin in another Instance → operation, done\nwith its answer.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "send_message"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "topic": {
+            "type": "string"
+          },
+          "payload": true
+        },
+        "required": [
+          "op",
+          "instance",
+          "topic",
+          "payload"
+        ]
+      }
+    ],
+    "$defs": {
+      "Level": {
+        "type": "string",
+        "enum": [
+          "error",
+          "warn",
+          "info",
+          "debug"
+        ]
+      },
+      "PlayerId": {
+        "description": "Stays the same across transfers, reconnects and renames.",
+        "type": "string",
+        "format": "uuid"
+      },
+      "Text": {
+        "description": "Text with colors and actions, in the form of Minecraft's own text components.",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "translate": {
+            "description": "A key of the client's language, instead of `text`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "with": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Text"
+            }
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bold": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "italic": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "underlined": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "strikethrough": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "obfuscated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "click_event": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ClickEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hover_event": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/HoverEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "extra": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Text"
+            }
+          }
+        }
+      },
+      "ClickEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "run_command"
+              },
+              "command": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "command"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "suggest_command"
+              },
+              "command": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "command"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "open_url"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "url"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "copy_to_clipboard"
+              },
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "value"
+            ]
+          }
+        ]
+      },
+      "HoverEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string",
+                "const": "show_text"
+              },
+              "value": {
+                "$ref": "#/$defs/Text"
+              }
+            },
+            "required": [
+              "action",
+              "value"
+            ]
+          }
+        ]
+      },
+      "Position": {
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World. Since 1.1.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension",
+            "default": "overworld"
+          },
+          "x": {
+            "type": "number",
+            "format": "double"
+          },
+          "y": {
+            "type": "number",
+            "format": "double"
+          },
+          "z": {
+            "type": "number",
+            "format": "double"
+          },
+          "yaw": {
+            "type": "number",
+            "format": "float",
+            "default": 0.0
+          },
+          "pitch": {
+            "type": "number",
+            "format": "float",
+            "default": 0.0
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z"
+        ]
+      },
+      "World": {
+        "description": "A World of an Instance by its name, such as `farms`. The first one, `survival`, is always there. Since 1.1.",
+        "type": "string",
+        "pattern": "^[a-z0-9_-]{1,32}$"
+      },
+      "Dimension": {
+        "type": "string",
+        "enum": [
+          "overworld",
+          "the_nether",
+          "the_end"
+        ]
+      },
+      "GameMode": {
+        "type": "string",
+        "enum": [
+          "survival",
+          "creative",
+          "adventure",
+          "spectator"
+        ]
+      },
+      "Item": {
+        "description": "A stack of items. An empty slot is `None` wherever items are listed.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "description": "Such as `minecraft:diamond`; the server also takes `diamond`.",
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "default": 1
+          },
+          "components": {
+            "description": "Vanilla item components as in `/give`, by name: `minecraft:unbreakable` → `{}`.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "description": "Values of plugins, which stay with the item and which players do not see.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "BlockPos": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "y": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "z": {
+            "type": "integer",
+            "format": "int32"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "z"
+        ]
+      },
+      "Block": {
+        "description": "A block with its properties, such as `minecraft:oak_log[axis=y]`.",
+        "type": "string"
+      },
+      "WorldSource": {
+        "description": "What a new World is made of. Since 1.1.",
+        "oneOf": [
+          {
+            "description": "`normal`, `flat`, `empty`, `nether` or `end`. Without a seed it is a random one.",
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "const": "terrain"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "seed": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64"
+              }
+            },
+            "required": [
+              "from",
+              "kind"
+            ]
+          },
+          {
+            "description": "A file in `schematics/`.",
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "const": "schematic"
+              },
+              "file": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "file"
+            ]
+          },
+          {
+            "description": "Like another World of this Instance is right now.",
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "const": "world"
+              },
+              "world": {
+                "$ref": "#/$defs/World"
+              }
+            },
+            "required": [
+              "from",
+              "world"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "error": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Error",
+    "description": "What went wrong, for the program and for people.",
+    "type": "object",
+    "properties": {
+      "code": {
+        "$ref": "#/$defs/ErrorCode"
+      },
+      "message": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "code",
+      "message"
+    ],
+    "$defs": {
+      "ErrorCode": {
+        "oneOf": [
+          {
+            "description": "The player left, the menu closed, or nothing has that name.",
+            "type": "string",
+            "const": "gone"
+          },
+          {
+            "description": "The plugin was not given access to this.",
+            "type": "string",
+            "const": "forbidden"
+          },
+          {
+            "description": "An argument makes no sense.",
+            "type": "string",
+            "const": "invalid"
+          },
+          {
+            "description": "Not possible from here, such as touching the world in a background job.",
+            "type": "string",
+            "const": "unavailable"
+          },
+          {
+            "description": "Too much is going on already. Try again later.",
+            "type": "string",
+            "const": "busy"
+          },
+          {
+            "description": "Stored data changed in the meantime.",
+            "type": "string",
+            "const": "conflict"
+          },
+          {
+            "description": "A plugin gave this error.",
+            "type": "string",
+            "const": "failed"
+          },
+          {
+            "description": "The server does not know this operation: it is older than the plugin.",
+            "type": "string",
+            "const": "unsupported"
+          }
+        ]
+      }
+    }
+  }
+}

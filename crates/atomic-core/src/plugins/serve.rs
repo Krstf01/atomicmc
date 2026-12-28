@@ -275,6 +275,10 @@ impl InWorld<'_> {
         }
         match request {
             Request::Stats => ok(self.rt.stats(self.g)),
+            Request::Timings => {
+                let latest = self.rt.home.as_ref().and_then(|home| home.watch.latest());
+                ok(latest.ok_or_else(|| Error::new(ErrorCode::Unavailable, "Nothing was measured yet. Ask again in the next tick"))?)
+            }
             Request::Spawn => ok(values::api_pos(self.g.spawn_point(atomic_world::Dimension::OVERWORLD))),
             Request::Players => ok(self.g.players.values().map(values::player).collect::<Vec<_>>()),
             Request::Player { player } => {

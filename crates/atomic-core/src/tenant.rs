@@ -25,7 +25,7 @@ use crate::mob_ai::{
 };
 use crate::layout::{Instance, Layout};
 use crate::permissions::{Place, SKIP_WHITELIST};
-use crate::plugins::{Pace, Return, Room, Sidebar, copies::Copies};
+use crate::plugins::{Pace, Return, Room, Sidebar, Watch, copies::Copies};
 use crate::panel::{now_epoch, AccessLists, ConsoleLine, TenantSettings};
 use crate::saver::{SaveJob, Saver};
 use crate::survival_persist::{
@@ -88,6 +88,8 @@ pub struct SubsystemTimings {
     pub env_fight_ns: u64,
     pub env_campfires_ns: u64,
     pub env_effects_ns: u64,
+    pub plugins_ns: u64,
+    pub tracking_ns: u64,
 }
 
 fn profile_elapsed(start: Option<Instant>) -> u64 {
@@ -110,6 +112,7 @@ pub struct Home {
     pub(crate) instance: RwLock<Arc<Instance>>,
     pub room: Arc<Room>,
     pub pace: Pace,
+    pub watch: Watch,
     /// The configuration does not have it any more. Its players go to the entry Service, and then it falls asleep.
     pub(crate) closing: AtomicBool,
 }
@@ -117,7 +120,7 @@ pub struct Home {
 impl Home {
     pub(crate) fn new(layout: Arc<Layout>, instance: Arc<Instance>, place: Arc<Place>) -> Self {
         let (instance, room) = (RwLock::new(instance), Room::new(place));
-        Self { layout, instance, room, pace: Pace::default(), closing: AtomicBool::new(false) }
+        Self { layout, instance, room, pace: Pace::default(), watch: Watch::default(), closing: AtomicBool::new(false) }
     }
 
     pub fn place(&self) -> Arc<Place> {
@@ -2451,7 +2454,9 @@ impl TenantRuntime {
         let mut timings = SubsystemTimings { lock_wait_ns: profile_elapsed(lock_start), ..Default::default() };
         let mut chunk_jobs = Vec::new();
         self.last_active_tick.store(global_tick, Ordering::Relaxed);
+        let plugins = profile.then(Instant::now);
         self.tick_plugins(&mut guard);
+        timings.plugins_ns += profile_elapsed(plugins);
         self.clear_out(&guard);
         {
             let g = &*guard;
@@ -3113,7 +3118,9 @@ impl TenantRuntime {
         // Whatever pushed them, players are carried along once everything else has moved.
         self.carry_players(&mut guard);
         self.tick_shoulders(&mut guard);
+        let tracking = profile.then(Instant::now);
         self.track_entities(&mut guard);
+        timings.tracking_ns += profile_elapsed(tracking);
         // ServerPlayer.doTick: health and experience when they changed
         for p in guard.players.values_mut() {
             if p.vitals.dirty_xp {

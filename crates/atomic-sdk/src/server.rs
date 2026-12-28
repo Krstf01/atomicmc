@@ -1,7 +1,7 @@
 //! The Instance this copy of the plugin runs in.
 
 use crate::rt::{ask, tell};
-use crate::{BlockPos, CommandResult, Level, Player, Result, Snapshot, Stats, Text};
+use crate::{BlockPos, CommandResult, Level, Player, Result, Snapshot, Stats, Text, Timings};
 use atomic_plugin_api::Request;
 
 /// Everybody in this Instance.
@@ -22,6 +22,12 @@ pub fn broadcast(text: impl Into<Text>) {
 /// How the Instance is doing.
 pub fn stats() -> Stats {
     ask(&Request::Stats).unwrap_or_default()
+}
+
+/// Where the time of the latest tick went. The server only measures it while a plugin asks: the first call fails with
+/// `Unavailable`, and so does the next one after two seconds without any.
+pub fn timings() -> Result<Timings> {
+    ask(&Request::Timings)
 }
 
 /// Where players appear for the first time in the first World. `/setworldspawn` can move it. Not known in a

@@ -112,6 +112,18 @@ pub struct Stats {
     pub network_players: u32,
 }
 
+/// Where the time of one tick went.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Timings {
+    /// Which one it was. Counts up with every tick of the server, also while the game is frozen.
+    pub tick: u64,
+    /// Milliseconds for the whole tick.
+    pub total: f64,
+    /// Milliseconds by name, such as `mobs`. Together they are the total. Later servers may tell more parts apart.
+    pub parts: BTreeMap<String, f64>,
+}
+
 /// What a background job sees of its Instance, as it was when the job was handed over.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
