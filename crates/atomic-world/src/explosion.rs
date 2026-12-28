@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use crate::blocks;
 use crate::fluids::Fluid;
 use crate::overlay::TenantWorld;
-use crate::physics::{clip_blocks, Aabb};
+use crate::physics::{clip_states, Aabb};
 
 /// Ray increments (0.3 long) through the shell of a 16³ grid.
 fn rays() -> &'static [[f64; 3]] {
@@ -102,8 +102,47 @@ pub fn exploded_positions(w: &mut TenantWorld, center: [f64; 3], radius: f32, fi
     out
 }
 
-/// `getSeenFraction`: share of the target's box visible from the explosion center.
-pub fn seen_fraction(w: &TenantWorld, center: [f64; 3], bb: &Aabb) -> f32 {
+/// Blocks around an explosion, each read once: in a pile of TNT, thousands of entities look at the same ones.
+pub struct Sight {
+    center: [f64; 3],
+    /// Lowest corner.
+    from: [i32; 3],
+    side: i32,
+    /// `u16::MAX` where nobody looked yet.
+    states: Vec<u16>,
+}
+
+impl Sight {
+    /// `reach` is how far entities feel the explosion.
+    pub fn new(center: [f64; 3], reach: f64) -> Self {
+        // Large mobs stick out a little. What is further away is read from the world.
+        let r = (reach.ceil() as i32 + 2).clamp(1, 16);
+        Sight { center, from: center.map(|c| c.floor() as i32 - r), side: 2 * r + 1, states: Vec::new() }
+    }
+
+    fn state(&mut self, w: &TenantWorld, p: BlockPos) -> u16 {
+        let d = [p.x - self.from[0], p.y - self.from[1], p.z - self.from[2]];
+        if d.iter().any(|d| !(0..self.side).contains(d)) {
+            return w.get_block(p);
+        }
+        if self.states.is_empty() {
+            self.states = vec![u16::MAX; (self.side * self.side * self.side) as usize];
+        }
+        let known = &mut self.states[((d[1] * self.side + d[2]) * self.side + d[0]) as usize];
+        if *known == u16::MAX {
+            *known = w.get_block(p);
+        }
+        *known
+    }
+
+    /// `getSeenFraction`: share of the target's box visible from the explosion center.
+    pub fn seen(&mut self, w: &TenantWorld, bb: &Aabb) -> f32 {
+        let center = self.center;
+        seen_fraction(bb, |from| clip_states(|p| self.state(w, p), from, center).is_none())
+    }
+}
+
+fn seen_fraction(bb: &Aabb, mut sees: impl FnMut([f64; 3]) -> bool) -> f32 {
     let d = [bb.max[0] - bb.min[0], bb.max[1] - bb.min[1], bb.max[2] - bb.min[2]];
     let inc = [1.0 / (d[0] * 2.0 + 1.0), 1.0 / (d[1] * 2.0 + 1.0), 1.0 / (d[2] * 2.0 + 1.0)];
     let ox = (1.0 - (1.0 / inc[0]).floor() * inc[0]) * 0.5 + bb.min[0];
@@ -117,7 +156,7 @@ pub fn seen_fraction(w: &TenantWorld, center: [f64; 3], bb: &Aabb) -> f32 {
             while dz <= 1.0 {
                 total += 1;
                 let from = [ox + dx * d[0], bb.min[1] + dy * d[1], oz + dz * d[2]];
-                if clip_blocks(w, from, center).is_none() {
+                if sees(from) {
                     missed += 1;
                 }
                 dz += inc[2];
@@ -132,6 +171,39 @@ pub fn seen_fraction(w: &TenantWorld, center: [f64; 3], bb: &Aabb) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What entities see does not depend on who looked before.
+    #[test]
+    fn sight_is_what_the_world_says() {
+        let interner = crate::section::SectionInterner::new();
+        let mut w = TenantWorld::flat(7);
+        let mut seed = 1u64;
+        let mut rnd = move |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        let states = [blocks::STONE, blocks::SAND, 11000, 4000, 8000];
+        for _ in 0..900 {
+            let p = BlockPos::new(rnd(24) as i32 - 12, 100 + rnd(24) as i32 - 12, rnd(24) as i32 - 12);
+            w.set_block_with_events(p, states[rnd(5) as usize], 1, &interner);
+        }
+        let (mut some, mut all) = (0, 0);
+        for _ in 0..40 {
+            let mut at = |n: u64| rnd(n * 1000) as f64 / 1000.0 - n as f64 / 2.0;
+            let center = [at(8), 100.0 + at(8), at(8)];
+            let mut sight = Sight::new(center, 8.0);
+            for size in [0.25, 0.98, 4.0] {
+                for _ in 0..20 {
+                    let bb = Aabb::of_entity(center[0] + at(14), center[1] + at(14), center[2] + at(14), size, size);
+                    let plain = seen_fraction(&bb, |from| crate::physics::clip_blocks(&w, from, center).is_none());
+                    assert_eq!(sight.seen(&w, &bb), plain);
+                    some += (plain > 0.0 && plain < 1.0) as i32;
+                    all += (plain == 1.0) as i32;
+                }
+            }
+        }
+        assert!(some > 100 && all > 10, "{some} {all}");
+    }
 
     #[test]
     fn ray_shell() {

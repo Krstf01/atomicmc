@@ -61,6 +61,9 @@ use std::sync::Arc;
 use std::time::Instant;
 use uuid::Uuid;
 
+/// `max-tnt-per-tick` of Spigot, for each dimension. The others wait where they are, with their fuse.
+const MAX_TNT_TICKS: u32 = 100;
+
 #[derive(Debug, Default, Clone, Copy, Serialize)]
 pub struct SubsystemTimings {
     pub fluids_ns: u64,
@@ -2824,6 +2827,7 @@ impl TenantRuntime {
         // 4. Primed TNT (PrimedTnt.tick: gravity, move, drag, fuse) & explosions
         if !guard.primed_tnts.is_empty() {
             let mut exploded = Vec::new();
+            let mut ticked = FxHashMap::<Dimension, u32>::default();
             {
                 let TenantInner { primed_tnts, worlds, .. } = &mut *guard;
                 let mut i = 0;
@@ -2833,6 +2837,14 @@ impl TenantRuntime {
                         continue;
                     };
                     let t = &mut primed_tnts[i];
+                    if w.awake(t.x, t.z) {
+                        let n = ticked.entry(t.dimension).or_default();
+                        *n += 1;
+                        if *n > MAX_TNT_TICKS {
+                            i += 1;
+                            continue;
+                        }
+                    }
                     if crate::vanilla::entity_tick::tick_tnt(w, t) {
                         exploded.push(primed_tnts.remove(i));
                         continue;

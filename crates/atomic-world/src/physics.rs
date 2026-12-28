@@ -157,7 +157,18 @@ fn clip_shape(boxes: &[[f64; 6]], pos: BlockPos, from: [f64; 3], to: [f64; 3]) -
 
 /// `Level.clip` with `ClipContext.Block.COLLIDER` and `Fluid.NONE`.
 pub fn clip_blocks(world: &TenantWorld, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
-    traverse_blocks(from, to, |p| clip_shape(atomic_data::collision_boxes(world.get_block(p)), p, from, to))
+    clip_states(|p| world.get_block(p), from, to)
+}
+
+/// [`clip_blocks`] through blocks somebody already knows.
+pub fn clip_states(mut state: impl FnMut(BlockPos) -> u16, from: [f64; 3], to: [f64; 3]) -> Option<BlockHit> {
+    traverse_blocks(from, to, |p| {
+        let st = state(p);
+        if blocks::is_air(st) {
+            return None;
+        }
+        clip_shape(atomic_data::collision_boxes(st), p, from, to)
+    })
 }
 
 /// `Level.clip` with `ClipContext.Block.OUTLINE` and the given fluid mode (player picking).
@@ -195,7 +206,7 @@ pub fn in_line(world: &TenantWorld, from: [f64; 3], to: [f64; 3], is: impl Fn(u1
 }
 
 /// `BlockGetter.traverseBlocks`.
-fn traverse_blocks(from: [f64; 3], to: [f64; 3], test: impl Fn(BlockPos) -> Option<BlockHit>) -> Option<BlockHit> {
+fn traverse_blocks(from: [f64; 3], to: [f64; 3], mut test: impl FnMut(BlockPos) -> Option<BlockHit>) -> Option<BlockHit> {
     if from == to {
         return None;
     }
@@ -203,7 +214,7 @@ fn traverse_blocks(from: [f64; 3], to: [f64; 3], test: impl Fn(BlockPos) -> Opti
     let end = lerp(-1.0e-7, to, from);
     let start = lerp(-1.0e-7, from, to);
     let mut c = [start[0].floor() as i32, start[1].floor() as i32, start[2].floor() as i32];
-    let check = |c: [i32; 3]| test(BlockPos::new(c[0], c[1], c[2]));
+    let mut check = |c: [i32; 3]| test(BlockPos::new(c[0], c[1], c[2]));
     if let Some(h) = check(c) {
         return Some(h);
     }

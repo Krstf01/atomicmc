@@ -186,11 +186,26 @@ def _sc_cobweb_slowdown(ctx: ScenarioContext) -> None:
     ctx.record_check("pig_in_cobweb_15t", pos, kind="tolerance", eps=0.15)
 
 
+def _sc_tnt_limit(ctx: ScenarioContext) -> None:
+    """Only 100 lit TNT tick at a time (`max-tnt-per-tick`), oldest first; the others keep their fuse."""
+    for i in range(130):
+        x, z = ctx.ox + i % 13 + 0.5, ctx.oz + i // 13 + 0.5
+        ctx.bot.send_command(f"summon tnt {x} {ctx.oy + 20} {z} {{fuse:10,NoGravity:1b,explosion_power:0f,Tags:[n{i}]}}")
+    ctx.ask("time query gametime")
+    left = []
+    for _ in range(6):
+        ctx.step_ticks(4)
+        fuses = [re.findall(r"(-?\d+)s", str(ctx.ask(f"data get entity @e[type=tnt,tag=n{i},limit=1] fuse"))) for i in (0, 99, 100, 129)]
+        left.append([ctx.ask("execute if entity @e[type=tnt]"), fuses])
+    ctx.record_check("lit_tnt_and_fuses", left, kind="exact")
+
+
 def get_scenarios() -> list[Scenario]:
     return [
         Scenario(id="phys_item_gravity_drag", category="entities_physics", description="Item gravity (0.04) and drag (0.98) per-tick trajectory", run_fn=_sc_item_gravity_and_drag_per_tick),
         Scenario(id="phys_falling_sand", category="entities_physics", description="Falling sand entity trajectory and landing", run_fn=_sc_falling_block_gravity_per_tick),
         Scenario(id="phys_tnt_80t_explosion", category="entities_physics", description="TNT 80-tick fuse timing and block destruction", run_fn=_sc_tnt_80t_fuse_and_explosion),
+        Scenario(id="phys_tnt_limit", category="entities_physics", description="At most 100 lit TNT tick at a time", run_fn=_sc_tnt_limit),
         Scenario(id="phys_arrow_trajectory", category="entities_physics", description="Arrow ballistic gravity (0.05) and air drag (0.99)", run_fn=_sc_arrow_ballistic_trajectory),
         Scenario(id="phys_ender_pearl_tp_damage", category="entities_physics", description="Ender pearl throw teleports player and deals 5 damage", run_fn=_sc_ender_pearl_teleport_and_damage),
         Scenario(id="phys_projectiles_motion", category="entities_physics", description="Snowball and trident projectile physics", run_fn=_sc_snowball_egg_trident_spawn),
