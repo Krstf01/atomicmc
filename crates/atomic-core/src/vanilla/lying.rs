@@ -246,3 +246,23 @@ impl TenantRuntime {
         o.health > 0
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vanilla::living::damage_id;
+
+    #[test]
+    fn things_withstand_what_they_should() {
+        let hurt = |item: &str, by: &str| {
+            let id = atomic_data::item_id_by_name(item).unwrap();
+            can_be_hurt(&ItemStack::new(id as i32, 1), damage_id(by))
+        };
+        for by in ["explosion", "player_explosion", "fireworks", "bad_respawn_point"] {
+            assert!(!hurt("nether_star", by) && hurt("netherite_ingot", by) && hurt("stone", by), "{by}");
+        }
+        for by in ["lava", "in_fire", "on_fire"] {
+            assert!(!hurt("netherite_ingot", by) && hurt("nether_star", by) && hurt("stone", by), "{by}");
+        }
+    }
+}
