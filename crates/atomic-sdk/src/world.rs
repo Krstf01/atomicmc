@@ -1,5 +1,5 @@
 use crate::rt::ask;
-use crate::{Block, BlockPos, Dimension, Position, Result};
+use crate::{Block, BlockPos, Dimension, Position, Result, Space, World};
 use atomic_plugin_api::Request;
 use serde::{Deserialize, Serialize};
 
@@ -20,9 +20,33 @@ pub trait DimensionExt {
     fn read(&self, area: Area) -> Result<atomic_plugin_api::Area>;
 }
 
+/// The dimensions of the first World.
 impl DimensionExt for Dimension {
     fn block(&self, pos: BlockPos) -> Result<Block> {
-        ask(&Request::Block { dimension: *self, pos })
+        World::FIRST.at(*self).block(pos)
+    }
+
+    fn set_block(&self, pos: BlockPos, block: impl Into<Block>) -> Result<bool> {
+        World::FIRST.at(*self).set_block(pos, block)
+    }
+
+    fn set_blocks(&self, blocks: Vec<(BlockPos, Block)>) -> Result<bool> {
+        World::FIRST.at(*self).set_blocks(blocks)
+    }
+
+    fn fill(&self, area: Area, block: impl Into<Block>) -> Result<u32> {
+        World::FIRST.at(*self).fill(area, block)
+    }
+
+    fn read(&self, area: Area) -> Result<atomic_plugin_api::Area> {
+        World::FIRST.at(*self).read(area)
+    }
+}
+
+/// The dimensions of any World, such as `position.space()`.
+impl DimensionExt for Space {
+    fn block(&self, pos: BlockPos) -> Result<Block> {
+        ask(&Request::Block { world: self.world, dimension: self.dimension, pos })
     }
 
     fn set_block(&self, pos: BlockPos, block: impl Into<Block>) -> Result<bool> {
@@ -30,15 +54,15 @@ impl DimensionExt for Dimension {
     }
 
     fn set_blocks(&self, blocks: Vec<(BlockPos, Block)>) -> Result<bool> {
-        ask(&Request::SetBlocks { dimension: *self, blocks })
+        ask(&Request::SetBlocks { world: self.world, dimension: self.dimension, blocks })
     }
 
     fn fill(&self, area: Area, block: impl Into<Block>) -> Result<u32> {
-        ask(&Request::Fill { dimension: *self, from: area.from, to: area.to, block: block.into() })
+        ask(&Request::Fill { world: self.world, dimension: self.dimension, from: area.from, to: area.to, block: block.into() })
     }
 
     fn read(&self, area: Area) -> Result<atomic_plugin_api::Area> {
-        ask(&Request::ReadArea { dimension: *self, from: area.from, to: area.to })
+        ask(&Request::ReadArea { world: self.world, dimension: self.dimension, from: area.from, to: area.to })
     }
 }
 
@@ -94,7 +118,7 @@ impl Area {
             && (self.from.z..=self.to.z).contains(&pos.z)
     }
 
-    /// Ignores the dimension.
+    /// Ignores the World and the dimension.
     pub fn contains_position(&self, position: &Position) -> bool {
         self.contains(position.block())
     }

@@ -532,7 +532,7 @@ impl TenantRuntime {
         let (x, y, z) = (span(p.x, q.x), span(p.y, q.y), span(p.z, q.z));
         let len = |s: (i32, i32)| (s.1 - s.0 + 1) as i64;
         let volume = len(x) * len(y) * len(z);
-        let limit = g.gamerules.get_int(GameRules::index_of("commandModificationBlockLimit").unwrap_or(26)) as i64;
+        let limit = g.rules(src.dim).get_int(GameRules::index_of("commandModificationBlockLimit").unwrap_or(26)) as i64;
         if volume > limit {
             return Err(tr("fillbiome.toobig", vec![n(limit), n(volume)]));
         }
@@ -863,37 +863,43 @@ impl TenantInner {
         if self.players.values().any(|p| p.dimension == dim && near(p.center_chunk.x, p.center_chunk.z, p.view_distance + 2)) {
             return true;
         }
-        let radius = self.gamerules.get_int(GameRules::index_of("spawnChunkRadius").unwrap_or(0));
-        if dim == Dimension::Overworld && radius > 0 {
-            let s = self.spawn_point();
+        let radius = self.rules(dim).get_int(GameRules::index_of("spawnChunkRadius").unwrap_or(0));
+        if dim == Dimension::OVERWORLD && radius > 0 {
+            let s = self.spawn_point(dim);
             if near(s.x >> 4, s.z >> 4, radius + 1) {
                 return true;
             }
         }
-        self.state.forced.contains(&(dim as u8, c.x, c.z))
+        self.state.forced.contains(&(dim, c.x, c.z))
     }
 
-    /// Painted biomes are kept with what commands set up.
+    /// Painted biomes of the first World are kept with what commands set up.
     fn keep_painted(&mut self) {
-        let mut l = Vec::new();
-        for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
-            for ((c, s), b) in self.world_for(dim).into_iter().flat_map(|w| &w.painted) {
-                let quarts = match b {
-                    SectionBiomes::Uniform(b) => vec![*b],
-                    SectionBiomes::Mixed(q) => q.to_vec(),
-                };
-                // By name: numbers change between versions.
-                let names = quarts.into_iter().map(|b| biome_name(b).to_string()).collect();
-                l.push((dim as u8, c.x, c.z, *s, names));
-            }
-        }
-        self.state.painted = l;
+        let first = [Some(&self.worlds.first), self.worlds.nether.as_deref(), self.worlds.end.as_deref()];
+        self.state.painted = keep_painted(first.into_iter().flatten());
         self.survival_dirty = true;
     }
 }
 
+/// Painted biomes as they are saved.
+pub fn keep_painted<'a>(worlds: impl Iterator<Item = &'a atomic_world::overlay::TenantWorld>) -> crate::worlds::save::Painted {
+    let mut l = Vec::new();
+    for w in worlds {
+        for ((c, s), b) in &w.painted {
+            let quarts = match b {
+                SectionBiomes::Uniform(b) => vec![*b],
+                SectionBiomes::Mixed(q) => q.to_vec(),
+            };
+            // By name: numbers change between versions.
+            let names = quarts.into_iter().map(|b| biome_name(b).to_string()).collect();
+            l.push((w.dimension.kind as u8, c.x, c.z, *s, names));
+        }
+    }
+    l
+}
+
 /// Painted biomes of a dimension.
-pub fn painted(l: &[(u8, i32, i32, u8, Vec<String>)], dim: Dimension) -> rustc_hash::FxHashMap<(ChunkPos, u8), SectionBiomes> {
+pub fn painted(l: &[(u8, i32, i32, u8, Vec<String>)], kind: atomic_world::DimensionKind) -> rustc_hash::FxHashMap<(ChunkPos, u8), SectionBiomes> {
     let one = |names: &[String]| match names {
         [b] => SectionBiomes::Uniform(biome_id(b)),
         l => {
@@ -902,5 +908,5 @@ pub fn painted(l: &[(u8, i32, i32, u8, Vec<String>)], dim: Dimension) -> rustc_h
             SectionBiomes::from_quarts(&q)
         }
     };
-    l.iter().filter(|p| p.0 == dim as u8).map(|p| ((ChunkPos::new(p.1, p.2), p.3), one(&p.4))).collect()
+    l.iter().filter(|p| p.0 == kind as u8).map(|p| ((ChunkPos::new(p.1, p.2), p.3), one(&p.4))).collect()
 }

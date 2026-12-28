@@ -343,7 +343,7 @@ impl Cx<'_> {
 
     /// `level.canSeeSky(pos)`
     pub fn sky(&self, p: BlockPos) -> bool {
-        self.dim == atomic_world::Dimension::Overworld && self.w().light_at(p).0 >= 15
+        self.dim.is_overworld() && self.w().light_at(p).0 >= 15
     }
 
     pub fn tick_nav(&mut self) {

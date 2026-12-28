@@ -121,7 +121,7 @@ impl TenantRuntime {
         if src == super::command_blocks::BLOCK {
             return self.block_hears(g, msg, false, broadcast);
         }
-        let feedback = g.gamerules.get_bool(rule::SEND_COMMAND_FEEDBACK);
+        let feedback = g.rules(g.command_dimension(src)).get_bool(rule::SEND_COMMAND_FEEDBACK);
         if !feedback {
             return;
         }
@@ -173,11 +173,33 @@ impl TenantRuntime {
         }
     }
 
-    fn sync_time(&self, g: &TenantInner) {
-        let daylight = g.gamerules.get_bool(rule::DO_DAYLIGHT_CYCLE);
-        let pkt = encode_update_time(g.meta.world_age, g.meta.time_of_day, daylight, self.compression);
+    pub(crate) fn sync_time(&self, g: &TenantInner) {
         for p in g.players.values() {
-            let _ = p.tx.try_send(pkt.clone());
+            let daylight = g.rules(p.dimension).get_bool(rule::DO_DAYLIGHT_CYCLE);
+            let _ = p.tx.try_send(encode_update_time(g.meta.world_age, g.day_time(p.dimension), daylight, self.compression));
+        }
+    }
+
+    /// Tell every client about a game rule it has to know.
+    pub(crate) fn sync_rule(&self, g: &TenantInner, idx: usize) {
+        let comp = self.compression;
+        for p in g.players.values() {
+            let on = g.rules(p.dimension).get_bool(idx);
+            let _ = p.tx.try_send(match RULES[idx].0 {
+                "doImmediateRespawn" => encode_game_event(11, on as u8 as f32, comp),
+                "doLimitedCrafting" => encode_game_event(12, on as u8 as f32, comp),
+                "reducedDebugInfo" => encode_entity_event(p.entity_id, if on { 22 } else { 23 }, comp),
+                _ => break,
+            });
+        }
+        if idx == rule::DO_DAYLIGHT_CYCLE {
+            self.sync_time(g);
+        }
+    }
+
+    pub(crate) fn sync_difficulty(&self, g: &TenantInner) {
+        for p in g.players.values() {
+            let _ = p.tx.try_send(encode_change_difficulty(g.difficulty(p.dimension), false, self.compression));
         }
     }
 
@@ -320,13 +342,14 @@ impl TenantRuntime {
     }
 
     fn cmd_time(&self, g: &mut TenantInner, src: i32, line: &str, a: &[&str]) {
-        let day_time = |g: &TenantInner| g.meta.time_of_day.rem_euclid(24_000) as i32;
+        let dim = g.command_dimension(src);
+        let day_time = |g: &TenantInner| g.day_time(dim).rem_euclid(24_000) as i32;
         match a {
             ["query", what] => {
                 let v: Option<i64> = match *what {
                     "daytime" => Some(day_time(g) as i64),
                     "gametime" => Some(g.meta.world_age % 2_147_483_647),
-                    "day" => Some((g.meta.time_of_day / 24_000) % 2_147_483_647),
+                    "day" => Some((g.day_time(dim) / 24_000) % 2_147_483_647),
                     _ => None,
                 };
                 match v {
@@ -347,7 +370,7 @@ impl TenantRuntime {
                 };
                 match named.or_else(|| parse_time_argument(t, 0)) {
                     Some(v) => {
-                        g.meta.time_of_day = v as i64;
+                        *g.day_time_mut(dim) = v as i64;
                         self.sync_time(g);
                         g.result = Some(day_time(g));
                         self.cmd_success(g, src, Text::tr("commands.time.set", vec![int(v)]), true);
@@ -357,7 +380,7 @@ impl TenantRuntime {
             }
             ["add", t] => match parse_time_argument(t, 0) {
                 Some(v) => {
-                    g.meta.time_of_day += v as i64;
+                    *g.day_time_mut(dim) += v as i64;
                     self.sync_time(g);
                     let dt = day_time(g);
                     g.result = Some(dt);
@@ -375,31 +398,26 @@ impl TenantRuntime {
             return;
         };
         let name = RULES[idx].0;
+        let dim = g.command_dimension(src);
         match a {
             [_] => {
-                let v = g.gamerules.display(idx);
+                let v = g.rules(dim).display(idx);
                 g.result = Some(v.parse().unwrap_or((v == "true") as i32));
                 self.cmd_success(g, src, Text::tr("commands.gamerule.query", vec![Text::lit(name), Text::lit(v)]), false);
             }
             [_, raw] => {
-                if g.gamerules.set_from_str(idx, raw).is_err() {
+                let Some(value) = GameRules::value_of(idx, raw) else {
                     self.unknown_or_incomplete(g, src, line, line.len());
                     return;
+                };
+                // In the first World it is a rule of the Instance, which others without one of their own follow.
+                if dim.world.is_first() {
+                    g.gamerules.set(idx, value);
+                    self.sync_rule(g, idx);
+                } else if let Err(why) = self.change_world(g, dim.world, |c| c.own.set_rule(idx, Some(value))) {
+                    return self.cmd_failure(g, src, Text::lit(why));
                 }
-                let on = g.gamerules.get_bool(idx);
-                let comp = self.compression;
-                for p in g.players.values() {
-                    let _ = p.tx.try_send(match RULES[idx].0 {
-                        "doImmediateRespawn" => encode_game_event(11, on as u8 as f32, comp),
-                        "doLimitedCrafting" => encode_game_event(12, on as u8 as f32, comp),
-                        "reducedDebugInfo" => encode_entity_event(p.entity_id, if on { 22 } else { 23 }, comp),
-                        _ => break,
-                    });
-                }
-                if idx == rule::DO_DAYLIGHT_CYCLE {
-                    self.sync_time(g);
-                }
-                let v = g.gamerules.display(idx);
+                let v = g.rules(dim).display(idx);
                 g.result = Some(v.parse().unwrap_or((v == "true") as i32));
                 self.cmd_success(g, src, Text::tr("commands.gamerule.set", vec![Text::lit(name), Text::lit(v)]), true);
             }
@@ -408,22 +426,24 @@ impl TenantRuntime {
     }
 
     fn cmd_difficulty(&self, g: &mut TenantInner, src: i32, line: &str, a: &[&str]) {
+        let dim = g.command_dimension(src);
         match a {
             [] => {
-                let d = g.settings.difficulty;
+                let d = g.difficulty(dim);
                 g.result = Some(d as i32);
                 self.cmd_success(g, src, Text::tr("commands.difficulty.query", vec![difficulty_display(d)]), false);
             }
             [k] => match difficulty_from_key(k) {
-                Some(d) if d == g.settings.difficulty => {
+                Some(d) if d == g.difficulty(dim) => {
                     self.cmd_failure(g, src, Text::tr("commands.difficulty.failure", vec![Text::lit(*k)]));
                 }
                 Some(d) => {
-                    g.settings.difficulty = d;
-                    g.access_dirty = true;
-                    let pkt = encode_change_difficulty(d, false, self.compression);
-                    for p in g.players.values() {
-                        let _ = p.tx.try_send(pkt.clone());
+                    if dim.world.is_first() {
+                        g.settings.difficulty = d;
+                        g.access_dirty = true;
+                        self.sync_difficulty(g);
+                    } else if let Err(why) = self.change_world(g, dim.world, |c| c.own.difficulty = Some(d)) {
+                        return self.cmd_failure(g, src, Text::lit(why));
                     }
                     g.result = Some(0);
                     self.cmd_success(g, src, Text::tr("commands.difficulty.success", vec![difficulty_display(d)]), true);
@@ -449,7 +469,8 @@ impl TenantRuntime {
         };
         let lasts = time.unwrap_or_else(|| g.sample(range));
         let clear = *kind == "clear";
-        g.state.weather.set(if clear { lasts } else { 0 }, if clear { 0 } else { lasts }, !clear, *kind == "thunder");
+        let dim = g.command_dimension(src);
+        g.weather_mut(dim).set(if clear { lasts } else { 0 }, if clear { 0 } else { lasts }, !clear, *kind == "thunder");
         g.survival_dirty = true;
         g.result = Some(time.unwrap_or(-1));
         self.cmd_success(g, src, Text::tr(key, vec![]), true);

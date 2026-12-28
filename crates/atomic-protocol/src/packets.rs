@@ -293,16 +293,17 @@ pub struct LoginInfo {
     pub reduced_debug_info: bool,
     pub respawn_screen: bool,
     pub limited_crafting: bool,
+    /// Names of dimensions beside those of vanilla.
+    pub more_dimensions: Vec<&'static str>,
 }
 
 pub fn encode_login_play(l: &LoginInfo, spawn: &SpawnInfo, compression: Option<usize>) -> Bytes {
     build_packet(play_cb::LOGIN, compression, |w| {
         w.write_i32(l.entity_id);
         w.write_bool(l.hardcore);
-        w.write_varint(3); // Overworld, Nether, End
-        w.write_str("minecraft:overworld");
-        w.write_str("minecraft:the_nether");
-        w.write_str("minecraft:the_end");
+        let vanilla = ["minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"];
+        w.write_varint((vanilla.len() + l.more_dimensions.len()) as i32);
+        vanilla.iter().chain(&l.more_dimensions).for_each(|name| w.write_str(name));
         w.write_varint(l.max_players);
         w.write_varint(l.view_distance);
         w.write_varint(l.simulation_distance);

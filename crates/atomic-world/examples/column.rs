@@ -1,15 +1,15 @@
 //! Print reference vs generated blocks of columns. Usage: column <dump> x,z,y0,y1 ...
 use atomic_world::worldgen::pipeline::Generator;
-use atomic_world::Dimension;
+use atomic_world::DimensionKind;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let stem = std::path::Path::new(&a[0]).file_stem().unwrap().to_string_lossy().into_owned();
     let p: Vec<&str> = stem.split('_').collect();
     let dim = match p[0] {
-        "overworld" => Dimension::Overworld,
-        "nether" => Dimension::TheNether,
-        _ => Dimension::TheEnd,
+        "overworld" => DimensionKind::Overworld,
+        "nether" => DimensionKind::TheNether,
+        _ => DimensionKind::TheEnd,
     };
     let g = Generator::with_structures(dim, p[1].parse().unwrap(), p[4] == "s1");
     let data = std::fs::read(&a[0]).unwrap();

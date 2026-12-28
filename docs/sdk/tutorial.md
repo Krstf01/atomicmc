@@ -108,20 +108,20 @@ After a change to the configuration, type `plugins reload` in the console. Make 
 Players can place a diamond ore with Silk Touch and break it again. Remember where players place blocks, and do not pay for those. This has to last, so it goes into storage:
 
 ```rust,setup
-fn key(dimension: Dimension, pos: BlockPos) -> String {
-    format!("placed/{dimension:?}/{}/{}/{}", pos.x, pos.y, pos.z)
+fn key(world: World, dimension: Dimension, pos: BlockPos) -> String {
+    format!("placed/{world}/{dimension:?}/{}/{}/{}", pos.x, pos.y, pos.z)
 }
 
 app.after::<BlockPlace>(|e| {
     if e.block.is("diamond_ore") {
-        let _ = storage::set(&key(e.dimension, e.pos), &true);
+        let _ = storage::set(&key(e.world, e.dimension, e.pos), &true);
     }
 });
 app.after::<BlockBreak>(|e| {
     if !e.block.is("diamond_ore") {
         return;
     }
-    let key = key(e.dimension, e.pos);
+    let key = key(e.world, e.dimension, e.pos);
     if storage::get::<bool>(&key).ok().flatten().is_some() {
         let _ = storage::remove(&key);
         return;

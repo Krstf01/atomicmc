@@ -14,7 +14,7 @@ use atomic_protocol::items::ItemStack;
 use atomic_protocol::packets::{encode_system_chat_text, write_slot};
 use atomic_protocol::text::Text;
 use atomic_protocol::types::{build_packet, BlockPos, PacketWriter};
-use atomic_world::{vdata, Dimension};
+use atomic_world::{vdata, Dimension, DimensionKind};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -451,7 +451,7 @@ pub fn place_matches(g: &TenantInner, v: &Value, dim: Dimension, at: [f64; 3]) -
     if !(within(&p["x"], at[0]) && within(&p["y"], at[1]) && within(&p["z"], at[2])) {
         return false;
     }
-    if v["dimension"].as_str().is_some_and(|d| d != dim.registry_name().trim_start_matches("minecraft:")) {
+    if v["dimension"].as_str().is_some_and(|d| d != dim.kind.registry_name().trim_start_matches("minecraft:")) {
         return false;
     }
     let pos = BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
@@ -693,7 +693,7 @@ impl TenantRuntime {
         if !recipes.is_empty() {
             self.award_recipes(g, eid, &recipes);
         }
-        if let Some(d) = adv.display.as_ref().filter(|d| d.announce && g.gamerules.get_bool(rule::ANNOUNCE_ADVANCEMENTS)) {
+        if let Some(d) = adv.display.as_ref().filter(|d| d.announce && g.rules(g.players.get(&eid).map_or(Dimension::OVERWORLD, |p| p.dimension)).get_bool(rule::ANNOUNCE_ADVANCEMENTS)) {
             let who = g.entity_view(eid).map_or(Text::lit(""), |v| v.display_name());
             let key = ["task", "challenge", "goal"][d.frame as usize];
             let msg = Text::tr(format!("chat.type.advancement.{key}"), vec![who, name(a)]);
@@ -862,15 +862,16 @@ impl TenantRuntime {
         let Some(p) = g.players.get_mut(&eid) else { return };
         let to = p.dimension;
         // The place in the nether is told in overworld blocks.
-        let came = match (from, to) {
-            (Dimension::Overworld, Dimension::TheNether) => {
+        let came = match (from.kind, to.kind) {
+            (DimensionKind::Overworld, DimensionKind::TheNether) => {
                 p.adv.nether = Some(at);
                 None
             }
-            (Dimension::TheNether, Dimension::Overworld) => p.adv.nether.take(),
+            (DimensionKind::TheNether, DimensionKind::Overworld) => p.adv.nether.take(),
             _ => None,
         };
-        let bare = |d: Dimension| d.registry_name().trim_start_matches("minecraft:").to_string();
+        // In every World, the nether is the nether.
+        let bare = |d: Dimension| d.kind.registry_name().trim_start_matches("minecraft:").to_string();
         let (a, b) = (bare(from), bare(to));
         self.criterion(g, eid, "changed_dimension", &|_, w, _| {
             w["from"].as_str().is_none_or(|f| f == a) && w["to"].as_str().is_none_or(|t| t == b)

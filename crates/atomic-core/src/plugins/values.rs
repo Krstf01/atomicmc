@@ -6,25 +6,49 @@ use atomic_plugin_api::{self as api, Error, ErrorCode};
 use atomic_protocol::items::ItemStack;
 use atomic_protocol::text::Text;
 use atomic_protocol::types::BlockPos;
-use atomic_world::Dimension;
+use crate::worlds::config::Spot;
+use atomic_world::{Dimension, DimensionKind, World};
 
 fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::Invalid, message)
 }
 
-pub fn dimension(d: api::Dimension) -> Dimension {
-    match d {
-        api::Dimension::Overworld => Dimension::Overworld,
-        api::Dimension::TheNether => Dimension::TheNether,
-        api::Dimension::TheEnd => Dimension::TheEnd,
-    }
+/// A dimension of a World that is there.
+pub fn dimension(g: &TenantInner, world: api::World, d: api::Dimension) -> Result<Dimension, Error> {
+    let kind = match d {
+        api::Dimension::Overworld => DimensionKind::Overworld,
+        api::Dimension::TheNether => DimensionKind::TheNether,
+        api::Dimension::TheEnd => DimensionKind::TheEnd,
+    };
+    let own = World::named(world.name());
+    if g.worlds.has(own) { Ok(own.dimension(kind)) } else { Err(Error::new(ErrorCode::Gone, format!("There is no World {world}"))) }
 }
 
 pub fn api_dimension(d: Dimension) -> api::Dimension {
-    match d {
-        Dimension::Overworld => api::Dimension::Overworld,
-        Dimension::TheNether => api::Dimension::TheNether,
-        Dimension::TheEnd => api::Dimension::TheEnd,
+    match d.kind {
+        DimensionKind::Overworld => api::Dimension::Overworld,
+        DimensionKind::TheNether => api::Dimension::TheNether,
+        DimensionKind::TheEnd => api::Dimension::TheEnd,
+    }
+}
+
+pub fn api_world(d: Dimension) -> api::World {
+    api::World::named(d.world.name()).unwrap_or_default()
+}
+
+pub fn api_position(d: Dimension, at: Spot) -> api::Position {
+    api::Position { world: api_world(d), dimension: api_dimension(d), x: at.x, y: at.y, z: at.z, yaw: at.yaw, pitch: at.pitch }
+}
+
+pub fn world_info(g: &TenantInner, world: World) -> api::WorldInfo {
+    let (spawn, realm) = (g.arrival(world), g.worlds.realm(world));
+    let first = crate::worlds::config::WorldConfig { level: g.worlds.first.source.level, ..Default::default() };
+    api::WorldInfo {
+        world: api_world(spawn.dim),
+        kind: realm.map_or(&first, |r| &r.config).type_name().into(),
+        made_from: realm.and_then(|r| r.config.made_from.clone()),
+        spawn: api_position(spawn.dim, spawn.at),
+        players: g.players.values().filter(|p| p.dimension.world == world).count() as u32,
     }
 }
 
@@ -160,7 +184,7 @@ pub fn player(p: &ConnectedPlayer) -> api::Player {
 }
 
 pub fn position(p: &ConnectedPlayer) -> api::Position {
-    api::Position { dimension: api_dimension(p.dimension), x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch }
+    api::Position { world: api_world(p.dimension), dimension: api_dimension(p.dimension), x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch }
 }
 
 pub fn entity(g: &TenantInner, eid: i32) -> Option<api::Entity> {
@@ -170,7 +194,7 @@ pub fn entity(g: &TenantInner, eid: i32) -> Option<api::Entity> {
     }
     let e = g.entity_view(eid)?;
     let (yaw, pitch) = g.rotation(eid);
-    let position = api::Position { dimension: api_dimension(e.dim), x: e.pos.0, y: e.pos.1, z: e.pos.2, yaw, pitch };
+    let position = api::Position { world: api_world(e.dim), dimension: api_dimension(e.dim), x: e.pos.0, y: e.pos.1, z: e.pos.2, yaw, pitch };
     Some(api::Entity { id: eid, uuid: e.uuid, kind: format!("minecraft:{}", e.type_name), position, player: None })
 }
 

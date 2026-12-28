@@ -1,7 +1,7 @@
 //! `ProtoChunk`: dense chunk under construction with the generator's heightmaps.
 
 use super::level::HeightmapKind;
-use crate::{Dimension, SECTION_VOLUME};
+use crate::{DimensionKind, SECTION_VOLUME};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use std::sync::{Arc, OnceLock};
@@ -26,7 +26,7 @@ pub struct ProtoEntity {
 
 #[derive(Clone)]
 pub struct Proto {
-    pub dim: Dimension,
+    pub dim: DimensionKind,
     pub cx: i32,
     pub cz: i32,
     pub min_y: i32,
@@ -66,7 +66,7 @@ pub fn is_opaque(kind: usize, st: u16) -> bool {
 }
 
 impl Proto {
-    pub fn new(dim: Dimension, cx: i32, cz: i32) -> Self {
+    pub fn new(dim: DimensionKind, cx: i32, cz: i32) -> Self {
         let n = (dim.height() * 256) as usize;
         Proto {
             dim,

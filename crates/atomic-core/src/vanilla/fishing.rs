@@ -463,13 +463,13 @@ impl TenantRuntime {
     /// `FishingHook.catchingFish`
     fn catching(&self, g: &mut TenantInner, h: &mut Hook, dim: Dimension, p: [f64; 3], at: BlockPos, v: &mut [f64; 3]) {
         let above = BlockPos::new(at.x, at.y + 1, at.z);
-        let raining = g.raining;
+        let raining = g.raining(dim);
         let w = g.world_for_mut(dim);
         let mut n = 1;
         if w.rand_f32() < 0.25 && raining && atomic_world::behavior::raining_at(w, above) {
             n += 1;
         }
-        if w.rand_f32() < 0.5 && !(dim == Dimension::Overworld && w.light_at(above).0 >= 15) {
+        if w.rand_f32() < 0.5 && !(dim.is_overworld() && w.light_at(above).0 >= 15) {
             n -= 1;
         }
         let surface = p[1].floor() + 1.0;

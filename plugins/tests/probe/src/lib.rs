@@ -241,6 +241,36 @@ fn setup(app: &mut App) -> Result<()> {
         p.command("at").arg(arg::block_pos("pos")).arg(arg::dimension("dimension").optional()).run(|cx, (pos, d)| {
             cx.reply(format!("{pos} {d:?} {}", debug(d.unwrap_or_default().block(pos))));
         });
+        p.command("worlds").run(|cx, ()| {
+            let one = |w: WorldInfo| format!("{} {} {} {}", w.world, w.kind, w.spawn.block(), w.players);
+            cx.reply(worlds::list().into_iter().map(one).collect::<Vec<_>>().join("; "));
+        });
+        p.command("make").arg(arg::word("name")).arg(arg::word("from")).run(|cx, (name, from)| {
+            let world = World::named(&name)?;
+            let from = match worlds::get(&from) {
+                Ok(other) => WorldSource::copy_of(other.world),
+                Err(_) if from.ends_with(".schem") => WorldSource::schematic(from),
+                Err(_) => WorldSource::Terrain { kind: from, seed: Some(5) },
+            };
+            let player = cx.player.clone();
+            spawn(async move {
+                match worlds::create(world, from).await {
+                    Ok(made) => player.teleport(made.spawn).unwrap(),
+                    Err(e) => player.tell(debug(Err::<(), _>(e))),
+                }
+            });
+            Ok(())
+        });
+        p.command("mark").run(|cx, ()| {
+            let at = cx.player.info()?.position;
+            let below = at.block().offset(0, -1, 0);
+            at.space().set_block(below, "gold_block")?;
+            let same = Dimension::Overworld.block(below)?.is("gold_block");
+            cx.reply(format!("{} {:?} {same}", at.world, at.dimension));
+            Ok(())
+        });
+        p.command("reset").arg(arg::word("name")).run(|cx, (name,)| cx.reply(debug(World::named(&name).and_then(worlds::reset))));
+        p.command("unmake").arg(arg::word("name")).run(|cx, (name,)| cx.reply(debug(World::named(&name).and_then(worlds::delete))));
         p.command("build").run(|cx, ()| {
             let at = cx.player.info()?.position.block().offset(2, 0, 2);
             let area = Area::new(at, at.offset(2, 1, 2));

@@ -1,5 +1,5 @@
 //! Single thread generator timings per stage: gen_bench [dim] [seed] [chunks per side] [cx cz]
-use atomic_world::Dimension;
+use atomic_world::DimensionKind;
 use atomic_world::worldgen::pipeline::{Generator, Stage};
 use std::time::Instant;
 
@@ -7,9 +7,9 @@ use std::time::Instant;
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let dim = match a.first().map(String::as_str) {
-        Some("nether") => Dimension::TheNether,
-        Some("end") => Dimension::TheEnd,
-        _ => Dimension::Overworld,
+        Some("nether") => DimensionKind::TheNether,
+        Some("end") => DimensionKind::TheEnd,
+        _ => DimensionKind::Overworld,
     };
     let num = |i: usize, d: i64| a.get(i).map_or(d, |v| v.parse().unwrap());
     let (seed, n, x0, z0) = (num(1, 42), num(2, 8) as i32, num(3, 0) as i32, num(4, 0) as i32);

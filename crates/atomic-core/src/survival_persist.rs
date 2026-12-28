@@ -5,7 +5,9 @@
 //! preserving AtomicMC's ~58 B RAM / ~87 B disk dormant world baseline!
 
 use crate::combat::PlayerVitals;
-use crate::vanilla::block_entities::{BlockEntities, BlockEntitySnapshot};
+use crate::vanilla::block_entities::BlockEntitySnapshot;
+use crate::worlds::load::key;
+use crate::worlds::save::WorldSnapshot;
 use crate::vanilla::nbt::{to_snbt, Compound, Tag};
 use crate::inventory::{
     BeaconState, BlockEntityState, BrewingStandState, ChestState, DispenserState, FurnaceState,
@@ -14,17 +16,18 @@ use crate::inventory::{
 use crate::panel::tenant_root_dir;
 use atomic_protocol::items::ItemStack;
 use atomic_protocol::types::BlockPos;
-use atomic_world::Dimension;
+use atomic_world::{Dimension, World};
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedPlayerSurvival {
     pub uuid: String,
-    pub dimension: u8,
+    pub dimension: Dimension,
     pub health: f32,
     pub food: i32,
     pub saturation: f32,
@@ -178,21 +181,55 @@ pub struct SurvivalSnapshot {
     pub block_entity_extra: Vec<((Dimension, BlockPos), Compound)>,
     /// Everything else as it is saved.
     pub rest: TenantSurvivalSave,
+    /// The Worlds beside the first one, which have files of their own.
+    pub more_worlds: Vec<WorldSnapshot>,
 }
 
 impl SurvivalSnapshot {
+    /// The save of the Instance with its first World, and what is needed to write the other ones.
     pub fn into_save(self) -> TenantSurvivalSave {
-        TenantSurvivalSave {
+        self.split().0
+    }
+
+    /// Write everything.
+    pub fn write(self, data_dir: &Path, host: &str, known: &mut FxHashMap<PathBuf, u64>) -> std::io::Result<()> {
+        let mut own = self;
+        let more = std::mem::take(&mut own.more_worlds);
+        let extra: Vec<((Dimension, BlockPos), String)> = if more.is_empty() {
+            Vec::new()
+        } else {
+            let of_others = own.block_entity_extra.iter().filter(|((d, _), _)| !d.world.is_first());
+            of_others.map(|(k, c)| (*k, to_snbt(&Tag::Compound(c.clone())))).collect()
+        };
+        let (save, block_entities) = own.split();
+        let mut done = save_survival_state(data_dir, host, &save);
+        if done.is_err() {
+            // Somebody may be moving the folder in this moment.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            done = save_survival_state(data_dir, host, &save);
+        }
+        // One broken folder does not keep the others from being saved.
+        for world in more {
+            let known = known.entry(world.folder.clone()).or_default();
+            done = world.write(&block_entities, &extra, known).and(done);
+        }
+        done
+    }
+
+    fn split(self) -> (TenantSurvivalSave, BlockEntitySnapshot) {
+        let save = TenantSurvivalSave {
             players: self.players.into_iter().map(Arc::unwrap_or_clone).collect(),
-            block_entities: serialize_block_entities(&self.block_entities),
+            block_entities: serialize_block_entities(&self.block_entities, World::FIRST),
             entities: self.entities.into_iter().map(|c| to_snbt(&Tag::Compound(c))).collect(),
             block_entity_extra: self
                 .block_entity_extra
                 .into_iter()
-                .map(|((d, p), c)| (d as u8, p.x, p.y, p.z, to_snbt(&Tag::Compound(c))))
+                .filter(|((d, _), _)| d.world.is_first())
+                .map(|((d, p), c)| (d.kind as u8, p.x, p.y, p.z, to_snbt(&Tag::Compound(c))))
                 .collect(),
             ..self.rest
-        }
+        };
+        (save, self.block_entities)
     }
 }
 
@@ -229,10 +266,9 @@ pub fn save_survival_state(
     })
 }
 
-pub fn hydrate_block_entities(
-    saved: &[SavedBlockEntity],
-) -> BlockEntities {
-    let mut map = BlockEntities::default();
+/// Block entities of a World from its save.
+pub fn hydrate_block_entities(saved: &[SavedBlockEntity], world: World) -> Vec<((Dimension, BlockPos), BlockEntityState)> {
+    let mut map = Vec::with_capacity(saved.len());
     for entry in saved {
         match entry {
             SavedBlockEntity::Chest {
@@ -248,10 +284,7 @@ pub fn hydrate_block_entities(
                         ch.slots[*idx as usize] = it.clone().into();
                     }
                 }
-                map.insert(
-                    (Dimension::from_u8(*dim), BlockPos::new(*x, *y, *z)),
-                    BlockEntityState::Chest(ch),
-                );
+                map.push((key(world, *dim, *x, *y, *z), BlockEntityState::Chest(ch)));
             }
             SavedBlockEntity::Furnace {
                 dim,
@@ -279,10 +312,7 @@ pub fn hydrate_block_entities(
                     cook_total_time: *cook_total,
                     recipes: recipes.clone(),
                 };
-                map.insert(
-                    (Dimension::from_u8(*dim), BlockPos::new(*x, *y, *z)),
-                    BlockEntityState::Furnace(f),
-                );
+                map.push((key(world, *dim, *x, *y, *z), BlockEntityState::Furnace(f)));
             }
             SavedBlockEntity::BrewingStand {
                 dim,
@@ -304,10 +334,7 @@ pub fn hydrate_block_entities(
                         bs.slots[*idx as usize] = it.clone().into();
                     }
                 }
-                map.insert(
-                    (Dimension::from_u8(*dim), BlockPos::new(*x, *y, *z)),
-                    BlockEntityState::BrewingStand(bs),
-                );
+                map.push((key(world, *dim, *x, *y, *z), BlockEntityState::BrewingStand(bs)));
             }
             SavedBlockEntity::Hopper {
                 dim,
@@ -323,10 +350,7 @@ pub fn hydrate_block_entities(
                         h.slots[*idx as usize] = it.clone().into();
                     }
                 }
-                map.insert(
-                    (Dimension::from_u8(*dim), BlockPos::new(*x, *y, *z)),
-                    BlockEntityState::Hopper(h),
-                );
+                map.push((key(world, *dim, *x, *y, *z), BlockEntityState::Hopper(h)));
             }
             SavedBlockEntity::Dispenser {
                 dim,
@@ -341,10 +365,7 @@ pub fn hydrate_block_entities(
                         d.slots[*idx as usize] = it.clone().into();
                     }
                 }
-                map.insert(
-                    (Dimension::from_u8(*dim), BlockPos::new(*x, *y, *z)),
-                    BlockEntityState::Dispenser(d),
-                );
+                map.push((key(world, *dim, *x, *y, *z), BlockEntityState::Dispenser(d)));
             }
             SavedBlockEntity::ShulkerBox {
                 dim,
@@ -359,13 +380,10 @@ pub fn hydrate_block_entities(
                         ch.slots[*idx as usize] = it.clone().into();
                     }
                 }
-                map.insert(
-                    (Dimension::from_u8(*dim), BlockPos::new(*x, *y, *z)),
-                    BlockEntityState::ShulkerBox(ch),
-                );
+                map.push((key(world, *dim, *x, *y, *z), BlockEntityState::ShulkerBox(ch)));
             }
             SavedBlockEntity::Generic { dim, x, y, z } => {
-                map.insert((Dimension::from_u8(*dim), BlockPos::new(*x, *y, *z)), BlockEntityState::Generic);
+                map.push((key(world, *dim, *x, *y, *z), BlockEntityState::Generic));
             }
             SavedBlockEntity::Beacon {
                 dim,
@@ -376,21 +394,17 @@ pub fn hydrate_block_entities(
                 primary_effect,
                 secondary_effect,
             } => {
-                map.insert(
-                    (Dimension::from_u8(*dim), BlockPos::new(*x, *y, *z)),
-                    BlockEntityState::Beacon(BeaconState { level: *level, ..BeaconState::new(*primary_effect, *secondary_effect) }),
-                );
+                map.push((key(world, *dim, *x, *y, *z), BlockEntityState::Beacon(BeaconState { level: *level, ..BeaconState::new(*primary_effect, *secondary_effect) })));
             }
         }
     }
     map
 }
 
-pub fn serialize_block_entities(
-    all: &BlockEntitySnapshot,
-) -> Vec<SavedBlockEntity> {
-    let mut out = Vec::with_capacity(all.len());
-    for ((dim, pos), state) in all.ordered() {
+/// Block entities of one World to be saved.
+pub fn serialize_block_entities(all: &BlockEntitySnapshot, world: World) -> Vec<SavedBlockEntity> {
+    let mut out = Vec::new();
+    for ((dim, pos), state) in all.ordered().filter(|((d, _), _)| d.world == world) {
         match state {
             BlockEntityState::Chest(ch) => {
                 let slots: Vec<(u8, SerItem)> = ch
@@ -401,7 +415,7 @@ pub fn serialize_block_entities(
                     .map(|(i, s)| (i as u8, (*s).into()))
                     .collect();
                 out.push(SavedBlockEntity::Chest {
-                    dim: dim as u8,
+                    dim: dim.kind as u8,
                     x: pos.x,
                     y: pos.y,
                     z: pos.z,
@@ -410,7 +424,7 @@ pub fn serialize_block_entities(
             }
             BlockEntityState::Furnace(f) => {
                 out.push(SavedBlockEntity::Furnace {
-                    dim: dim as u8,
+                    dim: dim.kind as u8,
                     x: pos.x,
                     y: pos.y,
                     z: pos.z,
@@ -434,7 +448,7 @@ pub fn serialize_block_entities(
                     .map(|(i, s)| (i as u8, (*s).into()))
                     .collect();
                 out.push(SavedBlockEntity::BrewingStand {
-                    dim: dim as u8,
+                    dim: dim.kind as u8,
                     x: pos.x,
                     y: pos.y,
                     z: pos.z,
@@ -452,7 +466,7 @@ pub fn serialize_block_entities(
                     .map(|(i, s)| (i as u8, (*s).into()))
                     .collect();
                 out.push(SavedBlockEntity::Hopper {
-                    dim: dim as u8,
+                    dim: dim.kind as u8,
                     x: pos.x,
                     y: pos.y,
                     z: pos.z,
@@ -469,7 +483,7 @@ pub fn serialize_block_entities(
                     .map(|(i, s)| (i as u8, (*s).into()))
                     .collect();
                 out.push(SavedBlockEntity::Dispenser {
-                    dim: dim as u8,
+                    dim: dim.kind as u8,
                     x: pos.x,
                     y: pos.y,
                     z: pos.z,
@@ -485,7 +499,7 @@ pub fn serialize_block_entities(
                     .map(|(i, s)| (i as u8, (*s).into()))
                     .collect();
                 out.push(SavedBlockEntity::ShulkerBox {
-                    dim: dim as u8,
+                    dim: dim.kind as u8,
                     x: pos.x,
                     y: pos.y,
                     z: pos.z,
@@ -494,7 +508,7 @@ pub fn serialize_block_entities(
             }
             BlockEntityState::Beacon(b) => {
                 out.push(SavedBlockEntity::Beacon {
-                    dim: dim as u8,
+                    dim: dim.kind as u8,
                     x: pos.x,
                     y: pos.y,
                     z: pos.z,
@@ -504,7 +518,7 @@ pub fn serialize_block_entities(
                 });
             }
             BlockEntityState::Generic => out.push(SavedBlockEntity::Generic {
-                dim: dim as u8,
+                dim: dim.kind as u8,
                 x: pos.x,
                 y: pos.y,
                 z: pos.z,
@@ -535,7 +549,7 @@ pub fn build_player_survival_record(
         .collect();
     SavedPlayerSurvival {
         uuid: uuid.to_string(),
-        dimension: dim as u8,
+        dimension: dim,
         health: vitals.health,
         food: vitals.food,
         saturation: vitals.saturation,

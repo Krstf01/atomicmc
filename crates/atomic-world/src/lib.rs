@@ -1,6 +1,7 @@
 pub mod behavior;
 pub mod blocks;
 pub mod bonemeal;
+mod dimension;
 pub mod explosion;
 pub mod fluids;
 pub mod lighting;
@@ -23,7 +24,10 @@ pub mod view;
 pub mod vdata;
 pub mod vredstone;
 pub mod wire;
+pub mod world_map;
 pub mod worldgen;
+
+pub use dimension::{Dimension, World};
 
 pub const WORLD_MIN_Y: i32 = -64;
 pub const WORLD_HEIGHT: i32 = 384;
@@ -31,16 +35,17 @@ pub const WORLD_MAX_Y: i32 = WORLD_MIN_Y + WORLD_HEIGHT - 1;
 pub const NUM_SECTIONS: usize = 24;
 pub const SECTION_VOLUME: usize = 4096;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+/// What sort of a dimension it is: how high, how bright, and what terrain it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 #[repr(u8)]
-pub enum Dimension {
+pub enum DimensionKind {
     #[default]
     Overworld = 0,
     TheNether = 1,
     TheEnd = 2,
 }
 
-impl Dimension {
+impl DimensionKind {
     pub fn from_u8(v: u8) -> Self {
         match v {
             1 => Self::TheNether,

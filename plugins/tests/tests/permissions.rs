@@ -122,7 +122,7 @@ fn the_example_of_the_plan() {
     assert_eq!(alice.state().shown_name, "[Mod] Alice");
     alice.messages();
     alice.chat("hi");
-    alice.expect("<[Mod] Alice> hi");
+    alice.expect("[Mod] Alice: hi");
     answers(&alice, "gamemode creative", "commands.gamemode.success.self");
 
     root.command(&format!("perm user deny Alice {MODE} --instance survival/main"));

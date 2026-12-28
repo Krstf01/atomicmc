@@ -234,7 +234,7 @@ impl BossBar {
     }
 }
 
-/// `WorldBorder` of the overworld, shared by the other dimensions.
+/// `WorldBorder` of a World, shared by its dimensions.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Border {
     pub x: f64,
@@ -282,7 +282,7 @@ impl Border {
         (z - (self.z - h)).min(self.z + h - z).min(x - (self.x - h)).min(self.x + h - x)
     }
 
-    fn holds(&self, x: f64, z: f64) -> bool {
+    pub fn holds(&self, x: f64, z: f64) -> bool {
         let h = self.size() / 2.0;
         let within = |v: f64, mid: f64| v >= mid - h && v < mid + h;
         within(x, self.x) && within(z, self.z)
@@ -313,7 +313,7 @@ pub struct ServerState {
     pub border: Option<Border>,
     /// Force loaded chunks as (dimension, x, z).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub forced: Vec<(u8, i32, i32)>,
+    pub forced: Vec<(atomic_world::Dimension, i32, i32)>,
     #[serde(default)]
     pub idle_timeout: i32,
     /// Objectives `(name, criteria, display name)` and scores.
@@ -359,15 +359,6 @@ mod snbt_list {
 }
 
 impl ServerState {
-    /// `WorldBorder.isWithinBounds`: the corner of a block with the lowest coordinates counts.
-    pub fn in_border(&self, p: atomic_protocol::types::BlockPos) -> bool {
-        self.border.is_none_or(|b| b.holds(p.x as f64, p.z as f64))
-    }
-
-    pub fn box_in_border(&self, b: &atomic_world::physics::Aabb) -> bool {
-        self.border.is_none_or(|w| w.distance(b.min[0], b.min[2]) >= 0.0 && w.distance(b.max[0] - 1.0e-5, b.max[2] - 1.0e-5) >= 0.0)
-    }
-
     pub fn team_of(&self, who: &str) -> Option<&Team> {
         self.teams.iter().find(|t| t.members.iter().any(|m| m == who))
     }
@@ -393,16 +384,14 @@ impl ServerState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use atomic_protocol::types::BlockPos;
 
     #[test]
     fn the_corner_of_a_block_decides_whether_it_is_in_the_border() {
         // `/worldborder center 160 0` and `/worldborder set 10`
-        let border = Some(Border { x: 160.5, z: 0.5, from: 10.0, to: 10.0, ..Border::default() });
-        let state = ServerState { border, ..ServerState::default() };
-        let within = |x: i32, z: i32| state.in_border(BlockPos::new(x, 64, z));
+        let border = Border { x: 160.5, z: 0.5, from: 10.0, to: 10.0, ..Border::default() };
+        let within = |x: i32, z: i32| border.holds(x as f64, z as f64);
         assert!(within(165, 0) && within(156, 0) && within(160, 5) && within(160, -4));
         assert!(!within(166, 0) && !within(155, 0) && !within(160, 6) && !within(160, -5));
-        assert!(ServerState::default().in_border(BlockPos::new(29_999_983, 64, 0)));
+        assert!(Border::default().holds(29_999_983.0, 0.0));
     }
 }

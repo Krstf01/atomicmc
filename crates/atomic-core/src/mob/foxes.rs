@@ -261,7 +261,7 @@ pub fn can_use(c: &mut Cx, t: &mut Trick) -> bool {
                 return false;
             }
             let b = c.block();
-            if c.g.thundering && c.sky(b) {
+            if c.g.thundering(c.dim) && c.sky(b) {
                 return hides(c, to);
             }
             if *wait > 0 {
@@ -622,7 +622,7 @@ pub fn after(c: &mut Cx) {
         }
     }
     let wet = c.ai().in_water;
-    if wet || c.ai().target.is_some() || c.g.thundering {
+    if wet || c.ai().target.is_some() || c.g.thundering(c.dim) {
         set(c, SLEEPS, false);
     }
     if wet || is(c, SLEEPS) {

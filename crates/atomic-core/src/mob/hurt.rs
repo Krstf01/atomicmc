@@ -91,7 +91,7 @@ impl TenantRuntime {
 
     /// `Wolf.actuallyHurt` with armor on.
     pub(super) fn wear_wolf_armor(&self, g: &mut TenantInner, i: usize, amount: f32) {
-        let seed = g.world_for_mut(atomic_world::Dimension::Overworld).rand_u64();
+        let seed = g.world_for_mut(atomic_world::Dimension::OVERWORLD).rand_u64();
         let m = &mut g.mobs[i];
         let (id, dim, at) = (m.entity_id, m.dimension, (m.x, m.y, m.z));
         let Some(e) = m.equipment.as_mut() else { return };
@@ -175,14 +175,14 @@ impl TenantRuntime {
     fn call_for_help(&self, g: &mut TenantInner, i: usize, from: &Blame, r: &mut Rng) {
         let m = &g.mobs[i];
         let target = m.ai.as_ref().and_then(|a| a.target).or(from.by);
-        let may = g.settings.difficulty == 3 && g.gamerules.get_bool(crate::vanilla::gamerules::rule::DO_MOB_SPAWNING);
+        let may = g.difficulty(m.dimension) == 3 && g.rules(m.dimension).get_bool(crate::vanilla::gamerules::rule::DO_MOB_SPAWNING);
         let Some(target) = target.filter(|_| may) else { return };
         if r.f32() as f64 >= attribute(m, attr::SPAWN_REINFORCEMENTS) {
             return;
         }
         let (kind, dim) = (m.entity_type_id, m.dimension);
         let at = [m.x, m.y, m.z].map(|v| v.floor() as i32);
-        let light = self.light(g);
+        let light = self.light(g, dim);
         for _ in 0..50 {
             let mut off = || (7 + r.int(34)) * (r.int(3) - 1);
             let p = BlockPos::new(at[0] + off(), at[1] + off(), at[2] + off());

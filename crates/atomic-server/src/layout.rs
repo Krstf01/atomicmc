@@ -1,10 +1,14 @@
 use crate::migrate::{self, Operators};
 use atomic_core::disk::Disk;
 use atomic_core::layout::{self, Commanded, CommandSettings, Configured, Instance, Layout, Routing, Service, Structure};
+use atomic_core::looks::{DEFAULT_CHAT, Format};
 use atomic_core::panel::TenantSettings;
 use atomic_core::permissions::Permissions;
 use atomic_core::plugins::{PluginConfig, PluginHost};
+use atomic_core::worlds::config::{Spot, put};
+use atomic_core::worlds::places::SpawnPlace;
 use atomic_plugin_api::Scope;
+use atomic_world::{DimensionKind, World};
 use atomic_world::source::LevelType;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,6 +27,49 @@ const GAMEMODES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
 const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
 
 #[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SpawnTable {
+    world: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dimension: Option<String>,
+    x: f64,
+    y: f64,
+    z: f64,
+    #[serde(default)]
+    yaw: f32,
+    #[serde(default)]
+    pitch: f32,
+}
+
+impl SpawnTable {
+    fn place(&self) -> Result<SpawnPlace> {
+        let kind = match self.dimension.as_deref() {
+            None => DimensionKind::Overworld,
+            Some(name) => DimensionKind::from_name(name).ok_or("the dimension of spawn is overworld, the_nether or the_end")?,
+        };
+        if !World::valid_name(&self.world) {
+            return Err(format!("{:?} cannot be the World of spawn", self.world).into());
+        }
+        let at = Spot { x: self.x, y: self.y, z: self.z, yaw: self.yaw, pitch: self.pitch };
+        if !at.is_possible() {
+            return Err("spawn is outside of the World".into());
+        }
+        Ok(SpawnPlace { dim: World::named(&self.world).dimension(kind), at })
+    }
+}
+
+/// `spawn` as `/setspawn` writes it.
+fn spawn_table(s: SpawnPlace) -> toml_edit::Value {
+    let mut table = toml_edit::InlineTable::new();
+    table.insert("world", s.dim.world.name().into());
+    if !s.dim.is_overworld() {
+        table.insert("dimension", s.dim.kind.registry_name().trim_start_matches("minecraft:").into());
+    }
+    s.at.to_toml().into_iter().for_each(|(k, v)| drop(table.insert(k.as_str(), v)));
+    table.into()
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct Gameplay {
     motd: String,
@@ -39,6 +86,16 @@ struct Gameplay {
     spawn_animals: bool,
     allow_nether: bool,
     spawn_protection: u16,
+    /// How a line in the chat looks.
+    chat_format: String,
+    /// Above and below the list of players.
+    tab_format_top: String,
+    tab_format_bottom: String,
+    /// Everybody who joins comes in at the spawn, not only new players.
+    always_spawn_on_join: bool,
+    /// Where new players come in. `/setspawn` writes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    spawn: Option<SpawnTable>,
     /// From before there were ranks, see [`migrate`].
     #[serde(skip_serializing)]
     operators: Option<Vec<String>>,
@@ -61,6 +118,11 @@ impl Default for Gameplay {
             spawn_animals: true,
             allow_nether: true,
             spawn_protection: 0,
+            chat_format: DEFAULT_CHAT.into(),
+            tab_format_top: String::new(),
+            tab_format_bottom: String::new(),
+            always_spawn_on_join: false,
+            spawn: None,
             operators: None,
         }
     }
@@ -74,12 +136,21 @@ impl Gameplay {
         };
         let gamemode = index(GAMEMODES, "gamemode", &self.gamemode)?;
         let difficulty = index(DIFFICULTIES, "difficulty", &self.difficulty)?;
-        let level_type = LevelType::from_name(&self.level_type).ok_or("level_type must be normal or flat")?;
+        let level_type = LevelType::from_name(&self.level_type).ok_or("level_type must be normal, flat or empty")?;
         if !(2..=32).contains(&self.view_distance) || self.max_players == 0 {
             return Err("view_distance must be 2–32 and max_players must be positive".into());
         }
+        let more_worlds = worlds.parent().map(Path::to_path_buf).unwrap_or_default();
+        let world_configs = atomic_core::worlds::load::list(&more_worlds)?;
         Ok(Instance {
             storage_id,
+            known_worlds: Arc::new(parking_lot::Mutex::new(world_configs.clone())),
+            world_configs,
+            more_worlds,
+            chat_format: Format::chat(&self.chat_format)?,
+            tab_top: Format::tab("tab_format_top", &self.tab_format_top)?,
+            tab_bottom: Format::tab("tab_format_bottom", &self.tab_format_bottom)?,
+            always_spawn_on_join: self.always_spawn_on_join,
             worlds,
             config,
             motd: self.motd,
@@ -101,6 +172,7 @@ impl Gameplay {
                 difficulty,
                 whitelist: self.whitelist,
                 gamemode,
+                spawn: self.spawn.as_ref().map(SpawnTable::place).transpose()?,
             }),
         })
     }
@@ -291,7 +363,7 @@ impl Loaded {
         });
         let structure = Structure { entry_service: self.entry_service, motd: self.motd, services: self.services };
         let plugins = PluginHost::new(&root.join("state"), disk);
-        let layout = Arc::new(Layout::new(self.network, structure, store_settings, permissions, plugins, Some(source)));
+        let layout = Arc::new(Layout::new(self.network, root.to_owned(), structure, store_settings, permissions, plugins, Some(source)));
         layout.start_plugins(self.plugins)?;
         Ok(layout)
     }
@@ -388,19 +460,7 @@ pub fn remove_setting(path: &Path, table: Option<&str>, key: &str) -> Result<()>
 /// Write what commands changed into `[gameplay]`. Comments, order and everything else in the file
 /// stay as the owner has them, including edits made since the server started.
 fn store_settings(path: &Path, before: &CommandSettings, now: &CommandSettings) -> std::result::Result<(), String> {
-    use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
-
-    fn set(table: &mut dyn TableLike, key: &str, mut value: Value) {
-        match table.get_mut(key).and_then(Item::as_value_mut) {
-            Some(old) => {
-                *value.decor_mut() = old.decor().clone();
-                *old = value;
-            }
-            None => {
-                table.insert(key, Item::Value(value));
-            }
-        }
-    }
+    use toml_edit::{DocumentMut, Item, Table};
 
     let store = || -> Result<()> {
         let source = fs::read_to_string(path)?;
@@ -411,13 +471,16 @@ fn store_settings(path: &Path, before: &CommandSettings, now: &CommandSettings) 
             .as_table_like_mut()
             .ok_or("gameplay must be a table")?;
         if before.difficulty != now.difficulty {
-            set(gameplay, "difficulty", DIFFICULTIES[usize::from(now.difficulty)].into());
+            put(gameplay, "difficulty", Some(DIFFICULTIES[usize::from(now.difficulty)].into()));
         }
         if before.gamemode != now.gamemode {
-            set(gameplay, "gamemode", GAMEMODES[usize::from(now.gamemode)].into());
+            put(gameplay, "gamemode", Some(GAMEMODES[usize::from(now.gamemode)].into()));
         }
         if before.whitelist != now.whitelist {
-            set(gameplay, "whitelist", now.whitelist.into());
+            put(gameplay, "whitelist", Some(now.whitelist.into()));
+        }
+        if before.spawn != now.spawn {
+            put(gameplay, "spawn", now.spawn.map(spawn_table));
         }
         rewrite(path, &source, &document.to_string())
     };
@@ -553,7 +616,7 @@ fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
         .gameplay
         .instance(STANDALONE_ID.into(), root.join("worlds/survival"), server.clone(), false)
         .map_err(|error| format!("{}: {error}", server.display()))?;
-    let folders = ["plugins", "scripts", "worlds/survival", "state", "logs"].map(|f| root.join(f)).to_vec();
+    let folders = ["plugins", "scripts", "worlds/survival", "schematics", "imports", "state", "logs"].map(|f| root.join(f)).to_vec();
     let instances = BTreeMap::from([("main".into(), Arc::new(instance))]);
     let service = Service { routing: Routing::Fixed("main".into()), instances };
     Ok(Loaded {
@@ -696,7 +759,7 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
         let all: String = ids.union(&known).map(|id| format!("{id}\n")).collect();
         missing.known_ids = Some((known_file, all));
     }
-    missing.folders.extend(["plugins", "scripts", "templates", "state", "runtime", "logs"].map(|f| root.join(f)));
+    missing.folders.extend(["plugins", "scripts", "schematics", "imports", "templates", "state", "runtime", "logs"].map(|f| root.join(f)));
     Ok(Loaded {
         network: true,
         entry_service: config.entry_service,

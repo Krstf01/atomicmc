@@ -16,7 +16,7 @@ use atomic_data::{is_instance, BlockClass, MobCategory};
 use atomic_world::poi::{self, Occupancy};
 use atomic_world::vredstone::tagged;
 use atomic_protocol::types::BlockPos;
-use atomic_world::{ChunkPos, Dimension};
+use atomic_world::{ChunkPos, Dimension, DimensionKind};
 
 pub type Mask = u128;
 
@@ -565,7 +565,8 @@ impl Brain {
                 Val::At(d, p) => {
                     let mut c = Compound::new();
                     c.put("pos", Tag::IntArray(vec![p.x, p.y, p.z]));
-                    c.put("dimension", Tag::String(d.registry_name().to_string()));
+                    // Without the name of the World, which may change: memories are about where one is.
+                    c.put("dimension", Tag::String(d.kind.registry_name().to_string()));
                     Tag::Compound(c)
                 }
                 Val::Known(_, u) => crate::vanilla::entity_nbt::uuid_tag(uuid::Uuid::from_u128(*u)),
@@ -596,7 +597,7 @@ impl Brain {
         Tag::Compound(c)
     }
 
-    pub fn load(&mut self, t: &Tag) {
+    pub fn load(&mut self, t: &Tag, here: Dimension) {
         let Some(l) = t.as_compound().and_then(|c| c.get("memories")).and_then(Tag::as_compound) else { return };
         for (m, name) in SAVED {
             let Some(c) = l.get(&format!("minecraft:{name}")).or_else(|| l.get(name)).and_then(Tag::as_compound) else { continue };
@@ -605,7 +606,7 @@ impl Brain {
                 Some(Tag::Compound(g)) if g.is_empty() => Val::Yes,
                 Some(Tag::Compound(g)) => {
                     let Some(Tag::IntArray(p)) = g.get("pos") else { continue };
-                    let d = g.get("dimension").and_then(Tag::as_str).and_then(Dimension::from_name);
+                    let d = g.get("dimension").and_then(Tag::as_str).and_then(DimensionKind::from_name).map(|k| here.beside(k));
                     match (d, <[i32; 3]>::try_from(&p[..])) {
                         (Some(d), Ok([x, y, z])) => Val::At(d, BlockPos::new(x, y, z)),
                         _ => continue,
@@ -616,7 +617,7 @@ impl Brain {
                     None => continue,
                 },
                 Some(Tag::IntArray(p)) if m == Mem::BreezeJumpTarget && p.len() == 3 => {
-                    Val::At(Dimension::Overworld, BlockPos::new(p[0], p[1], p[2]))
+                    Val::At(here, BlockPos::new(p[0], p[1], p[2]))
                 }
                 Some(Tag::List(l)) => {
                     let one = |t: &Tag| match t.as_compound()?.get("pos")? {
@@ -1020,7 +1021,7 @@ fn rebuild(c: &mut Cx) {
     if own {
         return;
     }
-    let day = c.g.meta.time_of_day;
+    let day = c.g.day_time(c.dim);
     let now = c.now as i64;
     c.brm().by_schedule(day, now);
 }
@@ -1101,7 +1102,8 @@ fn sense(c: &mut Cx, s: Sensor) {
             c.index_pois(at, 48);
             let beds: Vec<BlockPos> = c.w().pois_near(at, 48, Occupancy::Any, |k| k == poi::HOME).iter().take(4).map(|p| p.pos).collect();
             if let Some(p) = c.path_to(&beds, 1).filter(|p| p.reached) {
-                c.brm().set(Mem::Bed, Val::At(Dimension::Overworld, p.target));
+                let dim = c.dim;
+                c.brm().set(Mem::Bed, Val::At(dim, p.target));
             }
         }
         Sensor::HurtBy => {
@@ -1409,7 +1411,7 @@ fn shot(c: &mut Cx, b: &mut B) -> Option<bool> {
             true
         }
         B::Schedule => {
-            let day = c.g.meta.time_of_day;
+            let day = c.g.day_time(c.dim);
             c.brm().by_schedule(day, now);
             true
         }
@@ -1724,7 +1726,7 @@ fn shot(c: &mut Cx, b: &mut B) -> Option<bool> {
                     *n += 1;
                 }
             } else {
-                let day = c.g.meta.time_of_day;
+                let day = c.g.day_time(c.dim);
                 let b = c.brm();
                 b.erase_all(&[Mem::HeardBell, Mem::Hiding]);
                 b.by_schedule(day, now);

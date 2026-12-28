@@ -53,10 +53,10 @@ fn with(st: u16, k: &str, v: &str) -> u16 {
 }
 
 /// `DifficultyInstance.getEffectiveDifficulty` of a chunk nobody has lived in yet.
-fn effective_difficulty(g: &TenantInner) -> f32 {
+fn effective_difficulty(g: &TenantInner, dim: Dimension) -> f32 {
     const MOON: [f32; 8] = [1.0, 0.75, 0.5, 0.25, 0.0, 0.25, 0.5, 0.75];
-    let d = g.settings.difficulty;
-    let day = g.meta.time_of_day;
+    let d = g.difficulty(dim);
+    let day = g.day_time(dim);
     let grown = ((day as f32 - 72000.0) / 1_440_000.0).clamp(0.0, 1.0) * 0.25;
     let moon = (MOON[(day / 24000).rem_euclid(8) as usize] * 0.25).clamp(0.0, grown);
     d as f32 * (0.75 + grown + if d == 1 { moon * 0.5 } else { moon })
@@ -90,16 +90,16 @@ impl Weather {
 
 impl TenantInner {
     pub fn sample(&mut self, range: (i32, i32)) -> i32 {
-        range.0 + self.world.rand_int((range.1 - range.0 + 1) as u32) as i32
+        range.0 + self.worlds.first.rand_int((range.1 - range.0 + 1) as u32) as i32
     }
 }
 
 impl TenantRuntime {
-    /// `ServerLevel.advanceWeatherCycle`
-    pub(crate) fn tick_weather(&self, g: &mut TenantInner) {
-        let mut w = g.state.weather;
+    /// `ServerLevel.advanceWeatherCycle` of the World this overworld belongs to
+    pub(crate) fn tick_weather(&self, g: &mut TenantInner, dim: Dimension) {
+        let mut w = *g.weather(dim);
         let (was, old) = (w.raining(), (w.rain_level, w.thunder_level));
-        if g.gamerules.get_bool(rule::DO_WEATHER_CYCLE) {
+        if g.rules(dim).get_bool(rule::DO_WEATHER_CYCLE) {
             if w.clear_time > 0 {
                 w.clear_time -= 1;
                 (w.thunder_time, w.rain_time) = (!w.thunder as i32, !w.rain as i32);
@@ -119,8 +119,8 @@ impl TenantRuntime {
         }
         let go = |v: f32, on: bool| (if on { v + 0.01 } else { v - 0.01 }).clamp(0.0, 1.0);
         (w.thunder_level, w.rain_level) = (go(w.thunder_level, w.thunder), go(w.rain_level, w.rain));
-        g.state.weather = w;
-        (g.raining, g.thundering) = (w.raining(), w.thundering());
+        *g.weather_mut(dim) = w;
+        g.set_sky(dim, w.raining(), w.thundering());
         let comp = self.compression();
         let mut out = Vec::new();
         if was != w.raining() {
@@ -132,7 +132,7 @@ impl TenantRuntime {
         if old.1 != w.thunder_level {
             out.push(encode_game_event(8, w.thunder_level, comp));
         }
-        for p in g.players.values().filter(|p| p.dimension == Dimension::Overworld) {
+        for p in g.players.values().filter(|p| p.dimension == dim) {
             out.iter().for_each(|b| {
                 let _ = p.tx.try_send(b.clone());
             });
@@ -140,29 +140,28 @@ impl TenantRuntime {
     }
 
     /// `resetWeatherCycle` after a night's sleep.
-    pub(crate) fn clear_weather(&self, g: &mut TenantInner) {
-        let w = &mut g.state.weather;
+    pub(crate) fn clear_weather(&self, g: &mut TenantInner, dim: Dimension) {
+        let w = g.weather_mut(dim);
         (w.rain, w.thunder, w.rain_time, w.thunder_time) = (false, false, 0, 0);
     }
 
     /// The part of `ServerLevel.tickChunk` that is not random ticks, and `tickThunder`.
-    pub(crate) fn tick_sky(&self, g: &mut TenantInner, interner: &SectionInterner) {
-        let speed = g.gamerules.get_int(rule::RANDOM_TICK_SPEED).max(0);
-        let mut chunks: Vec<ChunkPos> = g.players.values().filter(|p| p.dimension == Dimension::Overworld).flat_map(|p| p.loaded_chunks.iter().copied()).collect();
+    pub(crate) fn tick_sky(&self, g: &mut TenantInner, dim: Dimension, interner: &SectionInterner) {
+        let speed = g.rules(dim).get_int(rule::RANDOM_TICK_SPEED).max(0);
+        let mut chunks: Vec<ChunkPos> = g.players.values().filter(|p| p.dimension == dim).flat_map(|p| p.loaded_chunks.iter().copied()).collect();
         if g.players.len() > 1 {
             chunks.sort_unstable_by_key(|c| (c.x, c.z));
             chunks.dedup();
         }
         for c in chunks {
-            let ready = g.world.is_ready(c);
-            let w = &mut g.world;
-            if g.thundering && w.rand_int(100_000) == 0 {
-                self.strike_somewhere(g, c, interner);
+            let ready = g.world_for_mut(dim).is_ready(c);
+            if g.thundering(dim) && g.world_for_mut(dim).rand_int(100_000) == 0 {
+                self.strike_somewhere(g, dim, c, interner);
             }
             // One in 48 tries: how many miss before the next one that does not.
             let mut left = speed as f64;
             loop {
-                let w = &mut g.world;
+                let w = g.world_for_mut(dim);
                 left -= 1.0 + ((1.0 - w.rand_f64()).ln() * -47.498_2).floor();
                 if left < 0.0 {
                     break;
@@ -170,16 +169,15 @@ impl TenantRuntime {
                 let r = w.rand_int(256) as i32;
                 let (x, z) = (c.x * 16 + (r & 15), c.z * 16 + (r >> 4));
                 if ready {
-                    self.tick_precipitation(g, x, z, interner);
+                    self.tick_precipitation(g, dim, x, z, interner);
                 }
             }
         }
     }
 
     /// `ServerLevel.tickPrecipitation`
-    pub(crate) fn tick_precipitation(&self, g: &mut TenantInner, x: i32, z: i32, interner: &SectionInterner) {
-        let dim = Dimension::Overworld;
-        let w = &g.world;
+    pub(crate) fn tick_precipitation(&self, g: &mut TenantInner, dim: Dimension, x: i32, z: i32, interner: &SectionInterner) {
+        let Some(w) = g.world_for(dim) else { return };
         let top = BlockPos::new(x, w.height(HeightmapKind::MotionBlocking, x, z), z);
         let below = BlockPos::new(x, top.y - 1, z);
         let b = w.biome(top);
@@ -191,11 +189,11 @@ impl TenantRuntime {
                 self.set_state(g, dim, interner, below, state("ice"), 3);
             }
         }
-        if !g.raining || !biome::info(b).has_precipitation {
+        if !g.raining(dim) || !biome::info(b).has_precipitation {
             return;
         }
-        let height = g.gamerules.get_int(rule::SNOW_ACCUMULATION_HEIGHT);
-        let w = &g.world;
+        let height = g.rules(dim).get_int(rule::SNOW_ACCUMULATION_HEIGHT);
+        let Some(w) = g.world_for(dim) else { return };
         if height > 0 && !biome::warm_enough_to_rain(b, top, SEA_LEVEL) && top.y <= dim.max_y() && w.light_at(top).1 < 10 {
             let (here, snow) = (w.get_block(top), state("snow"));
             if name(here) == "snow" {
@@ -213,7 +211,7 @@ impl TenantRuntime {
         let into = if snows { "powder_snow_cauldron" } else { "water_cauldron" };
         let chance = if snows { 0.1 } else { 0.05 };
         let n = name(st);
-        if (n == "cauldron" || n == into && prop(st, "level") != Some("3")) && g.world.rand_f32() < chance {
+        if (n == "cauldron" || n == into && prop(st, "level") != Some("3")) && g.world_for_mut(dim).rand_f32() < chance {
             let new = match prop(st, "level").and_then(|v| v.parse::<i32>().ok()) {
                 Some(l) => with(st, "level", &(l + 1).to_string()),
                 None => state(into),
@@ -223,27 +221,27 @@ impl TenantRuntime {
     }
 
     /// `ServerLevel.tickThunder` once its chance came up.
-    fn strike_somewhere(&self, g: &mut TenantInner, c: ChunkPos, interner: &SectionInterner) {
-        let r = g.world.rand_int(256) as i32;
-        let at = self.lightning_target(g, c.x * 16 + (r & 15), c.z * 16 + (r >> 4));
-        if !behavior::raining_at(&g.world, at) {
+    fn strike_somewhere(&self, g: &mut TenantInner, dim: Dimension, c: ChunkPos, interner: &SectionInterner) {
+        let r = g.world_for_mut(dim).rand_int(256) as i32;
+        let at = self.lightning_target(g, dim, c.x * 16 + (r & 15), c.z * 16 + (r >> 4));
+        if !behavior::raining_at(g.world_for_mut(dim), at) {
             return;
         }
-        let effective = effective_difficulty(g);
-        let rod = name(g.world.get_block(BlockPos::new(at.x, at.y - 1, at.z))) == "lightning_rod";
-        let trap = g.gamerules.get_bool(rule::DO_MOB_SPAWNING) && g.world.rand_f64() < effective as f64 * 0.01 && !rod;
+        let effective = effective_difficulty(g, dim);
+        let rod = name(g.world_for_mut(dim).get_block(BlockPos::new(at.x, at.y - 1, at.z))) == "lightning_rod";
+        let trap = g.rules(dim).get_bool(rule::DO_MOB_SPAWNING) && g.world_for_mut(dim).rand_f64() < effective as f64 * 0.01 && !rod;
         if trap {
             if let Ok(n) = super::nbt::parse_snbt_compound("{SkeletonTrap:1b}") {
-                self.summon_entity(g, Dimension::Overworld, "skeleton_horse", (at.x as f64, at.y as f64, at.z as f64), &n);
+                self.summon_entity(g, dim, "skeleton_horse", (at.x as f64, at.y as f64, at.z as f64), &n);
             }
         }
-        self.strike(g, Dimension::Overworld, [at.x as f64 + 0.5, at.y as f64, at.z as f64 + 0.5], trap, None);
+        self.strike(g, dim, [at.x as f64 + 0.5, at.y as f64, at.z as f64 + 0.5], trap, None);
         let _ = interner;
     }
 
     /// `ServerLevel.findLightningTargetAround`
-    fn lightning_target(&self, g: &mut TenantInner, x: i32, z: i32) -> BlockPos {
-        let w = &g.world;
+    fn lightning_target(&self, g: &mut TenantInner, dim: Dimension, x: i32, z: i32) -> BlockPos {
+        let w = &*g.world_for_mut(dim);
         let top = BlockPos::new(x, w.height(HeightmapKind::MotionBlocking, x, z), z);
         // Rods are always put there by somebody.
         let min_y = w.dimension.min_y();
@@ -272,15 +270,15 @@ impl TenantRuntime {
             min: [x as f64 - 3.0, top.y as f64 - 3.0, z as f64 - 3.0],
             max: [x as f64 + 4.0, w.dimension.max_y() as f64 + 5.0, z as f64 + 4.0],
         };
-        let mut l = self.living_in(g, Dimension::Overworld, &b);
+        let mut l = self.living_in(g, dim, &b);
         l.retain(|e| {
             g.entity_view(*e).is_some_and(|v| {
                 let p = BlockPos::new(v.pos.0.floor() as i32, v.pos.1.floor() as i32, v.pos.2.floor() as i32);
-                g.world.light_at(p).0 >= 15
+                g.world_for(dim).is_some_and(|w| w.light_at(p).0 >= 15)
             })
         });
         if !l.is_empty() {
-            let id = l[g.world.rand_int(l.len() as u32) as usize];
+            let id = l[g.world_for_mut(dim).rand_int(l.len() as u32) as usize];
             if let Some(v) = g.entity_view(id) {
                 return BlockPos::new(v.pos.0.floor() as i32, v.pos.1.floor() as i32, v.pos.2.floor() as i32);
             }
@@ -301,7 +299,7 @@ impl TenantRuntime {
     /// seen, who called for it, fires it lit.
     pub(crate) fn tick_lightning(&self, g: &mut TenantInner, i: usize, interner: &SectionInterner) -> bool {
         if g.generic_entities[i].age == 0 {
-            let n = g.world.rand_int(3) as i32 + 1;
+            let n = g.worlds.first.rand_int(3) as i32 + 1;
             (g.generic_entities[i].state[0], g.generic_entities[i].state[1]) = (2, n);
         }
         let e = &mut g.generic_entities[i];
@@ -310,7 +308,7 @@ impl TenantRuntime {
         let only_seen = e.state[2] != 0;
         let here = BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
         if e.state[0] == 2 {
-            if g.settings.difficulty >= 2 {
+            if g.difficulty(dim) >= 2 {
                 self.lightning_fire(g, id, dim, here, 4, only_seen, interner);
             }
             let struck = BlockPos::new(here.x, (at[1] - 1.0e-6).floor() as i32, here.z);
@@ -327,7 +325,7 @@ impl TenantRuntime {
                 self.lightning_seen(g, id, dim, at);
                 return false;
             }
-            if life < -(g.world.rand_int(10) as i32) {
+            if life < -(g.worlds.first.rand_int(10) as i32) {
                 let e = &mut g.generic_entities[i];
                 (e.state[0], e.state[1]) = (1, e.state[1] - 1);
                 self.lightning_fire(g, id, dim, here, 0, only_seen, interner);
@@ -387,7 +385,7 @@ impl TenantRuntime {
     /// `LightningBolt.spawnFire`
     #[allow(clippy::too_many_arguments)]
     fn lightning_fire(&self, g: &mut TenantInner, id: i32, dim: Dimension, at: BlockPos, more: i32, only_seen: bool, interner: &SectionInterner) {
-        if only_seen || !g.gamerules.get_bool(rule::DO_FIRE_TICK) {
+        if only_seen || !g.rules(dim).get_bool(rule::DO_FIRE_TICK) {
             return;
         }
         let mut lit = 0;
@@ -461,7 +459,7 @@ impl TenantRuntime {
             return;
         }
         let Some(i) = g.mobs.iter().position(|m| m.entity_id == e) else { return };
-        let peaceful = g.settings.difficulty == 0;
+        let peaceful = g.difficulty(g.mobs[i].dimension) == 0;
         let kind = g.mobs[i].def().name;
         match kind {
             "armor_stand" => return,

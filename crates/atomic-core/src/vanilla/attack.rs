@@ -113,7 +113,7 @@ impl TenantRuntime {
             self.set_camera(g, eid, Some(target));
             return;
         }
-        if g.players.contains_key(&target) && !g.settings.pvp {
+        if g.players.contains_key(&target) && !g.pvp(dim) {
             return;
         }
         if !self.may_attack(g, eid, target) {
@@ -206,7 +206,7 @@ impl TenantRuntime {
             for o in self.living_in(g, dim, &around) {
                 let Some(h) = find(g, o, dim).filter(|h| h.id != eid && h.id != target) else { continue };
                 let marker = g.mobs.iter().any(|m| m.entity_id == o && super::armor_stand::stand(m).is_some_and(|s| s.marker()));
-                if marker || (0..3).map(|k| (h.at[k] - at[k]).powi(2)).sum::<f64>() >= 9.0 || g.players.contains_key(&o) && !g.settings.pvp {
+                if marker || (0..3).map(|k| (h.at[k] - at[k]).powi(2)).sum::<f64>() >= 9.0 || g.players.contains_key(&o) && !g.pvp(dim) {
                     continue;
                 }
                 let f6 = (f5 + super::enchants::damage_bonus(g, &weapon, o)) * scale;
@@ -306,7 +306,7 @@ impl TenantRuntime {
         let safe = !may && g.extras.get(&id).is_some_and(|n| super::entity_state::flag(n, "Invulnerable"));
         if let Some(i) = g.dropped_items.iter().position(|e| e.entity_id == id) {
             let by_mob = by.is_some_and(|b| g.mobs.iter().any(|m| m.entity_id == b));
-            if safe || by_mob && !g.gamerules.get_bool(super::gamerules::rule::MOB_GRIEFING) || !super::lying::can_be_hurt(&g.dropped_items[i].item, dtype) {
+            if safe || by_mob && !g.rules(g.dropped_items[i].dimension).get_bool(super::gamerules::rule::MOB_GRIEFING) || !super::lying::can_be_hurt(&g.dropped_items[i].item, dtype) {
                 return false;
             }
             let it = &mut g.dropped_items[i];
@@ -462,8 +462,8 @@ impl TenantRuntime {
             self.remove_vehicle(g, id, false);
         } else if p.damage > 40.0 || ignites {
             // ContainerEntity.chestVehicleDestroyed
-            let holds = v.container.is_some();
-            if let Some(by) = by.filter(|b| holds && g.players.contains_key(b) && g.gamerules.get_bool(super::gamerules::rule::DO_ENTITY_DROPS)) {
+            let (holds, dim) = (v.container.is_some(), v.dimension);
+            if let Some(by) = by.filter(|b| holds && g.players.contains_key(b) && g.rules(dim).get_bool(super::gamerules::rule::DO_ENTITY_DROPS)) {
                 self.anger_piglins(g, by, false);
             }
             self.destroy_vehicle(g, id, ignites, interner);
@@ -478,7 +478,7 @@ impl TenantRuntime {
             let fuse = g.extras.get(&id).and_then(|n| n.get("fuse")).and_then(Tag::as_f64).unwrap_or(-1.0);
             if fuse < 0.0 {
                 self.prime_minecart(g, id);
-                let w = g.world_for_mut(g.vehicles.iter().find(|v| v.entity_id == id).map_or(Dimension::Overworld, |v| v.dimension));
+                let w = g.world_for_mut(g.vehicles.iter().find(|v| v.entity_id == id).map_or(Dimension::OVERWORLD, |v| v.dimension));
                 let n = w.rand_int(20) as i32 + w.rand_int(20) as i32;
                 g.extras.entry(id).or_default().put("fuse", Tag::Int(n));
             }
@@ -497,7 +497,7 @@ impl TenantRuntime {
         for s in v.container.iter().flat_map(|c| c.iter()).filter(|s| !s.is_empty()) {
             self.drop_contents(g, v.dimension, BlockPos::new(v.x.floor() as i32, v.y.floor() as i32, v.z.floor() as i32), &[*s]);
         }
-        if drops && g.gamerules.get_bool(super::gamerules::rule::DO_ENTITY_DROPS) {
+        if drops && g.rules(v.dimension).get_bool(super::gamerules::rule::DO_ENTITY_DROPS) {
             let kind = super::entity_data::VANILLA_ENTITY_TYPES[v.entity_type_id as usize].name;
             let item = match kind {
                 "spawner_minecart" => "minecart",
@@ -571,7 +571,7 @@ impl TenantRuntime {
                 true
             }
             "item_frame" | "glow_item_frame" | "painting" | "leash_knot" => {
-                if safe || by_mob && !g.gamerules.get_bool(super::gamerules::rule::MOB_GRIEFING) {
+                if safe || by_mob && !g.rules(e.dimension).get_bool(super::gamerules::rule::MOB_GRIEFING) {
                     return false;
                 }
                 let frame = kind.ends_with("item_frame");
@@ -606,7 +606,7 @@ impl TenantRuntime {
         let creative = by.and_then(|b| g.players.get(&b)).is_some_and(|p| p.gamemode == 1);
         match kind {
             "painting" => {
-                if g.gamerules.get_bool(super::gamerules::rule::DO_ENTITY_DROPS) {
+                if g.rules(dim).get_bool(super::gamerules::rule::DO_ENTITY_DROPS) {
                     self.thing_sound(g, id, "entity.painting.break");
                     if let Some(i) = atomic_data::item_id_by_name("painting").filter(|_| !creative) {
                         self.spawn_dropped_item_locked(g, dim, ItemStack::new(i as i32, 1), at[0], at[1], at[2]);
@@ -640,7 +640,8 @@ impl TenantRuntime {
     /// `ItemFrame.dropItem`: what is in it, and with `all` the frame itself.
     fn drop_framed(&self, g: &mut TenantInner, id: i32, by: Option<i32>, all: bool) {
         let creative = by.and_then(|b| g.players.get(&b)).is_some_and(|p| p.gamemode == 1);
-        let drops = g.gamerules.get_bool(super::gamerules::rule::DO_ENTITY_DROPS) && !creative;
+        let Some(dim) = g.generic_entities.iter().find(|e| e.entity_id == id).map(|e| e.dimension) else { return };
+        let drops = g.rules(dim).get_bool(super::gamerules::rule::DO_ENTITY_DROPS) && !creative;
         let Some(e) = g.generic_entities.iter_mut().find(|e| e.entity_id == id) else { return };
         if e.value("Fixed") != 0.0 {
             return;

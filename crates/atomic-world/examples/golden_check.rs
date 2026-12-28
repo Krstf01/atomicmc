@@ -1,6 +1,6 @@
 //! Compare generated chunks with the Paper goldens of the parity suite and list what differs.
 //! Usage: golden_check <parity-tests/golden/worldgen/*.json>; `TOP=n` limits the listing.
-use atomic_world::Dimension;
+use atomic_world::DimensionKind;
 use atomic_world::worldgen::pipeline::Generator;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -12,7 +12,7 @@ fn main() {
     for path in std::env::args().skip(1) {
         let j: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         let v = &j["checks"]["worldgen_snapshot"]["value"];
-        let dim = Dimension::from_name(v["dimension"].as_str().unwrap()).unwrap();
+        let dim = DimensionKind::from_name(v["dimension"].as_str().unwrap()).unwrap();
         let g = Generator::new(dim, v["seed"].as_i64().unwrap());
         let mut kinds: HashMap<(String, String), (usize, (i32, i32, i32))> = HashMap::new();
         let (mut wrong, mut total) = (0, 0);

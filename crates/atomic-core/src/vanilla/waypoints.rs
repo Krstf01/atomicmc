@@ -90,7 +90,6 @@ impl TenantRuntime {
             return;
         }
         let comp = self.compression();
-        let on = g.gamerules.get_bool(super::gamerules::rule::LOCATOR_BAR);
         let send = |r: &ConnectedPlayer, op: i32, uuid: Uuid, style: Option<&str>, color: Option<u32>, shown: Option<Shown>| {
             let _ = r.tx.try_send(build_packet(play_cb::WAYPOINT, comp, |w: &mut PacketWriter| {
                 w.write_varint(op);
@@ -130,7 +129,7 @@ impl TenantRuntime {
         // Connections are looked at when either end moves or (dis)appears from the bar.
         let state = |p: &ConnectedPlayer| {
             let hidden = p.pose == 5 || p.vitals.effects.has(crate::combat::effect_id::INVISIBILITY) || p.vitals.death_time >= 20;
-            ([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()], hidden)
+            ([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()], hidden, p.dimension)
         };
         let mut seen: Vec<(i32, _)> = Vec::new();
         for p in g.players.values() {
@@ -141,6 +140,7 @@ impl TenantRuntime {
         let mut old = std::mem::take(&mut g.waypoints);
         let mut now = Vec::new();
         for r in g.players.values() {
+            let on = g.rules(r.dimension).get_bool(super::gamerules::rule::LOCATOR_BAR);
             for s in g.players.values() {
                 if s.entity_id == r.entity_id || s.dimension != r.dimension {
                     continue;

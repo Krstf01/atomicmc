@@ -22,7 +22,7 @@ pub trait PlayerExt {
     /// Play a sound to this player only, such as `entity.experience_orb.pickup`.
     fn sound(&self, sound: &str);
 
-    /// Move the player within this Instance, also to another dimension.
+    /// Move the player within this Instance, also to another dimension or World.
     fn teleport(&self, to: Position) -> Result<()>;
 
     /// Send the player to a Service (`survival`) or a certain Instance (`survival/main`). The server checks bans,

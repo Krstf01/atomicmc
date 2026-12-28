@@ -149,7 +149,7 @@ fn body(g: &TenantInner, id: i32) -> Option<Body> {
         return Some(mob(m));
     }
     let mut out = None;
-    for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+    for dim in g.dimensions() {
         each(g, dim, |i, b| {
             if i == id {
                 out = Some(b());
@@ -253,7 +253,7 @@ impl TenantRuntime {
         match block_class(st) {
             C::FarmBlock => {
                 let hard = (g.world_for_mut(b.dim).rand_f32() as f64) < distance - 0.5;
-                let may = b.player || g.gamerules.get_bool(rule::MOB_GRIEFING);
+                let may = b.player || g.rules(b.dim).get_bool(rule::MOB_GRIEFING);
                 if hard && b.living && may && b.w * b.w * b.h > 0.512f32 as f64 {
                     let interner = self.interner.clone();
                     self.world_act(g, b.dim, &interner, |w, cx| behavior::turn_to_dirt(w, cx, pos));
@@ -268,7 +268,7 @@ impl TenantRuntime {
 
     /// `TurtleEggBlock.destroyEgg`
     fn egg_breaks(&self, g: &mut TenantInner, b: &Body, pos: BlockPos, st: u16, chance: u32) {
-        let may = b.living && !matches!(b.kind, "turtle" | "bat") && (b.player || g.gamerules.get_bool(rule::MOB_GRIEFING));
+        let may = b.living && !matches!(b.kind, "turtle" | "bat") && (b.player || g.rules(b.dim).get_bool(rule::MOB_GRIEFING));
         if !may || g.world_for_mut(b.dim).rand_int(chance) != 0 {
             return;
         }
@@ -294,7 +294,7 @@ impl TenantRuntime {
         let Some(b) = body(g, id) else { return };
         let (dim, interner) = (b.dim, self.interner.clone());
         let bb = b.bb().deflate(1.0e-5);
-        let griefs = b.player || g.gamerules.get_bool(rule::MOB_GRIEFING);
+        let griefs = b.player || g.rules(dim).get_bool(rule::MOB_GRIEFING);
         match block_class(st) {
             C::TripWireBlock => {
                 if !flag(st, "powered") && !b.ignores() && bounds(pos, st).is_some_and(|s| s.intersects(&bb)) {
@@ -351,7 +351,7 @@ impl TenantRuntime {
                 }
                 _ => {
                     // CropBlock and PitcherCropBlock
-                    if b.kind == "ravager" && g.gamerules.get_bool(rule::MOB_GRIEFING) {
+                    if b.kind == "ravager" && g.rules(dim).get_bool(rule::MOB_GRIEFING) {
                         self.destroy_block(g, dim, pos, true, &interner);
                     }
                 }
