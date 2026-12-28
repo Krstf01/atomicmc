@@ -1,0 +1,269 @@
+//! What happens in an Instance.
+
+use crate::{Block, BlockPos, Dimension, Entity, Hand, Item, Player, PlayerId, Text};
+use serde::{Deserialize, Serialize};
+
+/// When a handler hears of an event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// It has not happened yet. The handler may deny it, and change it where the event says so.
+    Before,
+    /// It happened.
+    After,
+}
+
+/// What a plugin makes of an event. Only a `before` handler has a say.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(default)]
+pub struct EventReply {
+    /// It must not happen. No later handler is asked.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub deny: bool,
+    /// Shown to the player above the hotbar when it is denied.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<Text>,
+    /// The event with the changes the plugin made to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<Event>,
+}
+
+macro_rules! events {
+    ($($(#[$doc:meta])* $name:ident { $($(#[$field_doc:meta])* $field:ident: $type:ty),* $(,)? })*) => {
+        $(
+            $(#[$doc])*
+            #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+            #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+            pub struct $name {
+                $($(#[$field_doc])* pub $field: $type,)*
+            }
+
+            impl From<$name> for Event {
+                fn from(e: $name) -> Self {
+                    Event::$name(e)
+                }
+            }
+
+            impl EventType for $name {
+                const KIND: EventKind = EventKind::$name;
+
+                fn of(event: Event) -> Option<Self> {
+                    match event {
+                        Event::$name(e) => Some(e),
+                        _ => None,
+                    }
+                }
+            }
+        )*
+
+        /// Something that happens in an Instance.
+        #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(tag = "event", rename_all = "snake_case")]
+        pub enum Event {
+            $($(#[$doc])* $name($name),)*
+        }
+
+        impl Event {
+            pub fn kind(&self) -> EventKind {
+                match self {
+                    $(Event::$name(_) => EventKind::$name,)*
+                }
+            }
+        }
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+        #[serde(rename_all = "snake_case")]
+        pub enum EventKind {
+            $($name,)*
+        }
+
+        impl EventKind {
+            pub const ALL: &[EventKind] = &[$(EventKind::$name,)*];
+        }
+    };
+}
+
+/// An event with its own type.
+pub trait EventType: Clone + PartialEq + Into<Event> + 'static {
+    const KIND: EventKind;
+
+    fn of(event: Event) -> Option<Self>;
+}
+
+events! {
+    /// A player breaks a block. Before and after.
+    BlockBreak {
+        player: Player,
+        dimension: Dimension,
+        pos: BlockPos,
+        block: Block,
+    }
+
+    /// A player places a block or empties a bucket. Before and after.
+    BlockPlace {
+        player: Player,
+        dimension: Dimension,
+        /// Where the new block goes. Large blocks such as doors take up more than this.
+        pos: BlockPos,
+        /// The new block. Before it is placed, its properties are those of a fresh one.
+        block: Block,
+        hand: Hand,
+    }
+
+    /// A player clicks a block with the use button: a chest, a door, a lever, or any block with an
+    /// item in the hand. Denying it also keeps the item from being used on the block. Before and after;
+    /// afterwards only if the block or item did something.
+    BlockUse {
+        player: Player,
+        dimension: Dimension,
+        pos: BlockPos,
+        block: Block,
+        hand: Hand,
+        /// What is in that hand.
+        item: Option<Item>,
+    }
+
+    /// A player presses the use button with an item in the hand, and no block or entity took the
+    /// click. Before and after.
+    ItemUse {
+        player: Player,
+        hand: Hand,
+        item: Item,
+    }
+
+    /// A player throws an item out of the inventory. Before and after. Denying it puts it back.
+    ItemDrop {
+        player: Player,
+        item: Item,
+    }
+
+    /// A player clicks an entity with the use button. Before only.
+    EntityUse {
+        player: Player,
+        entity: Entity,
+        hand: Hand,
+        item: Option<Item>,
+    }
+
+    /// A player hits an entity, another player among them. Before only.
+    EntityAttack {
+        player: Player,
+        entity: Entity,
+        /// What is in the main hand.
+        item: Option<Item>,
+    }
+
+    /// Something other than a player dies. After only.
+    EntityDeath {
+        entity: Entity,
+        /// The player who killed it.
+        killer: Option<Player>,
+    }
+
+    /// A player gets hurt. Before and after. A `before` handler may change `amount`.
+    PlayerDamage {
+        player: Player,
+        /// Half hearts, before armor and effects.
+        amount: f32,
+        /// Damage type such as `minecraft:fall`.
+        cause: String,
+        /// Who is behind it, such as the archer rather than the arrow.
+        attacker: Option<Entity>,
+    }
+
+    /// A player dies. After only.
+    PlayerDeath {
+        player: Player,
+        cause: String,
+        attacker: Option<Entity>,
+    }
+
+    /// A player comes back after dying. After only.
+    PlayerRespawn {
+        player: Player,
+    }
+
+    /// A player is in this Instance now: from outside, or from another Instance. After only.
+    PlayerJoin {
+        player: Player,
+        /// Whether the player has never been in this Instance before.
+        first_time: bool,
+        /// The Instance the player came from.
+        from: Option<String>,
+    }
+
+    /// A player left this Instance. After only.
+    PlayerLeave {
+        player: Player,
+        /// The Instance the player went to; `None` when the player is gone.
+        to: Option<String>,
+    }
+
+    /// A player says something. Before and after. A `before` handler may change `message`.
+    Chat {
+        player: Player,
+        message: String,
+    }
+
+    /// A player runs any command. Before only.
+    PlayerCommand {
+        player: Player,
+        /// Without the slash.
+        line: String,
+    }
+
+    /// Something explodes. Before only. A handler may take positions out of `blocks` to spare them.
+    Explosion {
+        dimension: Dimension,
+        x: f64,
+        y: f64,
+        z: f64,
+        /// The blocks that break.
+        blocks: Vec<BlockPos>,
+        source: Option<Entity>,
+    }
+}
+
+impl Event {
+    /// The player it is about, who also hears why something was denied.
+    pub fn player(&self) -> Option<PlayerId> {
+        Some(match self {
+            Event::BlockBreak(e) => e.player.id,
+            Event::BlockPlace(e) => e.player.id,
+            Event::BlockUse(e) => e.player.id,
+            Event::ItemUse(e) => e.player.id,
+            Event::ItemDrop(e) => e.player.id,
+            Event::EntityUse(e) => e.player.id,
+            Event::EntityAttack(e) => e.player.id,
+            Event::PlayerDamage(e) => e.player.id,
+            Event::PlayerDeath(e) => e.player.id,
+            Event::PlayerRespawn(e) => e.player.id,
+            Event::PlayerJoin(e) => e.player.id,
+            Event::PlayerLeave(e) => e.player.id,
+            Event::Chat(e) => e.player.id,
+            Event::PlayerCommand(e) => e.player.id,
+            Event::EntityDeath(_) | Event::Explosion(_) => return None,
+        })
+    }
+}
+
+impl EventKind {
+    /// Whether handlers can be asked before it happens, and told after it did.
+    pub fn phases(self) -> (bool, bool) {
+        use EventKind::*;
+        match self {
+            BlockBreak | BlockPlace | BlockUse | ItemUse | ItemDrop | PlayerDamage | Chat => (true, true),
+            EntityUse | EntityAttack | PlayerCommand | Explosion => (true, false),
+            EntityDeath | PlayerDeath | PlayerRespawn | PlayerJoin | PlayerLeave => (false, true),
+        }
+    }
+
+    pub fn has(self, phase: Phase) -> bool {
+        let (before, after) = self.phases();
+        if phase == Phase::Before { before } else { after }
+    }
+}

@@ -930,7 +930,7 @@ impl TenantRuntime {
         let mut c = Compound::new();
         if stack.extra().is_some() {
             let kind = atomic_world::wire::block_entity_type(st).and_then(|t| atomic_data::generated::block_entities::BLOCK_ENTITY_TYPES.get(t as usize));
-            let master = by.and_then(|e| g.players.get(&e)).is_some_and(|p| p.gamemode == 1 && g.is_op(&p.username));
+            let master = by.and_then(|e| g.players.get(&e)).is_some_and(|p| p.gamemode == 1 && g.allows(p.entity_id, crate::permissions::GAME_MASTER));
             let guarded = matches!(kind, Some(&("command_block" | "lectern" | "sign" | "hanging_sign" | "mob_spawner" | "trial_spawner")));
             if let Some(Tag::Compound(d)) = super::traits::get(stack, "block_entity_data").as_deref().filter(|_| master || !guarded) {
                 let same = d.get("id").and_then(Tag::as_str).map(|i| i.trim_start_matches("minecraft:")) == kind.copied();
@@ -1656,9 +1656,23 @@ impl TenantRuntime {
                 !blockers.iter().any(|e| e.intersects(&bb))
             })
         };
+        if crate::plugins::listens(g, atomic_plugin_api::EventKind::BlockPlace, atomic_plugin_api::Phase::Before) {
+            // Go as far as the last check before the block is there, and ask about what would be.
+            let planned = std::cell::Cell::new(None);
+            let look = |p: BlockPos, st: u16| {
+                planned.set(free(p, st).then_some((p, st)));
+                false
+            };
+            self.world_act(g, dim, interner, |w, cx| placement::place(w, cx, &ctx, default, &look));
+            if let Some((p, _)) = planned.get().filter(|(p, st)| !self.may_place(g, eid, *p, *st, hand)) {
+                g.undo_on_client(eid, p, hand, self.compression);
+                return Use::Fail;
+            }
+        }
         let Some((pos, st)) = self.world_act(g, dim, interner, |w, cx| placement::place(w, cx, &ctx, default, &free)) else {
             return Use::Fail;
         };
+        self.placed(g, eid, pos, hand);
         let snd = atomic_data::sound_type(st);
         let place = if iname == "powder_snow_bucket" { "item.bucket.empty_powder_snow" } else { snd.place };
         self.block_sound(g, dim, pos, place, (snd.volume + 1.0) / 2.0, snd.pitch * 0.8, Some(eid));
@@ -1814,6 +1828,14 @@ impl TenantRuntime {
         let Some(h) = self.player_pick(g, eid, ClipFluid::SourceOnly) else { return Use::Pass };
         let pos = h.pos;
         let st = g.world_for_mut(dim).get_block(pos);
+        let fills = Fluid::of(st).source || block_class(st) == C::PowderSnowBlock;
+        if fills && !self.may_break(g, eid, pos, st) {
+            g.undo_on_client(eid, pos, hand, self.compression);
+            return Use::Fail;
+        }
+        if fills {
+            self.broke(g, eid, pos, st);
+        }
         let (filled, snd) = match block_class(st) {
             C::LiquidBlock if Fluid::of(st).source => {
                 let water = Fluid::of(st).kind == fluids::WATER;
@@ -1872,6 +1894,11 @@ impl TenantRuntime {
             if !ok {
                 continue;
             }
+            if !self.may_place(g, eid, p, if water { blocks::WATER } else { blocks::LAVA }, hand) {
+                g.undo_on_client(eid, p, hand, self.compression);
+                return Use::Fail;
+            }
+            self.placed(g, eid, p, hand);
             if dim == Dimension::TheNether && water {
                 self.block_sound(g, dim, p, "block.fire.extinguish", 0.5, 2.6, Some(eid));
             } else if container && water {
@@ -1920,11 +1947,30 @@ impl TenantRuntime {
         open_menu: &mut dyn FnMut(&mut TenantInner) -> bool,
     ) -> Use {
         let Some(p) = g.players.get(&c.eid) else { return Use::Pass };
-        let (mode, sneak) = (p.gamemode, p.vitals.is_sneaking);
-        if mode == 3 {
+        if p.gamemode == 3 {
             open_menu(g);
             return Use::Pass;
         }
+        if !self.may_use_block(g, c.eid, c.pos, c.hand) {
+            g.undo_on_client(c.eid, c.pos, c.hand, self.compression);
+            return Use::Fail;
+        }
+        let r = self.use_item_on_allowed(g, c, interner, open_menu);
+        if r.consumes() {
+            let item = self.hand_item(g, c.eid, c.hand);
+            self.used_a_block(g, c.eid, c.pos, c.hand, &item);
+        }
+        r
+    }
+
+    fn use_item_on_allowed(
+        &self,
+        g: &mut TenantInner,
+        c: &Click,
+        interner: &SectionInterner,
+        open_menu: &mut dyn FnMut(&mut TenantInner) -> bool,
+    ) -> Use {
+        let Some(sneak) = g.players.get(&c.eid).map(|p| p.vitals.is_sneaking) else { return Use::Pass };
         let stack = self.hand_item(g, c.eid, c.hand);
         let holding = !self.hand_item(g, c.eid, 0).is_empty() || !self.hand_item(g, c.eid, 1).is_empty();
         if !(sneak && holding) {

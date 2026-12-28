@@ -6,9 +6,11 @@ license.workspace = true
 
 [dependencies]
 atomic-core = { path = "../atomic-core" }
+atomic-plugin-api = { path = "../atomic-plugin-api" }
 atomic-protocol = { path = "../atomic-protocol" }
 atomic-storage = { path = "../atomic-storage" }
 atomic-world = { path = "../atomic-world" }
+bytes.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -17,3 +19,4 @@ toml = "0.8"
 toml_edit = "0.22"
 tracing.workspace = true
 tracing-subscriber.workspace = true
+uuid.workspace = true

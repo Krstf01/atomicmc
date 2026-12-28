@@ -98,7 +98,8 @@ impl TenantRuntime {
             Interaction::Tnt => (true, g.gamerules.get_bool(rule::TNT_EXPLOSION_DROP_DECAY)),
             Interaction::Trigger => (true, false),
         };
-        let mut positions = exploded_positions(g.world_for_mut(dim), center, b.radius, b.fire, b.resistance_cap);
+        let positions = exploded_positions(g.world_for_mut(dim), center, b.radius, b.fire, b.resistance_cap);
+        let mut positions = if breaks { self.may_blow_up(g, dim, center, positions, b.source) } else { positions };
         g.game_event(dim, Event::Explode, center, b.source.unwrap_or(-1), 0);
         let knock = self.blast_entities(g, dim, center, &b, interner);
 

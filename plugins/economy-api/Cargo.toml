@@ -1,0 +1,10 @@
+[package]
+name = "economy-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What the economy plugin offers to other plugins"
+
+[dependencies]
+atomic-sdk = { workspace = true }
+serde = { workspace = true }

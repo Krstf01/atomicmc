@@ -1,0 +1,488 @@
+//! Every part of the SDK, tried by the plugin in `probe` on the real server.
+
+use atomic_test::{BlockPos, Player, Plugin, Server, TestServer};
+use serde_json::json;
+
+fn probe() -> Plugin {
+    Plugin::build(concat!(env!("CARGO_MANIFEST_DIR"), "/probe"))
+}
+
+fn network() -> TestServer {
+    TestServer::new().instance("lobby/main").instance("survival/main").instance("survival/two")
+}
+
+/// Run a command, and get all lines it is answered with.
+#[track_caller]
+fn said(p: &Player, line: &str) -> Vec<String> {
+    p.messages();
+    p.command(line);
+    p.messages().into_iter().map(|m| m.text).collect()
+}
+
+#[track_caller]
+fn answers(p: &Player, line: &str, expected: &str) {
+    let said = said(p, line);
+    assert!(said.iter().any(|l| l.contains(expected)), "{line}: {said:#?} instead of {expected:?}");
+}
+
+fn log(p: &Player) -> String {
+    said(p, "probe log").join("\n")
+}
+
+fn go(server: &Server, p: &Player, to: &str) {
+    p.command(&format!("instance {to}"));
+    server.settle();
+    assert_eq!(p.instance(), to);
+}
+
+#[test]
+fn commands_are_parsed_checked_and_completed() {
+    let server = network().plugin(probe()).start();
+    let alice = server.join("Alice");
+    answers(&alice, "probe args 3 HARD 1d12h oak_log[axis=x] diamond", "3 hard 129600s minecraft:oak_log[axis=x] minecraft:diamond None None");
+    answers(&alice, "pb args 3 easy 5m stone stone alice 0.5", r#"3 easy 300s minecraft:stone minecraft:stone Some("Alice") Some(0.5)"#);
+    answers(&alice, "probe args 9 easy", "Expected a number from 1 to 5, not 9");
+    answers(&alice, "probe args 1 easy 5m stone stone nobody", "nobody is not here");
+    answers(&alice, "probe args 1", "Usage: /probe args 1 <mode> <time> <block> <item> [<who>] [<x>]");
+    answers(&alice, "probe at 0 -61 0", r#"0 -61 0 None ok Block("minecraft:grass_block[snowy=false]")"#);
+    answers(&alice, "probe at ~ ~-1 ~ the_nether", "Some(TheNether)");
+    answers(&alice, "probe fail", "this failed on purpose");
+    answers(&alice, "help probe args", "/probe args <n> <mode>");
+    assert_eq!(alice.suggest("/probe args 1 "), ["easy", "hard"]);
+    assert_eq!(alice.suggest("/probe args 1 h"), ["hard"]);
+    assert_eq!(alice.suggest("/probe args 1 easy 5m stone stone A"), ["Alice"]);
+    assert!(alice.suggest("/probe s").contains(&"send".into()));
+
+    // What the plugin proposes itself, and what only some may see.
+    assert_eq!(alice.suggest("/warp "), ["mine", "farm"]);
+    assert_eq!(alice.suggest("/warp f"), ["farm"]);
+    answers(&alice, "warp vault", "There is no warp named vault");
+    answers(&alice, "probe secret", "Expected ");
+    assert!(!alice.suggest("/probe se").contains(&"secret".into()));
+    server.console("perm user allow Alice probe.secret");
+    assert_eq!(alice.suggest("/warp v"), ["vault"]);
+    answers(&alice, "probe secret", "you found it");
+    alice.command("warp vault");
+    server.tick(2);
+    assert_eq!(alice.state().position.x, 9.5);
+    server.console("perm user unset Alice probe.secret");
+    answers(&alice, "probe secret", "Expected ");
+}
+
+#[test]
+fn events_come_before_and_after() {
+    let server = network().plugin(probe()).start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    server.tick(2);
+    assert!(log(&alice).contains(r#"PlayerJoin { player: Player { id"#));
+
+    bob.messages();
+    alice.chat("secret");
+    alice.expect("Do not say that");
+    alice.chat("a duck");
+    alice.command("me waves");
+    alice.expect("No /me here");
+    let heard: Vec<_> = bob.messages().into_iter().map(|m| m.text).collect();
+    assert_eq!(heard, ["<Alice> a ****"]);
+
+    let ground = alice.state().position.block().offset(0, -1, 0);
+    alice.break_block(ground);
+    assert!(server.block("lobby/main", ground).is_air());
+    for item in ["stone", "tnt", "lava_bucket", "water_bucket"] {
+        assert!(server.run("lobby/main", &format!("item replace entity Alice weapon.mainhand with {item}")));
+        alice.use_block(ground.offset(2, 0, 0));
+        alice.use_item();
+        let placed = server.block("lobby/main", ground.offset(2, 1, 0));
+        match item {
+            "stone" => assert!(placed.is("stone")),
+            _ => assert!(!placed.is("tnt") && !placed.is("lava"), "{placed}"),
+        }
+        assert!(server.run("lobby/main", &format!("setblock {} air", ground.offset(2, 1, 0))) || !placed.is("stone"));
+    }
+    assert!(server.run("lobby/main", "item replace entity Alice weapon.mainhand with snowball 2"));
+    alice.drop_item();
+    alice.use_item();
+    server.tick(2);
+    let log = log(&alice);
+    for part in [
+        "BlockBreak {", "block: Block(\"minecraft:grass_block", "BlockPlace {", "Block(\"minecraft:stone\")", "ItemDrop {", "ItemUse {",
+        "minecraft:snowball", "message: \"a ****\"",
+    ] {
+        assert!(log.contains(part), "{part} is missing in {log}");
+    }
+    assert!(!log.contains("minecraft:tnt\")") && !log.contains("secret\""), "{log}");
+}
+
+#[test]
+fn fights_and_deaths() {
+    let half = probe().on("lobby/main").config(json!({ "damage": 0.5 }));
+    let safe = probe().on("survival/main").config(json!({ "damage": 0.0 }));
+    let server = network().plugin(half).plugin(safe).start();
+    let alice = server.join("Alice");
+    assert!(server.run("lobby/main", "summon cow ~3 ~ ~"));
+    assert!(server.run("lobby/main", "damage Alice 6 minecraft:generic"));
+    server.tick(2);
+    assert_eq!(alice.state().health, 17.0);
+    answers(&alice, "probe tried", "error Unavailable: The game cannot be changed while damage");
+    let cow = server.entities("lobby/main").into_iter().find(|e| e.is("cow")).expect("the cow lives");
+    assert!(server.run("lobby/main", "tp Alice @e[type=cow,limit=1]"));
+    server.tick(1);
+    alice.messages();
+    alice.attack(&cow);
+    alice.expect("Leave the cow alone");
+    assert!(server.run("lobby/main", "damage @e[type=cow,limit=1] 100 minecraft:player_attack by Alice"));
+    alice.command("probe die");
+    server.tick(3);
+    assert_eq!(alice.state().health, 0.0);
+    alice.respawn();
+    server.tick(2);
+    let log = log(&alice);
+    for part in ["PlayerDamage {", "amount: 3.0, cause: \"minecraft:generic\"", "EntityDeath {", "minecraft:cow", "killer: Some(Player", "PlayerDeath {", "PlayerRespawn {"] {
+        assert!(log.contains(part), "{part} is missing in {log}");
+    }
+    go(&server, &alice, "survival/main");
+    assert!(server.run("survival/main", "damage Alice 6 minecraft:generic") || alice.state().health == 20.0);
+    assert_eq!(alice.state().health, 20.0);
+}
+
+#[test]
+fn players_items_blocks_and_vanilla_commands() {
+    let server = network().plugin(probe()).start();
+    let alice = server.join("Alice");
+    answers(&alice, "probe items", "0 0 Alice false false true ");
+    let items = said(&alice, "probe items");
+    assert!(items.iter().any(|l| l.contains("error Invalid: There is no item nonsense")), "{items:?}");
+    assert!(items.iter().any(|l| l.contains("error Invalid: The component lore of stone cannot be read")), "{items:?}");
+    let state = alice.state();
+    // Twice 20, without 17 the first time and 21 the second.
+    assert_eq!((state.count("ender_pearl"), state.count("diamond_sword")), (2, 2));
+    let sword = state.inventory.iter().flatten().find(|i| i.is("diamond_sword")).unwrap();
+    assert!(sword.components["minecraft:enchantments"].contains("sharpness"), "{sword:?}");
+
+    let built = said(&alice, "probe build");
+    assert!(built[0].starts_with("18 true [Block(\"minecraft:oak_log[axis=x]\"), Block(\"minecraft:stone\")] true"), "{built:?}");
+    assert!(built[1].contains("more than 32768 blocks") && built[2].contains("There is no block stoone"), "{built:?}");
+
+    alice.messages();
+    alice.command("probe show");
+    let shown: Vec<_> = alice.messages().into_iter().map(|m| (m.kind, m.text)).collect();
+    for (kind, text) in [("action_bar", "above"), ("title", "Big"), ("subtitle", "small")] {
+        assert!(shown.contains(&(kind.into(), text.into())), "{shown:?}");
+    }
+    let sidebar = alice.state().sidebar.unwrap();
+    assert_eq!((sidebar.title.as_str(), sidebar.lines), ("Side", vec!["one".to_string(), "2".into()]));
+    alice.command("probe hide");
+    assert!(alice.state().sidebar.is_none());
+
+    answers(&alice, "probe life", "7 9 Creative default");
+    answers(&alice, "probe vanilla time set 5000", "success: true, result: 5000");
+    answers(&alice, "probe vanilla op Alice", "success: false");
+    answers(&alice, "probe vanilla nonsense", "success: false");
+    alice.command("probe nether");
+    server.tick(3);
+    assert_eq!(serde_json::to_value(alice.state().position.dimension).unwrap(), "the_nether");
+
+    alice.command("probe kick");
+    assert!(server.try_join("Alice").is_ok());
+}
+
+#[test]
+fn menus_only_have_buttons() {
+    let server = network().plugin(probe()).start();
+    let alice = server.join("Alice");
+    assert!(server.run("lobby/main", "give Alice apple 3"));
+    alice.command("probe menu");
+    alice.click(0);
+    alice.shift_click(0);
+    // The slot of the apples in the inventory below the menu.
+    alice.click(9 + 27);
+    alice.click(5);
+    let state = alice.state();
+    let menu = state.menu.clone().unwrap();
+    assert_eq!((menu.title.as_str(), menu.slots.len()), ("Probe", 9));
+    assert_eq!(menu.slots[1].as_ref().map(|i| (i.is("dirt"), i.count)), Some((true, 2)));
+    assert_eq!((state.inventory[0].as_ref().map(|i| i.count), state.count("stone")), (Some(3), 0));
+    alice.click(8);
+    server.tick(1);
+    assert!(alice.state().menu.is_none());
+    let heard: Vec<_> = alice.messages().into_iter().map(|m| m.text).collect();
+    for part in ["Left 1", "ShiftLeft 2", "closed"] {
+        assert!(heard.iter().any(|h| h == part), "{heard:?}");
+    }
+    alice.command("probe menu");
+    alice.close_menu();
+    server.tick(1);
+    alice.expect("closed");
+}
+
+#[test]
+fn waiting_jobs_and_timers() {
+    let server = network().plugin(probe()).start();
+    let alice = server.join("Alice");
+    alice.command("probe wait 15");
+    server.tick(14);
+    assert!(!alice.heard("waited"));
+    server.tick(1);
+    // It goes on at the beginning of the fifteenth tick, before the game itself.
+    alice.expect("waited 14");
+    let ticks = |p: &Player| said(p, "probe ticks")[0].trim_start_matches("ticks ").parse::<u32>().unwrap();
+    let before = ticks(&alice);
+    server.tick(100);
+    assert_eq!(ticks(&alice), before + 10);
+
+    alice.command("probe job 300");
+    let begun = std::time::Instant::now();
+    server.tick(20);
+    assert!(begun.elapsed().as_millis() < 250, "the game does not wait for a job");
+    server.settle();
+    alice.expect(
+        "job ok \"1 players in lobby/main; error Unavailable: A background job cannot touch the game. Do it with the result of the job; \
+         error Unavailable: The plugin probe waits for this call itself\"",
+    );
+    alice.command("probe badjob");
+    server.settle();
+    alice.expect("job error Failed: the job failed on purpose");
+    // Only so many at once.
+    (0..9).for_each(|_| alice.command("probe job 200"));
+    alice.expect("job error Busy");
+    server.settle();
+}
+
+#[test]
+fn storage_lasts_and_is_shared_within_its_scope() {
+    let server = network().plugin(probe()).start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    answers(&alice, "probe keys", r#"["a/1", "a/3"] [("a/1", 1), ("a/3", 4)]"#);
+    answers(&alice, "probe count", "count 1");
+    go(&server, &bob, "survival/two");
+    answers(&bob, "probe count", "count 2");
+    // The memory of a copy is its own.
+    answers(&alice, "probe remember", "seen 1");
+    answers(&alice, "probe remember", "seen 2");
+    answers(&bob, "probe remember", "seen 1");
+    server.restart();
+    let alice = server.join("Alice");
+    answers(&alice, "probe count", "count 3");
+    answers(&alice, "probe stopped", "ok Some(true)");
+
+    let local = |on: &str| probe().on(on);
+    let server = network().plugin(local("lobby/main")).plugin(local("survival")).start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    answers(&alice, "probe count", "count 1");
+    go(&server, &alice, "survival/main");
+    answers(&alice, "probe count", "count 1");
+    go(&server, &bob, "survival/two");
+    answers(&bob, "probe count", "count 2");
+}
+
+#[test]
+fn a_plugin_reaches_as_far_as_it_is_installed() {
+    let server = network().plugin(probe().on("lobby/main")).plugin(probe().on("survival")).start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    // An Instance.
+    let lines = said(&alice, "probe reach");
+    assert!(lines.iter().all(|l| l.contains("error Forbidden")) && lines.len() == 2, "{lines:?}");
+    answers(&alice, "probe send survival/main hi", "error Forbidden");
+    // A Service.
+    go(&server, &bob, "survival/main");
+    let lines = said(&bob, "probe reach");
+    assert!(lines[0].contains(r#"instances ok ["survival/main:1", "survival/two:0"]"#), "{lines:?}");
+    assert!(lines[1].contains(r#"players ok ["Bob@survival/main"]"#), "{lines:?}");
+    answers(&bob, "probe send lobby/main hi", "error Gone: No Instance lobby/main is within reach");
+    answers(&bob, "probe send survival/two hi", "error Unavailable: survival/two is asleep");
+    let carol = server.join("Carol");
+    go(&server, &carol, "survival/two");
+    bob.command("probe send survival/two hi there");
+    server.settle();
+    bob.expect("answer ok \"survival/two heard hi there\"");
+    carol.expect("survival/main says hi there");
+    assert!(!alice.heard("says"));
+    drop(server);
+
+    // The Network.
+    let server = network().plugin(probe()).start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    go(&server, &bob, "survival/two");
+    let lines = said(&alice, "probe reach");
+    assert!(lines[0].contains(r#"["lobby/main:1", "survival/main:0", "survival/two:1"]"#), "{lines:?}");
+    assert!(lines[1].contains("Alice@lobby/main") && lines[1].contains("Bob@survival/two"), "{lines:?}");
+    alice.command("probe send survival/two hello");
+    server.settle();
+    alice.expect("answer ok");
+    bob.expect("lobby/main says hello");
+}
+
+#[test]
+fn transfers_say_how_they_went() {
+    let server = network()
+        .plugin(probe().on("lobby/main").transfers(&["survival/main"]))
+        .plugin(probe().on("survival"))
+        .write("services/secret/service.toml", "routing = \"fixed\"\ninstance = \"main\"\nprivate = true\n")
+        .write("services/secret/instances/main/instance.toml", "[gameplay]\nlevel_type = \"flat\"\n")
+        .start();
+    let alice = server.join("Alice");
+    let tries = |to: &str, expected: &str| {
+        alice.messages();
+        alice.command(&format!("probe go {to}"));
+        server.settle();
+        alice.expect(&format!("transfer Err({expected})"));
+    };
+    tries("survival/two", "Forbidden");
+    tries("secret", "Forbidden");
+    tries("nowhere", "Forbidden");
+    alice.command("probe go survival/main");
+    server.settle();
+    assert_eq!(alice.instance(), "survival/main");
+    // The copy in the Instance the player left hears that it worked.
+    let bob = server.join("Bob");
+    answers(&bob, "probe went", "Ok(Moved { to: \\\"survival/main\\\" })");
+    // A plugin of a Service reaches its own Instances without any configuration.
+    alice.command("probe go survival/two");
+    server.settle();
+    assert_eq!(alice.instance(), "survival/two");
+    tries("survival/two", "AlreadyThere");
+    tries("lobby", "Forbidden");
+    drop(server);
+
+    let server = network()
+        .plugin(probe())
+        .write("services/secret/service.toml", "routing = \"fixed\"\ninstance = \"main\"\nprivate = true\n")
+        .write("services/secret/instances/main/instance.toml", "[gameplay]\nlevel_type = \"flat\"\n")
+        .start();
+    let alice = server.join("Alice");
+    let tries = |to: &str, expected: &str| {
+        alice.messages();
+        alice.command(&format!("probe go {to}"));
+        server.settle();
+        alice.expect(&format!("transfer Err({expected})"));
+    };
+    tries("secret", "Private");
+    tries("nowhere", "Unknown");
+    // Two at once.
+    let bob = server.join("Bob");
+    alice.command("probe twice survival/two survival/main");
+    server.settle();
+    assert_eq!(alice.instance(), "survival/two");
+    answers(&bob, "probe went", "Err(Busy)");
+}
+
+#[test]
+fn exports_know_who_calls() {
+    let other = probe().named("other").on("survival/main").config(json!({ "extra_command": "extra" }));
+    // Two plugins with the same command do not go together.
+    let refused = network().plugin(probe()).plugin(other).try_start().err().unwrap();
+    assert!(refused.contains("another plugin has the command"), "{refused}");
+    let server = network().plugin(probe().on("survival")).start();
+    let alice = server.join("Alice");
+    go(&server, &alice, "survival/main");
+    // A plugin that calls itself would wait for itself.
+    answers(&alice, "probe echo hi", "error Unavailable: The plugin probe is off, or waits for this call itself");
+    let lines = said(&alice, "probe nobody");
+    assert!(lines[0].contains("error Gone: No plugin other reaches this Instance"), "{lines:?}");
+    assert!(lines[1].contains("error Gone: The plugin probe exports no nothing"), "{lines:?}");
+}
+
+#[test]
+fn a_plugin_that_crashes_does_not_take_the_server_along() {
+    let server = network().plugin(probe().config(json!({ "crash_on": "stone" }))).start();
+    let alice = server.join("Alice");
+    answers(&alice, "probe remember", "seen 1");
+    answers(&alice, "probe remember", "seen 2");
+    let begun = std::time::Instant::now();
+    answers(&alice, "probe spin", "The plugin probe crashed");
+    assert!(begun.elapsed().as_millis() < 2000);
+    // It starts afresh.
+    answers(&alice, "probe remember", "seen 1");
+    let at = BlockPos::new(1, -60, 1);
+    assert!(server.run("lobby/main", &format!("setblock {at} stone")));
+    assert!(server.run("lobby/main", "tp Alice 0.5 -60 0.5"));
+    assert!(server.run("lobby/main", "gamemode creative Alice"));
+    server.tick(2);
+    alice.break_block(at);
+    assert!(server.block("lobby/main", at).is("stone"), "what could not be decided does not happen");
+    alice.expect("Something went wrong");
+    // After the third time within a minute it stays off, here only.
+    answers(&alice, "probe crash", "The plugin probe crashed");
+    answers(&alice, "probe remember", "This plugin is switched off");
+    alice.break_block(at);
+    assert!(server.block("lobby/main", at).is_air());
+    let bob = server.join("Bob");
+    go(&server, &bob, "survival/main");
+    answers(&bob, "probe remember", "seen 1");
+    let said_by = server.console("plugins reload");
+    assert_eq!(said_by, ["Loaded probe"]);
+    answers(&alice, "probe remember", "seen 1");
+}
+
+#[test]
+fn mistakes_stop_the_start_and_leave_a_running_server_alone() {
+    let refused = |server: TestServer| server.try_start().err().expect("this must not start");
+    let why = refused(network().plugin(probe().config(json!({ "brokn": true }))));
+    assert!(why.contains("[plugin.probe.config]: unknown field `brokn`"), "{why}");
+    let why = refused(network().plugin(probe().config(json!({ "broken": true }))));
+    assert!(why.contains("plugin probe in lobby/main") && why.contains("panicked"), "{why}");
+    let why = refused(network().plugin(probe().config(json!({ "extra_command": "give" }))));
+    assert!(why.contains("/give is a command of the server already"), "{why}");
+    let why = refused(network().plugin(probe().on("lobby/main").transfers(&["nowhere"])));
+    assert!(why.contains("no Service or Instance \"nowhere\""), "{why}");
+    let why = refused(network().plugin(probe()).plugin(probe().on("lobby")));
+    assert!(why.contains("enabled twice for this Instance"), "{why}");
+    let why = refused(network().write("services/lobby/service.toml", "routing = \"fixed\"\ninstance = \"main\"\nplugins = [\"gone\"]\n"));
+    assert!(why.contains("the plugin gone is enabled, but there is no"), "{why}");
+
+    let folder = std::env::temp_dir().join(format!("atomic-reload-{}", std::process::id()));
+    let start = network().plugin(probe()).root(&folder).start();
+    let alice = start.join("Alice");
+    let config = folder.join("network.toml");
+    let good = std::fs::read_to_string(&config).unwrap();
+    assert!(good.trim_end().ends_with("[plugin.probe.config]"), "{good}");
+    std::fs::write(&config, format!("{good}\nbrokn = 1\n")).unwrap();
+    let lines = start.console("plugins reload");
+    assert!(lines[0].starts_with("Nothing changed") && lines[0].contains("brokn"), "{lines:?}");
+    answers(&alice, "probe remember", "seen 1");
+    std::fs::write(&config, format!("{good}\nextra_command = \"fresh\"\n")).unwrap();
+    assert!(!alice.state().commands.contains(&"fresh".into()));
+    alice.command("probe menu");
+    assert_eq!(start.console("plugins reload"), ["Loaded probe"]);
+    // On the same connection: the new command is there, and what the old plugin showed is gone.
+    let state = alice.state();
+    assert!(state.commands.contains(&"fresh".into()) && state.menu.is_none());
+    answers(&alice, "fresh", "extra");
+    answers(&alice, "probe remember", "seen 1");
+    drop(alice);
+    drop(start);
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+#[test]
+fn a_plugin_of_the_network_hears_events_like_one_of_the_instance() {
+    let breaks = |plugin: Plugin| {
+        let server = network().plugin(plugin).start();
+        let alice = server.join("Alice");
+        assert!(server.run("lobby/main", "gamemode creative Alice"));
+        server.tick(5);
+        server.trace();
+        let ground = alice.state().position.block().offset(0, -1, 0);
+        for i in 0..40 {
+            alice.break_block(ground.offset(i % 5 - 2, 0, i % 4 - 2));
+        }
+        let trace = server.trace();
+        let mine: Vec<_> = trace.iter().filter(|t| t.what.contains("blockbreak")).collect();
+        assert!(mine.len() >= 40, "before and after: {}", mine.len());
+        assert!(mine.iter().all(|t| t.instance == "lobby/main"));
+        let mut us: Vec<u64> = mine.iter().map(|t| t.us).collect();
+        us.sort_unstable();
+        let mut threads: Vec<_> = mine.iter().map(|t| t.thread.clone()).collect();
+        threads.sort();
+        threads.dedup();
+        (mine[0].scope.clone(), us[us.len() / 2], threads)
+    };
+    let crash_on = json!({ "crash_on": "bedrock" });
+    let local = breaks(probe().on("lobby/main").config(crash_on.clone()));
+    let wide = breaks(probe().config(crash_on));
+    println!("installed on the Instance: {local:?}; on the Network: {wide:?}");
+    assert_eq!((local.0.as_str(), wide.0.as_str()), ("instance", "network"));
+    // The same function on the same threads; how long it takes only differs by chance.
+    assert_eq!(local.2, wide.2);
+    assert!(wide.1 < local.1 * 4 + 200, "{} µs instead of {}", wide.1, local.1);
+}

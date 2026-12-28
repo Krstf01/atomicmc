@@ -1,0 +1,232 @@
+//! What a plugin can ask of the server. Every request is answered at once with
+//! `{"Ok": ...}` or `{"Err": {"code": ..., "message": ...}}`. Requests that take a while answer with the
+//! number of the operation, and its result arrives later as [`Call::Complete`](crate::Call::Complete).
+
+use crate::{Block, BlockPos, Dimension, GameMode, Item, PlayerId, Position, Text};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Request {
+    /// Write to the log of the server.
+    Log { level: Level, message: String },
+    /// Milliseconds since 1970 → number.
+    Now,
+    /// → [`Stats`](crate::Stats)
+    Stats,
+    /// Where players appear for the first time, in the overworld → [`BlockPos`]
+    Spawn,
+
+    /// Everybody in this Instance → list of [`Player`](crate::Player).
+    Players,
+    /// → [`PlayerInfo`](crate::PlayerInfo)
+    Player { player: PlayerId },
+    /// Find somebody in this Instance by name → [`Player`](crate::Player) or null.
+    FindPlayer { name: String },
+    /// A line of chat, to one player or to everybody in this Instance.
+    Tell { player: Option<PlayerId>, text: Text },
+    /// Text above the hotbar.
+    ActionBar { player: PlayerId, text: Text },
+    /// Large text in the middle of the screen. Times are in ticks.
+    Title { player: PlayerId, title: Text, subtitle: Text, fade_in: i32, stay: i32, fade_out: i32 },
+    /// Heard by this player only.
+    Sound { player: PlayerId, sound: String, volume: f32, pitch: f32 },
+    /// Within this Instance.
+    Teleport { player: PlayerId, to: Position },
+    Kick { player: PlayerId, reason: Text },
+    SetGameMode { player: PlayerId, mode: GameMode },
+    /// Half hearts, from 0 up to the player's maximum. 0 kills.
+    SetHealth { player: PlayerId, health: f32 },
+    /// From 0 to 20.
+    SetFood { player: PlayerId, food: i32 },
+    /// → true or false, by the rules that count in this Instance.
+    HasPermission { player: PlayerId, permission: String },
+
+    /// The 41 slots: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand → list of
+    /// [`Item`](crate::Item) or null.
+    Inventory { player: PlayerId },
+    SetSlot { player: PlayerId, slot: u8, item: Option<Item> },
+    /// How many of these would fit → number.
+    Fits { player: PlayerId, item: Item },
+    /// → how many did not fit.
+    Give { player: PlayerId, item: Item },
+    /// Take items with this id and data → how many were taken. With `all_or_nothing`, none are taken
+    /// unless there are enough.
+    Take { player: PlayerId, item: Item, all_or_nothing: bool },
+
+    /// Send a player to a Service or Instance → operation, done with a [`Moved`] or a [`TransferError`].
+    Transfer { player: PlayerId, destination: String },
+
+    /// Rows of nine slots. Replaces whatever the player has open → number of the menu.
+    OpenMenu { player: PlayerId, title: Text, rows: u8, items: Vec<Option<Item>> },
+    /// Change slots of an open menu.
+    UpdateMenu { menu: u64, items: Vec<(u16, Option<Item>)> },
+    CloseMenu { menu: u64 },
+
+    /// The list at the right edge of the screen, at most 15 lines. No lines take it away.
+    Sidebar { player: PlayerId, title: Text, lines: Vec<Text> },
+
+    /// → [`Block`]
+    Block { dimension: Dimension, pos: BlockPos },
+    /// Fires no events → whether it changed anything.
+    SetBlocks { dimension: Dimension, blocks: Vec<(BlockPos, Block)> },
+    /// A box of up to 32,768 blocks, both corners included → how many changed.
+    Fill { dimension: Dimension, from: BlockPos, to: BlockPos, block: Block },
+    /// A box of up to 32,768 blocks → [`Area`]
+    ReadArea { dimension: Dimension, from: BlockPos, to: BlockPos },
+    /// Run a vanilla command as a command block at the spawn would → [`CommandResult`]
+    RunCommand { line: String },
+
+    /// Wait for some ticks of this Instance → operation.
+    Wait { ticks: u32 },
+    /// Run a job of this plugin in the background → operation, done with its output.
+    RunJob { name: String, input: Value },
+    /// In a job: how the Instance was when the job was handed over → [`Snapshot`](crate::Snapshot)
+    Snapshot,
+    /// In a job: do nothing for a while.
+    Sleep { ms: u64 },
+
+    /// → [`Stored`] for each key
+    StorageGet { keys: Vec<String> },
+    /// → list of keys that begin with this, in order; at most `limit`, after `after`.
+    StorageList { prefix: String, after: Option<String>, limit: u32 },
+    /// Write everything or nothing. Fails with `conflict` when a key in `expect` has another version by now.
+    StorageCommit { expect: Vec<(String, u64)>, write: Vec<(String, Option<Value>)> },
+
+    /// Call what another plugin exports → its answer.
+    CallExport { plugin: String, name: String, input: Value },
+
+    /// Network and Service plugins: the Instances within reach → list of [`InstanceInfo`](crate::InstanceInfo).
+    Instances,
+    /// Network and Service plugins: everybody within reach → list of [`Located`].
+    NetworkPlayers,
+    /// Network and Service plugins: tell the copy of this plugin in another Instance → operation, done
+    /// with its answer.
+    SendMessage { instance: String, topic: String, payload: Value },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Level {
+    Error,
+    Warn,
+    Info,
+    Debug,
+}
+
+/// The player has arrived.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Moved {
+    /// Address of the Instance, such as `survival/main`.
+    pub to: String,
+}
+
+/// Why a player did not get to another Instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TransferError {
+    /// No Service or Instance has that name.
+    Unknown,
+    /// The configuration of the plugin does not list this destination under `transfers`.
+    Forbidden,
+    /// The destination is private and the player has no permission for it.
+    Private,
+    AlreadyThere,
+    Full,
+    Banned,
+    NotWhitelisted,
+    /// Another transfer of this player is under way.
+    Busy,
+    /// The player left before it was done.
+    PlayerLeft,
+    /// The destination could not be loaded, or this server has no Network.
+    Unavailable,
+}
+
+impl std::fmt::Display for TransferError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Unknown => "There is no such destination",
+            Self::Forbidden => "This plugin may not send players there",
+            Self::Private => "That destination is private",
+            Self::AlreadyThere => "You are already in that Instance",
+            Self::Full => "Server is full",
+            Self::Banned => "You are banned from this server",
+            Self::NotWhitelisted => "You are not whitelisted on this server",
+            Self::Busy => "You are already on your way",
+            Self::PlayerLeft => "The player left",
+            Self::Unavailable => "The destination is not available right now",
+        })
+    }
+}
+
+impl std::error::Error for TransferError {}
+
+/// A stored value.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Stored {
+    pub value: Option<Value>,
+    /// Goes up with every change. 0 when there never was a value.
+    pub version: u64,
+}
+
+/// The blocks of a box, along x first, then z, then y.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Area {
+    pub from: BlockPos,
+    pub to: BlockPos,
+    pub palette: Vec<Block>,
+    /// Places in the palette.
+    pub blocks: Vec<u16>,
+}
+
+impl Area {
+    pub fn get(&self, pos: BlockPos) -> Option<&Block> {
+        let size = |a: i32, b: i32| (b - a + 1) as usize;
+        let at = |v: i32, a: i32, b: i32| (a..=b).contains(&v).then_some((v - a) as usize);
+        let (x, y, z) = (
+            at(pos.x, self.from.x, self.to.x)?,
+            at(pos.y, self.from.y, self.to.y)?,
+            at(pos.z, self.from.z, self.to.z)?,
+        );
+        let i = (y * size(self.from.z, self.to.z) + z) * size(self.from.x, self.to.x) + x;
+        self.palette.get(*self.blocks.get(i)? as usize)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CommandResult {
+    pub success: bool,
+    /// What `/execute store result` would store.
+    pub result: i32,
+}
+
+/// Somebody and where they are.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Located {
+    pub player: crate::Player,
+    /// Address of the Instance.
+    pub instance: String,
+}
+
+/// How somebody clicked a slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Click {
+    Left,
+    Right,
+    ShiftLeft,
+    ShiftRight,
+    /// A number key, the drop key or anything else.
+    Other,
+}

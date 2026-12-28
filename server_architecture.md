@@ -1,6 +1,6 @@
 # AtomicMC server architecture
 
-This design note records the direction for AtomicMC as a runtime for complete Minecraft networks. The names, APIs, and configuration examples are proposals for future work. The current engine already serves isolated, persistent worlds from one process and one listener, wakes worlds on join, and hibernates them when empty. See [current engine architecture](ARCHITECTURE.md) and the [project roadmap](ROADMAP.md) for what ships today and what is planned.
+This design note records the direction for AtomicMC as a runtime for complete Minecraft networks. The two folder layouts, [ranks and permissions](docs/permissions.md), and a first [plugin SDK](docs/sdk/README.md) exist today. The other names, APIs, and configuration examples are proposals for future work. The current engine already serves isolated, persistent worlds from one process and one listener, wakes worlds on join, and hibernates them when empty. See [current engine architecture](ARCHITECTURE.md) and the [project roadmap](ROADMAP.md) for what ships today and what is planned.
 
 ## One runtime for a Minecraft network
 
@@ -135,9 +135,9 @@ Preserve the existing Worlds, player identities, saves, and rank assignments. Mo
 
 Run `atomic-server` from the directory you want to use, or pass `--root <directory>`. The first boot of a fresh directory writes `server.toml` and creates `worlds/survival/`, `plugins/`, `scripts/`, `state/`, and `logs/`. The server defaults to `127.0.0.1:25565` and local offline mode. Set `online_mode = true` before exposing a listener to untrusted clients. In offline mode, player names are self-asserted.
 
-Set `operators = ["YourMinecraftName"]` under `[gameplay]` in `server.toml` to grant vanilla operator access. The same setting in an `instance.toml` grants access to that Instance. The top-level `operators` list in `network.toml` grants permission to use `/instance` and `/server` throughout the Network. Vanilla commands, selectors, and grants have Instance scope.
+Type `op YourMinecraftName` into the console to become an admin of the whole Network. Everybody can use `/instance` and `/server`; everything else follows [ranks and permissions](docs/permissions.md). Vanilla commands and selectors have Instance scope.
 
-Stop the server before upgrading. Use `atomic-server upgrade --preview` to see the migration target and `atomic-server upgrade` to apply it. The upgrade creates `survival/main`, moves the existing worlds and extension folders, and saves the original settings in `state/standalone-server.toml`. Standalone operators are carried into both the main Instance and the Network transfer list. If the upgrade is interrupted, run the same command again. The stable `storage_id` identifies the Instance's player and world records. The server writes one into every `instance.toml` that has none. Keep it when renaming a Service or Instance, and remove the line from a copied `instance.toml` so that the copy gets its own. Back up `state/` and the Instance's `worlds/` together.
+Stop the server before upgrading. Use `atomic-server upgrade --preview` to see the migration target and `atomic-server upgrade` to apply it. The upgrade creates `survival/main`, moves the existing worlds and extension folders, and saves the original settings in `state/standalone-server.toml`. Ranks and permissions stay as they are. If the upgrade is interrupted, run the same command again. The stable `storage_id` identifies the Instance's player and world records. The server writes one into every `instance.toml` that has none. Keep it when renaming a Service or Instance, and remove the line from a copied `instance.toml` so that the copy gets its own. Back up `state/` and the Instance's `worlds/` together.
 
 To add a lobby, create `services/lobby/service.toml` with the following content.
 
@@ -155,13 +155,15 @@ level_type = "flat"
 difficulty = "peaceful"
 ```
 
+The optional `motd` in `network.toml` is shown in the list of servers instead of the message of the entry Instance.
+
 Use `/instance` to list destinations, `/instance lobby` to use the Service's routing policy, or `/server survival/main` to choose an exact Instance. The server also supports `routing = "fewest_players"` and `routing = "random"`, which use the configured Instances in that Service. Remove the `instance` setting for either policy. `entry_service` controls where new connections start. A transfer restores the player's inventory and position for its destination. Changing `seed` or `level_type` applies when the Instance first generates its world.
 
-`/difficulty`, `/whitelist on|off`, `/defaultgamemode`, `/op`, and `/deop` update `[gameplay]` in `server.toml` or the `instance.toml` of the Instance. Comments, formatting, and your other settings stay as they are. Edits you make to the file apply at the next start. The names on the whitelist and the ban lists live next to the world.
+`/difficulty`, `/whitelist on|off`, and `/defaultgamemode` update `[gameplay]` in `server.toml` or the `instance.toml` of the Instance. Comments, formatting, and your other settings stay as they are. Edits you make to the file apply at the next start. The names on the whitelist and the ban lists live next to the world.
 
 A player who logs in again replaces their previous connection. The server saves the old session first, whichever Instance it was in.
 
-Phase 1 scaffolds extension folders and preserves their config entries. The plugin and script runtimes, dynamic Instance lifecycle, and embedded rank service are later phases. Use `--data-dir` for the legacy fleet control API. Managed layouts expose health, metrics, and save endpoints.
+[Plugins](docs/plugins.md) run from the `plugins` folders. Script folders are scaffolded, and their config entries are preserved; the script runtime and the dynamic Instance lifecycle are later phases. Use `--data-dir` for the legacy fleet control API. Managed layouts expose health, metrics, and save endpoints.
 
 An existing `atomic_data/` directory selects legacy hostname routing when the server directory has neither layout file. Start in a fresh directory to scaffold a managed standalone server alongside an existing legacy deployment.
 

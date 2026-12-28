@@ -1,0 +1,12 @@
+[package]
+name = "reference-tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Plays through the reference Network on the real server"
+publish = false
+
+[dev-dependencies]
+atomic-test = { path = "../../crates/atomic-test" }
+serde_json = "1"
+toml = "0.8"

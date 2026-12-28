@@ -1,0 +1,26 @@
+# AtomicMC documentation
+
+## For owners of a server
+
+- [The example Network](example-network.md): a lobby and Survival with compass, shop and scoreboard, in five minutes.
+- [Ranks and permissions](permissions.md)
+- [Running plugins](plugins.md)
+- [Folders and configuration files](../server_architecture.md#running-phase-1)
+
+## For authors of plugins, people and agents
+
+- [Plugin SDK](sdk/README.md)
+- [Tutorial](sdk/tutorial.md)
+- [**Reference**: everything in one file](sdk/reference.md)
+- [Recipes](sdk/recipes.md)
+- [Testing](sdk/testing.md)
+- [Changelog of the SDK](sdk/changelog.md)
+- [The interface below the SDK](sdk/abi.md)
+- [Design notes](sdk/design.md)
+
+## For contributors
+
+- [Architecture of the engine](../ARCHITECTURE.md)
+- [Direction of the server runtime](../server_architecture.md)
+- [Contributing](../CONTRIBUTING.md)
+- [Parity with vanilla](../tools/dev/README.md)

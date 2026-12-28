@@ -1,0 +1,38 @@
+# SDK changelog
+
+Every change to the plugin SDK is written down here, with what plugins have to do about it. The newest version comes first.
+
+| Version | ABI | Servers | Reference at that version | Schema |
+| --- | --- | --- | --- | --- |
+| 1.0 | 1 | since the first release with plugins | [reference](reference.md) | [1.0.json](schema/1.0.json) |
+
+When a new version comes out, its row links to the reference at the tag of the last release that had it, so that the documentation of every version stays available.
+
+## 1.0
+
+The first version. It is **experimental**: the shape has been tried with the [reference plugins](../../plugins), and real use may still show that something has to be different. Changes that break plugins get a new ABI number and a note here on how to move.
+
+- Commands with typed arguments, subcommands and completion.
+- 16 events, 11 of which can be denied before they happen.
+- Players: messages, titles, sounds, teleports, inventories, health, game modes, permissions.
+- Items with vanilla components and values of plugins.
+- Menus, and a sidebar for each player.
+- Blocks, one by one and in boxes.
+- Vanilla commands as a way to everything that has no function yet.
+- Storage with transactions for the Network, a Service or an Instance.
+- Transfers to other Instances with typed results.
+- Background jobs that work on snapshots.
+- Exports for other plugins, and messages between the copies of a plugin.
+- Tests against the real server, from Rust and through JSON lines.
+
+## How this is kept up to date
+
+For those who work on AtomicMC. The SDK is `crates/atomic-plugin-api`, `crates/atomic-sdk` and `crates/atomic-test`.
+
+1. Change the code, and in the same commit `reference.md`. If it touches how the server and plugins talk, change `abi.md`, too.
+2. If the current version was part of a release already, raise `VERSION` in `crates/atomic-plugin-api/src/lib.rs`: the second number for additions; the first number together with `ABI` for anything that breaks plugins. Files of released versions in `schema/` are never changed.
+3. Run `ATOMIC_UPDATE_DOCS=1 cargo test -p atomic-plugin-api --features schema`, which writes the schema of the current version.
+4. Describe the change here. For a new version, add a section and a row to the table, and link the row of the last one to the reference at its release tag.
+5. Run `cargo test -p reference-tests --test docs` in `plugins/`. It compiles every example in this folder and looks whether everything the SDK has is in the reference.
+
+The tests fail when a step was forgotten.

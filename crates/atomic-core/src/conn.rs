@@ -6,7 +6,9 @@
 //!   2-phase progressive chunk streaming, and full vanilla survival Play packet dispatch.
 
 use crate::hypervisor::Hypervisor;
-use crate::tenant::TenantRuntime;
+use crate::plugins::refused;
+use crate::tenant::{Control, TenantRuntime, TransferRequest};
+use atomic_plugin_api::{Moved, TransferError};
 use atomic_protocol::crypto::{mojang_server_hash, Aes128Cfb8Pair};
 use atomic_protocol::ids::*;
 use atomic_protocol::packets::*;
@@ -17,7 +19,7 @@ use bytes::{Bytes, BytesMut};
 use rand::RngCore;
 use serde::Deserialize;
 use std::collections::hash_map::Entry;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -142,11 +144,11 @@ impl Drop for PlayerSession<'_> {
     }
 }
 
-fn valid_player_name(name: &str) -> bool {
+pub(crate) fn valid_player_name(name: &str) -> bool {
     (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-fn offline_uuid(name: &str) -> Uuid {
+pub(crate) fn offline_uuid(name: &str) -> Uuid {
     use md5::{Digest, Md5};
     let mut bytes: [u8; 16] = Md5::digest(format!("OfflinePlayer:{name}")).into();
     bytes[6] = (bytes[6] & 0x0f) | 0x30;
@@ -244,72 +246,41 @@ async fn configure_transfer(
     }
 }
 
-fn split_instance_command(command: &str) -> Option<&str> {
-    let command = command.strip_prefix('/').unwrap_or(command);
-    let split = command.find(char::is_whitespace).unwrap_or(command.len());
-    matches!(&command[..split], "instance" | "server").then_some(&command[split..])
-}
-
-fn instance_command(packet: i32, payload: &[u8]) -> Option<Option<String>> {
-    if !matches!(packet, play_sb::CHAT_COMMAND | play_sb::CHAT_COMMAND_SIGNED) {
-        return None;
+/// Say how a transfer went, to whoever asked for it.
+fn answer(mut request: TransferRequest, result: Result<Moved, TransferError>, tx: &crate::net::PacketTx, comp: Option<usize>) {
+    match (request.answer.take(), result) {
+        (Some(back), result) => {
+            back.send(result.map(|m| serde_json::to_value(m).unwrap_or_default()).map_err(refused));
+        }
+        (None, Err(why)) => {
+            let text = Text::Concat(vec![Text::lit(why.to_string())]).color("red");
+            let _ = tx.try_send(encode_system_chat_text(&text, false, comp));
+        }
+        (None, Ok(_)) => {}
     }
-    let command = decode_chat_command_sb(payload).ok()?;
-    let address = split_instance_command(&command)?.trim();
-    Some((!address.is_empty()).then(|| address.to_ascii_lowercase()))
 }
 
-fn resolve_transfer(
-    hv: &Hypervisor,
+/// Get the destination of a transfer ready, if the player may go there. Commands and plugins both come through here.
+async fn admit(
+    hv: &Arc<Hypervisor>,
     layout: &crate::layout::Layout,
     source: &TenantRuntime,
-    network_operator: bool,
-    address: Option<&str>,
-) -> Result<String, String> {
-    if !network_operator {
-        return Err("You must be a Network operator to switch Instances".into());
+    destination: &str,
+    player: Uuid,
+    name: &str,
+    address: Option<std::net::IpAddr>,
+) -> Result<(Arc<TenantRuntime>, crate::hypervisor::JoinGuard), TransferError> {
+    let next = hv.route_instance(destination, player).ok_or(TransferError::Unknown)?;
+    let place = layout.place(&next.storage_id).ok_or(TransferError::Unknown)?;
+    if !layout.open_to(player, &place.service, &place.instance, next) {
+        return Err(TransferError::Private);
     }
-    let Some(address) = address else {
-        let current = layout.address(&source.host).unwrap_or_default();
-        let destinations = layout.destinations().take(40).collect::<Vec<_>>().join(", ");
-        return Err(format!("Current Instance: {current}. Use /instance <destination>. Destinations: {destinations}"));
-    };
-    let Some(next) = hv.route_instance(address) else {
-        return Err(format!("Unknown Instance or Service: {address}"));
-    };
     if next.storage_id == source.host {
-        return Err("You are already in that Instance".into());
+        return Err(TransferError::AlreadyThere);
     }
-    Ok(next.storage_id.clone())
-}
-
-fn send_instance_suggestions(
-    layout: &crate::layout::Layout,
-    packet: i32,
-    payload: &[u8],
-    tx: &crate::net::PacketTx,
-    compression: Option<usize>,
-) -> bool {
-    if packet != play_sb::COMMAND_SUGGESTION {
-        return false;
-    }
-    let mut reader = PacketReader::new(payload);
-    let (Ok(id), Ok(line)) = (reader.read_varint(), reader.read_str(32500)) else { return false };
-    let Some(tail) = split_instance_command(&line).filter(|tail| !tail.is_empty()) else { return false };
-    let prefix = tail.trim_start();
-    let start = line[..line.len() - prefix.len()].encode_utf16().count() as i32;
-    let matches: Vec<_> = layout.destinations().filter(|name| name.starts_with(prefix)).take(100).collect();
-    let _ = tx.try_send(build_packet(play_cb::COMMAND_SUGGESTIONS, compression, |w| {
-        w.write_varint(id);
-        w.write_varint(start);
-        w.write_varint(prefix.encode_utf16().count() as i32);
-        w.write_varint(matches.len() as i32);
-        for name in &matches {
-            w.write_str(name);
-            w.write_bool(false);
-        }
-    }));
-    true
+    let ready = prepare_instance(hv, next.storage_id.clone(), player).await.ok_or(TransferError::Unavailable)?;
+    ready.0.inner.lock().check_join(player, name, address).map_err(|e| e.0)?;
+    Ok(ready)
 }
 
 pub async fn handle_connection(stream: TcpStream, hv: Arc<Hypervisor>) {
@@ -534,9 +505,12 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                         if hv.layout.is_some() {
                             _managed_session = Some(ManagedSession::claim(&hv, player_uuid, session).await);
                         }
+                        if let Some(layout) = &hv.layout {
+                            layout.permissions.joined(player_uuid, &username);
+                        }
                         state = ConnState::Configuration;
                         phase1_guard = Some(Phase1Guard::enter(&hv));
-                        let host = hv.entry_host(&target_host);
+                        let host = hv.entry_host(&target_host, player_uuid);
                         let Some((tenant, hold)) = prepare_instance(&hv, host, player_uuid).await else {
                             return;
                         };
@@ -590,17 +564,21 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
         return;
     };
 
-    let network_operator = hv.layout.as_ref().is_some_and(|layout| {
-        layout.network && layout.transfer_operators.iter().any(|op| op.eq_ignore_ascii_case(&username))
-    });
     let mut fallback = None;
-    let mut feedback = None;
-    let mut transferred = false;
+    // The transfer under way, and the Instance it began in.
+    let mut request: Option<TransferRequest> = None;
+    let mut origin: Option<String> = None;
+    // Why the destination did not take the player in the end.
+    let mut refusal: Option<&'static str> = None;
     let mut replaced = session.replaced.subscribe();
     'session: loop {
         // Step 2: Enter Play state — bounded channel (256 packets; Phase 2 outer chunks always leave >=96 slots headroom!)
         // Never-dropping outbound queue (slow clients are disconnected, not desynchronised).
         let (tx, mut rx) = crate::net::packet_channel();
+        let (requests, mut requested) = tokio::sync::mpsc::unbounded_channel::<TransferRequest>();
+        let busy = Arc::new(AtomicBool::new(false));
+        let control = hv.layout.as_ref().filter(|layout| layout.network).map(|_| Control { requests, busy: Arc::clone(&busy) });
+        let from = fallback.as_ref().and_then(|_| origin.clone());
         let plan = match tenant.add_player(
             player_uuid,
             username.clone(),
@@ -609,12 +587,13 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
             client_vd,
             hv.config.max_view_distance,
             tx.clone(),
-            network_operator,
+            control,
+            from,
         ) {
             Ok(plan) => plan,
             Err(reason) => {
                 if let Some((source, hold)) = fallback.take() {
-                    feedback = Some(format!("Could not switch Instance: {reason}"));
+                    refusal = Some(reason);
                     tenant = source;
                     join_hold = Some(hold);
                     continue 'session;
@@ -681,12 +660,23 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
 
         // Phase 1 playable burst complete — release priority gate so background outer-ring streaming resumes!
         drop(phase1_guard.take());
-        if let Some(message) = feedback.take() {
-            let _ = tx.try_send(encode_system_chat(&message, false, active_comp));
-        } else if let Some(layout) = hv.layout.as_ref().filter(|layout| layout.network && transferred) {
-            if let Some(address) = layout.address(&tenant.host) {
-                let _ = tx.try_send(encode_system_chat(&format!("Joined Instance {address}"), false, active_comp));
+        if let Some(request) = request.take() {
+            let address = hv.layout.as_ref().and_then(|layout| layout.address(&tenant.host)).unwrap_or_default();
+            if let Some(reason) = refusal.take() {
+                // The last places went while the client was on its way. It is back where it was.
+                if request.answer.is_none() {
+                    let _ = tx.try_send(encode_system_chat(&format!("Could not switch Instance: {reason}"), false, active_comp));
+                }
+                let why = if reason == "Server is full" { TransferError::Full } else { TransferError::Unavailable };
+                if request.answer.is_some() {
+                    answer(request, Err(why), &tx, active_comp);
+                }
+            } else {
+                if request.answer.is_none() {
+                    let _ = tx.try_send(encode_system_chat(&format!("Joined Instance {address}"), false, active_comp));
+                }
                 tracing::info!(player = %username, instance = %address, "Player switched Instance");
+                answer(request, Ok(Moved { to: address }), &tx, active_comp);
             }
         }
 
@@ -703,47 +693,6 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
             loop {
                 match try_decode_frame(&mut read_buf, compression_enabled) {
                     Ok(Some((pkt_id, payload))) => {
-                        if let Some(layout) = hv.layout.as_ref().filter(|layout| layout.network) {
-                            if let Some(address) = instance_command(pkt_id, &payload) {
-                                let resolved = resolve_transfer(&hv, layout, &tenant, network_operator, address.as_deref());
-                                let id = match resolved {
-                                    Ok(id) => id,
-                                    Err(message) => {
-                                        let _ = tx.try_send(encode_system_chat(&message, false, active_comp));
-                                        continue;
-                                    }
-                                };
-                                let Some((next_tenant, next_hold)) = prepare_instance(&hv, id, player_uuid).await else {
-                                    let _ = tx.try_send(encode_system_chat("Could not load the destination Instance", false, active_comp));
-                                    continue;
-                                };
-                                let allowed = next_tenant.inner.lock().check_join(&username, client_info.address);
-                                if let Err(reason) = allowed {
-                                    let _ = tx.try_send(encode_system_chat(reason, false, active_comp));
-                                    continue;
-                                }
-                                if let Some(player) = tenant.inner.lock().players.get(&entity_id) {
-                                    client_info = player.client;
-                                }
-                                let switch = configure_transfer(
-                                    &mut stream, &mut cipher, &mut read_buf, &hv, active_comp, &mut client_info, &mut client_vd,
-                                );
-                                if !matches!(tokio::time::timeout(Duration::from_secs(30), switch).await, Ok(Ok(()))) {
-                                    return;
-                                }
-                                let (source, hold) = hv.wake_for_join(&tenant.host);
-                                fallback = Some((source, hold));
-                                drop(player_session);
-                                tenant = next_tenant;
-                                join_hold = Some(next_hold);
-                                phase1_guard = Some(Phase1Guard::enter(&hv));
-                                transferred = true;
-                                continue 'session;
-                            }
-                            if network_operator && send_instance_suggestions(layout, pkt_id, &payload, &tx, active_comp) {
-                                continue;
-                            }
-                        }
                         dispatch_play_packet(&hv, &tenant, entity_id, pkt_id, &payload);
                     }
                     Ok(None) => break,
@@ -756,7 +705,9 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                 read_buf = BytesMut::with_capacity(512);
             }
 
+            let mut wanted = None;
             tokio::select! {
+                Some(new) = requested.recv() => wanted = Some(new),
                 read_res = read_decrypted(&mut stream, &mut cipher, &mut read_buf) => {
                     match read_res {
                         Ok(0) | Err(_) => {
@@ -795,6 +746,46 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                         write_batch = Vec::with_capacity(1024);
                     }
                 }
+            }
+            if let (Some(wanted), Some(layout)) = (wanted, &hv.layout) {
+                let (next_tenant, next_hold) = match admit(&hv, layout, &tenant, &wanted.destination, player_uuid, &username, client_info.address).await {
+                    Ok(next) => next,
+                    Err(why) => {
+                        busy.store(false, Ordering::Release);
+                        answer(wanted, Err(why), &tx, active_comp);
+                        continue;
+                    }
+                };
+                // Everything that was said before the client goes on its way, such as an effect of the same click.
+                write_batch.clear();
+                while let Some(more) = rx.try_recv() {
+                    write_batch.extend_from_slice(&more);
+                }
+                let written = write_encrypted(&mut stream, &mut cipher, &write_batch).await;
+                if let Some(player) = tenant.inner.lock().players.get_mut(&entity_id) {
+                    client_info = player.client;
+                    player.leaves_to = layout.address(&next_tenant.host);
+                }
+                let switch = configure_transfer(
+                    &mut stream, &mut cipher, &mut read_buf, &hv, active_comp, &mut client_info, &mut client_vd,
+                );
+                let switched = tokio::time::timeout(Duration::from_secs(30), switch).await;
+                if written.is_err() || !matches!(switched, Ok(Ok(()))) {
+                    if let Some(player) = tenant.inner.lock().players.get_mut(&entity_id) {
+                        player.leaves_to = None;
+                    }
+                    answer(wanted, Err(TransferError::PlayerLeft), &tx, active_comp);
+                    return;
+                }
+                let (source, hold) = hv.wake_for_join(&tenant.host);
+                fallback = Some((source, hold));
+                origin = layout.address(&tenant.host);
+                drop(player_session);
+                tenant = next_tenant;
+                join_hold = Some(next_hold);
+                phase1_guard = Some(Phase1Guard::enter(&hv));
+                request = Some(wanted);
+                continue 'session;
             }
         }
     }

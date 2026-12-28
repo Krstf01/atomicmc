@@ -1,0 +1,47 @@
+//! Welcomes players and counts how often they came.
+
+use atomic_sdk::prelude::*;
+
+/// `[plugin.{{name}}.config]` in the configuration of the server.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+    greeting: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { greeting: "Welcome".into() }
+    }
+}
+
+fn setup(app: &mut App) -> Result<()> {
+    let config: Config = app.config()?;
+
+    app.after::<PlayerJoin>(move |e| {
+        let visits = storage::transaction(|tx| {
+            let key = format!("visits/{}", e.player.id);
+            let visits = tx.get(&key)?.unwrap_or(0) + 1;
+            tx.set(&key, &visits)?;
+            Ok(visits)
+        });
+        match visits {
+            Ok(visits) => e.player.tell(Text::new(format!("{}! Visit number {visits}", config.greeting)).gold()),
+            Err(error) => error!("The visit was not counted: {error}"),
+        }
+    });
+
+    app.command("visits")
+        .about("How often somebody was here")
+        .arg(arg::known_player("player").optional())
+        .run(|cx, (player,)| {
+            let player = player.unwrap_or(cx.player.clone());
+            let visits: u32 = storage::get(&format!("visits/{}", player.id))?.unwrap_or(0);
+            cx.reply(format!("{} was here {visits} times", player.name));
+            Ok(())
+        });
+
+    Ok(())
+}
+
+atomic_sdk::plugin!(setup);

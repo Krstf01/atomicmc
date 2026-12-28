@@ -1,0 +1,16 @@
+[package]
+name = "atomic-plugin-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The messages between AtomicMC and its plugins"
+
+[features]
+# JSON Schemas of every message, from which docs/sdk/schema is written.
+schema = ["dep:schemars"]
+
+[dependencies]
+schemars = { version = "1.2", features = ["uuid1", "preserve_order"], optional = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+uuid = { version = "1.16", default-features = false, features = ["serde", "std"] }

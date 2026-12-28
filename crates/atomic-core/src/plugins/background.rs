@@ -1,0 +1,284 @@
+//! Copies of plugins away from the game: for jobs, and to see whether a plugin works before it is used.
+//!
+//! A job runs in a fresh copy that only knows its input and how the Instance was when it was handed over. So it can
+//! take its time without anybody waiting for it.
+
+use super::copies::{SETUP_LIMIT, check, exporter, setup_message};
+use super::engine::{Copy, Desk};
+use super::serve::{anywhere, invalid, ok, unavailable};
+use super::{Frozen, Plugin, Return, Set, gone};
+use crate::layout::Layout;
+use crate::permissions::Place;
+use atomic_plugin_api::{Call, Caller, Error, ErrorCode, InstanceName, Registration, Request, Snapshot};
+use parking_lot::{Condvar, Mutex};
+use serde_json::Value;
+use std::collections::VecDeque;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
+/// Threads that work on jobs, however many plugins there are.
+const WORKERS: usize = 2;
+/// Jobs that can wait for a thread.
+const WAITING: usize = 256;
+const JOB_LIMIT: Duration = Duration::from_secs(30);
+
+struct Task {
+    layout: Arc<Layout>,
+    plugin: String,
+    place: Place,
+    name: String,
+    input: Value,
+    frozen: Frozen,
+    back: Return,
+}
+
+#[derive(Default)]
+struct Queue {
+    waiting: Mutex<VecDeque<Task>>,
+    more: Condvar,
+}
+
+/// The threads for jobs. They begin with the first job and end with the server.
+pub struct Pool {
+    queue: Arc<Queue>,
+    started: std::sync::Once,
+}
+
+impl Default for Pool {
+    fn default() -> Self {
+        Self { queue: Arc::default(), started: std::sync::Once::new() }
+    }
+}
+
+impl Pool {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn submit(
+        &self, layout: &Arc<Layout>, plugin: &str, place: &Place, name: String, input: Value, frozen: Frozen, back: Return,
+    ) -> Result<(), Error> {
+        self.started.call_once(|| {
+            for i in 0..WORKERS {
+                let queue = Arc::downgrade(&self.queue);
+                let thread = std::thread::Builder::new().name(format!("atomic-plugin-{i}"));
+                thread.spawn(move || work(&queue)).expect("failed to spawn a thread");
+            }
+        });
+        let mut waiting = self.queue.waiting.lock();
+        if waiting.len() >= WAITING {
+            return Err(Error::new(ErrorCode::Busy, "Too many background jobs are waiting"));
+        }
+        waiting.push_back(Task { layout: layout.clone(), plugin: plugin.into(), place: place.clone(), name, input, frozen, back });
+        self.queue.more.notify_one();
+        Ok(())
+    }
+}
+
+fn work(queue: &Weak<Queue>) {
+    loop {
+        let Some(queue) = queue.upgrade() else { return };
+        let mut waiting = queue.waiting.lock();
+        if waiting.is_empty() {
+            queue.more.wait_for(&mut waiting, Duration::from_secs(1));
+        }
+        let Some(task) = waiting.pop_front() else { continue };
+        drop(waiting);
+        drop(queue);
+        let set = task.layout.plugins.set();
+        let result = match set.plugins.iter().position(|p| p.config.name == task.plugin && p.config.reaches(&task.place)) {
+            Some(index) => Bench::new(&task.layout, &set, &task.place, task.frozen).run(index, &task.name, task.input),
+            None => Err(gone("The plugin is gone")),
+        };
+        if let Err(e) = &result {
+            tracing::error!("[{}] job {} for {}: {e}", task.plugin, task.name, task.place.address());
+        }
+        task.back.send(result);
+    }
+}
+
+/// Copies that work together on one job: that of the plugin, and those of plugins it calls.
+struct Bench<'a> {
+    layout: &'a Layout,
+    set: &'a Set,
+    place: &'a Place,
+    frozen: Frozen,
+    copies: Vec<(usize, Option<Copy>, Registration)>,
+    /// Only looks whether plugins work: nothing is stored.
+    trial: bool,
+    until: Instant,
+}
+
+struct AtBench<'a, 'b> {
+    bench: &'a mut Bench<'b>,
+    plugin: usize,
+}
+
+impl<'a> Bench<'a> {
+    fn new(layout: &'a Layout, set: &'a Set, place: &'a Place, frozen: Frozen) -> Self {
+        Self { layout, set, place, frozen, copies: Vec::new(), trial: false, until: Instant::now() + JOB_LIMIT }
+    }
+
+    fn left(&self) -> Duration {
+        self.until.saturating_duration_since(Instant::now())
+    }
+
+    fn start(&mut self, index: usize) -> Result<Registration, Error> {
+        if let Some(c) = self.copies.iter().find(|c| c.0 == index) {
+            return Ok(c.2.clone());
+        }
+        let plugin = self.set.plugins[index].clone();
+        let failed = |e: String| Error::new(ErrorCode::Failed, e);
+        let mut copy = plugin.module.start().map_err(failed)?;
+        let message = setup_message(&plugin, self.place, true);
+        let limit = SETUP_LIMIT.min(self.left());
+        let answer = copy.call(&mut AtBench { bench: self, plugin: index }, &message, limit).map_err(|c| failed(c.0))??;
+        let registration: Registration = serde_json::from_value(answer)?;
+        self.copies.push((index, Some(copy), registration.clone()));
+        Ok(registration)
+    }
+
+    fn call(&mut self, index: usize, call: &Call) -> Result<Value, Error> {
+        self.start(index)?;
+        let at = self.copies.iter().position(|c| c.0 == index).expect("just started");
+        let name = &self.set.plugins[index].config.name;
+        let mut copy = self.copies[at].1.take().ok_or_else(|| unavailable(format!("The plugin {name} waits for this call itself")))?;
+        let message = serde_json::to_vec(call)?;
+        let limit = self.left();
+        let answer = copy.call(&mut AtBench { bench: self, plugin: index }, &message, limit);
+        match answer {
+            Ok(answer) => {
+                self.copies[at].1 = Some(copy);
+                answer
+            }
+            Err(crash) => Err(Error::new(ErrorCode::Failed, crash.0)),
+        }
+    }
+
+    fn run(&mut self, index: usize, name: &str, input: Value) -> Result<Value, Error> {
+        self.call(index, &Call::Job { name: name.into(), input })
+    }
+}
+
+impl Desk for AtBench<'_, '_> {
+    fn serve(&mut self, request: Request) -> Result<Value, Error> {
+        let bench = &mut *self.bench;
+        let plugin = bench.set.plugins[self.plugin].clone();
+        if let Some(answer) = anywhere(&plugin, bench.layout, bench.place, &request) {
+            return answer;
+        }
+        let players = &bench.frozen.players;
+        match request {
+            Request::Stats => ok(bench.frozen.stats),
+            Request::Players => {
+                ok(players.iter().map(|p| atomic_plugin_api::Player { id: p.id, name: p.name.clone() }).collect::<Vec<_>>())
+            }
+            Request::Player { player } => ok(players.iter().find(|p| p.id == player).ok_or_else(|| gone("The player was not in this Instance"))?),
+            Request::FindPlayer { name } => {
+                let found = players.iter().find(|p| p.name.eq_ignore_ascii_case(&name));
+                ok(found.map(|p| atomic_plugin_api::Player { id: p.id, name: p.name.clone() }))
+            }
+            Request::HasPermission { player, permission } => {
+                ok(bench.layout.permissions.has(player.0, &permission, Some(bench.place)))
+            }
+            Request::Snapshot => {
+                let instance = InstanceName { service: bench.place.service.clone(), instance: bench.place.instance.clone() };
+                ok(Snapshot { instance, stats: bench.frozen.stats, players: players.clone() })
+            }
+            Request::Sleep { ms } => {
+                std::thread::sleep(Duration::from_millis(ms).min(bench.left()));
+                ok(())
+            }
+            Request::StorageCommit { .. } if bench.trial => ok(()),
+            Request::StorageCommit { expect, write } => ok(plugin.storage.commit(&expect, write)?),
+            Request::CallExport { plugin: name, name: export, input } => {
+                let mut there = Vec::new();
+                for index in 0..bench.set.plugins.len() {
+                    let other = &bench.set.plugins[index];
+                    if other.config.name == name && other.config.reaches(bench.place) {
+                        there.push((index, bench.start(index)?));
+                    }
+                }
+                let found = exporter(there.iter().map(|(i, r)| (&*bench.set.plugins[*i], r)), &name, &export)?;
+                let caller = Caller { plugin: plugin.config.name.clone(), scope: plugin.config.scope, instance: bench.place.address() };
+                bench.call(there[found].0, &Call::Export { name: export, caller, input })
+            }
+            _ => Err(unavailable("A background job cannot touch the game. Do it with the result of the job")),
+        }
+    }
+}
+
+impl Layout {
+    /// Run the setup of every plugin for every Instance it reaches, without any effect, and look whether all of it
+    /// goes together.
+    pub(super) fn check_plugins(&self, set: &Set) -> Result<(), String> {
+        let mut permissions = Vec::new();
+        for place in self.permissions.places() {
+            let mut commands = Vec::new();
+            for (index, plugin) in set.plugins.iter().enumerate().filter(|(_, p)| p.config.reaches(place)) {
+                let bad = |e: String| format!("{} in {}: {e}", plugin.config.title(), place.address());
+                let twice = |p: &&Arc<Plugin>| p.config.name == plugin.config.name && p.config.reaches(place);
+                if set.plugins[..index].iter().any(|p| twice(&p)) {
+                    return Err(bad("it is enabled twice for this Instance, at different scopes".into()));
+                }
+                let mut bench = Bench::new(self, set, place, Frozen::default());
+                bench.trial = true;
+                let registration = bench.start(index).map_err(|e| bad(e.message))?;
+                check(index, &registration, &mut commands).map_err(bad)?;
+                permissions.extend(registration.permissions.into_iter().map(|p| (plugin.config.name.clone(), p)));
+            }
+            for name in set.plugins.iter().filter(|p| p.config.reaches(place)).flat_map(|p| &p.config.transfers) {
+                let service = name.split('/').next().unwrap_or("");
+                let known = self.services.get(service).is_some_and(|s| name.split_once('/').is_none_or(|n| s.instances.contains_key(n.1)));
+                if !known {
+                    return Err(invalid(format!("transfers: there is no Service or Instance {name:?}")).message);
+                }
+            }
+        }
+        self.permissions.declare(permissions);
+        Ok(())
+    }
+}
+
+/// Look at a plugin without a server: whether it can be loaded at all and, with `setup`, what it registers.
+pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<Value, String> {
+    use super::{PluginConfig, PluginHost, engine, storage::Storage};
+    use crate::disk::Disk;
+    use crate::permissions::Permissions;
+    let engine = engine::Engine::new();
+    let module = engine.load(wasm)?;
+    if !setup {
+        module.start()?;
+        return Ok(Value::Null);
+    }
+    let folder = std::env::temp_dir().join(format!("atomic-plugin-{}", uuid::Uuid::new_v4()));
+    let look = || {
+        let disk = Arc::new(Disk::start().map_err(|e| e.to_string())?);
+        let place = Place { id: "test.main".into(), service: "test".into(), instance: "main".into() };
+        let layout = Layout {
+            network: true,
+            entry_service: "test".into(),
+            motd: None,
+            services: Default::default(),
+            store_settings: |_, _, _| Ok(()),
+            permissions: Permissions::open(&folder, vec![place.clone()], false, disk.clone())?,
+            plugins: PluginHost::new(&folder, disk.clone(), None),
+        };
+        let config = PluginConfig {
+            name: name.into(),
+            scope: atomic_plugin_api::Scope::Network,
+            service: None,
+            instance: None,
+            file: Default::default(),
+            config: config.clone(),
+            transfers: Vec::new(),
+        };
+        let storage = Arc::new(Storage::open(&folder.join("storage.jsonl"), disk)?);
+        let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage })] };
+        let mut bench = Bench::new(&layout, &set, &place, Frozen::default());
+        bench.trial = true;
+        let registration = bench.start(0).map_err(|e| e.message)?;
+        check(0, &registration, &mut Vec::new())?;
+        serde_json::to_value(registration).map_err(|e| e.to_string())
+    };
+    let result = look();
+    let _ = std::fs::remove_dir_all(&folder);
+    result
+}

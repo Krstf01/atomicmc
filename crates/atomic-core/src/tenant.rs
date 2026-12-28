@@ -21,12 +21,16 @@ use crate::mob_ai::{
     ArrowProjectile, DroppedItemEntity, MobExtra, PrimedTntEntity,
     ProjectileKind, VehicleEntity, VehicleKind, WorldMob,
 };
+use crate::layout::Layout;
+use crate::permissions::{Place, SKIP_WHITELIST};
+use crate::plugins::{Pace, Return, Room, Sidebar, copies::Copies};
 use crate::panel::{now_epoch, AccessLists, ConsoleLine, TenantSettings};
 use crate::saver::{SaveJob, Saver};
 use crate::survival_persist::{
     build_player_survival_record, hydrate_block_entities, SurvivalSnapshot,
     SavedPlayerSurvival, TenantSurvivalSave,
 };
+use atomic_plugin_api::TransferError;
 use atomic_protocol::ids::damage_type_id;
 use atomic_protocol::items::{self, ItemStack};
 use atomic_protocol::shared::SharedProtocolAssets;
@@ -97,11 +101,50 @@ pub struct TenantTickResult {
     pub timings: SubsystemTimings,
 }
 
+/// The place of an Instance in its Network.
+pub struct Home {
+    pub layout: Arc<Layout>,
+    pub place: Place,
+    pub room: Arc<Room>,
+    pub pace: Pace,
+}
+
+/// Somebody should go to another Instance. The connection of the player carries it out.
+pub struct TransferRequest {
+    /// A Service or an Instance.
+    pub destination: String,
+    /// The plugin that waits for the outcome; the player hears it otherwise.
+    pub answer: Option<Return>,
+}
+
+impl std::ops::Drop for TransferRequest {
+    /// The connection ended before anything came of it.
+    fn drop(&mut self) {
+        if let Some(answer) = self.answer.take() {
+            answer.send(Err(crate::plugins::refused(TransferError::PlayerLeft)));
+        }
+    }
+}
+
+/// Asks the connection of a player for transfers.
+#[derive(Clone)]
+pub struct Control {
+    pub requests: tokio::sync::mpsc::UnboundedSender<TransferRequest>,
+    /// One is under way.
+    pub busy: Arc<AtomicBool>,
+}
+
 pub struct ConnectedPlayer {
     pub entity_id: i32,
     pub uuid: Uuid,
     pub username: String,
-    pub network_operator: bool,
+    /// There is none without a Network.
+    pub control: Option<Control>,
+    /// Where the player goes, once the connection takes them out of this Instance.
+    pub leaves_to: Option<String>,
+    /// The sidebar of a plugin.
+    pub sidebar: Option<Box<Sidebar>>,
+    pub compression: Option<usize>,
     pub dimension: Dimension,
     pub x: f64,
     pub y: f64,
@@ -316,12 +359,39 @@ impl ChunkSender {
     }
 }
 
+impl ConnectedPlayer {
+    pub(crate) fn request_transfer(&self, request: TransferRequest) {
+        let refused = match &self.control {
+            None => Some(TransferError::Unavailable),
+            Some(c) if c.busy.swap(true, Ordering::AcqRel) => Some(TransferError::Busy),
+            Some(c) => match c.requests.send(request) {
+                Ok(()) => return,
+                Err(e) => return request_refused(self, e.0, TransferError::PlayerLeft),
+            },
+        };
+        if let Some(why) = refused {
+            request_refused(self, request, why);
+        }
+    }
+}
+
+fn request_refused(p: &ConnectedPlayer, mut request: TransferRequest, why: TransferError) {
+    match request.answer.take() {
+        Some(answer) => answer.send(Err(crate::plugins::refused(why))),
+        None => {
+            let text = Text::Concat(vec![Text::lit(why.to_string())]).color("red");
+            let _ = p.tx.try_send(encode_system_chat_text(&text, false, p.compression));
+        }
+    }
+}
+
 pub struct TenantInner {
     pub meta: PersistedTenantMeta,
     pub settings: TenantSettings,
     pub access: AccessLists,
-    /// Belongs to a layout with a configuration file.
-    managed: bool,
+    /// Worlds that are found by hostname have none.
+    pub(crate) home: Option<Arc<Home>>,
+    pub(crate) plugins: Option<Box<Copies>>,
     pub world: TenantWorld,
     pub nether_world: Option<Box<TenantWorld>>,
     pub end_world: Option<Box<TenantWorld>>,
@@ -418,7 +488,7 @@ pub struct TenantInner {
 }
 
 impl TenantInner {
-    /// Only legacy hostname-routed tenants grant operator access when the list is empty.
+    /// For worlds without ranks: whether somebody is on their list of operators, or there is no list.
     pub fn is_op(&self, name: &str) -> bool {
         self.everybody_is_op() || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name))
     }
@@ -428,24 +498,32 @@ impl TenantInner {
     }
 
     pub(crate) fn everybody_is_op(&self) -> bool {
-        !self.managed && self.access.ops.is_empty()
+        self.home.is_none() && self.access.ops.is_empty()
     }
 
-    pub(crate) fn check_join(&self, name: &str, address: Option<std::net::IpAddr>) -> Result<(), &'static str> {
+    pub(crate) fn check_join(
+        &self,
+        uuid: Uuid,
+        name: &str,
+        address: Option<std::net::IpAddr>,
+    ) -> Result<(), (TransferError, &'static str)> {
         if self.players.len() >= self.meta.max_players as usize {
-            return Err("Server is full");
+            return Err((TransferError::Full, "Server is full"));
         }
         if self.access.banned.iter().any(|b| b.name.eq_ignore_ascii_case(name)) {
-            return Err("You are banned from this server");
+            return Err((TransferError::Banned, "You are banned from this server"));
         }
         if address.is_some_and(|a| self.access.banned_ips.iter().any(|b| b.name == a.to_string())) {
-            return Err("Your IP address is banned from this server");
+            return Err((TransferError::Banned, "Your IP address is banned from this server"));
         }
         if self.settings.whitelist_enabled {
             let listed = self.access.whitelist.iter().any(|w| w.name.eq_ignore_ascii_case(name))
-                || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name));
+                || match &self.home {
+                    Some(home) => home.layout.permissions.has(uuid, SKIP_WHITELIST, Some(&home.place)),
+                    None => self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name)),
+                };
             if !listed {
-                return Err("You are not whitelisted on this server");
+                return Err((TransferError::NotWhitelisted, "You are not whitelisted on this server"));
             }
         }
         Ok(())
@@ -648,6 +726,7 @@ pub struct TenantRuntime {
     /// Process-wide shared section interner (immutable chunk section storage).
     pub interner: Arc<SectionInterner>,
     pub assets: Arc<SharedProtocolAssets>,
+    pub(crate) home: Option<Arc<Home>>,
     /// Where the survival state goes.
     saver: (Arc<Saver>, PathBuf),
     pub inner: Mutex<TenantInner>,
@@ -709,7 +788,7 @@ impl TenantRuntime {
         meta: PersistedTenantMeta,
         settings: TenantSettings,
         access: AccessLists,
-        managed: bool,
+        home: Option<Arc<Home>>,
         deltas: &[(BlockPos, u16)],
         offline_players: FxHashMap<Uuid, PersistedPlayerState>,
         survival_save: Option<TenantSurvivalSave>,
@@ -808,12 +887,14 @@ impl TenantRuntime {
             game_time: AtomicU64::new(meta.world_age.max(0) as u64),
             interner,
             assets,
+            home: home.clone(),
             saver,
             inner: Mutex::new(TenantInner {
                 meta,
                 settings,
                 access,
-                managed,
+                home,
+                plugins: None,
                 world,
                 nether_world,
                 end_world,
@@ -935,7 +1016,8 @@ impl TenantRuntime {
         requested_vd: i32,
         max_vd: i32,
         tx: crate::net::PacketTx,
-        network_operator: bool,
+        control: Option<Control>,
+        from: Option<String>,
     ) -> Result<PlayerJoinPlan, &'static str> {
         // Somebody who is still here from another connection leaves first (duplicate_login).
         let old: Vec<i32> = self.inner.lock().players.values().filter(|p| p.uuid == uuid).map(|p| p.entity_id).collect();
@@ -946,7 +1028,9 @@ impl TenantRuntime {
             self.remove_player(eid, 0);
         }
         let mut guard = self.inner.lock();
-        guard.check_join(&username, client.address)?;
+        guard.check_join(uuid, &username, client.address).map_err(|e| e.1)?;
+        self.ensure_plugins(&mut guard);
+        let first_time = !guard.offline_players.contains_key(&uuid);
 
         let entity_id = self.alloc_entity_id();
         let eff_max_vd = max_vd.min(guard.settings.view_distance.max(2));
@@ -1061,7 +1145,10 @@ impl TenantRuntime {
                 entity_id,
                 uuid,
                 username,
-                network_operator,
+                control,
+                leaves_to: None,
+                sidebar: None,
+                compression: comp,
                 dimension,
                 x,
                 y,
@@ -1140,6 +1227,8 @@ impl TenantRuntime {
         let after_chunks = crate::vanilla::block_sync::chunk_block_entities(&guard, dimension, &after_chunks, comp);
         self.online_count
             .store(guard.players.len() as u32, Ordering::Relaxed);
+        self.update_room(&guard);
+        self.player_joined(&mut guard, entity_id, first_time, from);
 
         Ok(PlayerJoinPlan {
             entity_id,
@@ -1150,6 +1239,13 @@ impl TenantRuntime {
             core_chunks,
             after_chunks,
         })
+    }
+
+    /// Tell the Network who is here.
+    fn update_room(&self, g: &TenantInner) {
+        if let Some(home) = &self.home {
+            *home.room.players.lock() = g.players.values().map(|p| (p.uuid, p.username.clone())).collect();
+        }
     }
 
     /// `PlayerList.placeNewPlayer`: what the new player is told, and what the others are.
@@ -1184,7 +1280,7 @@ impl TenantRuntime {
         out.extend(self.join_state_packets(g, p.uuid));
         out.push(encode_server_data(&Text::lit(g.meta.motd.clone()), comp));
         out.push(msg.clone());
-        out.push(list_players(g.players.values(), comp));
+        out.push(list_players(self, g.players.values(), comp));
         out.extend(self.level_info(g, dim));
         out.push(encode_set_center_chunk(p.center_chunk.x, p.center_chunk.z, comp));
         out.push(encode_set_render_distance(p.view_distance, comp));
@@ -1193,7 +1289,7 @@ impl TenantRuntime {
         out.push(encode_set_experience(p.vitals.xp_progress, p.vitals.xp_level, p.vitals.xp_total, comp));
         out.extend(self.player_info(g, p, false));
 
-        let listed = list_players(std::iter::once(p), comp);
+        let listed = list_players(self, std::iter::once(p), comp);
         for o in g.players.values().filter(|o| o.entity_id != eid) {
             let _ = o.tx.try_send(listed.clone());
             let _ = o.tx.try_send(msg.clone());
@@ -1225,7 +1321,9 @@ impl TenantRuntime {
         self.stop_riding(&mut guard, entity_id);
         self.close_menu(&mut guard, entity_id, false, true);
         self.award_custom(&mut guard, entity_id, "leave_game", 1);
-        let removed = guard.players.remove(&entity_id)?;
+        let mut removed = guard.players.remove(&entity_id)?;
+        self.update_room(&guard);
+        self.player_left(&mut guard, crate::plugins::values::player(&removed), removed.leaves_to.take());
         self.update_sleeping_players(&mut guard);
         guard.unpin_unseen();
         let saved = PersistedPlayerState {
@@ -1690,6 +1788,13 @@ impl TenantRuntime {
         // Status 3/4: Drop held item stack/single via Q key!
         if action.status == 3 || action.status == 4 {
             let drop_all = action.status == 3;
+            let plan = guard.players.get(&entity_id).map(|p| p.inventory.hotbar_slot(p.held_slot));
+            let plan = plan.map(|s| ItemStack { count: if drop_all { s.count } else { s.count.min(1) }, ..s });
+            if plan.is_some_and(|s| !s.is_empty() && !self.may_drop(&mut guard, entity_id, &s)) {
+                // The client has thrown it already.
+                guard.resend_hand(entity_id, 0);
+                return;
+            }
             let dropped = if let Some(p) = guard.players.get_mut(&entity_id) {
                 let slot_idx = 36 + (p.held_slot as usize % 9);
                 let cur = p.inventory.slots[slot_idx];
@@ -1711,6 +1816,7 @@ impl TenantRuntime {
             if let Some(it) = dropped {
                 self.throw_item(&mut guard, entity_id, it, false);
                 self.award_dropped(&mut guard, entity_id, &it);
+                self.dropped(&mut guard, entity_id, &it);
                 guard.survival_dirty = true;
             }
             return;
@@ -2290,8 +2396,12 @@ impl TenantRuntime {
             let _ = guard.players[&entity_id].tx.try_send(encode_system_chat_text(&no, false, self.compression));
             return;
         }
+        let Some(msg) = self.may_chat(&mut guard, entity_id, msg) else { return };
+        let msg = msg.as_str();
+        self.chatted(&mut guard, entity_id, msg);
+        let guard = &mut *guard;
         guard.push_log("CHAT", format!("<{username}> {msg}"));
-        let name = Text::lit(username);
+        let name = guard.players.get(&entity_id).and_then(|p| self.decorated_name(p)).unwrap_or(Text::lit(username));
         for p in guard.players.values_mut().filter(|p| p.client.chat == 0) {
             let _ = p.tx.try_send(encode_player_chat(p.chat_index, uuid, msg, (sent, salt), 0, &name, self.compression));
             p.chat_index += 1;
@@ -2320,7 +2430,13 @@ impl TenantRuntime {
     /// `Commands.performCommand`
     pub(crate) fn run_line(&self, guard: &mut TenantInner, src: i32, line: &str, interner: &SectionInterner) {
         let block = src == crate::vanilla::command_blocks::BLOCK;
-        let op = block || guard.players.get(&src).is_some_and(|p| guard.is_op(&p.username));
+        guard.outcome = (false, 0);
+        if !block && (!self.may_command(guard, src, line) || self.typed_command(guard, src, line)) {
+            return;
+        }
+        let root = line.split(' ').next().unwrap_or("").trim_start_matches("minecraft:");
+        // Where there are ranks, somebody may have one command of operators and not another.
+        let op = block || if guard.home.is_some() { guard.allows_command(src, root) } else { guard.allows(src, "") };
         if let Some((what, at)) = crate::vanilla::brigadier::check(line, op) {
             let msg = match at {
                 Some(at) => crate::vanilla::commands::syntax_error(what, line, at),
@@ -2363,6 +2479,7 @@ impl TenantRuntime {
         let mut timings = SubsystemTimings { lock_wait_ns: profile_elapsed(lock_start), ..Default::default() };
         let mut chunk_jobs = Vec::new();
         self.last_active_tick.store(global_tick, Ordering::Relaxed);
+        self.tick_plugins(&mut guard);
         guard.world.source.touch();
         if let Some(w) = guard.nether_world.as_deref() {
             w.source.touch();
@@ -2386,6 +2503,7 @@ impl TenantRuntime {
             }
             let since = *guard.empty_since_tick.get_or_insert(global_tick);
             if global_tick.saturating_sub(since) >= hibernate_grace_ticks {
+                self.retire_plugins(&mut guard);
                 let deltas = guard.world.take_dirty_deltas();
                 let meta = guard.meta.clone();
                 if guard.survival_dirty {

@@ -1,0 +1,509 @@
+//! A player for tests: logs in over TCP like the game does, and remembers what it is shown.
+
+use atomic_core::vanilla::nbt::{Tag, read_payload};
+use atomic_protocol::ids::{config_cb, config_sb, handshake_sb, login_cb, login_sb, play_cb, play_sb};
+use atomic_protocol::types::{BlockPos, PacketReader, PacketWriter, build_packet, try_decode_frame};
+use atomic_protocol::{MC_VERSION, PROTOCOL_VERSION};
+use bytes::BytesMut;
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+const COMPRESSION: usize = 256;
+
+/// Something a player was told.
+#[derive(Clone, Debug, Serialize)]
+pub struct Message {
+    /// `chat`, `action_bar`, `title`, `subtitle` or `kick`.
+    pub kind: &'static str,
+    pub text: String,
+}
+
+/// The list at the right edge, as the client has it.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Sidebar {
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+#[derive(Default)]
+struct Objective {
+    title: String,
+    scores: BTreeMap<String, (i32, Option<String>)>,
+}
+
+#[derive(Default)]
+pub struct Seen {
+    pub messages: Vec<Message>,
+    /// How many Instances it has been in.
+    pub logins: u32,
+    pub closed: bool,
+    /// Commands the client knows.
+    pub commands: Vec<String>,
+    /// The number and title of the open screen.
+    pub window: Option<(i32, String)>,
+    pub suggestions: BTreeMap<i32, Vec<String>>,
+    objectives: BTreeMap<String, Objective>,
+    shown: String,
+    pong: i64,
+    playing: bool,
+}
+
+impl Seen {
+    pub fn sidebar(&self) -> Option<Sidebar> {
+        let o = self.objectives.get(&self.shown)?;
+        let mut lines: Vec<_> = o.scores.iter().collect();
+        lines.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(a.0.cmp(b.0)));
+        let line = |(who, (_, text)): (&String, &(i32, Option<String>))| text.clone().unwrap_or_else(|| who.clone());
+        Some(Sidebar { title: o.title.clone(), lines: lines.into_iter().map(line).collect() })
+    }
+}
+
+struct Shared {
+    seen: Mutex<Seen>,
+    news: Condvar,
+    out: Mutex<TcpStream>,
+}
+
+pub struct Client {
+    shared: Arc<Shared>,
+    next: std::cell::Cell<i32>,
+}
+
+impl Shared {
+    fn send(&self, id: i32, write: impl FnOnce(&mut PacketWriter)) {
+        let packet = build_packet(id, Some(COMPRESSION), write);
+        // A connection that is gone is noticed when it is read.
+        let _ = self.out.lock().expect("no panics").write_all(&packet);
+    }
+}
+
+fn text(r: &mut PacketReader) -> Option<String> {
+    let kind = r.read_u8().ok()?;
+    Some(plain(&read_payload(kind, r)?))
+}
+
+/// The words of a component. What the game would translate appears as `key(arguments)`.
+fn plain(t: &Tag) -> String {
+    let all = |l: &[Tag]| l.iter().map(plain).collect::<Vec<_>>();
+    let c = match t {
+        Tag::Compound(c) => c,
+        Tag::List(l) => return all(l).concat(),
+        Tag::String(s) => return s.clone(),
+        other => return atomic_core::vanilla::nbt::to_snbt(other),
+    };
+    let part = |k: &str| c.get(k).and_then(Tag::as_str).unwrap_or_default().to_string();
+    let list = |k: &str| if let Some(Tag::List(l)) = c.get(k) { all(l) } else { Vec::new() };
+    let with = list("with");
+    let with = if with.is_empty() { String::new() } else { format!("({})", with.join(", ")) };
+    format!("{}{}{with}{}", part("text"), part("translate"), list("extra").concat())
+}
+
+fn information(w: &mut PacketWriter) {
+    w.write_str("en_us");
+    w.write_i8(2);
+    w.write_varint(0);
+    w.write_bool(true);
+    w.write_u8(0x7F);
+    w.write_varint(1);
+    w.write_bool(false);
+    w.write_bool(true);
+    w.write_varint(0);
+}
+
+impl Client {
+    /// Join, and return once the player is in the world.
+    pub fn join(server: SocketAddr, name: &str) -> Result<Self, String> {
+        let mut stream = TcpStream::connect(server).map_err(|e| e.to_string())?;
+        let _ = stream.set_nodelay(true);
+        let hello = build_packet(handshake_sb::INTENTION, None, |w| {
+            w.write_varint(PROTOCOL_VERSION);
+            w.write_str("localhost");
+            w.write_u16(server.port());
+            w.write_varint(2);
+        });
+        let login = build_packet(login_sb::HELLO, None, |w| {
+            w.write_str(name);
+            w.write_uuid(uuid::Uuid::nil());
+        });
+        stream.write_all(&hello).and_then(|()| stream.write_all(&login)).map_err(|e| e.to_string())?;
+        let out = stream.try_clone().map_err(|e| e.to_string())?;
+        let shared = Arc::new(Shared { seen: Mutex::default(), news: Condvar::new(), out: Mutex::new(out) });
+        let reader = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            listen(&reader, stream);
+            let mut seen = reader.seen.lock().expect("no panics");
+            (seen.closed, seen.playing) = (true, false);
+            reader.news.notify_all();
+        });
+        let client = Self { shared, next: std::cell::Cell::new(1) };
+        client.wait(Duration::from_secs(20), |seen| seen.playing || seen.closed);
+        let seen = client.seen();
+        if seen.closed {
+            let why = seen.messages.last().map_or("the connection was closed", |m| &m.text).to_string();
+            return Err(why);
+        }
+        if !seen.playing {
+            return Err("the server did not let the player in within 20 seconds".into());
+        }
+        drop(seen);
+        client.sync();
+        Ok(client)
+    }
+
+    /// Whether the player is on the way from one Instance to another.
+    pub fn travels(&self) -> bool {
+        let seen = self.seen();
+        !seen.closed && !seen.playing
+    }
+
+    pub fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
+        self.shared.seen.lock().expect("no panics")
+    }
+
+    /// Returns whether it came true in time.
+    fn wait(&self, limit: Duration, done: impl Fn(&Seen) -> bool) -> bool {
+        let until = Instant::now() + limit;
+        let mut seen = self.seen();
+        while !done(&seen) {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            seen = self.shared.news.wait_timeout(seen, left).expect("no panics").0;
+        }
+        true
+    }
+
+    /// Wait until the server has dealt with everything this client sent, and this client with the answers. When the
+    /// player is on the way to another Instance, only until it arrives there.
+    pub fn sync(&self) {
+        let id = i64::from(self.number());
+        let logins = {
+            let seen = self.seen();
+            if seen.closed || !seen.playing {
+                return;
+            }
+            seen.logins
+        };
+        self.shared.send(play_sb::PING_REQUEST, |w| w.write_i64(id));
+        self.wait(Duration::from_secs(5), |seen| seen.pong >= id || seen.closed || !seen.playing || seen.logins != logins);
+    }
+
+    fn number(&self) -> i32 {
+        self.next.replace(self.next.get() + 1)
+    }
+
+    fn act(&self, id: i32, write: impl FnOnce(&mut PacketWriter)) {
+        self.shared.send(id, write);
+        self.sync();
+    }
+
+    pub fn command(&self, line: &str) {
+        self.act(play_sb::CHAT_COMMAND, |w| w.write_str(line.trim_start_matches('/')));
+    }
+
+    pub fn chat(&self, message: &str) {
+        self.act(play_sb::CHAT, |w| {
+            w.write_str(message);
+            w.write_i64(0);
+            w.write_i64(0);
+            w.write_bool(false);
+            w.write_varint(0);
+            (0..4).for_each(|_| w.write_u8(0));
+        });
+    }
+
+    pub fn suggest(&self, line: &str) -> Vec<String> {
+        let id = self.number();
+        self.act(play_sb::COMMAND_SUGGESTION, |w| {
+            w.write_varint(id);
+            w.write_str(line);
+        });
+        self.seen().suggestions.remove(&id).unwrap_or_default()
+    }
+
+    pub fn hold(&self, slot: i16) {
+        self.act(play_sb::SET_CARRIED_ITEM, |w| w.write_i16(slot));
+    }
+
+    pub fn use_item(&self, hand: i32) {
+        let sequence = self.number();
+        self.act(play_sb::USE_ITEM, |w| {
+            w.write_varint(hand);
+            w.write_varint(sequence);
+            w.write_f32(0.0);
+            w.write_f32(0.0);
+        });
+    }
+
+    pub fn use_block(&self, pos: BlockPos, face: i32, hand: i32) {
+        let sequence = self.number();
+        self.act(play_sb::USE_ITEM_ON, |w| {
+            w.write_varint(hand);
+            w.write_position(pos);
+            w.write_varint(face);
+            (0..3).for_each(|_| w.write_f32(0.5));
+            w.write_bool(false);
+            w.write_bool(false);
+            w.write_varint(sequence);
+        });
+    }
+
+    /// 0 begins to dig, 2 is done with it, 3 and 4 throw a stack or one item.
+    pub fn dig(&self, status: i32, pos: BlockPos) {
+        let sequence = self.number();
+        self.act(play_sb::PLAYER_ACTION, |w| {
+            w.write_varint(status);
+            w.write_position(pos);
+            w.write_u8(1);
+            w.write_varint(sequence);
+        });
+    }
+
+    /// 0 uses an entity, 1 hits it.
+    pub fn interact(&self, entity: i32, action: i32) {
+        self.act(play_sb::INTERACT, |w| {
+            w.write_varint(entity);
+            w.write_varint(action);
+            if action == 0 {
+                w.write_varint(0);
+            }
+            w.write_bool(false);
+        });
+    }
+
+    pub fn click(&self, slot: i16, button: i8, mode: i32) {
+        let window = self.seen().window.as_ref().map_or(0, |w| w.0);
+        self.act(play_sb::CONTAINER_CLICK, |w| {
+            w.write_varint(window);
+            w.write_varint(0);
+            w.write_i16(slot);
+            w.write_i8(button);
+            w.write_varint(mode);
+            w.write_varint(0);
+            w.write_bool(false);
+        });
+    }
+
+    pub fn close_menu(&self) {
+        let window = self.seen().window.take().map_or(0, |w| w.0);
+        self.act(play_sb::CONTAINER_CLOSE, |w| w.write_varint(window));
+    }
+
+    pub fn move_to(&self, to: [f64; 3]) {
+        self.act(play_sb::MOVE_PLAYER_POS, |w| {
+            to.iter().for_each(|v| w.write_f64(*v));
+            w.write_u8(1);
+        });
+    }
+
+    pub fn respawn(&self) {
+        self.act(play_sb::CLIENT_COMMAND, |w| w.write_varint(0));
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.shared.out.lock().expect("no panics").shutdown(std::net::Shutdown::Both);
+        // The server saves the player when it notices.
+        self.wait(Duration::from_secs(5), |seen| seen.closed);
+    }
+}
+
+#[derive(PartialEq)]
+enum Stage {
+    Login,
+    Configuration,
+    Play,
+}
+
+fn listen(shared: &Shared, mut stream: TcpStream) {
+    let mut buffer = BytesMut::new();
+    let mut chunk = vec![0; 1 << 16];
+    let mut stage = Stage::Login;
+    let mut compressed = false;
+    loop {
+        match try_decode_frame(&mut buffer, compressed) {
+            Ok(Some((id, payload))) => {
+                let mut r = PacketReader::new(&payload);
+                let on = match stage {
+                    Stage::Login => login(shared, id, &mut r, &mut stage, &mut compressed),
+                    Stage::Configuration => configuration(shared, id, &mut r, &mut stage),
+                    Stage::Play => play(shared, id, &mut r, &mut stage),
+                };
+                shared.news.notify_all();
+                if on.is_none() {
+                    return;
+                }
+            }
+            Ok(None) => match stream.read(&mut chunk) {
+                Ok(n @ 1..) => buffer.extend_from_slice(&chunk[..n]),
+                _ => return,
+            },
+            Err(_) => return,
+        }
+    }
+}
+
+fn say(shared: &Shared, kind: &'static str, text: Option<String>) {
+    if let Some(text) = text {
+        shared.seen.lock().expect("no panics").messages.push(Message { kind, text });
+    }
+}
+
+/// `None` ends the connection.
+fn login(shared: &Shared, id: i32, r: &mut PacketReader, stage: &mut Stage, compressed: &mut bool) -> Option<()> {
+    match id {
+        login_cb::LOGIN_COMPRESSION => *compressed = true,
+        login_cb::LOGIN_FINISHED => {
+            shared.send(login_sb::LOGIN_ACKNOWLEDGED, |_| {});
+            shared.send(config_sb::CLIENT_INFORMATION, information);
+            *stage = Stage::Configuration;
+        }
+        login_cb::LOGIN_DISCONNECT => {
+            say(shared, "kick", r.read_str(262_144).ok());
+            return None;
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+fn configuration(shared: &Shared, id: i32, r: &mut PacketReader, stage: &mut Stage) -> Option<()> {
+    match id {
+        config_cb::SELECT_KNOWN_PACKS => shared.send(config_sb::SELECT_KNOWN_PACKS, |w| {
+            w.write_varint(1);
+            ["minecraft", "core", MC_VERSION].iter().for_each(|s| w.write_str(s));
+        }),
+        config_cb::KEEP_ALIVE => {
+            let id = r.read_i64().ok()?;
+            shared.send(config_sb::KEEP_ALIVE, |w| w.write_i64(id));
+        }
+        config_cb::FINISH_CONFIGURATION => {
+            shared.send(config_sb::FINISH_CONFIGURATION, |_| {});
+            *stage = Stage::Play;
+        }
+        config_cb::DISCONNECT => {
+            say(shared, "kick", text(r));
+            return None;
+        }
+        _ => {}
+    }
+    Some(())
+}
+
+fn play(shared: &Shared, id: i32, r: &mut PacketReader, stage: &mut Stage) -> Option<()> {
+    let seen = || shared.seen.lock().expect("no panics");
+    match id {
+        play_cb::LOGIN => {
+            shared.send(play_sb::PLAYER_LOADED, |_| {});
+            let mut seen = seen();
+            seen.logins += 1;
+            seen.playing = true;
+            seen.window = None;
+            seen.objectives.clear();
+            seen.shown.clear();
+        }
+        play_cb::START_CONFIGURATION => {
+            seen().playing = false;
+            shared.send(play_sb::CONFIGURATION_ACKNOWLEDGED, |_| {});
+            *stage = Stage::Configuration;
+        }
+        play_cb::KEEP_ALIVE => {
+            let id = r.read_i64().ok()?;
+            shared.send(play_sb::KEEP_ALIVE, |w| w.write_i64(id));
+        }
+        play_cb::PLAYER_POSITION => {
+            let id = r.read_varint().ok()?;
+            shared.send(play_sb::ACCEPT_TELEPORTATION, |w| w.write_varint(id));
+        }
+        play_cb::CHUNK_BATCH_FINISHED => shared.send(play_sb::CHUNK_BATCH_RECEIVED, |w| w.write_f32(64.0)),
+        play_cb::PONG_RESPONSE => seen().pong = r.read_i64().ok()?,
+        play_cb::SYSTEM_CHAT => {
+            let text = text(r);
+            say(shared, if r.read_bool().unwrap_or(false) { "action_bar" } else { "chat" }, text);
+        }
+        play_cb::PLAYER_CHAT => {
+            r.read_varint().ok()?;
+            r.read_uuid().ok()?;
+            r.read_varint().ok()?;
+            r.read_bool().ok()?;
+            let message = r.read_str(256).ok()?;
+            r.read_i64().ok()?;
+            r.read_i64().ok()?;
+            r.read_varint().ok()?;
+            r.read_bool().ok()?;
+            r.read_varint().ok()?;
+            r.read_varint().ok()?;
+            let name = text(r).unwrap_or_default();
+            say(shared, "chat", Some(format!("<{name}> {message}")));
+        }
+        play_cb::SET_TITLE_TEXT => say(shared, "title", text(r)),
+        play_cb::SET_SUBTITLE_TEXT => say(shared, "subtitle", text(r)),
+        play_cb::DISCONNECT => {
+            say(shared, "kick", text(r));
+            return None;
+        }
+        play_cb::OPEN_SCREEN => {
+            let id = r.read_varint().ok()?;
+            r.read_varint().ok()?;
+            seen().window = Some((id, text(r).unwrap_or_default()));
+        }
+        play_cb::CONTAINER_CLOSE => seen().window = None,
+        play_cb::COMMANDS => {
+            let nodes = atomic_core::vanilla::brigadier::root_names(&r.read_bytes(r.remaining()).ok()?[..]);
+            seen().commands = nodes;
+        }
+        play_cb::COMMAND_SUGGESTIONS => {
+            let id = r.read_varint().ok()?;
+            r.read_varint().ok()?;
+            r.read_varint().ok()?;
+            let mut list = Vec::new();
+            for _ in 0..r.read_varint().ok()? {
+                list.push(r.read_str(32767).ok()?);
+                if r.read_bool().ok()? {
+                    text(r)?;
+                }
+            }
+            seen().suggestions.insert(id, list);
+        }
+        play_cb::SET_OBJECTIVE => {
+            let name = r.read_str(32767).ok()?;
+            let method = r.read_u8().ok()?;
+            let title = if method == 1 { None } else { text(r) };
+            let mut seen = seen();
+            match title {
+                None => drop(seen.objectives.remove(&name)),
+                Some(title) => seen.objectives.entry(name).or_default().title = title,
+            }
+        }
+        play_cb::SET_DISPLAY_OBJECTIVE => {
+            let slot = r.read_varint().ok()?;
+            let name = r.read_str(32767).ok()?;
+            if slot == 1 {
+                seen().shown = name;
+            }
+        }
+        play_cb::SET_SCORE => {
+            let (who, name) = (r.read_str(32767).ok()?, r.read_str(32767).ok()?);
+            let value = r.read_varint().ok()?;
+            let shown = if r.read_bool().ok()? { text(r) } else { None };
+            seen().objectives.entry(name).or_default().scores.insert(who, (value, shown));
+        }
+        play_cb::RESET_SCORE => {
+            let who = r.read_str(32767).ok()?;
+            let name = if r.read_bool().ok()? { Some(r.read_str(32767).ok()?) } else { None };
+            for (n, o) in &mut seen().objectives {
+                if name.as_ref().is_none_or(|name| name == n) {
+                    o.scores.remove(&who);
+                }
+            }
+        }
+        _ => {}
+    }
+    Some(())
+}

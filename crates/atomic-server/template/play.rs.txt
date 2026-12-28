@@ -1,0 +1,27 @@
+//! Plays on a real server. `cargo test` needs ATOMIC_SERVER to be the path of atomic-server.
+
+use atomic_test::{Plugin, TestServer};
+use serde_json::json;
+
+#[test]
+fn visits_are_counted() {
+    let plugin = Plugin::this().config(json!({ "greeting": "Ahoy" }));
+    let server = TestServer::new().instance("survival/main").plugin(plugin).start();
+    let alice = server.join("Alice");
+    alice.expect("Ahoy! Visit number 1");
+    alice.leave();
+
+    // Storage lasts, also when the server stops in between.
+    server.restart();
+    let alice = server.join("Alice");
+    alice.expect("Ahoy! Visit number 2");
+    alice.command("visits");
+    alice.expect("Alice was here 2 times");
+}
+
+#[test]
+fn a_typo_in_the_configuration_is_found_at_the_start() {
+    let plugin = Plugin::this().config(json!({ "greting": "Ahoy" }));
+    let why = TestServer::new().plugin(plugin).try_start().err().expect("it must not start");
+    assert!(why.contains("unknown field `greting`"), "{why}");
+}

@@ -150,7 +150,7 @@ const TICK_PROFILE_CAPACITY: usize = 16_384;
 
 pub struct Hypervisor {
     pub config: HypervisorConfig,
-    pub layout: Option<crate::layout::Layout>,
+    pub layout: Option<Arc<crate::layout::Layout>>,
     pub(crate) managed_sessions: Mutex<std::collections::HashMap<uuid::Uuid, Arc<crate::conn::LiveSession>>>,
     pub started_at: Instant,
     pub store: Arc<AtomicStore>,
@@ -209,7 +209,7 @@ impl Hypervisor {
 
     pub fn with_layout(
         config: HypervisorConfig,
-        layout: Option<crate::layout::Layout>,
+        layout: Option<Arc<crate::layout::Layout>>,
     ) -> Result<Arc<Self>, atomic_storage::StorageError> {
         let store = Arc::new(AtomicStore::open(&config.data_dir, config.storage_shards)?);
         crate::vanilla::components::install();
@@ -326,32 +326,30 @@ impl Hypervisor {
             .map_or(self.config.data_dir.as_path(), |instance| instance.worlds.as_path())
     }
 
-    /// Save what commands changed. In a managed layout the configuration file has the operators.
+    /// Save what commands changed. In a managed layout the configuration file has some of it.
     fn keep_access(&self, host: &str, settings: &TenantSettings, access: &panel::AccessLists, gamemode: u8) {
         let data_dir = self.tenant_data_dir(host);
         let _ = panel::save_settings(data_dir, host, settings);
-        let managed = self.layout.as_ref().and_then(|layout| Some((layout, layout.instance(host)?)));
-        let stored = managed.is_some_and(|(layout, instance)| {
-            layout.keep_command_settings(instance, crate::layout::CommandSettings::of(settings, access, gamemode))
-        });
-        let _ = if stored {
-            panel::save_access_lists(data_dir, host, &panel::AccessLists { ops: Vec::new(), ..access.clone() })
-        } else {
-            panel::save_access_lists(data_dir, host, access)
-        };
+        if let Some((layout, instance)) = self.layout.as_ref().and_then(|layout| Some((layout, layout.instance(host)?))) {
+            layout.keep_command_settings(instance, crate::layout::CommandSettings::of(settings, gamemode));
+        }
+        let _ = panel::save_access_lists(data_dir, host, access);
     }
 
-    pub(crate) fn route_instance(&self, address: &str) -> Option<&crate::layout::Instance> {
-        self.layout.as_ref()?.route(address, |instance| {
+    /// The Instance behind an address, for somebody who may go to those that are open to them.
+    pub(crate) fn route_instance(&self, address: &str, player: uuid::Uuid) -> Option<&crate::layout::Instance> {
+        let layout = self.layout.as_ref()?;
+        let players = |instance: &crate::layout::Instance| {
             let id = AtomicStore::tenant_hash(&instance.storage_id);
             self.active_tenants.get(&id).map_or(0, |tenant| {
                 tenant.inner.lock().players.len() + tenant.joining.load(Ordering::Relaxed)
             })
-        })
+        };
+        layout.route(address, players, |service, name, instance| layout.open_to(player, service, name, instance))
     }
 
-    pub(crate) fn entry_host(&self, raw_host: &str) -> String {
-        self.layout.as_ref().and_then(|layout| self.route_instance(&layout.entry_service))
+    pub(crate) fn entry_host(&self, raw_host: &str, player: uuid::Uuid) -> String {
+        self.layout.as_ref().and_then(|layout| self.route_instance(&layout.entry_service, player))
             .map_or_else(|| raw_host.to_owned(), |instance| instance.storage_id.clone())
     }
 
@@ -369,7 +367,7 @@ impl Hypervisor {
                         .map_or(0, |tenant| tenant.online_players() as usize);
                     (online + players, capacity + usize::from(instance.max_players))
                 });
-            return (instance.motd.clone(), online, capacity);
+            return (layout.motd.as_ref().unwrap_or(&instance.motd).clone(), online, capacity);
         }
         let host = self.resolve_host(raw_host);
         let h = AtomicStore::tenant_hash(&host);
@@ -456,28 +454,25 @@ impl Hypervisor {
             settings.spawn_animals = instance.settings.spawn_animals;
             settings.allow_nether = instance.settings.allow_nether;
             settings.online_mode = self.config.online_mode;
-            // Operators the file does not have yet: it could not be written, or they are older.
-            let missing = std::mem::take(&mut access.ops);
-            layout.command_settings(instance).apply(&mut settings, &mut access, &mut meta.gamemode);
-            if !missing.is_empty() {
-                for op in missing {
-                    if !access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(&op.name)) {
-                        access.ops.push(op);
-                    }
-                }
-                self.keep_access(&host, &settings, &access, meta.gamemode);
-            }
+            layout.command_settings(instance).apply(&mut settings, &mut meta.gamemode);
+            // Ranks took their place.
+            access.ops.clear();
         }
         if is_new {
             let _ = self.store.save_tenant_meta(h, &meta);
         }
         let survival_save = if is_new { None } else { survival_persist::load_survival_state(data_dir, &host) };
+        let home = self.layout.as_ref().and_then(|layout| {
+            let place = layout.place(&host)?.clone();
+            let room = crate::plugins::Room::new(place.clone());
+            Some(Arc::new(crate::tenant::Home { layout: Arc::clone(layout), place, room, pace: Default::default() }))
+        });
         let runtime = TenantRuntime::new(
             h,
             meta,
             settings,
             access,
-            managed.is_some(),
+            home,
             &snap.block_deltas,
             snap.players,
             survival_save,
@@ -496,6 +491,9 @@ impl Hypervisor {
             e.joining.fetch_add(joins, Ordering::Relaxed);
             e.value().clone()
         };
+        if let Some(home) = &chosen.home {
+            home.layout.plugins.enter(&home.room);
+        }
 
         let elapsed_ns = t0.elapsed().as_nanos() as u64;
         self.total_wakes.fetch_add(1, Ordering::Relaxed);
@@ -562,7 +560,11 @@ impl Hypervisor {
         let parallel = active_list.len() >= self.config.parallel_tick_min;
         let run_tenant = |(index, t): (usize, &Arc<TenantRuntime>)| {
             let start = profile_start.map(|_| Instant::now());
+            let pace = t.home.as_ref().map(|home| (home, Instant::now()));
             let result = t.tick(tick, grace, interner, &self.wire_cache, start.is_some());
+            if let Some((home, begun)) = pace {
+                home.pace.add(begun.elapsed());
+            }
             let wall_ns = start.map_or(0, |s| s.elapsed().as_nanos() as u64);
             (index, result, wall_ns)
         };
@@ -654,6 +656,19 @@ impl Hypervisor {
 
     pub fn tick_profile(&self) -> Option<Vec<TickSample>> {
         self.tick_profile.as_ref().map(|samples| samples.lock().iter().copied().collect())
+    }
+
+    /// The server stops: plugins say what they still have to say, and everything goes to the disk.
+    pub fn stop(&self) {
+        for entry in self.active_tenants.iter() {
+            let tenant = entry.value();
+            tenant.retire_plugins(&mut tenant.inner.lock());
+        }
+        self.flush_all_active();
+        if let Some(layout) = &self.layout {
+            layout.permissions.settle();
+            layout.plugins.settle();
+        }
     }
 
     /// Flush all active tenants to disk cleanly (used on shutdown).

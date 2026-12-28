@@ -51,6 +51,8 @@ pub enum Kind {
     Merchant { eid: i32, hint: i32, offers: Vec<MerchantOfferWire>, active: Option<usize> },
     /// The inventory of a horse, donkey, llama or camel.
     Horse(i32),
+    /// Buttons of a plugin, which nobody can take.
+    Buttons { menu: u64, items: Vec<ItemStack> },
 }
 
 /// `RemoteSlot`: what the client has in a slot, or says it has.
@@ -809,6 +811,7 @@ impl TenantRuntime {
             Kind::Cartography { .. } => MenuType::Cartography,
             Kind::Enchanting { .. } => MenuType::Enchanting,
             Kind::Merchant { .. } => MenuType::Merchant,
+            Kind::Buttons { items, .. } => MenuType::Container { size: items.len() as u8, shulker: false, dispenser: false },
             Kind::Horse(id) => match g.mobs.iter().find(|m| m.entity_id == *id) {
                 Some(m) => {
                     let size = m.keep.as_ref().map_or(0, |k| k.items.len()) as u8;
@@ -923,10 +926,16 @@ impl TenantRuntime {
                 v.push(result);
                 return v;
             }
+            Kind::Buttons { items, .. } => items.clone(),
             _ => m.local.clone(),
         };
         out.extend_from_slice(&p.inventory.slots[PLAYER_PART]);
         out
+    }
+
+    /// The items of the screen a player has open.
+    pub(crate) fn open_slots(&self, g: &TenantInner, p: &ConnectedPlayer) -> Vec<ItemStack> {
+        p.menu.as_ref().map_or_else(Vec::new, |m| self.menu_slots(g, p.entity_id, m))
     }
 
     /// `DataSlot`s of a menu.
@@ -1134,6 +1143,7 @@ impl TenantRuntime {
             Kind::Enchanting { .. } => 13,
             Kind::Merchant { .. } => 19,
             Kind::Horse(_) => -1,
+            Kind::Buttons { items, .. } => items.len() as i32 / 9 - 1,
         };
         let size = if let MenuType::Horse { size, .. } = self.menu_type(g, dim, &kind) { size } else { 0 };
         let Some(p) = g.players.get_mut(&eid) else { return };
@@ -1250,7 +1260,7 @@ impl TenantRuntime {
         };
         let is = |b: &BlockPos, f: &dyn Fn(&str) -> bool| f(block_name(w.get_block(*b))) && near(b, 4.0);
         match &m.kind {
-            Kind::Inventory => true,
+            Kind::Inventory | Kind::Buttons { .. } => true,
             Kind::Storage(l) => l.iter().all(|s| match s {
                 Store::Block(b) => g.block_entities.contains_key(&(p.dimension, *b)) && near(b, 4.0),
                 Store::Ender(b) => is(b, &|n| n == "ender_chest"),
@@ -1304,8 +1314,10 @@ impl TenantRuntime {
         let Some(p) = g.players.get_mut(&eid) else { return };
         let menu = p.menu.take();
         let dim = p.dimension;
-        if let Some(Kind::Merchant { eid: mob, .. }) = menu.as_ref().map(|m| m.kind.clone()) {
-            self.stop_trading(g, mob);
+        match menu.as_ref().map(|m| &m.kind) {
+            Some(Kind::Merchant { eid: mob, .. }) => self.stop_trading(g, *mob),
+            Some(Kind::Buttons { menu, .. }) => self.plugin_menu_closed(g, eid, *menu),
+            _ => {}
         }
         let Some(p) = g.players.get_mut(&eid) else { return };
         if let Some(m) = menu.as_ref().filter(|_| tell) {
@@ -1454,6 +1466,16 @@ impl TenantRuntime {
         if m.id != pkt.window_id || !self.menu_valid(g, eid, &m) {
             return put_back(g, m);
         }
+        if let Kind::Buttons { menu, items } = &m.kind {
+            let (menu, on_button) = (*menu, usize::try_from(pkt.slot).is_ok_and(|s| s < items.len()));
+            // Whatever the client moved goes back to where it was.
+            self.send_all(g, eid, &mut m);
+            put_back(g, m);
+            if on_button {
+                self.plugin_menu_clicked(g, eid, menu, pkt.slot, pkt.button, pkt.mode);
+            }
+            return;
+        }
         let p = &g.players[&eid];
         let dim = p.dimension;
         let env = self.menu_env(g, eid, &m.kind);
@@ -1544,8 +1566,14 @@ impl TenantRuntime {
             self.bundle_sound(g, eid, s);
         }
         for d in drops {
+            if !self.may_drop(g, eid, &d) {
+                let left = g.players.get_mut(&eid).and_then(|p| place_item_back_in_inventory(&mut p.inventory, p.held_slot, d).1);
+                left.into_iter().for_each(|d| self.throw_item(g, eid, d, false));
+                continue;
+            }
             self.throw_item(g, eid, d, false);
             self.award_dropped(g, eid, &d);
+            self.dropped(g, eid, &d);
         }
         for e in effects {
             self.menu_effect(g, eid, dim, &kind, e);

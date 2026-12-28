@@ -129,6 +129,13 @@ impl TenantRuntime {
         if p.gamemode == 3 || s.is_empty() || p.vitals.is_dead || g.cools_down(eid, &s) {
             return;
         }
+        if !self.may_use_item(g, eid, hand) {
+            // The client has begun already.
+            g.resend_hand(eid, hand);
+            return;
+        }
+        self.used_an_item(g, eid, hand, &s);
+        let Some(p) = g.players.get(&eid) else { return };
         let (dim, gliding, mode, food) = (p.dimension, p.is_gliding, p.gamemode, p.vitals.food);
         if let Some(r) = self.item_use_raycast(g, eid, hand, interner) {
             if r == super::interact::Use::Success {

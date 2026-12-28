@@ -1,0 +1,305 @@
+//! Plugins of a Network.
+//!
+//! Every Instance runs a copy of its own of each plugin that reaches it, whatever the plugin is installed on. A copy
+//! runs on the thread that has the Instance at the moment, under its lock, so nothing is shared and nothing waits.
+//! What copies have in common goes through [`storage`], messages or background jobs.
+//!
+//! - [`engine`] runs WebAssembly and carries messages.
+//! - [`copies`] has the copies of one Instance and hands events, commands and timers to them.
+//! - [`serve`] does what they ask for.
+//! - [`background`] runs jobs, and checks plugins before the server starts.
+
+pub mod background;
+pub mod copies;
+pub mod engine;
+mod events;
+mod screen;
+mod serve;
+pub mod storage;
+pub mod values;
+
+pub use events::listens;
+pub use screen::Sidebar;
+pub(crate) use serve::refused;
+
+use crate::disk::Disk;
+use crate::permissions::Place;
+use atomic_plugin_api::{Error, ErrorCode, PlayerInfo, Scope, Stats};
+use background::Pool;
+use parking_lot::{Mutex, RwLock};
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
+use storage::Storage;
+use uuid::Uuid;
+
+/// A plugin as the configuration enables it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginConfig {
+    pub name: String,
+    pub scope: Scope,
+    /// The Service it is installed on, or that of its Instance.
+    pub service: Option<String>,
+    /// `storage_id` of the Instance it is installed on.
+    pub instance: Option<String>,
+    pub file: PathBuf,
+    /// `[plugin.<name>.config]`
+    pub config: Value,
+    /// Where it may send players. A plugin of the Network needs no such list.
+    pub transfers: Vec<String>,
+}
+
+impl PluginConfig {
+    pub fn reaches(&self, place: &Place) -> bool {
+        match self.scope {
+            Scope::Network => true,
+            Scope::Service => self.service.as_ref() == Some(&place.service),
+            Scope::Instance => self.instance.as_ref() == Some(&place.id),
+        }
+    }
+
+    /// `state/plugins/...`
+    fn storage_file(&self, state: &Path) -> PathBuf {
+        let folder = state.join("plugins");
+        let folder = match (&self.scope, &self.service, &self.instance) {
+            (Scope::Service, Some(service), _) => folder.join("service").join(service),
+            (Scope::Instance, _, Some(id)) => folder.join("instance").join(id),
+            _ => folder.join("network"),
+        };
+        folder.join(format!("{}.jsonl", self.name))
+    }
+
+    /// `plugin shop (Instance survival/main)`, for messages.
+    fn title(&self) -> String {
+        match (&self.scope, &self.service, &self.instance) {
+            (Scope::Service, Some(service), _) => format!("plugin {} of Service {service}", self.name),
+            (Scope::Instance, _, Some(id)) => format!("plugin {} of Instance {id}", self.name),
+            _ => format!("plugin {}", self.name),
+        }
+    }
+}
+
+pub struct Plugin {
+    pub config: PluginConfig,
+    module: engine::Module,
+    storage: Arc<Storage>,
+}
+
+/// All plugins as they were loaded together. Another load makes another set.
+#[derive(Default)]
+pub struct Set {
+    pub number: u64,
+    pub plugins: Vec<Arc<Plugin>>,
+}
+
+/// Something for a copy of a plugin, which it gets in the next tick of its Instance.
+pub enum Letter {
+    Complete { plugin: String, set: u64, op: u64, result: Result<Value, Error> },
+    Message { plugin: String, topic: String, from: String, payload: Value, answer: Option<Return> },
+}
+
+/// Where the result of an operation goes.
+#[derive(Clone)]
+pub struct Return {
+    pub room: Weak<Room>,
+    pub plugin: String,
+    pub set: u64,
+    pub op: u64,
+}
+
+impl Return {
+    pub fn send(self, result: Result<Value, Error>) {
+        if let Some(room) = self.room.upgrade() {
+            room.letters.lock().push(Letter::Complete { plugin: self.plugin, set: self.set, op: self.op, result });
+        }
+    }
+}
+
+/// What others may know of an Instance that is awake, without waiting for its tick.
+pub struct Room {
+    pub place: Place,
+    pub players: Mutex<Vec<(Uuid, String)>>,
+    pub letters: Mutex<Vec<Letter>>,
+}
+
+impl Room {
+    pub(crate) fn new(place: Place) -> Arc<Self> {
+        Arc::new(Self { place, players: Mutex::default(), letters: Mutex::default() })
+    }
+}
+
+impl Drop for Room {
+    /// Whoever still waits for an answer hears that there will be none.
+    fn drop(&mut self) {
+        for letter in self.letters.get_mut().drain(..) {
+            if let Letter::Message { answer: Some(answer), .. } = letter {
+                answer.send(Err(Error::new(ErrorCode::Unavailable, "The Instance fell asleep")));
+            }
+        }
+    }
+}
+
+/// How long the latest ticks of an Instance took.
+#[derive(Default)]
+pub struct Pace {
+    /// Microseconds, with the latest ticks counting most.
+    average: AtomicU64,
+}
+
+impl Pace {
+    pub fn add(&self, took: std::time::Duration) {
+        let us = took.as_micros() as u64;
+        let old = self.average.load(Ordering::Relaxed);
+        self.average.store(if old == 0 { us } else { (old * 19 + us) / 20 }, Ordering::Relaxed);
+    }
+
+    pub fn mspt(&self) -> f64 {
+        (self.average.load(Ordering::Relaxed) as f64 / 10.0).round() / 100.0
+    }
+}
+
+/// Reads the configuration of all plugins again.
+pub type Rescan = Box<dyn Fn() -> Result<Vec<PluginConfig>, String> + Send + Sync>;
+
+pub struct PluginHost {
+    engine: engine::Engine,
+    state: PathBuf,
+    disk: Arc<Disk>,
+    set: RwLock<Arc<Set>>,
+    storages: Mutex<BTreeMap<PathBuf, Arc<Storage>>>,
+    rooms: Mutex<BTreeMap<String, Weak<Room>>>,
+    pool: Pool,
+    rescan: Option<Rescan>,
+    /// One load at a time.
+    loading: Mutex<()>,
+    trace: Mutex<Option<Vec<Trace>>>,
+}
+
+/// One message to a plugin, for tests and tools.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Trace {
+    pub plugin: String,
+    pub scope: Scope,
+    pub instance: String,
+    pub what: String,
+    pub thread: String,
+    pub us: u64,
+    pub outcome: String,
+}
+
+const TRACE_LIMIT: usize = 100_000;
+
+impl PluginHost {
+    /// `state` is the folder of the Network's own data.
+    pub fn new(state: &Path, disk: Arc<Disk>, rescan: Option<Rescan>) -> Self {
+        Self {
+            engine: engine::Engine::new(),
+            state: state.into(),
+            disk,
+            set: RwLock::default(),
+            storages: Mutex::default(),
+            rooms: Mutex::default(),
+            pool: Pool::default(),
+            rescan,
+            loading: Mutex::new(()),
+            trace: Mutex::new(None),
+        }
+    }
+
+    pub fn set(&self) -> Arc<Set> {
+        self.set.read().clone()
+    }
+
+    /// Whether another set of plugins took over since.
+    pub(crate) fn number(&self) -> u64 {
+        self.set.read().number
+    }
+
+    fn storage(&self, config: &PluginConfig) -> Result<Arc<Storage>, String> {
+        let path = config.storage_file(&self.state);
+        let mut all = self.storages.lock();
+        if let Some(storage) = all.get(&path) {
+            return Ok(storage.clone());
+        }
+        let storage = Arc::new(Storage::open(&path, self.disk.clone())?);
+        all.insert(path, storage.clone());
+        Ok(storage)
+    }
+
+    /// Everything in order, or the first thing that is not. Nothing changes until [`Self::put`].
+    fn prepare(&self, configs: Vec<PluginConfig>) -> Result<Set, String> {
+        let mut plugins: Vec<Arc<Plugin>> = Vec::with_capacity(configs.len());
+        let mut modules: Vec<(PathBuf, Arc<Vec<u8>>)> = Vec::new();
+        for config in configs {
+            let bad = |e: String| format!("{}: {e}", config.title());
+            let wasm = match modules.iter().find(|m| m.0 == config.file) {
+                Some(m) => m.1.clone(),
+                None => {
+                    let wasm = std::fs::read(&config.file).map_err(|e| bad(format!("cannot read {}: {e}", config.file.display())))?;
+                    modules.push((config.file.clone(), Arc::new(wasm)));
+                    modules[modules.len() - 1].1.clone()
+                }
+            };
+            let module = self.engine.load(&wasm).map_err(|e| bad(format!("{}: {e}", config.file.display())))?;
+            let storage = self.storage(&config).map_err(bad)?;
+            plugins.push(Arc::new(Plugin { module, storage, config }));
+        }
+        Ok(Set { number: self.number() + 1, plugins })
+    }
+
+    fn put(&self, set: Set) {
+        *self.set.write() = Arc::new(set);
+    }
+
+    /// An Instance is awake.
+    pub(crate) fn enter(&self, room: &Arc<Room>) {
+        let mut rooms = self.rooms.lock();
+        let known = rooms.entry(room.place.id.clone()).or_default();
+        if known.as_ptr() != Arc::as_ptr(room) {
+            *known = Arc::downgrade(room);
+        }
+    }
+
+    /// The Instance if it is awake.
+    pub(crate) fn room(&self, id: &str) -> Option<Arc<Room>> {
+        self.rooms.lock().get(id).and_then(Weak::upgrade)
+    }
+
+    /// Everybody on the Network.
+    pub(crate) fn online(&self) -> u32 {
+        self.rooms.lock().values().filter_map(Weak::upgrade).map(|r| r.players.lock().len() as u32).sum()
+    }
+
+    /// Begin to write down every message to a plugin.
+    pub fn start_trace(&self) {
+        *self.trace.lock() = Some(Vec::new());
+    }
+
+    /// What was written down since the last time.
+    pub fn take_trace(&self) -> Vec<Trace> {
+        self.trace.lock().as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    fn trace(&self, entry: impl FnOnce() -> Trace) {
+        if let Some(all) = self.trace.lock().as_mut().filter(|t| t.len() < TRACE_LIMIT) {
+            all.push(entry());
+        }
+    }
+
+    pub fn settle(&self) {
+        self.disk.settle();
+    }
+}
+
+fn gone(what: &str) -> Error {
+    Error::new(ErrorCode::Gone, what)
+}
+
+/// An Instance as it was at one moment, for a background job.
+#[derive(Clone, Default)]
+pub struct Frozen {
+    pub stats: Stats,
+    pub players: Vec<PlayerInfo>,
+}

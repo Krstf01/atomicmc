@@ -1,0 +1,20 @@
+plugins = ["spawn-protection", "shop"]
+
+[gameplay]
+motd = "Survival"
+max_players = 100
+gamemode = "survival"
+difficulty = "normal"
+view_distance = 8
+
+[plugin.spawn-protection.config]
+radius = 16
+
+[plugin.shop.config]
+title = "Shop"
+offers = [
+    { item = "bread", count = 8, price = 10 },
+    { item = "torch", count = 16, price = 15 },
+    { item = "iron_pickaxe", price = 45 },
+    { item = "diamond", price = 80 },
+]

@@ -31,38 +31,26 @@ fn join_records() -> Vec<(u8, Vec<u8>)> {
 
 /// The command tree with `/help [<command>]`, which Bukkit replaces by its own.
 fn with_help(tree: &[u8]) -> Vec<u8> {
-    append_commands(tree, &["help"], "command", false)
-}
-
-fn append_commands(tree: &[u8], literals: &[&str], argument: &str, suggestions: bool) -> Vec<u8> {
     let mut r = crate::types::PacketReader::new(tree);
     let mut head = || Some((r.read_varint().ok()?, r.read_u8().ok()?, r.read_varint().ok()?));
     let Some((nodes, flags, children)) = head() else { return tree.to_vec() };
     let mut w = crate::types::PacketWriter::new();
-    let arg_index = nodes + literals.len() as i32;
-    w.write_varint(arg_index + 1);
+    w.write_varint(nodes + 2);
     w.write_u8(flags);
-    w.write_varint(children + literals.len() as i32);
-    for index in nodes..arg_index {
-        w.write_varint(index);
-    }
+    w.write_varint(children + 1);
+    w.write_varint(nodes);
     let rest = r.pos;
     // The index of the root closes the packet.
     w.write_bytes(&tree[rest..tree.len() - 1]);
-    for literal in literals {
-        w.write_u8(5);
-        w.write_varint(1);
-        w.write_varint(arg_index);
-        w.write_str(literal);
-    }
-    w.write_u8(if suggestions { 0x16 } else { 6 });
+    w.write_u8(5);
+    w.write_varint(1);
+    w.write_varint(nodes + 1);
+    w.write_str("help");
+    w.write_u8(6);
     w.write_varint(0);
-    w.write_str(argument);
+    w.write_str("command");
     w.write_varint(5);
     w.write_varint(2);
-    if suggestions {
-        w.write_str("minecraft:ask_server");
-    }
     w.write_varint(0);
     w.into_bytes()
 }
@@ -121,7 +109,6 @@ pub struct SharedProtocolAssets {
     pub recipes: Bytes,
     /// The command trees of everyone and of operators.
     commands: [Bytes; 2],
-    network_commands: [Bytes; 2],
 }
 
 impl SharedProtocolAssets {
@@ -132,7 +119,6 @@ impl SharedProtocolAssets {
 
         let mut compact = Vec::new();
         let (mut tags, mut features, mut recipes, mut commands) = (Bytes::new(), Bytes::new(), Bytes::new(), [Bytes::new(), Bytes::new()]);
-        let mut network_commands = [Bytes::new(), Bytes::new()];
         for (kind, body) in join_records() {
             let id = [config_cb::REGISTRY_DATA, config_cb::UPDATE_TAGS, config_cb::UPDATE_ENABLED_FEATURES, play_cb::UPDATE_RECIPES, play_cb::COMMANDS, play_cb::COMMANDS];
             let pkt = build_packet(id[kind as usize], compression, |w| w.write_bytes(&body));
@@ -141,12 +127,7 @@ impl SharedProtocolAssets {
                 1 => tags = pkt,
                 2 => features = pkt,
                 3 => recipes = pkt,
-                _ => {
-                    let op = usize::from(kind == 4);
-                    commands[op] = pkt;
-                    let tree = append_commands(&body, &["instance", "server"], "destination", true);
-                    network_commands[op] = build_packet(play_cb::COMMANDS, compression, |w| w.write_bytes(&tree));
-                }
+                _ => commands[usize::from(kind == 4)] = pkt,
             }
         }
         // Without the vanilla pack a client needs the entries themselves; registries that have no
@@ -191,17 +172,12 @@ impl SharedProtocolAssets {
             update_enabled_features: features,
             recipes,
             commands,
-            network_commands,
         }
     }
 
     /// The command tree of an operator or anyone else.
     pub fn commands(&self, op: bool) -> Bytes {
         self.commands[op as usize].clone()
-    }
-
-    pub fn network_commands(&self, op: bool) -> Bytes {
-        self.network_commands[op as usize].clone()
     }
 
     pub fn total_shared_bytes(&self) -> usize {
@@ -215,6 +191,5 @@ impl SharedProtocolAssets {
             + self.update_enabled_features.len()
             + self.recipes.len()
             + self.commands.iter().map(Bytes::len).sum::<usize>()
-            + self.network_commands.iter().map(Bytes::len).sum::<usize>()
     }
 }

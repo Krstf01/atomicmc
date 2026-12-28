@@ -6,7 +6,7 @@
 
 AtomicMC is a from-scratch Rust server for **Minecraft Java Edition 1.21.8**. One process and one port serve isolated, persistent worlds. Worlds wake when players join and hibernate when empty.
 
-[Quick start](#quick-start) · [Roadmap](ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
+[Quick start](#quick-start) · [Documentation](docs/README.md) · [Plugins](docs/sdk/README.md) · [Roadmap](ROADMAP.md) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
 
 ## Project status
 
@@ -24,7 +24,9 @@ These numbers come from the full suite at [checkpoint `b760ef1`](https://github.
 ## Features
 
 - **Standalone and Network layouts.** Run one server from `server.toml`, or configure multiple isolated Instances behind one listener with `network.toml`.
-- **Instance transfers.** Network operators can use `/instance` or `/server` to switch Instances on the same connection. Each Instance has its own worlds, inventory, and saved player positions.
+- **Instance transfers.** Players use `/instance` or `/server` to switch Instances on the same connection. Each Instance has its own worlds, inventory, and saved player positions.
+- **Ranks and permissions.** Built in for every server, with inheritance, scopes, temporary grants, and `/perm why` to explain a decision. [Guide](docs/permissions.md).
+- **Plugins (experimental).** Sandboxed WebAssembly plugins with typed commands, events, menus, storage, transfers, and live reload. [SDK documentation](docs/sdk/README.md).
 - **Wake on join.** Empty worlds can hibernate. Chunk, packet, and storage resources are shared where the engine can safely reuse them.
 - **Survival gameplay.** Overworld, Nether, and End generation, mobs and raids, combat, crafting, villagers, enchanting, redstone, and an implemented Ender Dragon fight.
 - **Persistent world state.** AtomicMC stores world changes in its own sharded storage engine.
@@ -32,7 +34,9 @@ These numbers come from the full suite at [checkpoint `b760ef1`](https://github.
 
 ## Quick start
 
-Download the file for your system from the [releases](https://github.com/matyas-toth/atomicmc/releases), put it into an empty folder, and start it there. Files are named `atomicserver-{minecraft version}-{build}-{system}` and exist for Windows and Linux on x64 and ARM64. On Linux, run `chmod +x` on the file first. Pre-releases are published automatically from every change that passes the Rust and layout tests.
+Download the file for your system from the [releases](https://github.com/matyas-toth/atomicmc/releases), put it into an empty folder, and start it there. Files are named `atomicserver-{minecraft version}-{build}-{system}` and exist for Windows and Linux on x64 and ARM64. On Linux, run `chmod +x` on the file first. Pre-releases are published automatically from every change that passes the Rust, layout, and plugin tests.
+
+For a lobby and a Survival server with a compass menu, a shop, spawn protection, and a scoreboard, download the example Network from the same release and follow [its guide](docs/example-network.md).
 
 ### Build from source
 
@@ -43,9 +47,9 @@ cargo build --release -p atomic-server
 cargo run --release -p atomic-server -- --root ./my-server
 ```
 
-Open **Minecraft Java Edition 1.21.8**, choose **Multiplayer → Direct Connection**, and enter **`127.0.0.1:25565`**. The first launch generates `my-server/server.toml` and the standard folders. Joining creates the world. Edit `server.toml` for settings such as the MOTD, difficulty, and operator names. Enable `online_mode` before exposing the listener to players you don’t trust.
+Open **Minecraft Java Edition 1.21.8**, choose **Multiplayer → Direct Connection**, and enter **`127.0.0.1:25565`**. The first launch generates `my-server/server.toml` and the standard folders. Joining creates the world. Edit `server.toml` for settings such as the MOTD and difficulty. Type `op YourName` into the console to make yourself an admin. Enable `online_mode` before exposing the listener to players you don’t trust.
 
-To grow into a Network, stop the server and run `atomic-server --root ./my-server upgrade`. The [layout guide](server_architecture.md#running-phase-1) shows how to add a lobby, grant transfer access, and switch between Instances. Existing hostname-routed deployments and fleet benchmarks use `--data-dir`.
+To grow into a Network, stop the server and run `atomic-server --root ./my-server upgrade`. The [layout guide](server_architecture.md#running-phase-1) shows how to add a lobby and switch between Instances. Existing hostname-routed deployments and fleet benchmarks use `--data-dir`.
 
 ## Density benchmarks
 

@@ -1,0 +1,297 @@
+//! The commands of AtomicMC itself: ranks, permissions, Instances and plugins.
+
+use super::typed::{Arg, Kind, Needs, Owner, Spec, Value};
+use crate::permissions::{Actor, At, Change, DEFAULT, Holder, Permissions, SWITCH, Target};
+use atomic_plugin_api::{ArgKind, ArgValue};
+use std::sync::OnceLock;
+
+/// Lets a player see the plugins and load them anew.
+pub const PLUGINS: &str = "atomicmc.plugins.manage";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Do {
+    Switch,
+    Plugins,
+    ReloadPlugins,
+    RankList,
+    RankInfo,
+    RankCreate,
+    RankDelete,
+    ParentAdd,
+    ParentRemove,
+    PrefixSet,
+    PrefixClear,
+    SuffixSet,
+    SuffixClear,
+    Weight,
+    Grant,
+    Revoke,
+    RankAllow,
+    RankDeny,
+    RankUnset,
+    UserAllow,
+    UserDeny,
+    UserUnset,
+    UserInfo,
+    Why,
+    RestrictAdd,
+    RestrictRemove,
+    RestrictList,
+    DelegateRank,
+    DelegateUser,
+    UndelegateRank,
+    UndelegateUser,
+    DelegateList,
+    History,
+}
+
+fn arg(name: &str, kind: Kind) -> Arg {
+    Arg { name: name.into(), kind, optional: false }
+}
+
+fn rank() -> Arg {
+    arg("rank", Kind::Rank)
+}
+
+fn player() -> Arg {
+    arg("player", Kind::Somebody)
+}
+
+fn permission() -> Arg {
+    arg("permission", Kind::Permission)
+}
+
+fn options(time: bool) -> Arg {
+    Arg { optional: true, ..arg("where", Kind::Options { time }) }
+}
+
+fn run(name: &str, about: &str, what: Do, args: Vec<Arg>) -> Spec {
+    Spec { name: name.into(), about: about.into(), needs: Needs::Nothing, args, run: Some(Owner::Server(what)), subs: Vec::new() }
+}
+
+fn group(name: &str, about: &str, subs: Vec<Spec>) -> Spec {
+    Spec { name: name.into(), about: about.into(), needs: Needs::Nothing, args: Vec::new(), run: None, subs }
+}
+
+/// `/rank` and `/perm`, also for the console.
+pub fn managing() -> &'static [Spec] {
+    static L: OnceLock<Vec<Spec>> = OnceLock::new();
+    L.get_or_init(|| {
+        let word = |name: &str| arg(name, Kind::Api(ArgKind::Word));
+        let text = |name: &str| arg(name, Kind::Api(ArgKind::Text));
+        let number = |name: &str| arg(name, Kind::Api(ArgKind::Integer { min: Some(-1_000_000), max: Some(1_000_000) }));
+        let except = || Arg { optional: true, ..arg("except", Kind::Ranks) };
+        let parent = || arg("parent", Kind::Rank);
+        let count = Arg { optional: true, ..arg("count", Kind::Api(ArgKind::Integer { min: Some(1), max: Some(100) })) };
+        let rank_command = group(
+            "rank",
+            "Ranks of the Network",
+            vec![
+                run("list", "All ranks", Do::RankList, vec![]),
+                run("info", "What a rank has", Do::RankInfo, vec![rank()]),
+                run("create", "Make a new rank", Do::RankCreate, vec![word("name")]),
+                run("delete", "Take a rank away from everybody", Do::RankDelete, vec![rank()]),
+                run("grant", "Give somebody a rank", Do::Grant, vec![player(), rank(), options(true)]),
+                run("revoke", "Take a rank from somebody", Do::Revoke, vec![player(), rank(), options(false)]),
+                group(
+                    "parent",
+                    "What a rank inherits",
+                    vec![
+                        run("add", "Inherit everything of another rank", Do::ParentAdd, vec![rank(), parent()]),
+                        run("remove", "Stop inheriting", Do::ParentRemove, vec![rank(), parent()]),
+                    ],
+                ),
+                group(
+                    "prefix",
+                    "What stands in front of a name",
+                    vec![
+                        run("set", "Colors such as &a and &#ff8800 work", Do::PrefixSet, vec![rank(), text("prefix")]),
+                        run("clear", "", Do::PrefixClear, vec![rank()]),
+                    ],
+                ),
+                group(
+                    "suffix",
+                    "What stands behind a name",
+                    vec![
+                        run("set", "Colors such as &a and &#ff8800 work", Do::SuffixSet, vec![rank(), text("suffix")]),
+                        run("clear", "", Do::SuffixClear, vec![rank()]),
+                    ],
+                ),
+                run("weight", "Of several ranks, the heaviest is shown", Do::Weight, vec![rank(), number("weight")]),
+            ],
+        );
+        let rules = |about: &str, who: fn() -> Arg, what: [Do; 3]| {
+            let names = ["allow", "deny", "unset"].into_iter().zip(what);
+            (about.to_string(), names.map(|(name, what)| run(name, "", what, vec![who(), permission(), options(false)])).collect::<Vec<_>>())
+        };
+        let (about, of_rank) = rules("Rules of a rank", rank, [Do::RankAllow, Do::RankDeny, Do::RankUnset]);
+        let of_rank = group("rank", &about, of_rank);
+        let (about, mut of_user) = rules("Rules of a single player", player, [Do::UserAllow, Do::UserDeny, Do::UserUnset]);
+        of_user.push(run("info", "Ranks and rules of a player", Do::UserInfo, vec![player()]));
+        let of_user = group("user", &about, of_user);
+        let delegate = |name: &str, about: &str, to_rank: Do, to_user: Do| {
+            group(
+                name,
+                about,
+                vec![
+                    run("rank", "", to_rank, vec![rank(), permission(), options(false)]),
+                    run("user", "", to_user, vec![player(), permission(), options(false)]),
+                ],
+            )
+        };
+        let perm_command = group(
+            "perm",
+            "Permissions of the Network",
+            vec![
+                of_rank,
+                of_user,
+                run("why", "Which rule decides, and why", Do::Why, vec![player(), permission(), options(false)]),
+                group(
+                    "restrict",
+                    "What nobody can have, whatever other rules say",
+                    vec![
+                        run("add", "Except for these ranks, if somebody has them for the Network", Do::RestrictAdd, vec![permission(), except()]),
+                        run("remove", "", Do::RestrictRemove, vec![permission()]),
+                        run("list", "", Do::RestrictList, vec![]),
+                    ],
+                ),
+                group(
+                    "delegate",
+                    "Who may hand out which permissions",
+                    vec![
+                        delegate("add", "", Do::DelegateRank, Do::DelegateUser),
+                        delegate("remove", "", Do::UndelegateRank, Do::UndelegateUser),
+                        run("list", "", Do::DelegateList, vec![]),
+                    ],
+                ),
+                run("history", "Who changed what", Do::History, vec![count]),
+            ],
+        );
+        [rank_command, perm_command].map(|c| Spec { needs: Needs::Managing, ..c }).to_vec()
+    })
+}
+
+/// Everything an Instance has before plugins come. Only a Network has Instances to switch.
+pub fn commands(network: bool) -> Vec<Spec> {
+    let mut all = managing().to_vec();
+    if network {
+        let to = Arg { optional: true, ..arg("destination", Kind::Api(ArgKind::Destination)) };
+        for name in ["instance", "server"] {
+            let mut spec = run(name, "Go to another Instance", Do::Switch, vec![to.clone()]);
+            spec.needs = Needs::Permission(SWITCH.into());
+            all.push(spec);
+        }
+    }
+    let reload = run("reload", "Load the plugins and their configuration anew", Do::ReloadPlugins, vec![]);
+    let mut plugins = group("plugins", "Plugins of this Instance", vec![reload]);
+    plugins.run = Some(Owner::Server(Do::Plugins));
+    plugins.needs = Needs::Permission(PLUGINS.into());
+    all.push(plugins);
+    all
+}
+
+/// Names no plugin can have for a command.
+pub const RESERVED: [&str; 5] = ["instance", "server", "rank", "perm", "plugins"];
+
+/// Make somebody an admin of the whole Network, or stop them being one.
+pub fn set_admin(permissions: &Permissions, actor: &Actor, who: &str, admin: bool) -> Result<String, String> {
+    if !permissions.manages(actor) {
+        return Err(format!(
+            "/op and /deop change admins of the whole Network. You need {} for the whole Network to do that",
+            crate::permissions::MANAGE
+        ));
+    }
+    let (rank, at) = (crate::permissions::ADMIN.to_string(), At::Network);
+    let who = permissions.target(who)?;
+    permissions.change(actor, if admin { Change::Grant { to: who, rank, at, until: None } } else { Change::Revoke { from: who, rank, at } })
+}
+
+/// Carry out `/rank` or `/perm`. `here` is the Instance of the player, for `/perm why`.
+pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>], here: Option<&str>) -> Result<Vec<String>, String> {
+    let text = |i: usize| values.get(i).and_then(Option::as_ref).map_or_else(String::new, |v| v.text().to_string());
+    let target = |i: usize| match values.get(i) {
+        Some(Some(Value::Somebody(target))) => target.clone(),
+        _ => Target { id: None, name: String::new() },
+    };
+    let options = |i: usize| match values.get(i) {
+        Some(Some(Value::Options { at, seconds })) => (at.clone(), *seconds),
+        _ => (None, None),
+    };
+    let at = |i: usize| options(i).0.unwrap_or_default();
+    let holder = |rank: bool| match target(0) {
+        _ if rank => Ok(Holder::Rank(text(0))),
+        Target { id: Some(id), .. } => Ok(Holder::Player(id)),
+        Target { name, .. } => Err(format!("Nobody named {name} has joined yet")),
+    };
+    let or_none = |list: Vec<String>, none: &str| if list.is_empty() { vec![none.to_string()] } else { list };
+    let rule = |allow| Change::RankRule { rank: text(0), permission: text(1), allow, at: at(2) };
+    let own = |allow| Change::PlayerRule { player: target(0), permission: text(1), allow, at: at(2) };
+    let change = match what {
+        Do::RankList => {
+            return Ok(vec![format!("Ranks: {}. Everybody has {DEFAULT}", p.rank_names().join(", "))]);
+        }
+        Do::RankInfo => return p.describe_rank(&text(0)),
+        Do::UserInfo => return Ok(p.describe_player(&target(0))),
+        Do::RestrictList => return Ok(or_none(p.describe_restrictions(), "Nothing is restricted")),
+        Do::DelegateList => return Ok(or_none(p.describe_delegations(), "Only those who manage permissions hand them out")),
+        Do::History => {
+            let count = match values.first() {
+                Some(Some(Value::Api(ArgValue::Integer(n)))) => *n as usize,
+                _ => 10,
+            };
+            return Ok(or_none(p.history(count), "Nothing has changed yet"));
+        }
+        Do::Why => {
+            let place = match options(2).0 {
+                Some(At::Instance(id)) => p.places().find(|p| p.id == id),
+                Some(At::Service(_)) => return Err("Ask about an Instance or the Network: rules of a Service count in its Instances".into()),
+                Some(At::Network) => None,
+                None => here.and_then(|id| p.places().find(|p| p.id == id)),
+            };
+            return Ok(p.explain(&target(0), &text(1), place));
+        }
+        Do::RankCreate => Change::CreateRank { rank: text(0) },
+        Do::RankDelete => Change::DeleteRank { rank: text(0) },
+        Do::ParentAdd => Change::AddParent { rank: text(0), parent: text(1) },
+        Do::ParentRemove => Change::RemoveParent { rank: text(0), parent: text(1) },
+        Do::PrefixSet | Do::PrefixClear => Change::Prefix { rank: text(0), prefix: unquoted(&text(1)) },
+        Do::SuffixSet | Do::SuffixClear => Change::Suffix { rank: text(0), suffix: unquoted(&text(1)) },
+        Do::Weight => {
+            let Some(Some(Value::Api(ArgValue::Integer(weight)))) = values.get(1) else { return Err("A weight is a number".into()) };
+            Change::Weight { rank: text(0), weight: *weight as i32 }
+        }
+        Do::Grant => {
+            let (at, seconds) = options(2);
+            let until = seconds.map(|s| crate::panel::now_epoch().saturating_add(s));
+            Change::Grant { to: target(0), rank: text(1), at: at.unwrap_or_default(), until }
+        }
+        Do::Revoke => Change::Revoke { from: target(0), rank: text(1), at: at(2) },
+        Do::RankAllow => rule(Some(true)),
+        Do::RankDeny => rule(Some(false)),
+        Do::RankUnset => rule(None),
+        Do::UserAllow => own(Some(true)),
+        Do::UserDeny => own(Some(false)),
+        Do::UserUnset => own(None),
+        Do::RestrictAdd => {
+            let except = match values.get(1) {
+                Some(Some(Value::Ranks(ranks))) => ranks.clone(),
+                _ => Vec::new(),
+            };
+            Change::Restrict { permission: text(0), except }
+        }
+        Do::RestrictRemove => Change::Unrestrict { permission: text(0) },
+        Do::DelegateRank | Do::DelegateUser => {
+            Change::Delegate { to: holder(what == Do::DelegateRank)?, permission: text(1), at: at(2) }
+        }
+        Do::UndelegateRank | Do::UndelegateUser => {
+            Change::Undelegate { to: holder(what == Do::UndelegateRank)?, permission: text(1), at: at(2) }
+        }
+        Do::Switch | Do::Plugins | Do::ReloadPlugins => return Err("Not here".into()),
+    };
+    p.change(actor, change).map(|did| vec![did])
+}
+
+/// `"[Mod] "` keeps its space, which would be lost without the quotes.
+fn unquoted(s: &str) -> String {
+    s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s).to_string()
+}

@@ -100,6 +100,9 @@ impl TenantRuntime {
         if g.players.contains_key(&target) && !g.settings.pvp {
             return;
         }
+        if !self.may_attack(g, eid, target) {
+            return;
+        }
         if self.skips_attack(g, eid, target, interner) {
             return;
         }

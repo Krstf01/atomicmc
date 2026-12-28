@@ -4,6 +4,7 @@
 use super::entity_nbt::be_nbt;
 use super::nbt::{Compound, Tag};
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
+use atomic_protocol::items::ItemStack;
 use atomic_protocol::packets::*;
 use atomic_protocol::types::BlockPos;
 use atomic_world::{ChunkPos, Dimension};
@@ -79,6 +80,32 @@ impl TenantInner {
         let at = ((pos.x & 15) << 8 | (pos.z & 15) << 4 | (pos.y & 15)) as u16;
         if l.last() != Some(&at) {
             l.push(at);
+        }
+    }
+
+    /// The client has already done what its player was not allowed to. Show it the block again with those next to it,
+    /// which may be parts of the same thing, and what is in the hand.
+    pub(crate) fn undo_on_client(&mut self, eid: i32, pos: BlockPos, hand: u8, comp: Option<usize>) {
+        let Some(p) = self.players.get(&eid) else { return };
+        let dim = p.dimension;
+        for (x, y, z) in [(0, 0, 0), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+            let at = BlockPos::new(pos.x + x, pos.y + y, pos.z + z);
+            let state = self.world_for(dim).map_or(0, |w| w.get_block(at));
+            let _ = p.tx.try_send(encode_block_update(at, state as i32, comp));
+            if let Some(packet) = update_packet(self, dim, at, state, comp) {
+                let _ = p.tx.try_send(packet);
+            }
+        }
+        self.resend_hand(eid, hand);
+    }
+
+    /// Send a hand again with the next look at the inventory, whatever the client believes to have there.
+    pub(crate) fn resend_hand(&mut self, eid: i32, hand: u8) {
+        if let Some(p) = self.players.get_mut(&eid) {
+            let slot = if hand == 0 { 36 + p.held_slot as usize % 9 } else { 45 };
+            // Nothing is ever equal to this, so it counts as different.
+            let other = if p.inventory.slots[slot].is_empty() { ItemStack::new(1, 1) } else { ItemStack::EMPTY };
+            p.own.set_remote(slot, other);
         }
     }
 }

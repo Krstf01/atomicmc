@@ -47,6 +47,9 @@ pub(super) struct Node {
     children: Vec<usize>,
     redirect: Option<usize>,
     runs: bool,
+    /// As in the packet: the flags, and what comes behind the redirect.
+    flags: u8,
+    rest: Vec<u8>,
 }
 
 /// `ClientboundCommandsPacket`
@@ -57,6 +60,7 @@ fn read_tree(body: &[u8]) -> Option<Vec<Node>> {
         let flags = r.read_u8().ok()?;
         let children = (0..r.read_varint().ok()?).map(|_| r.read_varint().ok().map(|c| c as usize)).collect::<Option<Vec<_>>>()?;
         let redirect = if flags & 8 != 0 { Some(r.read_varint().ok()? as usize) } else { None };
+        let begin = r.pos;
         let what = match flags & 3 {
             0 => What::Root,
             1 => What::Literal(r.read_str(32767).ok()?),
@@ -89,7 +93,7 @@ fn read_tree(body: &[u8]) -> Option<Vec<Node>> {
                 What::Argument(k)
             }
         };
-        out.push(Node { what, children, redirect, runs: flags & 4 != 0 });
+        out.push(Node { what, children, redirect, runs: flags & 4 != 0, flags, rest: body[begin..r.pos].to_vec() });
     }
     // The root comes first; its index follows the nodes.
     (r.read_varint().ok()? == 0).then_some(out)
@@ -98,6 +102,69 @@ fn read_tree(body: &[u8]) -> Option<Vec<Node>> {
 pub(super) fn tree(op: bool) -> &'static [Node] {
     static T: OnceLock<[Vec<Node>; 2]> = OnceLock::new();
     &T.get_or_init(|| [false, true].map(|op| read_tree(&atomic_protocol::shared::command_tree(op)).unwrap_or_default()))[op as usize]
+}
+
+/// The names of all commands, of operators or of everybody.
+pub fn roots(op: bool) -> impl Iterator<Item = &'static str> {
+    let t = tree(op);
+    let named = |n: &'static Node| if let What::Literal(l) = &n.what { Some(l.as_str()) } else { None };
+    t.first().into_iter().flat_map(|root| &root.children).filter_map(move |c| named(&t[*c]))
+}
+
+/// The commands in the body of a `ClientboundCommandsPacket`, for whoever plays the client.
+pub fn root_names(body: &[u8]) -> Vec<String> {
+    let nodes = read_tree(body).unwrap_or_default();
+    let name = |c: &usize| match &nodes.get(*c)?.what {
+        What::Literal(l) => Some(l.clone()),
+        _ => None,
+    };
+    nodes.first().map_or_else(Vec::new, |root| root.children.iter().filter_map(name).collect())
+}
+
+/// Commands of permission level 0.
+pub fn is_open(root: &str) -> bool {
+    matches!(root, "list" | "me" | "msg" | "tell" | "w" | "teammsg" | "tm" | "trigger" | "random" | "help")
+}
+
+/// The body of `ClientboundCommandsPacket`: the vanilla commands to `keep`, and others. `more` appends nodes behind
+/// as many as it is told and gives back the indices of its commands.
+pub fn write_tree(keep: &dyn Fn(&str) -> bool, more: &dyn Fn(usize, &mut Vec<Vec<u8>>) -> Vec<i32>) -> Vec<u8> {
+    let t = tree(true);
+    let kept = |c: &usize| !matches!(&t[*c].what, What::Literal(l) if !keep(l));
+    let mut roots: Vec<usize> = t.first().map_or_else(Vec::new, |r| r.children.iter().copied().filter(kept).collect());
+    // `/help` comes with the tree of the others, where the game has it from Bukkit.
+    roots.dedup();
+    let mut place = vec![usize::MAX; t.len()];
+    let mut order = vec![0];
+    place[0] = 0;
+    let mut next = roots.clone();
+    while let Some(i) = next.pop() {
+        if place[i] == usize::MAX {
+            place[i] = order.len();
+            order.push(i);
+            next.extend(t[i].children.iter().chain(&t[i].redirect).filter(|c| **c != 0));
+        }
+    }
+    let mut own = Vec::new();
+    let added = more(order.len(), &mut own);
+    let mut w = atomic_protocol::types::PacketWriter::new();
+    w.write_varint((order.len() + own.len()) as i32);
+    for (at, i) in order.iter().enumerate() {
+        let Some(n) = t.get(*i) else { continue };
+        w.write_u8(n.flags);
+        let children = if at == 0 { &roots } else { &n.children };
+        let added = if at == 0 { &added[..] } else { &[] };
+        w.write_varint((children.len() + added.len()) as i32);
+        children.iter().for_each(|c| w.write_varint(place[*c] as i32));
+        added.iter().for_each(|c| w.write_varint(*c));
+        if let Some(to) = n.redirect {
+            w.write_varint(place[to] as i32);
+        }
+        w.write_bytes(&n.rest);
+    }
+    own.iter().for_each(|n| w.write_bytes(n));
+    w.write_varint(0);
+    w.into_bytes()
 }
 
 /// What could stand where reading stopped (the `suggestions` of the parsers of the game).
@@ -1531,8 +1598,11 @@ fn usage(t: &[Node], n: usize, optional: bool, deep: bool) -> String {
 }
 
 /// `HelpCommand`: how to go on from a command, or from the start. None when there is no such command.
-pub fn help(line: &str, op: bool) -> Option<Vec<String>> {
+pub fn help(line: &str, op: bool, may: &dyn Fn(&str) -> bool) -> Option<Vec<String>> {
     let t = tree(op);
+    if !line.is_empty() && !may(line.split(' ').next().unwrap_or("")) {
+        return None;
+    }
     let (from, before) = if line.is_empty() {
         (0, "/".to_string())
     } else {
@@ -1540,7 +1610,8 @@ pub fn help(line: &str, op: bool) -> Option<Vec<String>> {
         (p.outer.or(p.steps.last().map(|s| s.node))?, format!("/{line} "))
     };
     let runs = t[from].runs;
-    Some(t[from].children.iter().map(|c| format!("{before}{}", usage(t, *c, runs, false))).collect())
+    let shown = |c: &&usize| from != 0 || !matches!(&t[**c].what, What::Literal(l) if !may(l));
+    Some(t[from].children.iter().filter(shown).map(|c| format!("{before}{}", usage(t, *c, runs, false))).collect())
 }
 
 /// Where the nodes of an NBT path end.

@@ -1,0 +1,531 @@
+//! Players, places, items and text.
+
+use crate::Data;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Stays the same across transfers, reconnects and renames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(transparent)]
+pub struct PlayerId(pub uuid::Uuid);
+
+impl std::fmt::Display for PlayerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for PlayerId {
+    type Err = uuid::Error;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        s.parse().map(Self)
+    }
+}
+
+/// Somebody, by id and name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Player {
+    pub id: PlayerId,
+    pub name: String,
+}
+
+/// What a player is like right now.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct PlayerInfo {
+    pub id: PlayerId,
+    pub name: String,
+    pub position: Position,
+    pub gamemode: GameMode,
+    pub health: f32,
+    pub max_health: f32,
+    pub food: i32,
+    pub level: i32,
+    pub sneaking: bool,
+    pub ping_ms: u32,
+    /// Hotbar slot in the hand, from 0 to 8.
+    pub held_slot: u8,
+    pub rank: RankInfo,
+}
+
+/// The rank a player shows: the one with the highest weight.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct RankInfo {
+    pub name: String,
+    pub prefix: Text,
+    pub suffix: Text,
+    pub weight: i32,
+}
+
+/// Where a plugin is installed, which decides how far it reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    Network,
+    Service,
+    Instance,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct InstanceName {
+    pub service: String,
+    pub instance: String,
+}
+
+impl InstanceName {
+    /// `survival/main`
+    pub fn address(&self) -> String {
+        format!("{}/{}", self.service, self.instance)
+    }
+}
+
+/// An Instance as others see it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct InstanceInfo {
+    pub service: String,
+    pub instance: String,
+    pub players: u32,
+    pub max_players: u32,
+    /// Whether it runs. Nobody is in an Instance that sleeps.
+    pub awake: bool,
+}
+
+/// How an Instance is doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Stats {
+    /// Ticks since the Instance came to be.
+    pub tick: u64,
+    /// Average time of the last ticks, in milliseconds. 50 is the limit.
+    pub mspt: f64,
+    pub tps: f64,
+    pub players: u32,
+    pub max_players: u32,
+    /// Players in the whole Network.
+    pub network_players: u32,
+}
+
+/// What a background job sees of its Instance, as it was when the job was handed over.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Snapshot {
+    pub instance: InstanceName,
+    pub stats: Stats,
+    pub players: Vec<PlayerInfo>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Dimension {
+    #[default]
+    Overworld,
+    TheNether,
+    TheEnd,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct BlockPos {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+impl BlockPos {
+    pub const fn new(x: i32, y: i32, z: i32) -> Self {
+        Self { x, y, z }
+    }
+
+    pub const fn offset(self, x: i32, y: i32, z: i32) -> Self {
+        Self { x: self.x + x, y: self.y + y, z: self.z + z }
+    }
+}
+
+impl std::fmt::Display for BlockPos {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {} {}", self.x, self.y, self.z)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Position {
+    #[serde(default)]
+    pub dimension: Dimension,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    #[serde(default)]
+    pub yaw: f32,
+    #[serde(default)]
+    pub pitch: f32,
+}
+
+impl Position {
+    pub const fn new(dimension: Dimension, x: f64, y: f64, z: f64) -> Self {
+        Self { dimension, x, y, z, yaw: 0.0, pitch: 0.0 }
+    }
+
+    /// The block this point is in.
+    pub fn block(&self) -> BlockPos {
+        BlockPos::new(self.x.floor() as i32, self.y.floor() as i32, self.z.floor() as i32)
+    }
+
+    /// Ignores the dimension.
+    pub fn distance(&self, other: &Self) -> f64 {
+        ((self.x - other.x).powi(2) + (self.y - other.y).powi(2) + (self.z - other.z).powi(2)).sqrt()
+    }
+}
+
+/// A block with its properties, such as `minecraft:oak_log[axis=y]`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(transparent)]
+pub struct Block(pub String);
+
+impl Block {
+    /// `minecraft:oak_log`
+    pub fn name(&self) -> &str {
+        self.0.split('[').next().unwrap_or_default()
+    }
+
+    /// Compares the name; `minecraft:` may be left out.
+    pub fn is(&self, name: &str) -> bool {
+        same_id(self.name(), name)
+    }
+
+    pub fn is_air(&self) -> bool {
+        self.is("air") || self.is("cave_air") || self.is("void_air")
+    }
+
+    pub fn property(&self, name: &str) -> Option<&str> {
+        let list = self.0.split_once('[')?.1.trim_end_matches(']');
+        list.split(',').filter_map(|p| p.split_once('=')).find(|p| p.0 == name).map(|p| p.1)
+    }
+}
+
+impl From<&str> for Block {
+    fn from(s: &str) -> Self {
+        Self(s.into())
+    }
+}
+
+impl From<String> for Block {
+    fn from(s: String) -> Self {
+        Self(s)
+    }
+}
+
+impl std::fmt::Display for Block {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+fn same_id(a: &str, b: &str) -> bool {
+    a.strip_prefix("minecraft:").unwrap_or(a) == b.strip_prefix("minecraft:").unwrap_or(b)
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GameMode {
+    #[default]
+    Survival,
+    Creative,
+    Adventure,
+    Spectator,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Hand {
+    #[default]
+    Main,
+    Off,
+}
+
+/// A stack of items. An empty slot is `None` wherever items are listed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Item {
+    /// Such as `minecraft:diamond`; the server also takes `diamond`.
+    pub id: String,
+    #[serde(default = "one")]
+    pub count: u32,
+    /// Vanilla item components as in `/give`, by name: `minecraft:unbreakable` → `{}`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub components: BTreeMap<String, String>,
+    /// Values of plugins, which stay with the item and which players do not see.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: Data,
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl Item {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self { id: id.into(), count: 1, components: BTreeMap::new(), data: Data::new() }
+    }
+
+    pub fn count(mut self, count: u32) -> Self {
+        self.count = count;
+        self
+    }
+
+    pub fn name(self, name: impl Into<Text>) -> Self {
+        // Names of items lean unless they are told not to.
+        let name = name.into().or_upright();
+        self.component("minecraft:custom_name", name.to_json())
+    }
+
+    /// Lines below the name.
+    pub fn lore<T: Into<Text>>(self, lines: impl IntoIterator<Item = T>) -> Self {
+        let lines: Vec<Text> = lines.into_iter().map(|l| l.into().or_upright()).collect();
+        let lines = serde_json::to_string(&lines).unwrap_or_default();
+        self.component("minecraft:lore", lines)
+    }
+
+    /// The shine of enchanted items.
+    pub fn glint(self, on: bool) -> Self {
+        self.component("minecraft:enchantment_glint_override", on.to_string())
+    }
+
+    /// Any vanilla component, with its value as SNBT.
+    pub fn component(mut self, name: impl Into<String>, snbt: impl Into<String>) -> Self {
+        self.components.insert(name.into(), snbt.into());
+        self
+    }
+
+    /// Mark the item with a value only plugins see.
+    pub fn with_data(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.data.insert(key.into(), value.into());
+        self
+    }
+
+    pub fn data(&self, key: &str) -> Option<&str> {
+        self.data.get(key).map(String::as_str)
+    }
+
+    /// Compares the id; `minecraft:` may be left out.
+    pub fn is(&self, id: &str) -> bool {
+        same_id(&self.id, id)
+    }
+}
+
+/// An entity as an event saw it. Somebody else may have changed it since.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Entity {
+    /// Number of the entity while it is loaded.
+    pub id: i32,
+    pub uuid: uuid::Uuid,
+    /// Such as `minecraft:zombie`.
+    pub kind: String,
+    pub position: Position,
+    /// Set when it is a player.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub player: Option<Player>,
+}
+
+impl Entity {
+    /// Compares the kind; `minecraft:` may be left out.
+    pub fn is(&self, kind: &str) -> bool {
+        same_id(&self.kind, kind)
+    }
+}
+
+/// Text with colors and actions, in the form of Minecraft's own text components.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Text {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// A key of the client's language, instead of `text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translate: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<Text>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bold: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub italic: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underlined: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strikethrough: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub obfuscated: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click_event: Option<ClickEvent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hover_event: Option<HoverEvent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra: Vec<Text>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ClickEvent {
+    RunCommand { command: String },
+    SuggestCommand { command: String },
+    OpenUrl { url: String },
+    CopyToClipboard { value: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum HoverEvent {
+    ShowText { value: Box<Text> },
+}
+
+macro_rules! colors {
+    ($($name:ident)*) => {
+        $(pub fn $name(self) -> Self {
+            self.color(stringify!($name))
+        })*
+    };
+}
+
+impl Text {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: Some(text.into()), ..Self::default() }
+    }
+
+    /// Text in the language of whoever reads it, such as `item.minecraft.diamond`.
+    pub fn translate(key: impl Into<String>, with: impl IntoIterator<Item = Text>) -> Self {
+        Self { translate: Some(key.into()), with: with.into_iter().collect(), ..Self::default() }
+    }
+
+    /// A name such as `gold`, or `#rrggbb`.
+    pub fn color(mut self, color: impl Into<String>) -> Self {
+        self.color = Some(color.into());
+        self
+    }
+
+    colors!(black dark_blue dark_green dark_aqua dark_red dark_purple gold gray dark_gray blue green aqua red light_purple yellow white);
+
+    pub fn bold(mut self) -> Self {
+        self.bold = Some(true);
+        self
+    }
+
+    pub fn italic(mut self, on: bool) -> Self {
+        self.italic = Some(on);
+        self
+    }
+
+    pub fn underlined(mut self) -> Self {
+        self.underlined = Some(true);
+        self
+    }
+
+    pub fn strikethrough(mut self) -> Self {
+        self.strikethrough = Some(true);
+        self
+    }
+
+    /// Add more behind this. It takes over the style unless it has its own.
+    pub fn append(mut self, more: impl Into<Text>) -> Self {
+        self.extra.push(more.into());
+        self
+    }
+
+    /// Run a command as the player who clicks.
+    pub fn on_click_run(mut self, command: impl Into<String>) -> Self {
+        self.click_event = Some(ClickEvent::RunCommand { command: command.into() });
+        self
+    }
+
+    /// Put a command into the chat line of the player who clicks.
+    pub fn on_click_suggest(mut self, command: impl Into<String>) -> Self {
+        self.click_event = Some(ClickEvent::SuggestCommand { command: command.into() });
+        self
+    }
+
+    pub fn on_click_open(mut self, url: impl Into<String>) -> Self {
+        self.click_event = Some(ClickEvent::OpenUrl { url: url.into() });
+        self
+    }
+
+    pub fn on_hover(mut self, text: impl Into<Text>) -> Self {
+        self.hover_event = Some(HoverEvent::ShowText { value: Box::new(text.into()) });
+        self
+    }
+
+    fn or_upright(mut self) -> Self {
+        self.italic.get_or_insert(false);
+        self
+    }
+
+    /// The words without any style. Translations appear as their key.
+    pub fn plain(&self) -> String {
+        let mut out = self.text.clone().or_else(|| self.translate.clone()).unwrap_or_default();
+        self.extra.iter().for_each(|t| out += &t.plain());
+        out
+    }
+
+    /// The form Minecraft reads.
+    pub fn to_json(&self) -> String {
+        let mut whole = self.clone();
+        if whole.text.is_none() && whole.translate.is_none() {
+            whole.text = Some(String::new());
+        }
+        serde_json::to_string(&whole).unwrap_or_default()
+    }
+}
+
+impl From<&str> for Text {
+    fn from(s: &str) -> Self {
+        Text::new(s)
+    }
+}
+
+impl From<String> for Text {
+    fn from(s: String) -> Self {
+        Text::new(s)
+    }
+}
+
+impl From<&String> for Text {
+    fn from(s: &String) -> Self {
+        Text::new(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_have_names_and_properties() {
+        let log = Block::from("minecraft:oak_log[axis=y,lit=true]");
+        assert!(log.is("oak_log") && log.is("minecraft:oak_log") && !log.is("oak"));
+        assert_eq!((log.property("axis"), log.property("lit"), log.property("x")), (Some("y"), Some("true"), None));
+        assert_eq!(Block::from("air").property("axis"), None);
+    }
+
+    #[test]
+    fn text_has_the_form_of_the_game() {
+        let text = Text::new("Hi ").gold().append(Text::new("you").bold().on_click_run("/spawn"));
+        assert_eq!(
+            text.to_json(),
+            r#"{"text":"Hi ","color":"gold","extra":[{"text":"you","bold":true,"click_event":{"action":"run_command","command":"/spawn"}}]}"#
+        );
+        assert_eq!(text.plain(), "Hi you");
+    }
+}

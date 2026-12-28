@@ -173,7 +173,7 @@ impl TenantRuntime {
     /// `handleBlockEntityTagQuery`, `handleEntityTagQuery`
     pub fn handle_tag_query(&self, eid: i32, transaction: i32, block: Option<BlockPos>, entity: Option<i32>) {
         let g = &mut *self.inner.lock();
-        let Some(p) = g.players.get(&eid).filter(|p| g.is_op(&p.username)) else { return };
+        let Some(p) = g.players.get(&eid).filter(|_| g.allows(eid, crate::permissions::GAME_MASTER)) else { return };
         let found: Option<Compound> = match (block, entity) {
             (Some(pos), _) => be_nbt(g, p.dimension, pos).map(|mut c| {
                 c.0.retain(|(k, _)| !matches!(k.as_str(), "id" | "x" | "y" | "z"));

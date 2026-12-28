@@ -7,6 +7,7 @@ Bug reports, vanilla behavior comparisons, documentation, and focused patches ar
 1. Fork the repo and branch from `master`.
 2. Build with current stable Rust. On Windows, use a Visual Studio Developer PowerShell with the C++ Build Tools installed.
 3. Run `cargo test --workspace --locked` or the tests for the crates you changed. Use `cargo fmt` on your changes, following the repository’s Rust formatting settings.
+   Changes to plugins or the plugin SDK also run the [plugin tests](plugins/README.md#build-and-test) and update [`docs/sdk`](docs/sdk/changelog.md#how-this-is-kept-up-to-date) in the same commit.
 4. For gameplay changes, follow the [parity guide](tools/dev/README.md). Include the Minecraft version, relevant seed or coordinates, commands or actions, and observed behavior on AtomicMC and the reference. Record goldens only through the Paper harness.
 5. Open a pull request describing the change, how you verified it, and any remaining limitations. Keep credentials, private saves, caches, and unrelated generated output out of the patch.
 

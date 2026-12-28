@@ -1,0 +1,136 @@
+//! Write plugins for AtomicMC in Rust.
+//!
+//! A plugin is one function that says what it wants to do and hear:
+//!
+//! ```
+//! use atomic_sdk::prelude::*;
+//!
+//! fn setup(app: &mut App) -> Result<()> {
+//!     app.command("hello")
+//!         .about("Say hello")
+//!         .run(|cx, ()| cx.reply(format!("Hello, {}!", cx.player.name)));
+//!
+//!     app.before::<BlockBreak>(|e| {
+//!         if e.block.is("diamond_block") {
+//!             e.deny("Leave the diamonds alone");
+//!         }
+//!     });
+//!     Ok(())
+//! }
+//!
+//! atomic_sdk::plugin!(setup);
+//! ```
+//!
+//! Every Instance runs its own copy of a plugin, on the thread that ticks this Instance. So there is
+//! nothing to lock, and what a copy keeps in memory belongs to its Instance. Use [`storage`] for what has
+//! to last or what copies share. The guide and the full reference are in `docs/sdk`.
+
+mod app;
+pub mod arg;
+mod commands;
+mod events;
+mod menu;
+pub mod network;
+mod player;
+mod rt;
+pub mod server;
+pub mod storage;
+mod tasks;
+mod world;
+
+pub use app::{App, Export, Job};
+pub use atomic_plugin_api as api;
+pub use atomic_plugin_api::{
+    Access, Block, BlockPos, Caller, Click, CommandResult, Dimension, Entity, Error, ErrorCode, GameMode, Hand,
+    InstanceInfo, InstanceName, Item, Level, Moved, Player, PlayerId, PlayerInfo, Position, RankInfo, Scope, Snapshot,
+    Stats, Text, TransferError,
+};
+pub use commands::{Command, CommandContext, Commands, Outcome};
+pub use events::{Before, CanBefore, HasAfter};
+pub use menu::{Menu, MenuClick, OpenMenu};
+pub use player::PlayerExt;
+pub use tasks::{Operation, spawn, wait};
+pub use world::{Area, DimensionExt};
+
+/// Events with their own types, for [`App::before`] and [`App::after`].
+pub mod event {
+    pub use atomic_plugin_api::{
+        BlockBreak, BlockPlace, BlockUse, Chat, EntityAttack, EntityDeath, EntityUse, Explosion, ItemDrop, ItemUse,
+        PlayerCommand, PlayerDamage, PlayerDeath, PlayerJoin, PlayerLeave, PlayerRespawn,
+    };
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Everything a plugin usually needs.
+pub mod prelude {
+    pub use crate::arg::Arg as _;
+    pub use crate::event::*;
+    pub use crate::{
+        Access, App, Area, Before, Block, BlockPos, Click, CommandContext, Dimension, DimensionExt, Error, ErrorCode,
+        Export, GameMode, Hand, Item, Job, Menu, MenuClick, OpenMenu, Player, PlayerExt, PlayerId, PlayerInfo, Position,
+        Result, Scope, Snapshot, Stats, Text, TransferError, arg, network, server, spawn, storage, wait,
+    };
+    pub use crate::{debug, error, info, warn};
+    pub use serde::{Deserialize, Serialize};
+}
+
+/// Make an [`Error`] with a message for people: `return fail("You are too poor")`.
+pub fn fail<T>(message: impl Into<String>) -> Result<T> {
+    Err(Error::failed(message))
+}
+
+#[doc(hidden)]
+pub mod __private {
+    pub use crate::rt::{alloc, handle};
+}
+
+/// Turn a setup function into a plugin. Use it once, at the root of the crate.
+#[macro_export]
+macro_rules! plugin {
+    ($setup:path) => {
+        #[cfg(target_arch = "wasm32")]
+        const _: () = {
+            #[unsafe(no_mangle)]
+            extern "C" fn atomic_abi() -> i32 {
+                $crate::api::ABI
+            }
+
+            #[unsafe(no_mangle)]
+            extern "C" fn atomic_alloc(len: usize) -> *mut u8 {
+                $crate::__private::alloc(len)
+            }
+
+            #[unsafe(no_mangle)]
+            extern "C" fn atomic_handle(message: *mut u8, len: usize) -> u64 {
+                unsafe { $crate::__private::handle(message, len, $setup, env!("CARGO_PKG_VERSION")) }
+            }
+        };
+
+        // Keeps the setup function in use when the crate is built for tests.
+        #[cfg(not(target_arch = "wasm32"))]
+        const _: fn(&mut $crate::App) -> $crate::Result<()> = $setup;
+    };
+}
+
+/// Write to the log of the server, like `println!`.
+#[macro_export]
+macro_rules! info {
+    ($($t:tt)*) => { $crate::server::log($crate::Level::Info, format!($($t)*)) };
+}
+
+#[macro_export]
+macro_rules! warn {
+    ($($t:tt)*) => { $crate::server::log($crate::Level::Warn, format!($($t)*)) };
+}
+
+#[macro_export]
+macro_rules! error {
+    ($($t:tt)*) => { $crate::server::log($crate::Level::Error, format!($($t)*)) };
+}
+
+/// Only shows up when the server runs with `RUST_LOG=atomic_core=debug`.
+#[macro_export]
+macro_rules! debug {
+    ($($t:tt)*) => { $crate::server::log($crate::Level::Debug, format!($($t)*)) };
+}

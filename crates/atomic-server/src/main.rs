@@ -1,5 +1,9 @@
 mod api;
+mod console;
 mod layout;
+mod migrate;
+mod plugin;
+mod test_host;
 
 use atomic_core::conn::handle_connection;
 use atomic_core::{Hypervisor, HypervisorConfig};
@@ -100,6 +104,10 @@ struct Args {
     #[arg(long, default_value_t = false)]
     no_mobs: bool,
 
+    /// Load plugins anew whenever their files change
+    #[arg(long)]
+    watch_plugins: bool,
+
     /// Default gamemode for newly provisioned worlds (0=Survival, 1=Creative)
     #[arg(long)]
     gamemode: Option<u8>,
@@ -125,11 +133,32 @@ enum Command {
         #[arg(long)]
         preview: bool,
     },
+    /// Turn lists of operators into ranks now, instead of with the next start
+    Migrate {
+        /// Describe what would happen without changing anything
+        #[arg(long)]
+        preview: bool,
+        /// Also make this player an admin of the whole Network. May be given several times
+        #[arg(long, value_name = "PLAYER")]
+        admin: Vec<String>,
+    },
+    /// Make a player an admin of the whole Network while the server is stopped
+    Op { player: String },
+    /// Create and check plugins
+    #[command(subcommand)]
+    Plugin(plugin::Command),
+    /// Run a server for tests that is driven by JSON lines on stdin. See docs/sdk/testing.md
+    TestHost,
 }
 
 fn main() {
     let args = Args::parse();
-    if let Err(error) = run(args) {
+    let result = match args.command {
+        Some(Command::Plugin(command)) => plugin::run(command),
+        Some(Command::TestHost) => test_host::run(),
+        _ => run(args),
+    };
+    if let Err(error) = result {
         eprintln!("AtomicMC: {error}");
         std::process::exit(1);
     }
@@ -145,11 +174,14 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let explicit_legacy = args.data_dir.is_some();
     let legacy = explicit_legacy || (args.command.is_none() && !has_layout && legacy_dir.try_exists()?);
     if legacy && args.command.is_some() {
-        return Err("upgrade expects a managed standalone server in --root. Omit --data-dir.".into());
+        return Err("This command expects a server with server.toml or network.toml in --root. Omit --data-dir.".into());
     }
     let _layout_lock = if legacy { None } else { Some(layout::lock(&args.root)?) };
-    if let Some(Command::Upgrade { preview }) = args.command {
-        return layout::upgrade(&args.root, preview);
+    match args.command {
+        Some(Command::Upgrade { preview }) => return layout::upgrade(&args.root, preview),
+        Some(Command::Migrate { preview, admin }) => return migrate::run(&args.root, preview, &admin),
+        Some(Command::Op { player }) => return migrate::run(&args.root, false, &[player]),
+        _ => {}
     }
     if !legacy && args.provision_tenants != 0 {
         return Err("--provision-tenants requires --data-dir and legacy hostname routing.".into());
@@ -171,8 +203,8 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     if args.view_distance.is_some_and(|vd| !(2..=32).contains(&vd)) || args.gamemode.is_some_and(|mode| mode > 3) {
         return Err("view distance must be 2–32 and gamemode must be 0–3".into());
     }
-    let topology = managed.map(|mut loaded| {
-        for instance in loaded.topology.services.values_mut().flat_map(|service| service.instances.values_mut()) {
+    let managed = managed.map(|mut loaded| {
+        for instance in loaded.services.values_mut().flat_map(|service| service.instances.values_mut()) {
             if let Some(vd) = args.view_distance {
                 instance.settings.view_distance = vd;
             }
@@ -186,9 +218,10 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 instance.seed = Some(seed);
             }
         }
-        loaded.topology
+        loaded.online_mode = online_mode;
+        loaded
     });
-    let max_view_distance = topology
+    let max_view_distance = managed
         .as_ref()
         .and_then(|layout| {
             layout
@@ -211,6 +244,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         logging.init();
     }
+    let topology = managed.map(|loaded| loaded.open(&args.root)).transpose()?;
 
     let boot_t0 = Instant::now();
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -305,7 +339,14 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             }
         });
 
-        // Vanilla-style server console on stdin (`save-all [flush]`, `stop`).
+        if let Some(layout) = hv.layout.clone().filter(|_| args.watch_plugins) {
+            std::thread::Builder::new()
+                .name("plugin-watch".into())
+                .spawn(move || plugin::watch(&layout))
+                .expect("failed to spawn a thread");
+        }
+
+        // Vanilla-style server console on stdin.
         let hv_console = Arc::clone(&hv);
         std::thread::Builder::new()
             .name("console".into())
@@ -314,21 +355,10 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 let stdin = std::io::stdin();
                 for line in stdin.lock().lines() {
                     let Ok(line) = line else { break };
-                    let cmd = line.trim();
-                    match cmd.split_whitespace().next() {
-                        Some("save-all") => {
-                            println!("Saving the game (this may take a moment!)");
-                            let n = hv_console.save_all_vanilla();
-                            println!("Saved the game ({n} region files)");
-                        }
-                        Some("stop") => {
-                            println!("Stopping the server");
-                            hv_console.save_all_vanilla();
-                            println!("Saved the game");
-                            std::process::exit(0);
-                        }
-                        Some(_) => println!("Unknown console command: {cmd}"),
-                        None => {}
+                    let said = console::run(&hv_console, line.trim());
+                    said.lines.iter().for_each(|line| println!("{line}"));
+                    if said.stop {
+                        std::process::exit(0);
                     }
                 }
             })
@@ -381,7 +411,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let _ = tokio::signal::ctrl_c().await;
         info!("Shutting down AtomicMC, flushing active tenants...");
         accept_task.abort();
-        hv.flush_all_active();
+        hv.stop();
         info!("Shutdown complete.");
     });
     Ok(())

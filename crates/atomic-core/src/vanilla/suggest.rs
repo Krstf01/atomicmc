@@ -227,8 +227,13 @@ impl TenantRuntime {
     /// `handleCustomCommandSuggestions`
     pub fn handle_suggestions(&self, eid: i32, id: i32, line: &str) {
         let g = &mut *self.inner.lock();
+        if self.typed_suggestions(g, eid, id, line) {
+            return;
+        }
         let Some(p) = g.players.get(&eid) else { return };
-        let op = g.is_op(&p.username);
+        // Where there are ranks, every command is checked by itself.
+        let managed = g.home.is_some();
+        let op = managed || g.is_op(&p.username);
         let skip = line.starts_with('/') as usize;
         let (node, at, steps) = next(line, skip, op);
         let at = at.min(line.len());
@@ -237,7 +242,13 @@ impl TenantRuntime {
         if t.is_empty() {
             return;
         }
+        if managed && node != 0 && line[skip..].split(' ').next().is_some_and(|root| !g.allows_command(eid, root.trim_start_matches("minecraft:"))) {
+            return;
+        }
         for c in children(t, node) {
+            if managed && node == 0 && matches!(&c.what, What::Literal(l) if !g.allows_command(eid, l)) {
+                continue;
+            }
             // Commands go by their full names, too.
             if let (0, What::Literal(l)) = (node, &c.what) {
                 let whole = format!("minecraft:{l}");
@@ -480,7 +491,14 @@ impl TenantRuntime {
             ("tick", "rate") => f.any(["20"]),
             ("tick", _) if last == "step" => f.any(["1t", "1s"]),
             ("tick", _) => f.any(["60s", "1d", "3d"]),
-            ("op", _) => f.any(g.players.values().map(|p| p.username.clone()).filter(|n| !g.is_op(n)).collect::<Vec<_>>()),
+            ("op", _) => {
+                let admins = g.home.as_ref().map(|h| h.layout.permissions.holders(crate::permissions::ADMIN));
+                let has = |n: &str| admins.as_ref().map_or_else(|| g.is_op(n), |a| a.iter().any(|a| a.eq_ignore_ascii_case(n)));
+                f.any(g.players.values().map(|p| p.username.clone()).filter(|n| !has(n)).collect::<Vec<_>>());
+            }
+            ("deop", _) if g.home.is_some() => {
+                f.any(g.home.iter().flat_map(|h| h.layout.permissions.holders(crate::permissions::ADMIN)).collect::<Vec<_>>());
+            }
             ("deop", _) if g.everybody_is_op() => f.any(g.players.values().map(|p| p.username.clone()).collect::<Vec<_>>()),
             ("deop", _) => f.any(g.access.ops.iter().map(|o| o.name.clone()).collect::<Vec<_>>()),
             ("pardon", _) => f.any(g.access.banned.iter().map(|o| o.name.clone()).collect::<Vec<_>>()),

@@ -1,0 +1,11 @@
+[package]
+name = "atomic-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Write plugins for AtomicMC in Rust"
+
+[dependencies]
+atomic-plugin-api = { path = "../atomic-plugin-api" }
+serde = { workspace = true }
+serde_json = { workspace = true }

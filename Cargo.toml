@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/atomic-plugin-api",
+    "crates/atomic-sdk",
+    "crates/atomic-test",
     "crates/atomic-data",
     "crates/atomic-protocol",
     "crates/atomic-world",
@@ -9,6 +12,9 @@ members = [
     "crates/atomic-server",
     "crates/atomic-bench",
 ]
+
+# The reference plugins are built for WebAssembly, on their own.
+exclude = ["plugins"]
 
 [workspace.package]
 version = "0.1.0"

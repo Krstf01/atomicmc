@@ -102,6 +102,30 @@ class LayoutTest(unittest.TestCase):
                 raise
             self.assertEqual(proc.returncode, 0)
 
+    def console(self, line, expected):
+        """Type a line into the console, and wait for what it says."""
+        log = self.root / "test-console.log"
+        before = len(log.read_text(encoding="utf-8"))
+        self.server.stdin.write(line + "\n")
+        self.server.stdin.flush()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            said = log.read_text(encoding="utf-8")[before:]
+            if expected in said:
+                return said
+            time.sleep(0.02)
+        self.fail(f"{line}: {said!r} instead of {expected!r}")
+
+    def status(self):
+        """What the list of servers shows."""
+        client = Client(socket.create_connection((HOST, PORT), timeout=3), "Nobody")
+        client._send_packet(0, mc.pack_varint(mc.PROTOCOL_VERSION) + mc.pack_str(HOST)
+                            + struct.pack(">H", PORT) + mc.pack_varint(1))
+        client._send_packet(0)
+        _, payload = client._recv_packet(timeout=3)
+        client.sock.close()
+        return json.loads(mc.PacketReader(payload).read_str())
+
     def connect(self, name=ADMIN, virtual_host="any-address.example"):
         client = Client.connect(HOST, PORT, name, virtual_host=virtual_host, timeout=20)
         self.clients.append(client)
@@ -207,7 +231,9 @@ class LayoutTest(unittest.TestCase):
         path.write_text(original, encoding="utf-8")
         self.start()
         self.assertEqual(tomllib.loads(path.read_text(encoding="utf-8"))["storage_id"], "lobby.main")
-        self.assertTrue(path.read_text(encoding="utf-8").endswith(original.lstrip("\ufeff")))
+        # The operator is in the ranks now; everything else is as it was.
+        kept = original.lstrip("\ufeff").replace(f'operators = ["{ADMIN}"]\n', "")
+        self.assertTrue(path.read_text(encoding="utf-8").endswith(kept))
         admin = self.connect()
         self.switch(admin, "instance lobby", "lobby/main")
         admin.send_command("give @s diamond")
@@ -244,7 +270,6 @@ class LayoutTest(unittest.TestCase):
             "# Who may do everything\r\n"
             "operators = [\r\n"
             f"    \"{ADMIN}\", # the owner\r\n"
-            "    \"Moody\",\r\n"
             "]\r\n"
             "motd = \"Hi\"\r\n"
         )
@@ -262,8 +287,6 @@ class LayoutTest(unittest.TestCase):
             for _ in range(2):
                 admin = self.connect()
                 self.command(admin, "difficulty", f"options.difficulty.{difficulty}")
-                self.command(admin, "op Friend", "commands.op.failed")
-                self.command(admin, "deop Moody", "commands.deop.failed")
                 self.command(admin, "whitelist " + ("on" if whitelist else "off"), "alreadyOn" if whitelist else "alreadyOff")
                 leave_and_sleep()
             admin = self.connect()
@@ -275,13 +298,11 @@ class LayoutTest(unittest.TestCase):
             config = gameplay()
             self.assertEqual((config["difficulty"], config.get("whitelist", False), config.get("gamemode", "survival")),
                              (difficulty, whitelist, gamemode))
-            self.assertEqual(config["operators"], [ADMIN, "Friend"])
 
         self.start()
         recorded = path.read_bytes().decode()
+        self.assertNotIn("operators", recorded)
         admin = self.connect()
-        self.command(admin, "op Friend", "commands.op.success")
-        self.command(admin, "deop Moody", "commands.deop.success")
         self.command(admin, "defaultgamemode creative", "commands.defaultgamemode.success")
         self.command(admin, "whitelist on", "commands.whitelist.enabled")
         # Leaving in the same moment must not lose the last change either.
@@ -289,8 +310,7 @@ class LayoutTest(unittest.TestCase):
         leave_and_sleep()
         changed = path.read_bytes().decode()
         self.assertNotIn("\n", changed.replace("\r\n", ""))
-        for line in ("# Our server", 'level_type = "flat" # like a pancake', 'difficulty   =   "hard"   # for the kids',
-                     "# Who may do everything", f'    "{ADMIN}", # the owner', 'motd = "Hi"'):
+        for line in ("# Our server", 'level_type = "flat" # like a pancake', 'difficulty   =   "hard"   # for the kids', 'motd = "Hi"'):
             self.assertIn(line, changed.split("\r\n"))
         self.assertEqual(changed.split("\r\n")[:3], recorded.split("\r\n")[:3])
         with self.assertRaises(ConnectionError):
@@ -324,34 +344,76 @@ class LayoutTest(unittest.TestCase):
         self.command(admin, "whitelist on", "commands.whitelist.enabled")
         leave_and_sleep()
         self.assertEqual((gameplay()["difficulty"], gameplay()["whitelist"]), ("normal", True))
-        self.stop()
 
-        # Whoever is taken off the list in the file is no operator any more.
-        path.write_bytes(path.read_bytes().replace(f'"{ADMIN}"'.encode(), b'"Somebody"'))
-        self.start()
-        admin = self.connect("Friend")
-        self.command(admin, f"deop {ADMIN}", "commands.deop.failed")
-        self.command(admin, "deop Friend", "commands.deop.success")
-        self.wait(admin, lambda c: b"\x0adifficulty" not in c.command_tree, "Commands of the operators are gone")
-        leave_and_sleep()
-        self.assertEqual(gameplay()["operators"], ["Somebody"])
+    def test_operators_become_ranks_without_more_rights(self):
+        self.install_network(survival="", lobby="")
+        network = self.root / "network.toml"
+        network.write_text(network.read_text(encoding="utf-8").replace(f'["{ADMIN}"]', '["Switcher"]  # may travel'), encoding="utf-8")
+        survival, lobby = self.instance_file("survival"), self.instance_file("lobby")
+        lobby.write_text('# Lobby\n[gameplay]\nlevel_type = "flat"\ndifficulty = "peaceful"\n', encoding="utf-8")
+        # Somebody whose rights are only in the file from before the configuration.
+        ops = lobby.parent / "worlds/survival/tenants/lobby.main/ops.json"
+        ops.parent.mkdir(parents=True)
+        ops.write_text(json.dumps([{"name": "OldHand", "level": 4}]), encoding="utf-8")
+        before = {path: path.read_bytes() for path in (network, survival, lobby, ops)}
 
-    def test_operators_from_before_move_into_the_configuration(self):
+        preview = self.run_cli("migrate", "--preview")
+        self.assertIn(f"{ADMIN}: the rank operator for Instance survival/main", preview)
+        self.assertIn("OldHand: the rank operator for Instance lobby/main", preview)
+        self.assertIn("Switcher: atomicmc.instance.use for the Network", preview)
+        self.assertIn("Nobody becomes an admin", preview)
+        after = {path: path.read_bytes() for path in before}
+        # Only the ids of the saves may have been recorded.
+        for path in (network, ops):
+            self.assertEqual(after[path], before[path])
+        self.assertIn(b"operators", after[survival])
+
         self.start()
-        self.stop()
-        config = self.root / "server.toml"
-        flat = config.read_text(encoding="utf-8").replace('level_type = "normal"', 'level_type = "flat"')
-        config.write_text(flat, encoding="utf-8")
-        ops = self.root / "worlds/survival/tenants/standalone/ops.json"
-        ops.parent.mkdir(parents=True, exist_ok=True)
-        ops.write_text(json.dumps([{"name": ADMIN, "level": 4}]), encoding="utf-8")
-        self.start()
+        for path in (network, survival):
+            self.assertNotIn("operators", path.read_text(encoding="utf-8"))
+        self.assertEqual(json.loads(ops.read_text(encoding="utf-8")), [])
+        kept = {path.name: path.read_bytes() for path in (self.root / "state/migrations").rglob("*") if path.is_file()}
+        self.assertEqual(kept["network.toml"], before[network])
+        self.assertEqual(kept["ops.json"], before[ops])
+        self.assertIn(b"operators", kept["instance.toml"])
+
         admin = self.connect()
         self.command(admin, "difficulty hard", "commands.difficulty.success")
+        self.command(admin, f"op {ADMIN}", "You need atomicmc.permissions.manage for the whole Network")
+        self.command(admin, f"rank grant {ADMIN} admin", "command.unknown.command")
+        self.switch(admin, "instance lobby", "lobby/main")
+        self.command(admin, "difficulty easy", "command.unknown.command")
+        old = self.connect("OldHand")
+        self.command(old, "difficulty easy", "command.unknown.command")
+        self.switch(old, "instance lobby", "lobby/main")
+        self.command(old, "difficulty easy", "commands.difficulty.success")
+        switcher = self.connect("Switcher")
+        self.command(switcher, "difficulty easy", "command.unknown.command")
+        self.console("perm why Switcher atomicmc.instance.use --network", "set on Switcher for the Network")
         self.stop()
-        gameplay = tomllib.loads(config.read_text(encoding="utf-8"))["gameplay"]
-        self.assertEqual((gameplay["operators"], gameplay["difficulty"]), ([ADMIN], "hard"))
-        self.assertEqual(json.loads(ops.read_text(encoding="utf-8")), [])
+
+        # Somebody with access to the machine can ask for more.
+        self.assertIn(f"{ADMIN} has the rank admin for the Network now", self.run_cli("migrate", "--admin", ADMIN))
+        self.start()
+        admin = self.connect()
+        self.command(admin, "op Friend", "commands.op.success(Friend)")
+        self.switch(admin, "instance lobby", "lobby/main")
+        self.command(admin, "difficulty hard", "commands.difficulty.success")
+        self.stop()
+        self.assertEqual(len(list((self.root / "state/migrations").iterdir())), 1)
+        self.run_cli("op", "Boss")
+        self.start()
+        self.assertIn("rank admin for the Network", self.console("perm user info Boss", "rank default"))
+
+    def test_the_network_has_a_message_of_its_own(self):
+        self.install_network(survival='motd = "Entry"\n', lobby="")
+        self.start()
+        self.assertEqual(self.status()["description"]["text"], "Entry")
+        self.stop()
+        network = self.root / "network.toml"
+        network.write_text(network.read_text(encoding="utf-8") + 'motd = "The whole Network"\n', encoding="utf-8")
+        self.start()
+        self.assertEqual(self.status()["description"]["text"], "The whole Network")
 
     def test_saves_are_complete_when_a_world_wakes(self):
         """Leaving, falling asleep and coming back at once never shows an older state."""
@@ -433,7 +495,7 @@ class LayoutTest(unittest.TestCase):
         updated = (
             config.read_text(encoding="utf-8").replace('level_type = "normal"', 'level_type = "flat"')
             .replace('difficulty = "normal"', 'difficulty = "peaceful"')
-            .replace("operators = []", f'operators = ["{ADMIN}"]')
+            .replace("[gameplay]\n", f'[gameplay]\noperators = ["{ADMIN}"]\n')
             .replace("whitelist = false", "whitelist = true")
             .replace('motd = "An AtomicMC Server"', 'motd = "Phase One Survival"')
         )
@@ -460,6 +522,8 @@ class LayoutTest(unittest.TestCase):
         admin = self.connect()
         self.assertEqual(admin.pos, survival_position)
         self.assertTrue(admin.has_item("diamond"))
+        # The operator has a rank now; nothing else changed.
+        updated = updated.replace(f'operators = ["{ADMIN}"]\n', "")
         self.assertEqual(config.read_text(encoding="utf-8"), updated)
         self.stop()
         print("PASS first boot, operator/whitelist, edited settings, standalone restart", flush=True)
@@ -476,14 +540,7 @@ class LayoutTest(unittest.TestCase):
         self.assertFalse((self.root / "plugins/claims.wasm").exists())
         network = tomllib.loads((self.root / "network.toml").read_text(encoding="utf-8"))
         self.assertEqual(network["entry_service"], "survival")
-        self.assertEqual(network["operators"], [ADMIN])
-        network_path = self.root / "network.toml"
-        network_path.write_text(
-            network_path.read_text(encoding="utf-8").replace(
-                f'operators = ["{ADMIN}"]', f'operators = ["{ADMIN}", "LayoutStaff"]'
-            ),
-            encoding="utf-8",
-        )
+        self.assertNotIn("operators", network)
         self.install_service("lobby", "fewest_players", {"a": f'max_players = 1\noperators = ["{ADMIN}"]\n', "b": ""})
         self.install_service("locked", "fixed", {"main": "whitelist = true\n"})
         self.install_service("random", "random", {"main": ""})
@@ -496,9 +553,10 @@ class LayoutTest(unittest.TestCase):
         self.wait(admin, lambda c: c.get_block_from_chunks(x, y, z) == "minecraft:diamond_block", "Migrated standalone block")
         self.assertIn(b"\x08instance", admin.command_tree)
         self.assertIn(b"\x06server", admin.command_tree)
-        self.assertNotIn(b"\x08instance", guest.command_tree)
-        self.command(guest, "instance lobby", "Network operator")
-        self.assertEqual(guest.logins, 1)
+        # Everybody can travel, and only the operator can do more.
+        self.assertIn(b"\x08instance", guest.command_tree)
+        self.assertNotIn(b"\x04give", guest.command_tree)
+        self.command(guest, "instance", "Current Instance: survival/main")
         self.command(admin, "instance locked/main", "not whitelisted")
         self.command(admin, "server unknown", "Unknown Instance")
         self.command(admin, "instance", "Current Instance: survival/main")

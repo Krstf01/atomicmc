@@ -1,13 +1,19 @@
-use atomic_core::layout::{Commanded, CommandSettings, Instance, Layout, Routing, Service};
+use crate::migrate::{self, Operators};
+use atomic_core::disk::Disk;
+use atomic_core::layout::{self, Commanded, CommandSettings, Instance, Layout, Routing, Service};
 use atomic_core::panel::TenantSettings;
+use atomic_core::permissions::Permissions;
+use atomic_core::plugins::{PluginConfig, PluginHost};
+use atomic_plugin_api::Scope;
 use atomic_world::source::LevelType;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const STANDALONE_ID: &str = "standalone";
 const UPGRADE_MARKER: &str = "state/upgrade-in-progress";
 const BACKUP_CONFIG: &str = "state/standalone-server.toml";
@@ -30,7 +36,9 @@ struct Gameplay {
     spawn_monsters: bool,
     spawn_animals: bool,
     allow_nether: bool,
-    operators: Vec<String>,
+    /// From before there were ranks, see [`migrate`].
+    #[serde(skip_serializing)]
+    operators: Option<Vec<String>>,
 }
 
 impl Default for Gameplay {
@@ -49,13 +57,13 @@ impl Default for Gameplay {
             spawn_monsters: true,
             spawn_animals: true,
             allow_nether: true,
-            operators: Vec::new(),
+            operators: None,
         }
     }
 }
 
 impl Gameplay {
-    fn instance(self, storage_id: String, worlds: PathBuf, config: PathBuf) -> Result<Instance> {
+    fn instance(self, storage_id: String, worlds: PathBuf, config: PathBuf, private: bool) -> Result<Instance> {
         let index = |names: [&str; 4], kind: &str, name: &str| match names.iter().position(|n| *n == name) {
             Some(index) => Ok(index as u8),
             None => Err(format!("unknown {kind} {name:?}")),
@@ -66,7 +74,6 @@ impl Gameplay {
         if !(2..=32).contains(&self.view_distance) || self.max_players == 0 {
             return Err("view_distance must be 2–32 and max_players must be positive".into());
         }
-        validate_operators(&self.operators)?;
         Ok(Instance {
             storage_id,
             worlds,
@@ -75,6 +82,7 @@ impl Gameplay {
             max_players: self.max_players,
             level_type,
             seed: self.seed.map(|seed| seed as u64),
+            private,
             settings: TenantSettings {
                 view_distance: self.view_distance,
                 pvp: self.pvp,
@@ -88,11 +96,23 @@ impl Gameplay {
                 difficulty,
                 whitelist: self.whitelist,
                 gamemode,
-                operators: self.operators,
             }),
         })
     }
 }
+
+/// `[plugin.<name>]`: what the server lets a plugin do, and its own settings.
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct PluginTable {
+    /// Services and Instances it may send players to.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    transfers: Vec<String>,
+    #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
+    config: serde_json::Map<String, serde_json::Value>,
+}
+
+type PluginTables = BTreeMap<String, PluginTable>;
 
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -103,6 +123,8 @@ struct Standalone {
     plugins: Vec<String>,
     scripts: Vec<String>,
     gameplay: Gameplay,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    plugin: PluginTables,
 }
 
 impl Default for Standalone {
@@ -114,6 +136,7 @@ impl Default for Standalone {
             plugins: Vec::new(),
             scripts: Vec::new(),
             gameplay: Gameplay::default(),
+            plugin: PluginTables::new(),
         }
     }
 }
@@ -126,12 +149,18 @@ struct Network {
     #[serde(default)]
     online_mode: bool,
     entry_service: String,
-    #[serde(default)]
+    /// Shown in the list of servers. The entry Instance has one of its own otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    motd: Option<String>,
+    /// From before there were ranks, see [`migrate`].
+    #[serde(default, skip_serializing)]
     operators: Vec<String>,
     #[serde(default)]
     plugins: Vec<String>,
     #[serde(default)]
     scripts: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    plugin: PluginTables,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -139,8 +168,13 @@ struct Network {
 struct ServiceFile {
     routing: Route,
     instance: Option<String>,
+    /// Only for those with the permission to join one of its Instances.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private: bool,
     #[serde(default)]
     plugins: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    plugin: PluginTables,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -155,16 +189,100 @@ enum Route {
 #[serde(default, deny_unknown_fields)]
 struct InstanceFile {
     storage_id: Option<String>,
+    /// Only for those with the permission to join it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    private: bool,
     plugins: Vec<String>,
     scripts: Vec<String>,
     gameplay: Gameplay,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    plugin: PluginTables,
 }
 
+/// A Network as its files describe it.
 pub struct Loaded {
-    pub topology: Layout,
+    pub network: bool,
+    pub entry_service: String,
+    pub motd: Option<String>,
+    pub services: BTreeMap<String, Service>,
+    pub plugins: Vec<PluginConfig>,
+    pub operators: Operators,
     pub bind: SocketAddrV4,
     pub metrics_bind: SocketAddrV4,
     pub online_mode: bool,
+}
+
+impl Loaded {
+    pub fn permissions(&self, root: &Path, disk: &Arc<Disk>) -> Result<Permissions> {
+        let places = layout::places(&self.services);
+        Ok(Permissions::open(&root.join("state/permissions"), places, self.online_mode, disk.clone())?)
+    }
+
+    /// Everything the Network shares: its permissions, carried over from old lists of operators if there are any, and
+    /// its plugins, all of them checked.
+    pub fn open(self, root: &Path) -> Result<Arc<Layout>> {
+        let disk = Arc::new(Disk::start()?);
+        let permissions = self.permissions(root, &disk)?;
+        for line in migrate::apply(root, &self.operators, &permissions)? {
+            tracing::info!("{line}");
+        }
+        let again = root.to_owned();
+        let rescan = Box::new(move || load(&again).map(|l| l.plugins).map_err(|e| e.to_string()));
+        let layout = Arc::new(Layout {
+            network: self.network,
+            entry_service: self.entry_service,
+            motd: self.motd,
+            services: self.services,
+            store_settings,
+            permissions,
+            plugins: PluginHost::new(&root.join("state"), disk, Some(rescan)),
+        });
+        layout.start_plugins(self.plugins)?;
+        Ok(layout)
+    }
+}
+
+/// Where something is installed.
+struct Site<'a> {
+    scope: Scope,
+    service: Option<&'a str>,
+    instance: Option<&'a str>,
+    /// Folders to look for the file, the nearest first.
+    folders: Vec<PathBuf>,
+    /// The file that enables it.
+    config: &'a Path,
+}
+
+impl Site<'_> {
+    fn plugins(&self, enabled: &[String], tables: &PluginTables) -> Result<Vec<PluginConfig>> {
+        let bad = |e: String| format!("{}: {e}", self.config.display());
+        if let Some(name) = tables.keys().find(|n| !enabled.contains(n)) {
+            let hint = format!("[plugin.{name}] is there, but {name:?} is not in the list of plugins. Add it, or remove the table");
+            return Err(bad(hint).into());
+        }
+        let one = |name: &String| {
+            validate_name(name).map_err(|_| bad(format!("{name:?} is no plugin name. Use lower case letters, digits, - and _")))?;
+            if enabled.iter().filter(|n| *n == name).count() > 1 {
+                return Err(bad(format!("the plugin {name} is listed twice")).into());
+            }
+            let files = self.folders.iter().map(|f| f.join(format!("{name}.wasm")));
+            let file = files.clone().find(|f| f.is_file()).ok_or_else(|| {
+                let all: Vec<_> = files.map(|f| f.display().to_string()).collect();
+                bad(format!("the plugin {name} is enabled, but there is no {}", all.join(" and no ")))
+            })?;
+            let table = tables.get(name).cloned().unwrap_or_default();
+            Ok(PluginConfig {
+                name: name.clone(),
+                scope: self.scope,
+                service: self.service.map(Into::into),
+                instance: self.instance.map(Into::into),
+                file,
+                config: table.config.into(),
+                transfers: table.transfers,
+            })
+        };
+        enabled.iter().map(one).collect()
+    }
 }
 
 fn validate_name(name: &str) -> Result<()> {
@@ -193,75 +311,29 @@ fn validate_storage_id(id: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_operators(operators: &[String]) -> Result<()> {
-    match operators.iter().find(|name| !valid_operator(name)) {
-        Some(name) => Err(format!("invalid operator name {name:?}").into()),
-        None => Ok(()),
-    }
-}
-
-fn valid_operator(name: &str) -> bool {
+pub fn valid_player(name: &str) -> bool {
     (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// Take names off a list and add others. What follows a comma up to the end of the line belongs to
-/// the name before it, so comments stay with their names.
-fn edit_names<'a>(list: &mut toml_edit::Array, gone: impl Fn(&str) -> bool, new: impl IntoIterator<Item = &'a String>) {
-    fn split(gap: &str) -> (&str, &str) {
-        gap.split_at(gap.find('\n').unwrap_or(0))
-    }
-    let text = |raw: Option<&toml_edit::RawString>| raw.and_then(|raw| raw.as_str()).unwrap_or_default().to_owned();
-    // Every name with the gap before it; the last gap ends the list.
-    let mut names: Vec<(String, toml_edit::Value)> = Vec::new();
-    let mut gap = String::new();
-    for value in list.iter() {
-        gap += &text(value.decor().prefix());
-        names.push((std::mem::take(&mut gap), value.clone()));
-        gap = text(value.decor().suffix());
-    }
-    gap += &text(Some(list.trailing()));
-
-    while let Some(at) = names.iter().position(|(_, name)| name.as_str().is_some_and(&gone)) {
-        let (before, _) = names.remove(at);
-        let last = at == names.len();
-        let after = names.get_mut(at).map_or(&mut gap, |next| &mut next.0);
-        *after = if before.contains('\n') || after.contains('\n') {
-            format!("{}{}", split(&before).0, split(after).1)
-        } else if last {
-            std::mem::take(after)
-        } else {
-            before
-        };
-    }
-    for name in new {
-        if names.iter().any(|(_, n)| n.as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))) {
-            continue;
+/// Take a setting out of a file and leave everything else as it is.
+pub fn remove_setting(path: &Path, table: Option<&str>, key: &str) -> Result<()> {
+    let source = fs::read_to_string(path)?;
+    let mut document: toml_edit::DocumentMut = source.strip_prefix('\u{feff}').unwrap_or(&source).parse()?;
+    match table {
+        Some(table) => {
+            if let Some(table) = document.get_mut(table).and_then(toml_edit::Item::as_table_like_mut) {
+                table.remove(key);
+            }
         }
-        let before = if gap.contains('\n') || names.iter().any(|(gap, _)| gap.contains('\n')) {
-            let indent = names.iter().find_map(|(gap, _)| gap.rsplit_once('\n')).map_or("    ", |(_, indent)| indent);
-            let (comment, rest) = split(&gap);
-            let before = format!("{comment}\n{indent}");
-            gap = rest.to_owned();
-            before
-        } else {
-            " ".repeat(names.len().min(1))
-        };
-        names.push((before, name.as_str().into()));
+        None => drop(document.remove(key)),
     }
-
-    let comma = list.trailing_comma() && !names.is_empty();
-    list.clear();
-    for (before, value) in names {
-        list.push_formatted(value.decorated(before, ""));
-    }
-    list.set_trailing(gap);
-    list.set_trailing_comma(comma);
+    rewrite(path, &source, &document.to_string())
 }
 
 /// Write what commands changed into `[gameplay]`. Comments, order and everything else in the file
 /// stay as the owner has them, including edits made since the server started.
 fn store_settings(path: &Path, before: &CommandSettings, now: &CommandSettings) -> std::result::Result<(), String> {
-    use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
+    use toml_edit::{DocumentMut, Item, Table, TableLike, Value};
 
     fn set(table: &mut dyn TableLike, key: &str, mut value: Value) {
         match table.get_mut(key).and_then(Item::as_value_mut) {
@@ -291,20 +363,6 @@ fn store_settings(path: &Path, before: &CommandSettings, now: &CommandSettings) 
         }
         if before.whitelist != now.whitelist {
             set(gameplay, "whitelist", now.whitelist.into());
-        }
-        let has = |names: &[String], name: &str| names.iter().any(|n| n.eq_ignore_ascii_case(name));
-        let gone: Vec<_> = before.operators.iter().filter(|name| !has(&now.operators, name)).cloned().collect();
-        let new = now.operators.iter().filter(|name| !has(&before.operators, name) && valid_operator(name));
-        let new: Vec<_> = new.collect();
-        if !gone.is_empty() || !new.is_empty() {
-            if gameplay.get("operators").is_none() {
-                set(gameplay, "operators", Array::new().into());
-            }
-            let listed = gameplay
-                .get_mut("operators")
-                .and_then(Item::as_array_mut)
-                .ok_or("operators must be a list")?;
-            edit_names(listed, |name| has(&gone, name), new);
         }
         rewrite(path, &source, &document.to_string())
     };
@@ -403,26 +461,35 @@ pub fn load(root: &Path) -> Result<Loaded> {
         }
         write_new(&server, &Standalone::default())?;
     }
-    let config: Standalone = read(&server)?;
+    load_standalone(root, &server)
+}
+
+fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
+    let config: Standalone = read(server)?;
+    let server = server.to_owned();
+    let site = Site {
+        scope: Scope::Instance,
+        service: Some("survival"),
+        instance: Some(STANDALONE_ID),
+        folders: vec![root.join("plugins")],
+        config: &server,
+    };
+    let plugins = site.plugins(&config.plugins, &config.plugin)?;
+    let mut operators = Operators::default();
+    operators.found(STANDALONE_ID, &server, &root.join("worlds/survival"), config.gameplay.operators.as_deref())?;
     let instance = config
         .gameplay
-        .instance(STANDALONE_ID.into(), root.join("worlds/survival"), server.clone())
+        .instance(STANDALONE_ID.into(), root.join("worlds/survival"), server.clone(), false)
         .map_err(|error| format!("{}: {error}", server.display()))?;
     folders(root, &["plugins", "scripts", "worlds/survival", "state", "logs"])?;
+    let service = Service { routing: Routing::Fixed("main".into()), instances: BTreeMap::from([("main".into(), instance)]) };
     Ok(Loaded {
-        topology: Layout {
-            network: false,
-            entry_service: "survival".into(),
-            transfer_operators: Vec::new(),
-            store_settings,
-            services: BTreeMap::from([(
-                "survival".into(),
-                Service {
-                    routing: Routing::Fixed("main".into()),
-                    instances: BTreeMap::from([("main".into(), instance)]),
-                },
-            )]),
-        },
+        network: false,
+        entry_service: "survival".into(),
+        motd: None,
+        services: BTreeMap::from([("survival".into(), service)]),
+        plugins,
+        operators,
         bind: config.bind,
         metrics_bind: config.metrics_bind,
         online_mode: config.online_mode,
@@ -453,7 +520,11 @@ fn unused_storage_id(ids: &BTreeSet<String>, name: &str) -> String {
 }
 
 fn load_network(root: &Path, config: Network) -> Result<Loaded> {
-    validate_operators(&config.operators)?;
+    let network_file = root.join("network.toml");
+    let shared = root.join("plugins");
+    let site = Site { scope: Scope::Network, service: None, instance: None, folders: vec![shared.clone()], config: &network_file };
+    let mut plugins = site.plugins(&config.plugins, &config.plugin)?;
+    let mut operators = Operators { switchers: config.operators, ..Operators::default() };
     let mut services = BTreeMap::new();
     let mut found = Vec::new();
     let mut ids = BTreeSet::new();
@@ -480,6 +551,12 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
     let mut unrecorded = Vec::new();
     for (name, file, configured) in found {
         let mut instances = BTreeMap::new();
+        let service_path = root.join("services").join(&name);
+        let service_file = service_path.join("service.toml");
+        let near = vec![service_path.join("plugins"), shared.clone()];
+        let site = Site { scope: Scope::Service, service: Some(&name), instance: None, folders: near.clone(), config: &service_file };
+        plugins.extend(site.plugins(&file.plugins, &file.plugin)?);
+        let private = file.private;
         for (instance_name, instance_path, file) in configured {
             let instance_file = instance_path.join("instance.toml");
             let id = match file.storage_id {
@@ -491,9 +568,20 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
                     id
                 }
             };
+            let nearest = [instance_path.join("plugins")].into_iter().chain(near.clone()).collect();
+            let site = Site {
+                scope: Scope::Instance,
+                service: Some(&name),
+                instance: Some(&id),
+                folders: nearest,
+                config: &instance_file,
+            };
+            plugins.extend(site.plugins(&file.plugins, &file.plugin)?);
+            let worlds = instance_path.join("worlds/survival");
+            operators.found(&id, &instance_file, &worlds, file.gameplay.operators.as_deref())?;
             let instance = file
                 .gameplay
-                .instance(id, instance_path.join("worlds/survival"), instance_file.clone())
+                .instance(id, worlds, instance_file.clone(), private || file.private)
                 .map_err(|error| format!("{}: {error}", instance_file.display()))?;
             instances.insert(instance_name, instance);
         }
@@ -526,13 +614,12 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
     }
     folders(root, &["plugins", "scripts", "templates", "state", "runtime", "logs"])?;
     Ok(Loaded {
-        topology: Layout {
-            network: true,
-            entry_service: config.entry_service,
-            transfer_operators: config.operators,
-            store_settings,
-            services,
-        },
+        network: true,
+        entry_service: config.entry_service,
+        motd: config.motd,
+        services,
+        plugins,
+        operators,
         bind: config.bind,
         metrics_bind: config.metrics_bind,
         online_mode: config.online_mode,
@@ -550,8 +637,16 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
     if !resuming && (to.try_exists()? || backup.try_exists()? || service.try_exists()?) {
         return Err("Upgrade requires a standalone server and an unused services/survival path.".into());
     }
+    if !backup.try_exists()? {
+        // Operators keep their rights, whatever happens to the files.
+        let loaded = load(root).or_else(|e| if resuming { load_standalone(root, &from) } else { Err(e) })?;
+        let disk = Arc::new(Disk::start()?);
+        let permissions = loaded.permissions(root, &disk)?;
+        let plan = if preview { migrate::plan(&loaded.operators, &permissions) } else { migrate::apply(root, &loaded.operators, &permissions)? };
+        plan.iter().for_each(|line| println!("{line}"));
+    }
     let config: Standalone = read(if backup.try_exists()? { &backup } else { &from })?;
-    config.gameplay.clone().instance(STANDALONE_ID.into(), instance.join("worlds/survival"), from.clone())?;
+    config.gameplay.clone().instance(STANDALONE_ID.into(), instance.join("worlds/survival"), from.clone(), false)?;
     println!("Upgrade standalone into survival/main. Keep the existing worlds, player data and listener settings.");
     if preview {
         return Ok(());
@@ -575,7 +670,13 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
     if !service_config.try_exists()? {
         write_new(
             &service_config,
-            &ServiceFile { routing: Route::Fixed, instance: Some("main".into()), plugins: Vec::new() },
+            &ServiceFile {
+                routing: Route::Fixed,
+                instance: Some("main".into()),
+                private: false,
+                plugins: Vec::new(),
+                plugin: PluginTables::new(),
+            },
         )?;
     }
     let network = Network {
@@ -583,9 +684,11 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
         metrics_bind: config.metrics_bind,
         online_mode: config.online_mode,
         entry_service: "survival".into(),
-        operators: config.gameplay.operators.clone(),
+        motd: None,
+        operators: Vec::new(),
         plugins: Vec::new(),
         scripts: Vec::new(),
+        plugin: PluginTables::new(),
     };
     let instance_config = instance.join("instance.toml");
     if !instance_config.try_exists()? {
@@ -593,9 +696,11 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
             &instance_config,
             &InstanceFile {
                 storage_id: Some(STANDALONE_ID.into()),
+                private: false,
                 plugins: config.plugins,
                 scripts: config.scripts,
                 gameplay: config.gameplay,
+                plugin: config.plugin,
             },
         )?;
     }
@@ -622,39 +727,4 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
     fs::remove_file(marker)?;
     println!("Network layout is ready. Original settings are in {BACKUP_CONFIG}.");
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_keep_their_comments() {
-        let edit = |list: &str, gone: &str, new: &str| {
-            let mut document: toml_edit::DocumentMut = format!("x = {list} # end\n").parse().unwrap();
-            let new: Vec<String> = new.split_whitespace().map(String::from).collect();
-            edit_names(document["x"].as_array_mut().unwrap(), |name| gone.split(' ').any(|g| g == name), &new);
-            let text = document.to_string();
-            text.parse::<toml_edit::DocumentMut>().unwrap();
-            text.strip_prefix("x = ").unwrap().strip_suffix(" # end\n").unwrap().to_owned()
-        };
-        for (list, gone, new, expected) in [
-            ("[]", "", "A B", r#"["A", "B"]"#),
-            (r#"["A"]"#, "A", "", "[]"),
-            (r#"["A"]"#, "A", "B", r#"["B"]"#),
-            (r#"["A", "B", "C"]"#, "A", "", r#"["B", "C"]"#),
-            (r#"["A", "B", "C"]"#, "B", "D a", r#"["A", "C", "D"]"#),
-            (r#"["A", "B", "C"]"#, "C", "", r#"["A", "B"]"#),
-            (r#"[ "A", "B" ]"#, "", "C", r#"[ "A", "B", "C" ]"#),
-            ("[\n]", "", "A", "[\n    \"A\"\n]"),
-            ("[\n  \"A\", # a\n  \"B\", # b\n]", "B", "C", "[\n  \"A\", # a\n  \"C\",\n]"),
-            ("[\n  \"A\", # a\n  \"B\", # b\n]", "A", "C", "[\n  \"B\", # b\n  \"C\",\n]"),
-            ("[\n  \"A\", # a\n  \"B\" # b\n]", "", "C", "[\n  \"A\", # a\n  \"B\", # b\n  \"C\"\n]"),
-            ("[\n  \"A\", # a\n  \"B\" # b\n]", "B", "", "[\n  \"A\" # a\n]"),
-            ("[\n  # one\n  \"A\",\n  # two\n  \"B\",\n]", "A", "", "[\n  # two\n  \"B\",\n]"),
-            ("[\n  \"A\", # a\n]", "A", "", "[\n]"),
-        ] {
-            assert_eq!(edit(list, gone, new), expected, "{list} - {gone} + {new}");
-        }
-    }
 }

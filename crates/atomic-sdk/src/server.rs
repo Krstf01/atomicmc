@@ -1,0 +1,65 @@
+//! The Instance this copy of the plugin runs in.
+
+use crate::rt::{ask, tell};
+use crate::{BlockPos, CommandResult, Level, Player, Result, Snapshot, Stats, Text};
+use atomic_plugin_api::Request;
+
+/// Everybody in this Instance.
+pub fn players() -> Vec<Player> {
+    ask(&Request::Players).unwrap_or_default()
+}
+
+/// Somebody in this Instance, by name. Upper and lower case do not matter.
+pub fn find_player(name: &str) -> Option<Player> {
+    ask(&Request::FindPlayer { name: name.into() }).ok().flatten()
+}
+
+/// A line of chat for everybody in this Instance.
+pub fn broadcast(text: impl Into<Text>) {
+    tell(&Request::Tell { player: None, text: text.into() });
+}
+
+/// How the Instance is doing.
+pub fn stats() -> Stats {
+    ask(&Request::Stats).unwrap_or_default()
+}
+
+/// Where players appear for the first time, in the overworld. `/setworldspawn` can move it. Not known in a
+/// [`job`](crate::App::job).
+pub fn spawn_point() -> Result<BlockPos> {
+    ask(&Request::Spawn)
+}
+
+/// Milliseconds since 1970. Plugins have no other clock.
+pub fn now_ms() -> u64 {
+    ask(&Request::Now).unwrap_or_default()
+}
+
+/// Run a vanilla command with the rights of a command block, at the spawn of the overworld. It can do much this SDK
+/// has no function for, such as `summon`, `effect` or `particle`.
+///
+/// ```
+/// # use atomic_sdk::prelude::*;
+/// # fn f(player: &Player) -> Result<()> {
+/// server::run_command(&format!("effect give {} speed 30 1", player.name))?;
+/// # Ok(())
+/// # }
+/// ```
+pub fn run_command(line: &str) -> Result<CommandResult> {
+    ask(&Request::RunCommand { line: line.into() })
+}
+
+/// Only in a [`job`](crate::App::job): how the Instance was when the job was handed over.
+pub fn snapshot() -> Result<Snapshot> {
+    ask(&Request::Snapshot)
+}
+
+/// Only in a [`job`](crate::App::job): do nothing for a while.
+pub fn sleep_ms(ms: u64) {
+    tell(&Request::Sleep { ms });
+}
+
+/// Write to the log of the server. The macros [`info!`](crate::info) and its siblings are shorter.
+pub fn log(level: Level, message: String) {
+    tell(&Request::Log { level, message });
+}

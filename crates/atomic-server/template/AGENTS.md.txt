@@ -1,0 +1,23 @@
+# Instructions for coding agents
+
+This is a plugin for AtomicMC, a Minecraft Java 1.21.8 server. It is Rust compiled to WebAssembly.
+
+The complete reference is one file: https://github.com/matyas-toth/atomicmc/blob/master/docs/sdk/reference.md. Read it before
+you use a function you have not seen in this project. Do not guess from Bukkit, Spigot or Fabric; the SDK is not like them.
+
+## Loop
+
+1. `cargo check --target wasm32-unknown-unknown`: types, quickly.
+2. `atomic-server plugin build` and `atomic-server plugin check <file.wasm> --config '{...}'`: prints everything the plugin
+   registers as JSON, or what is wrong.
+3. `cargo test`: plays on the real server with clients that log in. `ATOMIC_SERVER` is the path of `atomic-server`.
+   Write a test in `tests/` for each behaviour.
+
+## What to keep in mind
+
+- `setup` runs once in every Instance the plugin reaches. Memory belongs to one Instance and is gone when it falls asleep.
+  Use `storage` for what lasts or is shared, and `storage::transaction` to change a value.
+- Handlers run while the game waits. Long work goes into `app.job`.
+- `before` handlers can deny; `after` handlers run at the start of the next tick.
+- `.await` only works in `spawn(async move { ... })` and `run_async`.
+- Give every configuration struct `#[serde(default, deny_unknown_fields)]`.

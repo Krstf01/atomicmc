@@ -151,10 +151,27 @@ impl Use<'_> {
 }
 
 impl TenantRuntime {
+    /// Ask plugins about a click on an entity. Clients say both where they click and that they do; only armor stands
+    /// care where.
+    fn may_reach_entity(&self, g: &mut TenantInner, eid: i32, pkt: &InteractPacket, hand: u8) -> bool {
+        if !crate::plugins::listens(g, atomic_plugin_api::EventKind::EntityUse, atomic_plugin_api::Phase::Before) {
+            return true;
+        }
+        let (Some(p), Some(e)) = (g.players.get(&eid), g.entity_view(pkt.entity_id)) else { return true };
+        let near = (p.x - e.pos.0).powi(2) + (p.y - e.pos.1).powi(2) + (p.z - e.pos.2).powi(2) < 100.0;
+        if !near || p.dimension != e.dim || (pkt.action == 0) == (e.type_name == "armor_stand") {
+            return true;
+        }
+        self.may_use_entity(g, eid, pkt.entity_id, hand)
+    }
+
     /// `ServerboundInteractPacket` other than an attack: action 0 on the entity, 2 at a point of it.
     pub(crate) fn interact(&self, g: &mut TenantInner, eid: i32, pkt: &InteractPacket, interner: &SectionInterner) {
         let _ = interner;
         let hand = (pkt.hand & 1) as u8;
+        if !self.may_reach_entity(g, eid, pkt, hand) {
+            return;
+        }
         let Some(p) = g.players.get_mut(&eid) else { return };
         p.vitals.is_sneaking = pkt.sneaking;
         let (dim, mode) = (p.dimension, p.gamemode);

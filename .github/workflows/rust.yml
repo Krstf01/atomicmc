@@ -31,6 +31,8 @@ jobs:
           persist-credentials: false
       - run: rustup default stable
       - run: cargo test --workspace --locked --profile fast
+      # The schema of the plugin SDK in docs/ has to be that of the code.
+      - run: cargo test -p atomic-plugin-api --features schema --locked --profile fast
 
   build:
     name: build (${{ matrix.platform }})
@@ -80,12 +82,30 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The reference plugins are the same file on every platform.
+  plugins:
+    name: plugins
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup default stable && rustup target add wasm32-unknown-unknown
+      - run: python3 tools/example_network.py --zip dist/example-network.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: example-network
+          path: dist/example-network.zip
+          if-no-files-found: error
+          retention-days: 7
+
   # Plays on the very files that are released.
   try:
     name: try (${{ matrix.platform }})
     needs: build
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -120,10 +140,18 @@ jobs:
         run: |
           chmod +x dist/*
           PARITY_ATOMIC_BIN=$(echo dist/*) python -W ignore parity-tests/test_layout.py
+      - name: Play with the reference plugins and check the SDK documentation
+        run: |
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+          ATOMIC_SERVER=$(python -c "import glob, os; print(os.path.abspath(glob.glob('dist/*')[0]))")
+          export ATOMIC_SERVER
+          cd plugins
+          cargo test --locked --no-fail-fast
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-    needs: [test, build, try]
+    needs: [test, build, plugins, try]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -145,7 +173,8 @@ jobs:
           version=$(basename dist/atomicserver-*-linux-x64)
           version=${version#atomicserver-}
           version=${version%-linux-x64}
-          [ "$(ls dist | grep -c "^atomicserver-$version-")" = 4 ]
+          mv dist/example-network.zip "dist/atomicserver-$version-example-network.zip"
+          [ "$(ls dist | grep -c "^atomicserver-$version-")" = 5 ]
           previous=$(git describe --tags --abbrev=0 --match '*-*' 2>/dev/null || true)
           blob="https://github.com/$GH_REPO/blob/$GITHUB_SHA"
           {
@@ -157,10 +186,11 @@ jobs:
             echo "| Windows, ARM | \`atomicserver-$version-windows-arm64.exe\` |"
             echo "| Linux, Intel or AMD | \`atomicserver-$version-linux-x64\` |"
             echo "| Linux, ARM | \`atomicserver-$version-linux-arm64\` |"
+            echo "| A lobby and Survival with plugins, for every system | \`atomicserver-$version-example-network.zip\` ([guide]($blob/docs/example-network.md)) |"
             echo
             echo "Put the file into an empty folder and start it there. On Linux, make it executable first with \`chmod +x\`; it needs glibc 2.28 or newer. Windows may warn about an unknown publisher because the file is not signed."
             echo
-            echo "This build was published automatically. The Rust and layout tests passed on all four platforms. The comparison with Paper does not run here."
+            echo "This build was published automatically. The Rust, layout, and plugin tests passed on all four platforms. The comparison with Paper does not run here."
             echo
             echo "### Changes"
             echo

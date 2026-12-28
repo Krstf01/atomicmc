@@ -896,6 +896,7 @@ impl TenantRuntime {
     pub(crate) fn slay(&self, g: &mut TenantInner, i: usize, killed: bool) {
         if killed {
             self.fight_sees(g, i);
+            self.entity_died(g, g.mobs[i].entity_id, None);
         }
         let m = g.mobs.remove(i);
         g.game_event(m.dimension, Event::EntityDie, [m.x, m.y, m.z], m.entity_id, 0);

@@ -282,6 +282,17 @@ pub fn damage_after_armor(damage: f32, armor: f32, toughness: f32, breach: f32) 
 }
 
 /// `Player.hurtServer` + `LivingEntity.hurtServer` + `Player.actuallyHurt` for a player.
+/// Whether damage would do nothing anyway, so that nobody has to be asked about it.
+pub fn shrugs_off(v: &PlayerVitals, amount: f32, dtype: i32, creative: bool) -> bool {
+    let tags = damage_tags(dtype);
+    v.is_dead
+        || v.health <= 0.0
+        || amount <= 0.0
+        || creative && tags & tag::BYPASSES_INVULNERABILITY == 0
+        || tags & tag::IS_FIRE != 0 && v.effects.has(effect_id::FIRE_RESISTANCE)
+        || v.invulnerable_ticks > 10 && amount <= v.last_hurt_damage
+}
+
 pub fn hurt_player(v: &mut PlayerVitals, amount: f32, dtype: i32, ctx: &HurtCtx) -> HurtResult {
     let tags = damage_tags(dtype);
     let (_, scaling, exhaustion, _) = DAMAGE_SEMANTICS.get(dtype as usize).copied().unwrap_or(("generic", 0, 0.0, 0));

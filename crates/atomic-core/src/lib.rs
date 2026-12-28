@@ -1,5 +1,7 @@
 pub mod combat;
+pub mod commands;
 pub mod conn;
+pub mod disk;
 pub mod files;
 pub mod hypervisor;
 pub mod inventory;
@@ -9,6 +11,8 @@ pub mod mob;
 pub mod mob_ai;
 pub mod net;
 pub mod panel;
+pub mod permissions;
+pub mod plugins;
 pub mod survival_persist;
 pub mod tenant;
 pub mod vanilla;

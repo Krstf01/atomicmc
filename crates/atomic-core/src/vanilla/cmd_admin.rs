@@ -1205,6 +1205,10 @@ impl Cmd<'_> {
             }
             ("op" | "deop", [who]) => {
                 let Some(l) = names(self, who) else { return Some(()) };
+                if self.g.home.is_some() {
+                    self.rt.op_command(self.g, self.eid, &l, root == "op");
+                    return Some(());
+                }
                 let mut any = false;
                 for name in l {
                     // Without a list everybody is an operator.

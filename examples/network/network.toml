@@ -1,0 +1,27 @@
+# A lobby and a Survival server behind one address. docs/example-network.md explains it.
+bind = "127.0.0.1:25565"
+metrics_bind = "127.0.0.1:25580"
+
+# Set this to true before anybody from outside can connect. Without it, players are whoever they say they are.
+online_mode = false
+
+# Where players arrive, and what they see in the list of servers.
+entry_service = "lobby"
+motd = "An AtomicMC Network"
+
+# These run for the whole Network.
+plugins = ["economy", "scoreboard"]
+
+[plugin.economy.config]
+starting_balance = 100
+# Plugins that may take and give money.
+wallets = ["shop"]
+
+[plugin.scoreboard.config.layouts.lobby]
+title = "Lobby"
+lines = ["Welcome, {player}", "", "Online: {network}", "", "Use the compass"]
+
+[plugin.scoreboard.config.layouts.survival]
+title = "Survival"
+color = "green"
+lines = ["Money: {balance}", "Rank: {rank}", "", "Players: {online}/{max}", "TPS: {tps}"]

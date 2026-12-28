@@ -1,0 +1,121 @@
+# Running plugins
+
+For owners of a server. To write plugins, see the [SDK](sdk/README.md).
+
+A plugin is a single `.wasm` file. It runs on every system without a rebuild, only reaches what you allow, and cannot take the server down when it crashes.
+
+## Install one
+
+1. Put the file into a `plugins` folder.
+2. Add its name, without `.wasm`, to `plugins = [...]` in the configuration file of the place where it should run.
+3. Start the server, or type `plugins reload` into the console.
+
+A file that is not in a list does nothing.
+
+| Configuration file | Runs in |
+| --- | --- |
+| `network.toml` | every Instance |
+| `services/<service>/service.toml` | the Instances of that Service |
+| `services/<service>/instances/<instance>/instance.toml` | that Instance |
+| `server.toml` | your one server |
+
+The server looks for the file in the `plugins` folder next to the configuration file, then in that of the Service, then in that of the Network. So one file in the Network's folder can be enabled wherever you like.
+
+A plugin that is installed on an Instance cannot look into others or change anything there.
+
+## Configure one
+
+```toml
+plugins = ["lobby-compass"]
+
+[plugin.lobby-compass]
+# Services and Instances it may send players to. A plugin of the whole Network needs no list.
+transfers = ["survival"]
+
+[plugin.lobby-compass.config]
+# The rest is up to the plugin.
+title = "Where to?"
+```
+
+The server checks all plugins before it opens its port. If a file is missing, a setting has a typo or two plugins have the same command, it says so and does not start.
+
+## Reload
+
+`plugins reload` in the console, or `/plugins reload` with the permission `atomicmc.plugins.manage`, loads all plugins and their settings again while everybody keeps playing. If something is wrong, nothing changes and you see why. Open menus and sidebars of plugins close, and what a plugin only kept in memory is gone.
+
+`plugins` lists what is installed. `/plugins` in the game shows how the plugins of that Instance are doing.
+
+## The reference plugins
+
+They come with the [example Network](example-network.md) in every release, and their source is in [`plugins/`](../plugins).
+
+### economy
+
+Money that follows players through the Network. Install it on the Network.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `starting_balance` | `100` | What everybody begins with. |
+| `wallets` | `[]` | Plugins that may take and give money, such as `["shop"]`. |
+
+Commands: `/balance [player]`, `/pay <player> <amount>`, `/eco give|take|set <player> <amount>`. Permissions: `economy.balance` and `economy.pay` (everybody), `economy.balance.others`, `economy.admin`.
+
+### shop
+
+`/shop` opens a menu that sells things for the money of `economy`. Install it on an Instance or Service.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `title` | `"Shop"` | |
+| `offers` | three examples | A list of up to 53 with `item`, `price`, `count` (1) and `name`. |
+
+Permission: `shop.use` (everybody).
+
+### spawn-protection
+
+Nobody without `spawn_protection.bypass` can build around the spawn, use or open anything there, or touch what stands and hangs there. Explosions break nothing there.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `radius` | `16` | Blocks around the spawn of the overworld, over the whole height. |
+| `area` | | A box instead: `{ from = [0, 60, 0], to = [31, 100, 31] }`. |
+| `dimension` | `"overworld"` | The dimension of that box. |
+| `message` | `"The spawn is protected"` | |
+| `usable` | `[]` | Blocks everybody may use there, such as `["oak_door", "stone_button"]`. |
+| `pvp` | `false` | Whether players can hit each other there. |
+
+It does not stop water and lava that flow in from outside, pistons, fire, or mobs that move blocks.
+
+### lobby-compass
+
+Everybody gets a compass that opens a menu of destinations. It needs each destination under `transfers`.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `title` | `"Where to?"` | |
+| `slot` | `4` | Slot of the hotbar, from 0 to 8. |
+| `destinations` | | A list of `to`, `name`, `item` (`grass_block`) and `description`, a list of lines. |
+
+### scoreboard
+
+A sidebar with a layout for each Service or Instance. Install it on the Network.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `refresh` | `20` | Ticks between two refreshes. |
+| `layouts.<place>` | | `title`, `color` and `lines`, at most 15. The place is a Service or, in quotes, an Instance such as `"survival/main"`. |
+
+Lines can have `{player}`, `{rank}`, `{balance}`, `{online}`, `{max}`, `{network}`, `{tps}`, `{mspt}`, `{instance}` and `{ping}`.
+
+## When something goes wrong
+
+Messages of plugins are in the log (`logs/atomic-server.log`) with the name of the plugin and the Instance.
+
+| The log says | What to do |
+| --- | --- |
+| `crashed during ...` | A mistake in the plugin. It starts again by itself. Send the lines below the message to its author. |
+| `is off in ...` | It crashed three times within a minute. It stays off there until `plugins reload`. **What it protected is not protected meanwhile.** |
+| `took ... ms` | The game stood still that long because of this plugin. Tell its author. |
+| `may not touch money` | Add the plugin to `wallets` of `economy`. |
+
+What plugins keep is in `state/plugins/`. Back it up together with the rest of `state/`.

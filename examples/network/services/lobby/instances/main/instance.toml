@@ -1,0 +1,26 @@
+plugins = ["lobby-compass", "spawn-protection"]
+
+[gameplay]
+motd = "Lobby"
+max_players = 100
+gamemode = "adventure"
+difficulty = "peaceful"
+level_type = "flat"
+pvp = false
+
+[plugin.lobby-compass]
+# A plugin of an Instance can only send players where you allow it.
+transfers = ["survival"]
+
+[plugin.lobby-compass.config]
+title = "Where to?"
+
+[[plugin.lobby-compass.config.destinations]]
+to = "survival"
+name = "Survival"
+item = "grass_block"
+description = ["Build, explore and trade"]
+
+[plugin.spawn-protection.config]
+radius = 1000
+message = "This is the lobby"

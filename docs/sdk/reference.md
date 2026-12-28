@@ -1,0 +1,824 @@
+# Plugin SDK reference
+
+Everything the SDK can do, in one file. It describes **SDK version 1.0** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
+
+People may prefer to start with the [tutorial](tutorial.md). Coding agents can work from this file alone.
+
+Every Rust example here is compiled by the tests of AtomicMC. Unless it says otherwise, an example begins with `use atomic_sdk::prelude::*;` and stands inside `fn setup(app: &mut App) -> Result<()>`.
+
+**Contents**
+
+1. [The shape of a plugin](#1-the-shape-of-a-plugin)
+2. [How plugins run](#2-how-plugins-run)
+3. [Configuration](#3-configuration)
+4. [App: what a plugin registers](#4-app-what-a-plugin-registers)
+5. [Commands and arguments](#5-commands-and-arguments)
+6. [Events](#6-events)
+7. [Players](#7-players)
+8. [Text](#8-text)
+9. [Items](#9-items)
+10. [Menus](#10-menus)
+11. [The sidebar](#11-the-sidebar)
+12. [Blocks and dimensions](#12-blocks-and-dimensions)
+13. [The Instance: `server`](#13-the-instance-server)
+14. [Storage](#14-storage)
+15. [Waiting: `spawn`, `wait` and operations](#15-waiting-spawn-wait-and-operations)
+16. [Transfers](#16-transfers)
+17. [Background jobs](#17-background-jobs)
+18. [Other plugins: exports](#18-other-plugins-exports)
+19. [Beyond the Instance: `network`](#19-beyond-the-instance-network)
+20. [Permissions](#20-permissions)
+21. [Errors, crashes and logs](#21-errors-crashes-and-logs)
+22. [Limits](#22-limits)
+23. [What plugins cannot do yet](#23-what-plugins-cannot-do-yet)
+
+## 1. The shape of a plugin
+
+A plugin is a Rust library that is compiled to WebAssembly. It has one function, which says what the plugin wants to do and hear, and hands it to `atomic_sdk::plugin!`.
+
+```rust
+use atomic_sdk::prelude::*;
+
+fn setup(app: &mut App) -> Result<()> {
+    app.command("hello")
+        .about("Say hello")
+        .run(|cx, ()| cx.reply(format!("Hello, {}!", cx.player.name)));
+
+    app.before::<BlockBreak>(|e| {
+        if e.block.is("diamond_block") {
+            e.deny("Leave the diamonds alone");
+        }
+    });
+    Ok(())
+}
+
+atomic_sdk::plugin!(setup);
+```
+
+`Cargo.toml` needs these parts. `atomic-server plugin new <name>` writes all of it.
+
+```toml
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+atomic-sdk = { git = "https://github.com/matyas-toth/atomicmc", branch = "master" }
+serde = { version = "1", features = ["derive"] }
+```
+
+Use a `tag` such as `1.21.8-110` instead of the branch to stay with one release.
+
+`use atomic_sdk::prelude::*` brings in all types and modules of this reference except those that are written with their path here, such as `atomic_sdk::fail`.
+
+### The command line
+
+| Command | What it does |
+| --- | --- |
+| `atomic-server plugin new <name>` | Creates a plugin with a command, an event handler, tests and an `AGENTS.md`. `--sdk <repository>` uses a local copy of AtomicMC. |
+| `atomic-server plugin build [folder] --to <plugins folder>` | Builds it, checks that it loads, and copies `<name>.wasm`. |
+| `atomic-server plugin check <file.wasm> --config '{"a": 1}'` | Runs the setup on an empty server and prints everything the plugin registers as JSON, or what is wrong. |
+| `atomic-server --root <server> --watch-plugins` | Runs a server that loads plugins anew whenever their files change. |
+| `atomic-server test-host` | A server for tests, driven by JSON lines. See [testing](testing.md). |
+
+## 2. How plugins run
+
+**Each Instance runs its own copy of a plugin.** A plugin that is installed for the whole Network and reaches three Instances that are awake runs three times. Each copy has its own memory.
+
+- `setup` runs for each copy: when the first player arrives in an Instance that was asleep, and when plugins are reloaded.
+- The copy ends when the Instance falls asleep, a moment after the last player left. Whatever was in memory is gone. Put what has to last into [storage](#14-storage).
+- Handlers run on the thread that has the Instance at that moment, one after the other. There are no data races, so `Rc`, `Cell` and `RefCell` are all you need for state. `Mutex`, threads and async runtimes do not help.
+- The game waits while a handler runs. A tick has 50 ms for everything. Move anything that takes more than a millisecond or two into a [job](#17-background-jobs).
+
+State that handlers share is captured by the closures:
+
+```rust,setup
+use std::cell::Cell;
+use std::rc::Rc;
+
+let broken = Rc::new(Cell::new(0));
+let count = broken.clone();
+app.after::<BlockBreak>(move |_| count.set(count.get() + 1));
+app.command("broken").run(move |cx, ()| cx.reply(format!("{} blocks since the Instance woke up", broken.get())));
+```
+
+### Where a plugin is installed
+
+| Installed on | Configuration file | Its copies run in | It can |
+| --- | --- | --- | --- |
+| Network | `network.toml` | every Instance | do everything in this reference, everywhere |
+| Service | `service.toml` | the Instances of that Service | look at and message Instances of its Service, send players to them |
+| Instance | `instance.toml`, `server.toml` | that Instance | work with that Instance. Everything in [`network`](#19-beyond-the-instance-network) fails with `Forbidden`. |
+
+The scope of a plugin does not depend on who uses it. A plugin of an Instance stays inside its Instance even when an admin of the Network runs its commands.
+
+Handlers behave the same at every scope. A plugin of the Network that hears of a broken block in Survival runs on the same thread and through the same code as one that is installed in Survival.
+
+### The order of things
+
+1. At the beginning of a tick, a copy hears of what happened since the last one: `after` events, closed menus, finished operations, messages, then timers that are due.
+2. Then the game does its work. `before` events, commands and clicks reach plugins the moment they happen.
+3. Plugins hear of an event in the order of the configuration: plugins of the Network first, then those of the Service, then those of the Instance, each list from first to last. Handlers within a plugin run in the order they were registered.
+
+A plugin does not hear of what it causes itself while one of its handlers runs. If a handler hurts a player with a command, other plugins are asked about the damage, but this one is not.
+
+## 3. Configuration
+
+The owner of the server enables a plugin by name and configures it in the same file:
+
+```toml
+plugins = ["my-plugin"]
+
+[plugin.my-plugin]
+transfers = ["survival"]        # What the server allows the plugin
+
+[plugin.my-plugin.config]       # The plugin's own settings
+greeting = "Ahoy"
+```
+
+`app.config::<T>()` reads the last table into a type of yours.
+
+```rust,setup
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+    greeting: String,
+    radius: i32,
+    area: Option<Area>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { greeting: "Welcome".into(), radius: 16, area: None }
+    }
+}
+
+let config: Config = app.config()?;
+if config.radius < 1 {
+    return atomic_sdk::fail("radius has to be at least 1");
+}
+```
+
+Always write `#[serde(default, deny_unknown_fields)]`. Then nobody has to set everything, and a typo stops the start with `[plugin.my-plugin.config]: unknown field "raduis", expected one of ...` instead of being ignored.
+
+The server runs `setup` once for every Instance before it opens its port, without any effect: nothing is stored, and there are no players. **If `setup` returns an error or panics, the server does not start** and says why. When plugins are reloaded, an error leaves the ones that run in place.
+
+## 4. App: what a plugin registers
+
+| Function | What it does |
+| --- | --- |
+| `app.config::<T>() -> Result<T>` | Reads `[plugin.<name>.config]`. |
+| `app.name() -> &str` | The name of the plugin in the configuration. |
+| `app.scope() -> Scope` | `Scope::Network`, `Scope::Service` or `Scope::Instance`. |
+| `app.instance() -> &InstanceName` | The Instance of this copy: `.service`, `.instance` and `.address()`, such as `survival/main`. |
+| `app.in_background() -> bool` | Whether this copy only exists for a job or for a check. Its handlers never run. |
+| `app.permission(name, description, Access)` | Makes a [permission](#20-permissions) known. |
+| `app.command(name)` | Begins a [command](#5-commands-and-arguments). |
+| `app.before::<E>(handler)` | Hears of an [event](#6-events) before it happens. |
+| `app.after::<E>(handler)` | Hears of an event that happened. |
+| `app.every(ticks, handler)` | Runs again and again while the Instance is awake. 20 ticks are a second. |
+| `app.job(name, work) -> Job<I, O>` | Work for the [background](#17-background-jobs). |
+| `app.export(&EXPORT, answer)` | Offers something to [other plugins](#18-other-plugins-exports). |
+| `app.on_message(topic, answer)` | Answers [messages](#19-beyond-the-instance-network) of the plugin's copies in other Instances. |
+| `app.on_stop(handler)` | The last chance to store something: the Instance falls asleep, the server stops, or the plugin is reloaded. It does not run after a crash. |
+
+What is registered can depend on the configuration and the Instance:
+
+```rust,setup
+if app.instance().service == "lobby" {
+    app.command("play").run(|cx, ()| cx.reply("Take the compass"));
+}
+```
+
+## 5. Commands and arguments
+
+```rust,setup
+app.command("fine")
+    .alias("ticket")
+    .about("Fine somebody")
+    .permission("police.fine")
+    .arg(arg::player("player"))
+    .arg(arg::integer("amount").min(1).max(500))
+    .arg(arg::text("reason").optional())
+    .run(|cx, (player, amount, reason)| {
+        let reason = reason.unwrap_or("no reason".into());
+        player.tell(format!("You owe {amount}: {reason}"));
+        cx.reply("Done");
+    });
+```
+
+The server parses the line, checks it, completes it with Tab, colors it while it is typed, and tells people what is wrong and where. The handler only runs with arguments that fit.
+
+| Function | What it does |
+| --- | --- |
+| `.about(text)` | Shown by `/help` and next to suggestions. |
+| `.alias(name)` | Another name. |
+| `.permission(name)` | Who lacks it neither sees nor runs the command or its subcommands. The server checks it on every run, whatever the client sends. |
+| `.arg(argument)` | Adds an argument, up to eight. |
+| `.run(\|cx, args\| ...)` | What it does. This registers the command. |
+| `.run_async(\|cx, args\| async move { ... })` | The same for a handler that waits for something. |
+| `.group(\|g\| { ... })` | Gives it subcommands. This registers the command. |
+| `.alone(\|cx\| ...)` | What a command with subcommands does without one. Comes before `.group`. |
+
+**Handlers** get the context and a tuple with one value per argument: `()` for none, `(a,)` for one, `(a, b)` for two. They return nothing or a `Result<()>`. An error is shown to the player in red, so `?` and `atomic_sdk::fail("You are too poor")` are all the error handling a command needs.
+
+**The context** has `cx.player`, the [`Player`](#7-players) who ran it, `cx.reply(text)`, and `cx.error(text)` for red text. Only players run commands of plugins; the console does not.
+
+**Names** have lower case letters, digits, `-` and `_`. A plugin cannot take the name of a vanilla command, of `/instance`, `/server`, `/rank`, `/perm` or `/plugins`, or of a command of another plugin in the same Instance. The server says so at the start.
+
+### Subcommands
+
+```rust,setup
+app.command("home").about("Your homes").alone(|cx| cx.reply("Try /home set")).group(|home| {
+    home.command("set").arg(arg::word("name")).run(|cx, (name,)| {
+        let at = cx.player.info()?.position;
+        storage::set(&format!("home/{}/{name}", cx.player.id), &at)?;
+        cx.reply(format!("{name} is here now"));
+        Ok(())
+    });
+    home.command("admin").permission("homes.admin").group(|admin| {
+        admin.command("clear").arg(arg::known_player("player")).run(|_, (player,)| {
+            for key in storage::keys(&format!("home/{}/", player.id))? {
+                storage::remove(&key)?;
+            }
+            Ok(())
+        });
+    });
+});
+```
+
+### Arguments
+
+| Argument | The handler gets | Somebody types |
+| --- | --- | --- |
+| `arg::integer(name)` with `.min(n)`, `.max(n)` | `i64` | `12` |
+| `arg::decimal(name)` with `.min(x)`, `.max(x)` | `f64` | `0.5` |
+| `arg::boolean(name)` | `bool` | `true` |
+| `arg::word(name)` | `String` | `home`, or `"my home"` in quotes |
+| `arg::text(name)` | `String` | everything up to the end. Has to come last. |
+| `arg::choice(name, ["easy", "hard"])` | `String`, as in the list | one of the list |
+| `arg::choice_by(name, all, key)` | a type of yours | the name of one of your things |
+| `arg::custom(name, resolve, suggest)` | a type of yours | one word you understand yourself |
+| `arg::player(name)` | `Player` | somebody who is in this Instance |
+| `arg::known_player(name)` | `Player` | anybody who was ever on the Network, online or not |
+| `arg::destination(name)` | `String` | a Service or Instance the player may go to |
+| `arg::item(name)` | `String`, such as `minecraft:diamond` | `diamond` |
+| `arg::block(name)` | `Block` | `oak_log[axis=y]` |
+| `arg::block_pos(name)` | `BlockPos` | `~ ~1 ~` |
+| `arg::dimension(name)` | `Dimension` | `the_nether` |
+| `arg::duration(name)` | `std::time::Duration` | `90s`, `15m`, `1d12h` |
+
+`.optional()` behind any of them lets it be left out; the handler gets an `Option`. Only optional arguments can follow an optional one.
+
+`choice_by` suggests the things that exist at the moment and finds the one that was typed. The first closure gets the player, so it can leave out what they may not see:
+
+```rust,setup
+#[derive(Clone, Serialize, Deserialize)]
+struct Warp { name: String, at: Position, staff: bool }
+
+app.command("warp")
+    .arg(arg::choice_by(
+        "warp",
+        |player| {
+            let all: Vec<(String, Warp)> = storage::all("warp/")?;
+            let staff = player.has("warps.staff");
+            Ok(all.into_iter().map(|w| w.1).filter(|w| staff || !w.staff).collect())
+        },
+        |warp: &Warp| warp.name.clone(),
+    ))
+    .run(|cx, (warp,)| cx.player.teleport(warp.at));
+```
+
+`custom` takes a closure that turns the word into a value or an error, and one that proposes words. The server only shows proposals that go on from what is typed.
+
+```rust,setup
+let color = arg::custom(
+    "color",
+    |_player, typed| u32::from_str_radix(typed.trim_start_matches('#'), 16).map_err(|_| Error::failed("Write a color as #ff8800")),
+    |_player, _typed| Ok(vec!["#ff0000".into(), "#00ff00".into()]),
+);
+app.command("paint").arg(color).run(|cx, (color,)| cx.reply(format!("{color:06x}")));
+```
+
+## 6. Events
+
+`app.before::<E>(|e| ...)` is asked before something happens. `app.after::<E>(|e| ...)` hears of it at the beginning of the next tick, when everything it caused is done. The compiler says so when an event does not have that phase.
+
+### Before
+
+The handler gets `&mut Before<E>`, which reads like the event itself.
+
+| Function | What it does |
+| --- | --- |
+| `e.deny("why")` | Keeps it from happening, and shows the player why above the hotbar. Handlers after this one are not asked. |
+| `e.deny_silently()` | The same without a word. |
+| `e.is_denied()` | Whether this handler denied it. |
+| `e.<field> = ...` | Changes the event, for the fields marked *can be changed* below. Changes to others have no effect. |
+
+Handlers run in order, and each sees the changes of those before it. The `after` event has what really happened.
+
+If a handler crashes, or runs into its [time limit](#22-limits), what it was asked about **does not happen**. A plugin that protects something does not let everything through because of a bug.
+
+While `PlayerDamage` and `Explosion` are being decided, the game is in the middle of its own work. The handler can look at everything, tell players something, use storage and start operations, but requests that change the game fail with `Unavailable`. Do them a tick later:
+
+```rust,setup
+app.before::<PlayerDamage>(|e| {
+    if e.cause == "minecraft:fall" && e.player.has("vip.soft_landing") {
+        e.deny_silently();
+        let player = e.player.clone();
+        spawn(async move {
+            wait(1).await;
+            let _ = player.give(Item::new("feather"));
+        });
+    }
+});
+```
+
+### All events
+
+`player` is a [`Player`](#7-players), `pos` a `BlockPos`, `block` a `Block`, `item` an `Item`, `entity` an `Entity`, `hand` is `Hand::Main` or `Hand::Off`.
+
+| Event | Phases | When | Fields |
+| --- | --- | --- | --- |
+| `BlockBreak` | before, after | A player breaks a block, or takes a liquid with a bucket. | `player`, `dimension`, `pos`, `block` |
+| `BlockPlace` | before, after | A player places a block or empties a bucket. A door or bed is one event for its first half. | `player`, `dimension`, `pos`, `block` (the new one), `hand` |
+| `BlockUse` | before, after | A player clicks a block with the use button: a chest, a door, or any block with something in the hand. Denying it also keeps the item from being used on the block. After only if it did something. | `player`, `dimension`, `pos`, `block`, `hand`, `item: Option<Item>` |
+| `ItemUse` | before, after | A player presses the use button with an item, and no block or entity took the click. | `player`, `hand`, `item` |
+| `ItemDrop` | before, after | A player throws an item away, with the key or out of a screen. Denied, it goes back. | `player`, `item` |
+| `EntityUse` | before | A player clicks an entity with the use button. | `player`, `entity`, `hand`, `item: Option<Item>` |
+| `EntityAttack` | before | A player hits an entity or another player. | `player`, `entity`, `item: Option<Item>` |
+| `EntityDeath` | after | A mob dies. | `entity`, `killer: Option<Player>` |
+| `PlayerDamage` | before, after | A player gets hurt. Not asked when the damage would do nothing anyway. | `player`, `amount: f32` (*can be changed*; half hearts before armor, afterwards the health that was lost), `cause: String` such as `minecraft:fall`, `attacker: Option<Entity>` |
+| `PlayerDeath` | after | A player dies. | `player`, `cause`, `attacker: Option<Entity>` |
+| `PlayerRespawn` | after | A player comes back after dying. | `player` |
+| `PlayerJoin` | after | A player is in this Instance now, from outside or from another Instance. | `player`, `first_time: bool` (never in this Instance before), `from: Option<String>` (the Instance they came from) |
+| `PlayerLeave` | after | A player left this Instance. They cannot be talked to any more. | `player`, `to: Option<String>` (the Instance they went to, `None` when they are gone) |
+| `Chat` | before, after | A player says something. | `player`, `message: String` (*can be changed*) |
+| `PlayerCommand` | before | A player runs any command, vanilla ones included. | `player`, `line: String` without the slash |
+| `Explosion` | before | Something explodes and would break blocks. Denied, it breaks none, but still hurts. | `dimension`, `x`, `y`, `z`, `blocks: Vec<BlockPos>` (*can be changed*: take out what is to stay), `source: Option<Entity>` |
+
+An `Entity` has `id` (a number, while it is loaded), `uuid`, `kind` such as `minecraft:zombie`, `position`, and `player: Option<Player>` when it is one. `entity.is("zombie")` compares the kind.
+
+What plugins do themselves fires no block events. Commands they run have the usual consequences: `/damage` asks about the damage.
+
+## 7. Players
+
+A `Player` is an `id: PlayerId` and a `name: String`. It is a plain value: keep it, compare it, store it, send it to another Instance. The id stays the same across transfers, reconnects and renames.
+
+What needs the player themselves is asked of the server each time. When they are not in this Instance any more, it fails with [`Gone`](#21-errors-crashes-and-logs). Functions that only show something have no result; showing something to somebody who left does nothing.
+
+| Function | What it does |
+| --- | --- |
+| `player.info() -> Result<PlayerInfo>` | Where they are and how they are, see below. |
+| `player.tell(text)` | A line of chat. |
+| `player.action_bar(text)` | A line above the hotbar. |
+| `player.title(title, subtitle)` | Large text in the middle of the screen. |
+| `player.sound(name)` | Plays a sound to this player, such as `entity.experience_orb.pickup`. |
+| `player.has(permission) -> bool` | Whether they have a [permission](#20-permissions) here. |
+| `player.teleport(position) -> Result<()>` | Within this Instance, also to another dimension. |
+| `player.transfer(destination)` | To another Instance, see [transfers](#16-transfers). |
+| `player.kick(reason) -> Result<()>` | Off the server. |
+| `player.set_gamemode(GameMode::Creative) -> Result<()>` | `Survival`, `Creative`, `Adventure` or `Spectator`. |
+| `player.set_health(half_hearts) -> Result<()>` | Up to their maximum. 0 kills. |
+| `player.set_food(points) -> Result<()>` | 0 to 20. |
+| `player.inventory() -> Result<Vec<Option<Item>>>` | 41 slots: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand. |
+| `player.held_item() -> Result<Option<Item>>` | What is in the main hand. |
+| `player.set_slot(slot, Option<Item>) -> Result<()>` | Puts something into one of those slots, or empties it. |
+| `player.fits(&item) -> Result<u32>` | How many of `item.count` there is room for. |
+| `player.give(item) -> Result<u32>` | Puts items into the inventory. Gives back how many did **not** fit. |
+| `player.take(item) -> Result<bool>` | Takes `item.count` items with this id and data. Takes none and gives back `false` when there are not enough. |
+| `player.sidebar(title, lines)` | See [the sidebar](#11-the-sidebar). |
+| `player.clear_sidebar()` | Takes it away. |
+
+`PlayerInfo` has `id`, `name`, `position: Position`, `gamemode`, `health`, `max_health`, `food`, `level`, `sneaking`, `ping_ms`, `held_slot`, and `rank: RankInfo` with the `name`, `prefix`, `suffix` and `weight` of the rank they show.
+
+```rust,handler
+let info = player.info()?;
+if info.position.distance(&Position::new(Dimension::Overworld, 0.5, 64.0, 0.5)) < 10.0 {
+    player.title(Text::new("Welcome").gold(), "to the middle of the world");
+}
+```
+
+For effects, experience, particles and much else, use [`server::run_command`](#13-the-instance-server).
+
+## 8. Text
+
+Everything that takes text takes a `&str`, a `String` or a `Text`. A `Text` has colors and actions.
+
+```rust,handler
+player.tell(
+    Text::new("Bob wants to trade. ")
+        .yellow()
+        .append(Text::new("[Accept]").green().bold().on_click_run("/trade accept").on_hover("Click to accept")),
+);
+```
+
+| Function | What it does |
+| --- | --- |
+| `Text::new(text)` | Words. |
+| `Text::translate(key, with)` | Something the client says in its own language, such as `Text::translate("item.minecraft.diamond", [])`. |
+| `.color("#ff8800")` | A color as `#rrggbb` or by name. |
+| `.black()` `.dark_blue()` `.dark_green()` `.dark_aqua()` `.dark_red()` `.dark_purple()` `.gold()` `.gray()` `.dark_gray()` `.blue()` `.green()` `.aqua()` `.red()` `.light_purple()` `.yellow()` `.white()` | The colors of the game. |
+| `.bold()` `.italic(bool)` `.underlined()` `.strikethrough()` | Style. |
+| `.append(more)` | Adds text behind. It takes over the style unless it has its own. |
+| `.on_click_run(command)` | The player who clicks runs a command, with their own permissions. |
+| `.on_click_suggest(command)` | Puts a command into their chat line. |
+| `.on_click_open(url)` | Opens a page. |
+| `.on_hover(text)` | Shown under the mouse. |
+| `.plain()` | The words without style. |
+
+Color codes such as `&a` or `§a` are not read. Use `.green()`.
+
+## 9. Items
+
+```rust,handler
+let ticket = Item::new("paper")
+    .count(2)
+    .name(Text::new("Ticket").aqua())
+    .lore(["Valid for one ride", "Keep it safe"])
+    .glint(true)
+    .with_data("ride", "coaster");
+player.give(ticket)?;
+
+if let Some(item) = player.held_item()? {
+    if item.is("paper") && item.data("ride") == Some("coaster") {
+        player.take(Item::new("paper").with_data("ride", "coaster"))?;
+    }
+}
+```
+
+| Function | What it does |
+| --- | --- |
+| `Item::new(id)` | One item. `diamond` and `minecraft:diamond` are the same. |
+| `.count(n)` | How many. More than a stack becomes several stacks when it is given. |
+| `.name(text)` | The name, upright unless you say otherwise. |
+| `.lore([lines])` | Lines below the name. |
+| `.glint(bool)` | The shine of enchanted items. |
+| `.component(name, snbt)` | Any vanilla item component, with its value as in `/give`: `.component("enchantments", "{sharpness: 5}")`, `.component("unbreakable", "{}")`, `.component("max_stack_size", "1")`. |
+| `.with_data(key, value)` | A value only plugins see. It stays with the item wherever it goes. |
+| `.data(key) -> Option<&str>` | Reads it. |
+| `.is(id) -> bool` | Compares the id. |
+
+The fields are `id`, `count`, `components` (everything vanilla, by name, as SNBT) and `data`. Mark your own items with data and look for it, rather than comparing names: players can rename items on an anvil.
+
+## 10. Menus
+
+A menu is a chest screen whose items are buttons. Nobody can take or put in anything while it is open, neither in the menu nor in their own inventory.
+
+```rust,handler
+let open = Menu::new("Vote")
+    .rows(1)
+    .button(3, Item::new("lime_wool").name("Yes"), |click| {
+        click.player.tell("Thank you");
+        click.menu.close();
+    })
+    .button(5, Item::new("red_wool").name("No"), |click| click.menu.close())
+    .item(4, Item::new("paper").name("More mobs?"))
+    .on_close(|_player_id| info!("One vote is over"))
+    .show(player)?;
+open.set(4, None);
+```
+
+| Function | What it does |
+| --- | --- |
+| `Menu::new(title)` | Three rows, empty. |
+| `.rows(1..=6)` | Rows of nine slots. |
+| `.item(slot, item)` | Something to look at. Slots count from 0 at the top left. |
+| `.button(slot, item, \|click\| ...)` | Something to click. |
+| `.on_close(\|player_id\| ...)` | Runs a tick after the menu is gone, however that came about. |
+| `.show(&player) -> Result<OpenMenu>` | Opens it, instead of what the player had open. |
+
+A `MenuClick` has `menu: OpenMenu`, `player`, `slot`, and `click`: `Click::Left`, `Right`, `ShiftLeft`, `ShiftRight` or `Other`. An `OpenMenu` can `.set(slot, Option<Item>)` and `.close()`.
+
+Clicks arrive one after the other. The second click of somebody who clicks very fast finds everything as the first one left it, as long as the handler does its work without waiting.
+
+## 11. The sidebar
+
+```rust,handler
+player.sidebar(Text::new("Survival").gold(), ["Money: $20".to_string(), "".into(), format!("Hi, {}", player.name)]);
+```
+
+At most 15 lines. Send the whole list whenever something may have changed: the server only tells the client about lines that are different, and nothing flickers. It stays until it is replaced or cleared, the player leaves the Instance, or the plugin is reloaded. All plugins share the one sidebar of a player; the last one wins. While it is there, it covers what `/scoreboard` shows in the sidebar.
+
+Gathering the values may take a while, so do that in a [job](#17-background-jobs), as the [reference scoreboard](../../plugins/scoreboard/src/lib.rs) does.
+
+## 12. Blocks and dimensions
+
+`Dimension::Overworld`, `Dimension::TheNether` and `Dimension::TheEnd` are the dimensions of this Instance.
+
+```rust,handler
+let at = player.info()?.position.block();
+let floor = Dimension::Overworld.block(at.offset(0, -1, 0))?;
+if floor.is("grass_block") && floor.property("snowy") == Some("false") {
+    Dimension::Overworld.set_block(at.offset(0, -1, 0), "oak_log[axis=x]")?;
+}
+Dimension::Overworld.fill(Area::new(at.offset(-5, 10, -5), at.offset(5, 10, 5)), "glass")?;
+```
+
+| Function | What it does |
+| --- | --- |
+| `dimension.block(pos) -> Result<Block>` | |
+| `dimension.set_block(pos, block) -> Result<bool>` | Whether it changed anything. |
+| `dimension.set_blocks(vec![(pos, block)]) -> Result<bool>` | Many at once, up to 32,768. |
+| `dimension.fill(area, block) -> Result<u32>` | A box of up to 32,768 blocks. How many changed. |
+| `dimension.read(area) -> Result<...>` | A box of up to 32,768 blocks. `.get(pos) -> Option<&Block>` reads one; `.palette` lists the kinds that occur. |
+
+Each call crosses the border of the plugin, which takes a few microseconds. For more than a handful of blocks, `set_blocks`, `fill` and `read` are far quicker than one call per block.
+
+- A `Block` is text such as `minecraft:oak_log[axis=y]`. `.name()`, `.is("oak_log")`, `.is_air()`, `.property("axis")`. Wherever a block is wanted, a `&str` does.
+- A `BlockPos` has `x`, `y`, `z`, `BlockPos::new(x, y, z)` and `.offset(x, y, z)`.
+- A `Position` has `dimension`, `x`, `y`, `z`, `yaw` and `pitch`, `Position::new(dimension, x, y, z)`, `.block()` and `.distance(&other)`.
+- An `Area` is a box with both corners: `Area::new(a, b)` with any two corners, `Area::around(center, radius)` over the whole height, `.contains(pos)`, `.contains_position(&position)`. In a configuration it reads `area = { from = [0, 60, 0], to = [31, 100, 31] }`.
+
+Changes by plugins update neighbours like `/fill` does: sand falls, redstone reacts. They fire no block events. Containers that are replaced drop nothing.
+
+## 13. The Instance: `server`
+
+| Function | What it does |
+| --- | --- |
+| `server::players() -> Vec<Player>` | Everybody in this Instance. |
+| `server::find_player(name) -> Option<Player>` | Somebody in this Instance by name. |
+| `server::broadcast(text)` | A line of chat for everybody in this Instance. |
+| `server::stats() -> Stats` | `tick` (age of the Instance), `mspt`, `tps`, `players`, `max_players`, `network_players`. |
+| `server::spawn_point() -> Result<BlockPos>` | Where players appear for the first time. |
+| `server::now_ms() -> u64` | Milliseconds since 1970. `std::time` does not work in plugins. |
+| `server::run_command(line) -> Result<CommandResult>` | Runs a vanilla command with the rights of a command block, at the spawn of the overworld. `success: bool` and `result: i32`, as for `/execute store`. Nobody sees any output. |
+| `server::snapshot()`, `server::sleep_ms(ms)` | Only in [jobs](#17-background-jobs). |
+
+`run_command` reaches most of what has no function of its own:
+
+```rust,handler
+let name = &player.name;
+server::run_command(&format!("effect give {name} speed 30 1 true"))?;
+server::run_command(&format!("experience add {name} 5 levels"))?;
+server::run_command(&format!("execute at {name} run summon firework_rocket"))?;
+let day = server::run_command("time query day")?.result;
+```
+
+It cannot run `/op`, `/ban`, `/whitelist`, `/stop` and other commands above the level of command blocks, nor commands of plugins.
+
+## 14. Storage
+
+Each plugin has a storage of its own where it is installed: a plugin of the Network has one for the whole Network, shared by all of its copies; one of a Service has one per Service, one of an Instance has one per Instance. Values are anything `serde` can write. Keys are text; use `/` to group them.
+
+| Function | What it does |
+| --- | --- |
+| `storage::get::<T>(key) -> Result<Option<T>>` | |
+| `storage::set(key, &value) -> Result<()>` | |
+| `storage::remove(key) -> Result<()>` | |
+| `storage::keys(prefix) -> Result<Vec<String>>` | All keys that begin like this, in order. |
+| `storage::all::<T>(prefix) -> Result<Vec<(String, T)>>` | Keys and values. |
+| `storage::transaction(\|tx\| ...) -> Result<R>` | Reads and writes several values as if nobody else was there. |
+
+**Use a transaction whenever a new value depends on an old one.** Another copy of the plugin may write at the same moment.
+
+```rust,handler
+let visits = storage::transaction(|tx| {
+    let key = format!("visits/{}", player.id);
+    let visits: u32 = tx.get(&key)?.unwrap_or(0) + 1;
+    tx.set(&key, &visits)?;
+    Ok(visits)
+})?;
+player.tell(format!("Visit number {visits}"));
+```
+
+`tx.get`, `tx.set` and `tx.remove` work like the functions of the same name. If somebody else changed one of the values that were read, nothing is written and the closure runs again. It should therefore only calculate: no messages, no items. An error from the closure writes nothing.
+
+What is written is there for all copies at once. It reaches the disk a moment later, within about a second even if the machine loses power. Items and positions of players are saved separately, every ten seconds and when they leave, so after a power cut the two may be a few seconds apart.
+
+The files are in `state/plugins/`, one line of JSON per change.
+
+When you change the type of a stored value, give new fields `#[serde(default)]`, or read the old form and write the new one.
+
+## 15. Waiting: `spawn`, `wait` and operations
+
+Transfers, jobs, messages and `wait` take a while. They give back an `Operation`, which can be awaited in a task:
+
+```rust,handler
+let player = player.clone();
+spawn(async move {
+    for left in (1..=3).rev() {
+        player.title(left.to_string(), "");
+        wait(20).await;
+    }
+    player.title("Go!", "");
+});
+```
+
+- `spawn(async move { ... })` starts a task. It begins when the current handler is done.
+- `wait(ticks).await` waits. 20 ticks are a second.
+- Operations begin when they are made, not when they are awaited. `player.transfer("lobby");` alone sends the player off; without `.await`, nobody hears how it went.
+- Between two `.await`s the world can change. Ask again instead of keeping what you knew.
+- Tasks end without a word when the Instance falls asleep or the plugin is reloaded.
+- Handlers of commands can wait with `.run_async`, and `?` in there still answers the player:
+
+```rust,setup
+app.command("later").arg(arg::duration("time")).run_async(|cx, (time,)| async move {
+    wait(time.as_secs() as u32 * 20).await;
+    let info = cx.player.info()?;
+    cx.reply(format!("It is time, and you are at {}", info.position.block()));
+    Ok(())
+});
+```
+
+Do not hold a `RefCell` borrow across an `.await`.
+
+## 16. Transfers
+
+`player.transfer(destination)` sends a player to a Service, which picks one of its Instances, or to a certain Instance such as `survival/main`. It goes the same way as `/instance`: same connection, same checks, and the player appears where they last were in that Instance.
+
+```rust,handler
+let player = player.clone();
+spawn(async move {
+    match player.transfer("survival").await {
+        // The player is not in this Instance any more, so there is nobody left to talk to.
+        Ok(moved) => info!("{} is in {}", player.name, moved.to),
+        Err(TransferError::Full) => player.tell("Survival is full. Try again in a minute"),
+        Err(why) => player.tell(Text::new(why.to_string()).red()),
+    }
+});
+```
+
+| `TransferError` | Why |
+| --- | --- |
+| `Unknown` | No Service or Instance has that name. |
+| `Forbidden` | The plugin may not send players there. Plugins of an Instance or Service need the destination under `transfers` in their configuration; those of a Service reach their own Instances without that, those of the Network reach everything. |
+| `Private` | The destination is [private](../permissions.md#private-destinations), and the player lacks the permission. |
+| `AlreadyThere` | |
+| `Full` | |
+| `Banned`, `NotWhitelisted` | By the lists of the destination. |
+| `Busy` | Another transfer of this player is under way. |
+| `PlayerLeft` | The player left before it was done. |
+| `Unavailable` | The destination could not be loaded, or this is a standalone server. |
+
+All of them have a message for people. A transfer that fails leaves the player where they are. If the destination fills up at the last moment, the player is put back into the Instance they came from.
+
+The permission `atomicmc.instance.use` is for the command `/instance`. Transfers by plugins do not need it.
+
+## 17. Background jobs
+
+A job runs on a thread of its own, away from the game. It gets an input and gives back an output, both anything `serde` can write.
+
+```rust,setup
+let count = app.job("count", |radius: i32| {
+    let shot = server::snapshot()?;
+    let near = |p: &PlayerInfo| p.position.x.abs() < radius as f64 && p.position.z.abs() < radius as f64;
+    Ok(shot.players.iter().filter(|p| near(p)).count())
+});
+
+app.command("count").run_async(move |cx, ()| {
+    let count = count.clone();
+    async move {
+        cx.reply(format!("{} players near the middle", count.run(100).await?));
+        Ok(())
+    }
+});
+```
+
+- It runs in a **fresh copy** of the plugin, after its own `setup`. It does not see what the plugin keeps in memory, and what it puts into memory is gone afterwards.
+- It cannot touch the game: blocks, inventories, messages and so on fail with `Unavailable`. Give back what is to be done, and do it when the result is there.
+- It can use `server::snapshot()`: the `instance`, its `stats`, and `players` as a list of `PlayerInfo`, all as they were when the job was handed over. `server::players()`, `player.info()`, `player.has(...)` and `server::stats()` answer from the same snapshot.
+- It can use [storage](#14-storage), [exports](#18-other-plugins-exports) of other plugins, `network::instances()`, `network::players()`, and `server::sleep_ms(ms)`.
+- The result arrives at the beginning of a later tick.
+
+One plugin can have 8 jobs under way per Instance; more fail with `Busy`. Two threads work on the jobs of all plugins. For something that repeats, start the next one only when the last one is done, as in the [reference scoreboard](../../plugins/scoreboard/src/lib.rs).
+
+Plugins cannot open files or connections, not even in jobs.
+
+## 18. Other plugins: exports
+
+A plugin can offer functions to others. Describe them as constants in a small crate that both depend on:
+
+```rust
+use atomic_sdk::prelude::*;
+
+#[derive(Serialize, Deserialize)]
+pub struct Withdraw {
+    pub player: PlayerId,
+    pub amount: u64,
+}
+
+/// Gives back what is left.
+pub const WITHDRAW: Export<Withdraw, u64> = Export::new("economy", "withdraw");
+```
+
+The one that offers it answers, and the other one calls:
+
+```rust,setup
+app.export(&WITHDRAW, |caller, input| {
+    if caller.plugin != "shop" {
+        return atomic_sdk::fail("Only the shop may do that");
+    }
+    info!("{} takes {} in {}", caller.plugin, input.amount, caller.instance);
+    Ok(0)
+});
+
+app.command("charge").run(|cx, ()| {
+    let left = WITHDRAW.call(&Withdraw { player: cx.player.id, amount: 5 })?;
+    cx.reply(format!("{left} left"));
+    Ok(())
+});
+```
+
+- The first name is that of the plugin in the configuration, the second is up to you.
+- A call answers at once. It runs in the copy of the other plugin in the same Instance, so the other one has to reach this Instance. From a job, it runs in a fresh copy of the other plugin.
+- `caller` has the `plugin`, its `scope` and the `instance`. The plugin that answers decides who may do what. Read-only exports can be open to all; for others, let the owner of the server list the plugins, as `wallets` in the [economy](../../plugins/economy/src/lib.rs) does.
+- A plugin cannot call one that is waiting for it itself. That fails with `Unavailable`.
+- When the other plugin is not there, the call fails with `Gone`.
+
+## 19. Beyond the Instance: `network`
+
+For plugins of the Network and of Services. A plugin of a Service only sees its Service.
+
+| Function | What it does |
+| --- | --- |
+| `network::instances() -> Result<Vec<InstanceInfo>>` | `service`, `instance`, `players`, `max_players`, `awake`. |
+| `network::players() -> Result<Vec<Located>>` | Everybody within reach: `player` and `instance`. |
+| `network::send(instance, topic, &payload)` | Sends a message to the copy of this plugin in another Instance. `.await` gives its answer. |
+
+To do something in another Instance, ask the copy there. It has all functions of this reference for its own Instance.
+
+```rust,setup
+app.on_message("announce", |from: &str, text: String| {
+    server::broadcast(format!("[{from}] {text}"));
+    Ok(server::players().len())
+});
+
+app.command("announce").permission("news.announce").arg(arg::text("text")).run_async(|cx, (text,)| async move {
+    let mut reached = 0;
+    for instance in network::instances()?.into_iter().filter(|i| i.awake) {
+        let address = format!("{}/{}", instance.service, instance.instance);
+        reached += network::send::<_, usize>(&address, "announce", &text).await.unwrap_or(0);
+    }
+    cx.reply(format!("{reached} players heard it"));
+    Ok(())
+});
+```
+
+A message arrives in the next tick of the other Instance, and the answer in the next tick here. An Instance that sleeps has no copy to talk to: `send` fails with `Unavailable`. Put what it has to know into [storage](#14-storage), and let its copy look there in `PlayerJoin`.
+
+Messages also go to the plugin's own Instance.
+
+## 20. Permissions
+
+`player.has("shop.discount")` asks the same service that decides over commands. The answer follows ranks, rules and the Instance the player is in; [permissions](../permissions.md) explains how. Ask every time you need to know instead of remembering the answer.
+
+`app.permission` makes one known, so that it is completed in `/perm`, and says who has it while no rule says otherwise:
+
+```rust,setup
+app.permission("shop.use", "Buy in the shop", Access::Everyone);
+app.permission("shop.discount", "Pay half", Access::Granted);
+```
+
+`Access::Granted` means nobody, apart from those who get it from a rank or rule. The rank `admin` has everything.
+
+Names have lower case words with dots, beginning with the name of the plugin. `shop.*` in a rule covers everything below `shop.`.
+
+## 21. Errors, crashes and logs
+
+`Result<T>` is short for `Result<T, atomic_sdk::Error>`. An `Error` has a `code` for the program and a `message` for people. `Error::failed("message")` makes one with the code `Failed`, `atomic_sdk::fail("message")` is short for `Err(Error::failed("message"))`, and `?` turns any other error into one.
+
+| `ErrorCode` | Meaning |
+| --- | --- |
+| `Gone` | The player left, the menu is closed, or nothing has that name. |
+| `Forbidden` | The plugin is not installed where it could do that. |
+| `Invalid` | An argument makes no sense: an unknown item, a box that is too large. |
+| `Unavailable` | Not from here or not now: touching the game in a job, a sleeping Instance. |
+| `Busy` | Too much is under way. Try again later. |
+| `Conflict` | Stored data changed meanwhile. Transactions deal with it themselves. |
+| `Failed` | A plugin said so. |
+| `Unsupported` | The server is older than the SDK and does not know this. |
+
+**Logs.** `info!`, `warn!`, `error!` and `debug!` work like `println!` and write to the log with the names of the plugin and the Instance. `debug!` needs `RUST_LOG=atomic_core=debug`.
+
+**Crashes.** A panic, an endless loop or too much memory ends the copy, never the server. The log has the message, the place in the source and the functions that led there. Whatever was being decided does not happen. The copy starts afresh, with empty memory; its tasks, timers and menus are gone. After three crashes within a minute the plugin stays off in that Instance until `plugins reload`, and what it protected is not protected any more.
+
+Handlers of `after` events and timers have no result. Deal with errors in them, or write them to the log.
+
+## 22. Limits
+
+| What | Limit |
+| --- | --- |
+| A handler in the game | 250 ms, then it is stopped like a crash. The log warns from 20 ms on. |
+| `setup` | 5 s |
+| A job, from beginning to end | 30 s |
+| Memory of a copy | 64 MiB |
+| Jobs under way per plugin and Instance | 8 |
+| Jobs waiting on the whole server | 256 |
+| A key in the storage | 256 bytes |
+| A value in the storage | 1 MiB as JSON |
+| Blocks in one call | 32,768 |
+| Lines in the sidebar | 15 |
+| Rows in a menu | 6 |
+| Arguments of a command | 8 |
+| Items in one call | 10,000 |
+
+## 23. What plugins cannot do yet
+
+- Create Instances, reset worlds or work with more than one World in an Instance.
+- Open files or network connections.
+- Hold on to entities other than players. Use `server::run_command` with selectors.
+- Hear of fluids, pistons, fire, falling blocks, trampled crops or mobs that change blocks.
+- Hear of clicks in vanilla screens such as chests.
+- Offer commands to the console.
+
+Say what you need in an [issue](https://github.com/matyas-toth/atomicmc/issues).

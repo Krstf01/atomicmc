@@ -237,12 +237,17 @@ pub fn mark_sent(p: &mut ConnectedPlayer) {
     };
 }
 
-fn listed(p: &ConnectedPlayer) -> ListedPlayer<'_> {
-    ListedPlayer { uuid: p.uuid, name: &p.username, gamemode: p.gamemode, latency: p.ping.ms, properties: &p.properties, hat: p.client.hat() }
-}
-
 /// The player list entries of `players`.
-pub fn list_players<'a>(players: impl Iterator<Item = &'a ConnectedPlayer>, comp: Option<usize>) -> Bytes {
+pub fn list_players<'a>(rt: &TenantRuntime, players: impl Iterator<Item = &'a ConnectedPlayer>, comp: Option<usize>) -> Bytes {
+    let listed = |p: &'a ConnectedPlayer| ListedPlayer {
+        uuid: p.uuid,
+        name: &p.username,
+        shown: rt.decorated_name(p),
+        gamemode: p.gamemode,
+        latency: p.ping.ms,
+        properties: &p.properties,
+        hat: p.client.hat(),
+    };
     let l: Vec<ListedPlayer> = players.map(listed).collect();
     encode_player_info_add(&l, comp)
 }
@@ -272,6 +277,15 @@ pub fn ability_flags(gamemode: u8, flying: bool) -> u8 {
 }
 
 impl TenantRuntime {
+    /// Names in the list of players, after ranks changed.
+    pub(crate) fn refresh_names(&self, g: &TenantInner) {
+        let names: Vec<_> = g.players.values().map(|p| (p.uuid, self.decorated_name(p))).collect();
+        let packet = atomic_protocol::packets::encode_player_info_names(&names, self.compression);
+        for p in g.players.values() {
+            let _ = p.tx.try_send(packet.clone());
+        }
+    }
+
     /// `ServerEntity.sendChanges` of every player, once per tick.
     pub(crate) fn sync_players(&self, g: &mut TenantInner) {
         let comp = self.compression();
@@ -459,7 +473,7 @@ impl TenantRuntime {
     /// The game mode switcher (`ServerboundChangeGameModePacket`).
     pub fn handle_change_gamemode(&self, eid: i32, mode: i32) {
         let g = &mut *self.inner.lock();
-        if (0..4).contains(&mode) && g.players.get(&eid).is_some_and(|p| g.is_op(&p.username)) {
+        if (0..4).contains(&mode) && g.allows(eid, crate::permissions::GAME_MASTER) {
             self.set_gamemode(g, eid, mode as u8);
         }
     }

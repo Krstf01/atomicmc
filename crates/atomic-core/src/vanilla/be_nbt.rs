@@ -271,7 +271,7 @@ impl TenantRuntime {
                 _ => more.put("variant", Tag::String(v.into())),
             };
         }
-        let op = by.and_then(|e| g.players.get(&e)).is_some_and(|p| g.is_op(&p.username));
+        let op = by.is_some_and(|e| g.allows(e, crate::permissions::GAME_MASTER));
         if egg_kind(s).as_deref() == Some(view.type_name) && (op || !matches!(view.type_name, "falling_block" | "command_block_minecart" | "spawner_minecart")) {
             if let Some(Tag::Compound(d)) = super::traits::get(s, "entity_data").as_deref() {
                 super::nbt::merge_into(&mut more, d);

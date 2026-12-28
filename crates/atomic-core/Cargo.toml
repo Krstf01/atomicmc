@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 atomic-data = { path = "../atomic-data" }
+atomic-plugin-api = { path = "../atomic-plugin-api" }
 atomic-protocol = { path = "../atomic-protocol" }
 atomic-storage = { path = "../atomic-storage" }
 atomic-world = { path = "../atomic-world" }
@@ -22,6 +23,9 @@ serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+# The line with long support; it also builds with the Rust this project uses.
+wasmtime = { version = "36.0.25", default-features = false, features = ["cranelift", "parallel-compilation", "runtime"] }
 
 [dev-dependencies]
 backtrace = "0.3"
+wat = "1"

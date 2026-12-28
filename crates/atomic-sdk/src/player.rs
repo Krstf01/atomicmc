@@ -1,0 +1,161 @@
+use crate::rt::{ask, tell};
+use crate::{GameMode, Item, Moved, Operation, Player, PlayerInfo, Position, Result, Text, TransferError};
+use atomic_plugin_api::Request;
+
+/// What can be done with a [`Player`] who is in this Instance.
+///
+/// A [`Player`] is an id with a name, so it can be kept, stored and sent around. Whatever needs the player
+/// themselves fails with [`Gone`](crate::ErrorCode::Gone) once they left the Instance.
+pub trait PlayerExt {
+    /// Where the player is and how they are.
+    fn info(&self) -> Result<PlayerInfo>;
+
+    /// A line in the chat of this player.
+    fn tell(&self, text: impl Into<Text>);
+
+    /// A line above the hotbar.
+    fn action_bar(&self, text: impl Into<Text>);
+
+    /// Large text in the middle of the screen, for three seconds and a half.
+    fn title(&self, title: impl Into<Text>, subtitle: impl Into<Text>);
+
+    /// Play a sound to this player only, such as `entity.experience_orb.pickup`.
+    fn sound(&self, sound: &str);
+
+    /// Move the player within this Instance, also to another dimension.
+    fn teleport(&self, to: Position) -> Result<()>;
+
+    /// Send the player to a Service (`survival`) or a certain Instance (`survival/main`). The server checks bans,
+    /// the whitelist, free places and private destinations as it does for `/instance`. A plugin of an Instance or
+    /// Service also needs the destination under `transfers` in its configuration.
+    ///
+    /// The transfer begins at once. `.await` it in [`spawn`](crate::spawn) or
+    /// [`run_async`](crate::Command::run_async) to learn how it went. After `Ok` the player is no longer in this
+    /// Instance.
+    fn transfer(&self, destination: &str) -> Operation<Moved, TransferError>;
+
+    /// Whether the player has a permission in this Instance.
+    fn has(&self, permission: &str) -> bool;
+
+    fn kick(&self, reason: impl Into<Text>) -> Result<()>;
+
+    fn set_gamemode(&self, mode: GameMode) -> Result<()>;
+
+    /// Half hearts. 0 kills the player.
+    fn set_health(&self, health: f32) -> Result<()>;
+
+    /// From 0 to 20.
+    fn set_food(&self, food: i32) -> Result<()>;
+
+    /// The 41 slots of the player: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand.
+    fn inventory(&self) -> Result<Vec<Option<Item>>>;
+
+    /// What is in the main hand.
+    fn held_item(&self) -> Result<Option<Item>>;
+
+    /// Put something into one of the slots of [`inventory`](Self::inventory).
+    fn set_slot(&self, slot: u8, item: Option<Item>) -> Result<()>;
+
+    /// How many of these items the inventory has room for.
+    fn fits(&self, item: &Item) -> Result<u32>;
+
+    /// Put items into the inventory. Gives back how many did not fit.
+    fn give(&self, item: Item) -> Result<u32>;
+
+    /// Take items away that have this id and all of this data, as many as `count`. Takes nothing and gives back
+    /// `false` when there are not enough.
+    fn take(&self, item: Item) -> Result<bool>;
+
+    /// Show a list at the right edge of the screen, at most 15 lines. Only lines that changed are sent. It stays
+    /// until it is replaced, cleared, or the player leaves the Instance.
+    fn sidebar<T: Into<Text>>(&self, title: impl Into<Text>, lines: impl IntoIterator<Item = T>);
+
+    fn clear_sidebar(&self);
+}
+
+impl PlayerExt for Player {
+    fn info(&self) -> Result<PlayerInfo> {
+        ask(&Request::Player { player: self.id })
+    }
+
+    fn tell(&self, text: impl Into<Text>) {
+        tell(&Request::Tell { player: Some(self.id), text: text.into() });
+    }
+
+    fn action_bar(&self, text: impl Into<Text>) {
+        tell(&Request::ActionBar { player: self.id, text: text.into() });
+    }
+
+    fn title(&self, title: impl Into<Text>, subtitle: impl Into<Text>) {
+        let (title, subtitle) = (title.into(), subtitle.into());
+        tell(&Request::Title { player: self.id, title, subtitle, fade_in: 10, stay: 50, fade_out: 10 });
+    }
+
+    fn sound(&self, sound: &str) {
+        tell(&Request::Sound { player: self.id, sound: sound.into(), volume: 1.0, pitch: 1.0 });
+    }
+
+    fn teleport(&self, to: Position) -> Result<()> {
+        ask(&Request::Teleport { player: self.id, to })
+    }
+
+    fn transfer(&self, destination: &str) -> Operation<Moved, TransferError> {
+        Operation::start(&Request::Transfer { player: self.id, destination: destination.into() })
+    }
+
+    fn has(&self, permission: &str) -> bool {
+        ask(&Request::HasPermission { player: self.id, permission: permission.into() }).unwrap_or(false)
+    }
+
+    fn kick(&self, reason: impl Into<Text>) -> Result<()> {
+        ask(&Request::Kick { player: self.id, reason: reason.into() })
+    }
+
+    fn set_gamemode(&self, mode: GameMode) -> Result<()> {
+        ask(&Request::SetGameMode { player: self.id, mode })
+    }
+
+    fn set_health(&self, health: f32) -> Result<()> {
+        ask(&Request::SetHealth { player: self.id, health })
+    }
+
+    fn set_food(&self, food: i32) -> Result<()> {
+        ask(&Request::SetFood { player: self.id, food })
+    }
+
+    fn inventory(&self) -> Result<Vec<Option<Item>>> {
+        ask(&Request::Inventory { player: self.id })
+    }
+
+    fn held_item(&self) -> Result<Option<Item>> {
+        let slot = self.info()?.held_slot as usize;
+        Ok(self.inventory()?.into_iter().nth(slot).flatten())
+    }
+
+    fn set_slot(&self, slot: u8, item: Option<Item>) -> Result<()> {
+        ask(&Request::SetSlot { player: self.id, slot, item })
+    }
+
+    fn fits(&self, item: &Item) -> Result<u32> {
+        ask(&Request::Fits { player: self.id, item: item.clone() })
+    }
+
+    fn give(&self, item: Item) -> Result<u32> {
+        ask(&Request::Give { player: self.id, item })
+    }
+
+    fn take(&self, item: Item) -> Result<bool> {
+        let count = item.count;
+        let taken: u32 = ask(&Request::Take { player: self.id, item, all_or_nothing: true })?;
+        Ok(taken == count)
+    }
+
+    fn sidebar<T: Into<Text>>(&self, title: impl Into<Text>, lines: impl IntoIterator<Item = T>) {
+        let lines = lines.into_iter().map(Into::into).collect();
+        tell(&Request::Sidebar { player: self.id, title: title.into(), lines });
+    }
+
+    fn clear_sidebar(&self) {
+        tell(&Request::Sidebar { player: self.id, title: Text::default(), lines: Vec::new() });
+    }
+}

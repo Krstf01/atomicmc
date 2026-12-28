@@ -158,6 +158,10 @@ impl TenantRuntime {
         if p.client_wait > 0 || !self.can_harm(g, from.by, eid) || super::enchants::immune(&p.inventory.slots[8], tags) {
             return false;
         }
+        let kind = DAMAGE_SEMANTICS.get(dtype as usize).map_or("", |d| d.0);
+        let ignored = super::living::shrugs_off(&p.vitals, amount, dtype, matches!(p.gamemode, 1 | 3));
+        let Some(amount) = (if ignored { Some(amount) } else { self.may_hurt(g, eid, amount, kind, from.by) }) else { return false };
+        let Some(p) = g.players.get(&eid) else { return false };
         let dim = p.dimension;
         let used = if p.use_hand == 1 { 45 } else { 36 + p.held_slot as usize % 9 };
         // getItemBlockingWith, applyItemBlocking
@@ -171,7 +175,6 @@ impl TenantRuntime {
             let yaw = (p.yaw as f64).to_radians();
             if len < 1.0e-5 { std::f64::consts::FRAC_PI_2 } else { ((dx * -yaw.sin() + dz * yaw.cos()) / len).clamp(-1.0, 1.0).acos() }
         });
-        let kind = DAMAGE_SEMANTICS.get(dtype as usize).map_or("", |d| d.0);
         let parts = shield.as_ref().map(|s| s.against(kind, angle)).unwrap_or_default();
         let blocks = super::traits::held_back(&parts, amount) > 0.0;
         let armor = (player_attribute(p, "armor").floor() as f32, player_attribute(p, "armor_toughness") as f32);
@@ -222,6 +225,7 @@ impl TenantRuntime {
         }
         if r.health_lost > 0.0 {
             g.entity_event(Event::EntityDamage, eid, eid);
+            self.hurt(g, eid, r.health_lost, kind, from.by);
             let place = g.players.get(&eid).and_then(|p| super::death::fall_location(g, p));
             if let Some(p) = g.players.get_mut(&eid) {
                 let entry = super::death::CombatEntry {
@@ -463,5 +467,11 @@ impl TenantRuntime {
             self.award_xp_locked(g, dim, feet, xp);
         }
         g.to_watchers(eid, encode_entity_event(eid, 3, self.compression()));
+        self.player_died(g, eid, DAMAGE_SEMANTICS.get(dtype as usize).map_or("", |d| d.0), by);
+    }
+
+    /// The end of a player, by nobody's hand (`/kill`).
+    pub(crate) fn kill_player(&self, g: &mut TenantInner, eid: i32) {
+        self.damage_player_locked(g, eid, f32::MAX, super::cmd_entity::GENERIC_KILL, None);
     }
 }

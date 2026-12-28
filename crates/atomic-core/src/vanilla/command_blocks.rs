@@ -69,7 +69,7 @@ fn clock() -> String {
 
 /// How a player may touch them (`canUseGameMasterBlocks`).
 fn master(g: &TenantInner, eid: i32) -> bool {
-    g.players.get(&eid).is_some_and(|p| p.gamemode == 1 && g.is_op(&p.username))
+    g.players.get(&eid).is_some_and(|p| p.gamemode == 1 && g.allows(eid, crate::permissions::GAME_MASTER))
 }
 
 impl TenantInner {
@@ -303,7 +303,7 @@ impl TenantRuntime {
             let who = g.exec_source.as_ref().and_then(|s| s.entity);
             let name = who.and_then(|e| g.entity_view(e)).map_or(speaks, |v| v.display_name());
             let pkt = encode_system_chat_text(&Text::tr("chat.type.admin", vec![name, msg]).color("gray").flag("italic"), false, self.compression());
-            for p in g.players.values().filter(|p| g.is_op(&p.username)) {
+            for p in g.players.values().filter(|p| g.allows(p.entity_id, crate::permissions::HEARS_COMMANDS)) {
                 let _ = p.tx.try_send(pkt.clone());
             }
         }

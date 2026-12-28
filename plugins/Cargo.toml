@@ -1,0 +1,21 @@
+# The reference plugins. They only use the public SDK, like any other plugin.
+[workspace]
+resolver = "3"
+members = ["economy", "economy-api", "lobby-compass", "scoreboard", "shop", "spawn-protection", "tests", "tests/probe"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+atomic-sdk = { path = "../crates/atomic-sdk" }
+economy-api = { path = "economy-api" }
+serde = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

@@ -1,0 +1,795 @@
+//! Changing ranks, grants and rules, and who may do so.
+
+use super::book::{Assignment, Delegation, Holder, Rank, Restriction, Rule, Subject, matches};
+use super::{ADMIN, At, Book, DEFAULT, Decision, Found, MANAGE, Permissions, Place, Source, now};
+use uuid::Uuid;
+
+/// Who changes something.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Actor {
+    /// The console of the server, or whoever can start it. Nothing is out of its reach.
+    Console,
+    Player { id: Uuid, name: String },
+    /// Nobody: something ran out, or was carried over.
+    Server,
+}
+
+impl Actor {
+    fn name(&self) -> &str {
+        match self {
+            Actor::Console => "console",
+            Actor::Player { name, .. } => name,
+            Actor::Server => "server",
+        }
+    }
+}
+
+/// Somebody something is granted to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    /// Unknown when nobody has joined with this name and the server checks accounts.
+    pub id: Option<Uuid>,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    CreateRank { rank: String },
+    DeleteRank { rank: String },
+    AddParent { rank: String, parent: String },
+    RemoveParent { rank: String, parent: String },
+    Prefix { rank: String, prefix: String },
+    Suffix { rank: String, suffix: String },
+    Weight { rank: String, weight: i32 },
+    Grant { to: Target, rank: String, at: At, until: Option<u64> },
+    Revoke { from: Target, rank: String, at: At },
+    /// `allow` is `None` to take the rule away.
+    RankRule { rank: String, permission: String, allow: Option<bool>, at: At },
+    PlayerRule { player: Target, permission: String, allow: Option<bool>, at: At },
+    Restrict { permission: String, except: Vec<String> },
+    Unrestrict { permission: String },
+    Delegate { to: Holder, permission: String, at: At },
+    Undelegate { to: Holder, permission: String, at: At },
+}
+
+pub type Refused = String;
+
+pub fn valid_rank(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+}
+
+/// Lower case words with dots between them. A `*` can be the last one.
+pub fn valid_permission(name: &str) -> bool {
+    let words: Vec<&str> = name.split('.').collect();
+    let word = |w: &str| {
+        !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
+    };
+    name.len() <= 128
+        && words.iter().enumerate().all(|(i, w)| word(w) || *w == "*" && i + 1 == words.len())
+}
+
+impl Permissions {
+    pub fn target(&self, who: &str) -> Result<Target, Refused> {
+        match self.find(who) {
+            Some((id, name)) => Ok(Target { id: Some(id), name }),
+            None if crate::conn::valid_player_name(who) => Ok(Target { id: None, name: who.into() }),
+            None => Err(format!("{who} is no player name")),
+        }
+    }
+
+    /// Whether an actor may change everything.
+    pub fn manages(&self, actor: &Actor) -> bool {
+        match actor {
+            Actor::Console | Actor::Server => true,
+            Actor::Player { id, .. } => self.has(*id, MANAGE, None),
+        }
+    }
+
+    /// Whether an actor may change anything at all, and so sees `/rank` and `/perm`.
+    pub fn manages_something(&self, actor: &Actor) -> bool {
+        self.manages(actor)
+            || match actor {
+                Actor::Player { id, .. } => !self.delegations(*id).is_empty(),
+                _ => true,
+            }
+    }
+
+    fn delegations(&self, id: Uuid) -> Vec<Delegation> {
+        let book = self.book.read();
+        let ranks = book.network_ranks(id, now());
+        let mine = |d: &&Delegation| match &d.to {
+            Holder::Player(p) => *p == id,
+            Holder::Rank(r) => ranks.contains(r),
+        };
+        book.delegations.iter().filter(mine).cloned().collect()
+    }
+
+    fn within(&self, outer: &At, inner: &At) -> bool {
+        match (outer, inner) {
+            (At::Network, _) => true,
+            (At::Service(a), At::Service(b)) => a == b,
+            (At::Service(s), At::Instance(i)) => self.places.get(i).is_some_and(|p| p.service == *s),
+            (At::Instance(a), At::Instance(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// Refuse what an actor may not do. Those who do not manage everything can only hand out and take away what was
+    /// delegated to them, permissions a rank inherits included.
+    fn authorize(&self, actor: &Actor, change: &Change) -> Result<(), Refused> {
+        let Actor::Player { id, .. } = actor else { return Ok(()) };
+        if self.manages(actor) {
+            return Ok(());
+        }
+        let (target, at, permissions) = match change {
+            Change::Grant { to: player, rank, at, .. } | Change::Revoke { from: player, rank, at } => {
+                let book = self.book.read();
+                let ranks: Vec<String> = book.lineage(rank).into_iter().filter_map(|p| p.last().cloned()).collect();
+                let special = book.delegations.iter().any(|d| matches!(&d.to, Holder::Rank(r) if ranks.contains(r)))
+                    || book.restrictions.iter().any(|r| r.except.iter().any(|e| ranks.contains(e)));
+                if special {
+                    return Err(format!(
+                        "The rank {rank} comes with rights over other permissions. Only someone with {MANAGE} can hand it out"
+                    ));
+                }
+                let rules = ranks.iter().filter_map(|r| book.ranks.get(r)).flat_map(|r| &r.rules);
+                (player, at, rules.map(|r| r.permission.clone()).collect::<Vec<_>>())
+            }
+            Change::PlayerRule { player, permission, at, .. } => (player, at, vec![permission.clone()]),
+            _ => return Err(format!("You need {MANAGE} for the whole Network to do that")),
+        };
+        if target.id.is_some_and(|t| self.has(t, MANAGE, None)) {
+            return Err(format!("{} manages permissions, so you cannot change theirs", target.name));
+        }
+        let mine: Vec<Delegation> = self.delegations(*id).into_iter().filter(|d| self.within(&d.at, at)).collect();
+        if mine.is_empty() {
+            return Err(format!("You may not hand out permissions for {}", self.shown(at)));
+        }
+        let covered = |p: &String| mine.iter().flat_map(|d| &d.permissions).any(|d| matches(d, p));
+        match permissions.iter().find(|p| !covered(p)) {
+            Some(p) => Err(format!("You may not hand out {p} for {}", self.shown(at))),
+            None => Ok(()),
+        }
+    }
+
+    /// Change something. Gives back what happened, for people.
+    pub fn change(&self, actor: &Actor, change: Change) -> Result<String, Refused> {
+        self.authorize(actor, &change)?;
+        let mut book = self.book.write();
+        let mut next = book.clone();
+        let (did, line) = self.apply(&mut next, &change)?;
+        next.check()?;
+        self.save(&next);
+        *book = next;
+        self.changed(&book);
+        self.audit(actor, &line);
+        Ok(did)
+    }
+
+    /// What happened, and the command that does it.
+    fn apply(&self, book: &mut Book, change: &Change) -> Result<(String, String), Refused> {
+        fn rank<'a>(book: &'a mut Book, name: &str) -> Result<&'a mut Rank, Refused> {
+            book.ranks.get_mut(name).ok_or_else(|| format!("There is no rank {name}"))
+        }
+        fn subject<'a>(book: &'a mut Book, target: &Target) -> &'a mut Subject {
+            match target.id {
+                Some(id) => {
+                    book.players.entry(id).or_insert_with(|| Subject::of(&target.name))
+                }
+                None => book.waiting.entry(target.name.to_ascii_lowercase()).or_insert_with(|| Subject::of(&target.name)),
+            }
+        }
+        let valid = |permission: &str| match valid_permission(permission) {
+            true => Ok(()),
+            false => Err(format!("{permission:?} is no permission. Use lower case words with dots, such as shop.buy or shop.*")),
+        };
+        let word = |allow: Option<bool>| match allow {
+            Some(true) => "allow",
+            Some(false) => "deny",
+            None => "unset",
+        };
+        let outcome = match change {
+            Change::CreateRank { rank } => {
+                if !valid_rank(rank) {
+                    return Err("The name of a rank has lower case letters, digits, - and _".into());
+                }
+                if book.ranks.contains_key(rank) {
+                    return Err(format!("There is a rank {rank} already"));
+                }
+                book.ranks.insert(rank.clone(), Rank::default());
+                (format!("Created the rank {rank}"), format!("rank create {rank}"))
+            }
+            Change::DeleteRank { rank } => {
+                if [DEFAULT, ADMIN].contains(&rank.as_str()) {
+                    return Err(format!("The rank {rank} is built in"));
+                }
+                if book.ranks.remove(rank).is_none() {
+                    return Err(format!("There is no rank {rank}"));
+                }
+                book.ranks.values_mut().for_each(|r| r.parents.retain(|p| p != rank));
+                for s in book.players.values_mut().chain(book.waiting.values_mut()) {
+                    s.ranks.retain(|a| a.rank != *rank);
+                }
+                book.delegations.retain(|d| d.to != Holder::Rank(rank.clone()));
+                book.restrictions.iter_mut().for_each(|r| r.except.retain(|e| e != rank));
+                (format!("Deleted the rank {rank} and took it from everybody"), format!("rank delete {rank}"))
+            }
+            Change::AddParent { rank: name, parent } => {
+                rank(book, parent)?;
+                if let Some(path) = book.path(parent, name) {
+                    let circle: Vec<&str> = [name.as_str()].into_iter().chain(path.iter().map(String::as_str)).collect();
+                    return Err(format!("{name} would inherit from itself: {}", circle.join(" → ")));
+                }
+                let rank = rank(book, name)?;
+                if rank.parents.contains(parent) {
+                    return Err(format!("{name} inherits from {parent} already"));
+                }
+                rank.parents.push(parent.clone());
+                (format!("{name} inherits from {parent} now"), format!("rank parent add {name} {parent}"))
+            }
+            Change::RemoveParent { rank: name, parent } => {
+                let rank = rank(book, name)?;
+                let before = rank.parents.len();
+                rank.parents.retain(|p| p != parent);
+                if rank.parents.len() == before {
+                    return Err(format!("{name} does not inherit from {parent} directly"));
+                }
+                (format!("{name} no longer inherits from {parent}"), format!("rank parent remove {name} {parent}"))
+            }
+            Change::Prefix { rank: name, prefix } => {
+                rank(book, name)?.prefix.clone_from(prefix);
+                (format!("{name} has the prefix {prefix:?} now"), format!("rank prefix set {name} {prefix:?}"))
+            }
+            Change::Suffix { rank: name, suffix } => {
+                rank(book, name)?.suffix.clone_from(suffix);
+                (format!("{name} has the suffix {suffix:?} now"), format!("rank suffix set {name} {suffix:?}"))
+            }
+            Change::Weight { rank: name, weight } => {
+                rank(book, name)?.weight = *weight;
+                (format!("{name} weighs {weight} now"), format!("rank weight {name} {weight}"))
+            }
+            Change::Grant { to, rank: name, at, until } => {
+                rank(book, name)?;
+                let mut did = format!("{} has the rank {name} for {} now", to.name, self.shown(at));
+                let mut line = format!("rank grant {} {name} {}", to.name, self.flag(at));
+                if let Some(until) = until {
+                    let left = until.saturating_sub(now());
+                    did += &format!(", for {}", duration(left));
+                    line += &format!(" --for {}", duration(left));
+                }
+                if to.id.is_none() {
+                    did += ". Nobody has joined with this name yet; it goes to the first who does";
+                }
+                subject(book, to).grant(Assignment { rank: name.clone(), at: at.clone(), until: *until });
+                (did, line)
+            }
+            Change::Revoke { from, rank: name, at } => {
+                let s = subject(book, from);
+                let before = s.ranks.len();
+                s.ranks.retain(|a| (&a.rank, &a.at) != (name, at));
+                if s.ranks.len() == before {
+                    let other: Vec<_> = s.ranks.iter().filter(|a| a.rank == *name).map(|a| self.flag(&a.at)).collect();
+                    let hint = if other.is_empty() { String::new() } else { format!(". They have it with {}", other.join(" and ")) };
+                    return Err(format!("{} does not have the rank {name} for {}{hint}", from.name, self.shown(at)));
+                }
+                (
+                    format!("{} no longer has the rank {name} for {}", from.name, self.shown(at)),
+                    format!("rank revoke {} {name} {}", from.name, self.flag(at)),
+                )
+            }
+            Change::RankRule { rank: name, permission, allow, at } => {
+                valid(permission)?;
+                let rules = &mut rank(book, name)?.rules;
+                let did = self.set_rule(rules, name, permission, *allow, at)?;
+                (did, format!("perm rank {} {name} {permission} {}", word(*allow), self.flag(at)))
+            }
+            Change::PlayerRule { player, permission, allow, at } => {
+                valid(permission)?;
+                let rules = &mut subject(book, player).rules;
+                let did = self.set_rule(rules, &player.name, permission, *allow, at)?;
+                (did, format!("perm user {} {} {permission} {}", word(*allow), player.name, self.flag(at)))
+            }
+            Change::Restrict { permission, except } => {
+                valid(permission)?;
+                for name in except {
+                    rank(book, name)?;
+                }
+                book.restrictions.retain(|r| r.permission != *permission);
+                book.restrictions.push(Restriction { permission: permission.clone(), except: except.clone() });
+                let but = if except.is_empty() { String::new() } else { format!(", except with the rank {}", except.join(" or ")) };
+                (format!("Nobody can have {permission} on the Network now{but}"), format!("perm restrict add {permission} {}", except.join(" ")))
+            }
+            Change::Unrestrict { permission } => {
+                let before = book.restrictions.len();
+                book.restrictions.retain(|r| r.permission != *permission);
+                if book.restrictions.len() == before {
+                    return Err(format!("{permission} is not restricted"));
+                }
+                (format!("{permission} follows the other rules again"), format!("perm restrict remove {permission}"))
+            }
+            Change::Delegate { to, permission, at } => {
+                valid(permission)?;
+                let who = self.holder(book, to)?;
+                match book.delegations.iter_mut().find(|d| d.to == *to && d.at == *at) {
+                    Some(d) if d.permissions.contains(permission) => {
+                        return Err(format!("{who} may hand out {permission} for {} already", self.shown(at)));
+                    }
+                    Some(d) => d.permissions.push(permission.clone()),
+                    None => {
+                        book.delegations.push(Delegation { to: to.clone(), at: at.clone(), permissions: vec![permission.clone()] });
+                    }
+                }
+                (
+                    format!("{who} may hand out {permission} for {} now", self.shown(at)),
+                    format!("perm delegate add {who} {permission} {}", self.flag(at)),
+                )
+            }
+            Change::Undelegate { to, permission, at } => {
+                let who = self.holder(book, to)?;
+                let found = book.delegations.iter_mut().find(|d| d.to == *to && d.at == *at && d.permissions.contains(permission));
+                let Some(d) = found else {
+                    return Err(format!("{who} may not hand out {permission} for {} anyway", self.shown(at)));
+                };
+                d.permissions.retain(|p| p != permission);
+                book.delegations.retain(|d| !d.permissions.is_empty());
+                (
+                    format!("{who} may no longer hand out {permission} for {}", self.shown(at)),
+                    format!("perm delegate remove {who} {permission} {}", self.flag(at)),
+                )
+            }
+        };
+        // Whoever has nothing any more needs no entry.
+        book.players.retain(|_, s| !s.ranks.is_empty() || !s.rules.is_empty());
+        book.waiting.retain(|_, s| !s.ranks.is_empty() || !s.rules.is_empty());
+        Ok(outcome)
+    }
+
+    fn set_rule(&self, rules: &mut Vec<Rule>, who: &str, permission: &str, allow: Option<bool>, at: &At) -> Result<String, Refused> {
+        let place = self.shown(at);
+        let Some(allow) = allow else {
+            let before = rules.len();
+            rules.retain(|r| (r.permission.as_str(), &r.at) != (permission, at));
+            return match rules.len() == before {
+                true => Err(format!("{who} has no rule for {permission} in {place}")),
+                false => Ok(format!("{who} has no rule of their own for {permission} in {place} any more")),
+            };
+        };
+        Subject::set(rules, Rule { permission: permission.into(), allow, at: at.clone() });
+        Ok(format!("{who} is {} {permission} in {place} now", if allow { "allowed" } else { "denied" }))
+    }
+
+    fn holder(&self, book: &Book, to: &Holder) -> Result<String, Refused> {
+        match to {
+            Holder::Rank(r) if book.ranks.contains_key(r) => Ok(format!("rank {r}")),
+            Holder::Rank(r) => Err(format!("There is no rank {r}")),
+            Holder::Player(p) => {
+                let name = book.names.get(p).or_else(|| book.players.get(p).map(|s| &s.name));
+                Ok(format!("player {}", name.cloned().unwrap_or_else(|| p.to_string())))
+            }
+        }
+    }
+
+    /// Carry over what somebody had before there were ranks. Skips the checks of [`change`](Self::change).
+    pub fn carry_over(&self, changes: Vec<Change>) -> Result<(), Refused> {
+        changes.into_iter().try_for_each(|c| self.change(&Actor::Server, c).map(drop))
+    }
+
+    pub(super) fn audit(&self, actor: &Actor, what: &str) {
+        let mut entry = serde_json::json!({ "time": now(), "by": actor.name(), "did": what });
+        if let Actor::Player { id, .. } = actor {
+            entry["id"] = id.to_string().into();
+        }
+        self.disk.append(&self.folder.join("audit.jsonl"), format!("{entry}\n").into_bytes());
+        tracing::info!("{} {what}", actor.name());
+    }
+
+    /// The latest changes, the newest last.
+    pub fn history(&self, count: usize) -> Vec<String> {
+        self.disk.settle();
+        let text = std::fs::read_to_string(self.folder.join("audit.jsonl")).unwrap_or_default();
+        let lines: Vec<&str> = text.lines().collect();
+        lines[lines.len().saturating_sub(count)..]
+            .iter()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .map(|e| {
+                let ago = duration(now().saturating_sub(e["time"].as_u64().unwrap_or(0)));
+                format!("{ago} ago, {}: {}", e["by"].as_str().unwrap_or("?"), e["did"].as_str().unwrap_or("?"))
+            })
+            .collect()
+    }
+
+    /// Everything about a rank, for people.
+    pub fn describe_rank(&self, name: &str) -> Result<Vec<String>, Refused> {
+        let book = self.book.read();
+        let rank = book.ranks.get(name).ok_or_else(|| format!("There is no rank {name}"))?;
+        let mut out = vec![format!("Rank {name}, weight {}", rank.weight)];
+        if !rank.prefix.is_empty() || !rank.suffix.is_empty() {
+            out.push(format!("  shown as {}Name{}", rank.prefix, rank.suffix));
+        }
+        if !rank.parents.is_empty() {
+            out.push(format!("  inherits from {}", rank.parents.join(", ")));
+        }
+        out.extend(rank.rules.iter().map(|r| format!("  {}", self.rule(r))));
+        for d in book.delegations.iter().filter(|d| d.to == Holder::Rank(name.into())) {
+            out.push(format!("  may hand out {} for {}", d.permissions.join(", "), self.shown(&d.at)));
+        }
+        Ok(out)
+    }
+
+    /// What a player was given, for people.
+    pub fn describe_player(&self, target: &Target) -> Vec<String> {
+        let book = self.book.read();
+        let subject = match target.id {
+            Some(id) => book.players.get(&id),
+            None => book.waiting.get(&target.name.to_ascii_lowercase()),
+        };
+        let mut out = vec![target.name.clone() + &target.id.map_or(String::new(), |id| format!(" ({id})"))];
+        for a in subject.into_iter().flat_map(|s| &s.ranks) {
+            let until = a.until.map_or(String::new(), |t| format!(", for another {}", duration(t.saturating_sub(now()))));
+            out.push(format!("  rank {} for {}{until}", a.rank, self.shown(&a.at)));
+        }
+        out.push(format!("  rank {DEFAULT} for the Network, like everybody"));
+        out.extend(subject.into_iter().flat_map(|s| &s.rules).map(|r| format!("  {}", self.rule(r))));
+        for d in book.delegations.iter().filter(|d| target.id.is_some_and(|id| d.to == Holder::Player(id))) {
+            out.push(format!("  may hand out {} for {}", d.permissions.join(", "), self.shown(&d.at)));
+        }
+        out
+    }
+
+    fn rule(&self, r: &Rule) -> String {
+        format!("{} {} in {}", if r.allow { "allow" } else { "deny" }, r.permission, self.shown(&r.at))
+    }
+
+    pub fn describe_restrictions(&self) -> Vec<String> {
+        let book = self.book.read();
+        let line = |r: &Restriction| match r.except.is_empty() {
+            true => r.permission.clone(),
+            false => format!("{}, except with the rank {}", r.permission, r.except.join(" or ")),
+        };
+        book.restrictions.iter().map(line).collect()
+    }
+
+    pub fn describe_delegations(&self) -> Vec<String> {
+        let book = self.book.read();
+        let line = |d: &Delegation| {
+            let who = self.holder(&book, &d.to).unwrap_or_default();
+            format!("{who} may hand out {} for {}", d.permissions.join(", "), self.shown(&d.at))
+        };
+        book.delegations.iter().map(line).collect()
+    }
+
+    /// `/perm why`
+    pub fn explain(&self, target: &Target, permission: &str, place: Option<&Place>) -> Vec<String> {
+        let place_name = place.map_or_else(|| "the whole Network".into(), Place::address);
+        let Decision { winner, overruled } = self.decide(target.id.unwrap_or_default(), permission, place);
+        let verdict = if winner.allow { "allowed" } else { "denied" };
+        let mut out = vec![
+            format!("{} is {verdict} {permission} in {place_name}", target.name),
+            format!("Decided by: {}", self.reason(&winner, &target.name)),
+        ];
+        if !overruled.is_empty() {
+            out.push("It takes precedence over:".into());
+            out.extend(overruled.iter().map(|f| format!("- {}", self.reason(f, &target.name))));
+        }
+        out
+    }
+
+    fn reason(&self, f: &Found, who: &str) -> String {
+        let rule = format!("{} {}", if f.allow { "allow" } else { "deny" }, f.permission);
+        match &f.source {
+            Source::Direct => format!("{rule}, set on {who} for {}", self.shown(&f.at)),
+            Source::Rank { path, granted, until } => {
+                let owner = path.last().map_or("", String::as_str);
+                let mut out = format!("{rule}, from the rank {owner} for {}", self.shown(&f.at));
+                if path.len() > 1 {
+                    out += &format!(", inherited through {}", path.join(" → "));
+                }
+                if path[0] == DEFAULT {
+                    out += ", which everybody has";
+                } else {
+                    out += &format!(", granted for {}", self.shown(granted));
+                }
+                if let Some(until) = until {
+                    out += &format!(" for another {}", duration(until.saturating_sub(now())));
+                }
+                out
+            }
+            Source::Restriction => format!("the Network restricts {}, which no other rule can change", f.permission),
+            Source::Declared(plugin) => {
+                let who = if f.allow { "everybody" } else { "nobody" };
+                format!("no rule, and the plugin {plugin} gives it to {who} by default")
+            }
+            Source::Nothing => "no rule allows it".into(),
+        }
+    }
+}
+
+/// `1d12h`
+pub fn duration(seconds: u64) -> String {
+    let parts = [("d", seconds / 86400), ("h", seconds / 3600 % 24), ("m", seconds / 60 % 60), ("s", seconds % 60)];
+    let out: String = parts.iter().filter(|p| p.1 > 0).take(2).map(|p| format!("{}{}", p.1, p.0)).collect();
+    if out.is_empty() { "0s".into() } else { out }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::disk::Disk;
+    use std::sync::Arc;
+
+    struct Desk {
+        p: Permissions,
+        folder: std::path::PathBuf,
+    }
+
+    impl Drop for Desk {
+        fn drop(&mut self) {
+            self.p.settle();
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn place(service: &str, instance: &str) -> Place {
+        Place { id: format!("{service}.{instance}"), service: service.into(), instance: instance.into() }
+    }
+
+    fn open(folder: &std::path::Path, online: bool) -> Permissions {
+        let places = vec![place("survival", "main"), place("survival", "two"), place("lobby", "main")];
+        Permissions::open(folder, places, online, Arc::new(Disk::start().unwrap())).unwrap()
+    }
+
+    impl Desk {
+        fn new() -> Self {
+            let folder = std::env::temp_dir().join(format!("atomic-permissions-{}", Uuid::new_v4()));
+            Self { p: open(&folder, false), folder }
+        }
+
+        fn id(&self, name: &str) -> Uuid {
+            self.p.find(name).unwrap().0
+        }
+
+        fn by(&self, actor: &str, line: &str) -> Result<String, String> {
+            let actor = match actor {
+                "console" => Actor::Console,
+                name => Actor::Player { id: self.id(name), name: name.into() },
+            };
+            let w: Vec<&str> = line.split(' ').collect();
+            let at = |w: &[&str]| match w {
+                [.., "--service", s] => At::Service((*s).into()),
+                [.., "--instance", i] => At::Instance(i.replace('/', ".")),
+                _ => At::Network,
+            };
+            let who = |n: &str| self.p.target(n).unwrap();
+            let allow = |w: &str| match w {
+                "allow" => Some(true),
+                "deny" => Some(false),
+                _ => None,
+            };
+            let change = match w[..] {
+                ["create", rank] => Change::CreateRank { rank: rank.into() },
+                ["parent", rank, parent] => Change::AddParent { rank: rank.into(), parent: parent.into() },
+                ["grant", n, rank, ..] => Change::Grant { to: who(n), rank: rank.into(), at: at(&w), until: None },
+                ["revoke", n, rank, ..] => Change::Revoke { from: who(n), rank: rank.into(), at: at(&w) },
+                ["rank", a, rank, p, ..] => {
+                    Change::RankRule { rank: rank.into(), permission: p.into(), allow: allow(a), at: at(&w) }
+                }
+                ["user", a, n, p, ..] => Change::PlayerRule { player: who(n), permission: p.into(), allow: allow(a), at: at(&w) },
+                ["restrict", p, ref except @ ..] => {
+                    Change::Restrict { permission: p.into(), except: except.iter().map(|s| (*s).into()).collect() }
+                }
+                ["delegate", rank, p, ..] => Change::Delegate { to: Holder::Rank(rank.into()), permission: p.into(), at: at(&w) },
+                _ => panic!("{line}"),
+            };
+            self.p.change(&actor, change)
+        }
+
+        fn run(&self, lines: &str) {
+            for line in lines.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                self.by("console", line).unwrap();
+            }
+        }
+
+        fn has(&self, name: &str, permission: &str, at: &str) -> bool {
+            let place = self.p.place(at);
+            assert!(place.is_some() || at.is_empty());
+            self.p.has(self.id(name), permission, place)
+        }
+
+        fn why(&self, name: &str, permission: &str, at: &str) -> String {
+            self.p.explain(&self.p.target(name).unwrap(), permission, self.p.place(at)).join("\n")
+        }
+    }
+
+    const MODE: &str = "minecraft.command.gamemode";
+
+    #[test]
+    fn the_example_of_the_plan() {
+        let d = Desk::new();
+        d.run(&format!(
+            "create member
+             create moderator
+             parent moderator member
+             rank allow moderator {MODE}
+             grant Alice moderator --service survival
+             user deny Alice {MODE} --instance survival/main"
+        ));
+        assert!(!d.has("Alice", MODE, "survival/main"));
+        assert!(d.has("Alice", MODE, "survival/two"));
+        assert!(!d.has("Alice", MODE, "lobby/main") && !d.has("Alice", MODE, ""));
+        assert_eq!(
+            d.why("Alice", MODE, "survival/main"),
+            format!(
+                "Alice is denied {MODE} in survival/main\n\
+                 Decided by: deny {MODE}, set on Alice for Instance survival/main\n\
+                 It takes precedence over:\n\
+                 - allow {MODE}, from the rank moderator for Service survival, granted for Service survival"
+            )
+        );
+    }
+
+    #[test]
+    fn everybody_has_the_default_rank_and_admins_have_everything() {
+        let d = Desk::new();
+        assert!(d.has("Bob", "minecraft.command.list", "lobby/main") && d.has("Bob", super::super::SWITCH, ""));
+        assert!(!d.has("Bob", "minecraft.command.op", "lobby/main") && !d.has("Bob", "some.plugin", "lobby/main"));
+        d.run("grant Bob admin");
+        assert!(d.has("Bob", "minecraft.command.op", "lobby/main") && d.has("Bob", "some.plugin", ""));
+        d.run("revoke Bob admin");
+        assert!(!d.has("Bob", "minecraft.command.op", "lobby/main"));
+    }
+
+    #[test]
+    fn ties_go_to_the_player_and_then_to_no() {
+        let d = Desk::new();
+        d.run("create a\ncreate b\nrank allow a x.y\nrank deny b x.*\ngrant Bob a\ngrant Bob b");
+        assert!(!d.has("Bob", "x.y", "lobby/main"));
+        d.run("user allow Bob x.y");
+        assert!(d.has("Bob", "x.y", "lobby/main"));
+        // A narrower rule of a rank beats a wider one of the player.
+        d.run("rank deny a x.y --service lobby");
+        assert!(!d.has("Bob", "x.y", "lobby/main") && d.has("Bob", "x.y", "survival/main"));
+    }
+
+    #[test]
+    fn inheritance_has_no_circles_and_is_explained() {
+        let d = Desk::new();
+        d.run("create a\ncreate b\ncreate c\ncreate d\nparent a b\nparent b c\nparent a d\nparent d c\nrank allow c x\ngrant Bob a");
+        assert!(d.has("Bob", "x", ""));
+        assert!(d.why("Bob", "x", "").contains("from the rank c for the Network, inherited through a → b → c"));
+        assert_eq!(d.by("console", "parent c a").unwrap_err(), "c would inherit from itself: c → a → b → c");
+        assert!(d.by("console", "parent a a").is_err());
+        assert!(d.by("console", "parent a nobody").is_err());
+        assert!(d.has("Bob", "x", ""));
+    }
+
+    #[test]
+    fn restrictions_beat_local_rules() {
+        let d = Desk::new();
+        d.run("create staff\ngrant Eve staff\ngrant Bob staff --service lobby\ngrant Root admin");
+        d.run("user allow Bob x --instance lobby/main\nuser allow Eve x\nuser allow Root x\nrestrict x staff");
+        assert!(!d.has("Bob", "x", "lobby/main"), "the rank has to be for the whole Network");
+        assert!(d.has("Eve", "x", "lobby/main") && !d.has("Root", "x", "lobby/main"));
+        let why = d.why("Bob", "x", "lobby/main");
+        assert!(why.contains("Decided by: the Network restricts x") && why.contains("- allow x, set on Bob for Instance lobby/main"), "{why}");
+    }
+
+    #[test]
+    fn grants_run_out() {
+        let d = Desk::new();
+        d.run("create vip\nrank allow vip fly");
+        let grant = |until| Change::Grant { to: d.p.target("Bob").unwrap(), rank: "vip".into(), at: At::Network, until };
+        d.p.change(&Actor::Console, grant(Some(now() + 1))).unwrap();
+        assert!(d.has("Bob", "fly", ""));
+        let epoch = d.p.epoch();
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        assert_ne!(d.p.epoch(), epoch);
+        assert!(!d.has("Bob", "fly", ""));
+        assert!(d.p.history(1)[0].contains("it ran out"));
+    }
+
+    #[test]
+    fn delegates_only_hand_out_what_they_were_given() {
+        let d = Desk::new();
+        d.run(&format!(
+            "create helper
+             create mod
+             create builder
+             parent mod helper
+             rank allow helper shop.refund
+             rank allow mod {MODE}
+             rank allow builder minecraft.command.fill
+             grant Mia mod --network
+             grant Root admin
+             delegate mod shop.* --service survival
+             delegate mod {MODE} --service survival"
+        ));
+        assert!(d.p.manages_something(&Actor::Player { id: d.id("Mia"), name: "Mia".into() }));
+        assert!(!d.p.manages_something(&Actor::Player { id: d.id("Bob"), name: "Bob".into() }));
+        d.by("Mia", "grant Bob helper --instance survival/two").unwrap();
+        d.by("Mia", "user deny Bob shop.sell --service survival").unwrap();
+        d.by("Mia", "revoke Bob helper --instance survival/two").unwrap();
+        for (line, why) in [
+            ("grant Bob helper", "for the Network"),
+            ("grant Bob helper --service lobby", "for Service lobby"),
+            ("grant Bob builder --service survival", "minecraft.command.fill"),
+            // It would pass on the right to hand things out.
+            ("grant Bob mod --service survival", "rights over other permissions"),
+            ("grant Bob admin --service survival", "hand out *"),
+            ("user allow Bob minecraft.command.op --service survival", "minecraft.command.op"),
+            ("user allow Bob * --service survival", "hand out *"),
+            ("user deny Root shop.sell --service survival", "Root manages permissions"),
+            ("rank allow helper shop.free", "need atomicmc.permissions.manage"),
+            ("create friends", "need atomicmc.permissions.manage"),
+        ] {
+            let refused = d.by("Mia", line).unwrap_err();
+            assert!(refused.contains(why), "{line}: {refused}");
+        }
+        assert!(d.by("Bob", "grant Bob helper --service survival").is_err());
+    }
+
+    #[test]
+    fn a_grant_for_one_place_does_not_manage_permissions() {
+        let d = Desk::new();
+        d.run("grant Bob admin --service survival");
+        assert!(d.has("Bob", MANAGE, "survival/main"));
+        assert!(d.by("Bob", "grant Bob admin").is_err());
+        assert!(d.by("Bob", "grant Eve admin --service survival").is_err());
+    }
+
+    #[test]
+    fn it_is_all_there_after_a_restart() {
+        let d = Desk::new();
+        d.run("create a\nrank allow a x --service lobby\ngrant Bob a\nrestrict y");
+        d.p.settle();
+        let again = open(&d.folder, false);
+        assert_eq!(*again.book.read(), *d.p.book.read());
+        assert!(again.has(d.id("Bob"), "x", again.place("lobby/main")));
+        std::fs::write(d.folder.join("permissions.json"), "{").unwrap();
+        let places = Vec::new();
+        assert!(Permissions::open(&d.folder, places, false, Arc::new(Disk::start().unwrap())).is_err());
+    }
+
+    #[test]
+    fn unknown_names_get_theirs_when_they_join() {
+        let folder = std::env::temp_dir().join(format!("atomic-permissions-{}", Uuid::new_v4()));
+        let d = Desk { p: open(&folder, true), folder };
+        let target = d.p.target("Carol").unwrap();
+        assert_eq!(target.id, None);
+        let grant = Change::Grant { to: target, rank: "admin".into(), at: At::Network, until: None };
+        assert!(d.p.change(&Actor::Console, grant).unwrap().contains("the first who does"));
+        let id = Uuid::new_v4();
+        assert!(!d.p.has(id, "x", None));
+        d.p.joined(id, "CAROL");
+        assert!(d.p.has(id, "x", None));
+        assert_eq!(d.p.find("carol"), Some((id, "CAROL".into())));
+    }
+
+    #[test]
+    fn the_heaviest_rank_is_shown() {
+        let d = Desk::new();
+        d.run("create vip\ncreate mod\ngrant Bob vip\ngrant Bob mod --service lobby");
+        let set = |rank: &str, weight, prefix: &str| {
+            d.p.change(&Actor::Console, Change::Weight { rank: rank.into(), weight }).unwrap();
+            d.p.change(&Actor::Console, Change::Prefix { rank: rank.into(), prefix: prefix.into() }).unwrap();
+        };
+        set("vip", 5, "&6VIP ");
+        set("mod", 9, "[&aMod&r] ");
+        let shown = |at| d.p.shown_rank(d.id("Bob"), d.p.place(at));
+        assert_eq!((shown("survival/main").name.as_str(), shown("lobby/main").name.as_str()), ("vip", "mod"));
+        assert_eq!(shown("survival/main").prefix.to_json(), r#"{"text":"VIP ","color":"gold"}"#);
+        assert_eq!(shown("lobby/main").prefix.plain(), "[Mod] ");
+        assert_eq!(d.p.shown_rank(d.id("Eve"), None).name, "default");
+    }
+
+    #[test]
+    fn names_of_permissions() {
+        for good in ["*", "a", "a.b", "a.*", "shop.buy-1_x.*"] {
+            assert!(valid_permission(good), "{good}");
+        }
+        for bad in ["", "A", "a..b", ".a", "a.", "*.a", "a*", "a b", "a.**"] {
+            assert!(!valid_permission(bad), "{bad}");
+        }
+        assert!(matches("a.*", "a.b.c") && !matches("a.*", "a") && !matches("a.*", "ab.c") && matches("*", "a"));
+    }
+}

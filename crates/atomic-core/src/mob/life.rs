@@ -409,6 +409,7 @@ impl TenantRuntime {
         if g.mobs[idx].sleeping().is_some() {
             self.mob_wakes(g, idx);
         }
+        self.entity_died(g, g.mobs[idx].entity_id, attacker);
         let mut dead = g.mobs.remove(idx);
         if super::raids::is_raider(dead.def().name) {
             self.raider_died(g, &dead, attacker);

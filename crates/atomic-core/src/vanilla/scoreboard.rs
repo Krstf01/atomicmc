@@ -228,6 +228,12 @@ impl Scoreboard {
         out
     }
 
+    /// Show again what belongs into the sidebar, if anything does.
+    pub fn sidebar_packet(&self, comp: Option<usize>) -> Option<Bytes> {
+        let (slot, name) = self.slots.iter().find(|s| s.0 == 1)?;
+        Some(Self::slot_packet(*slot, name, comp))
+    }
+
     /// `PlayerList.updateEntireScoreboard`: what a new client has to know.
     pub fn join_packets(&self, comp: Option<usize>) -> Vec<Bytes> {
         let mut seen: Vec<&str> = Vec::new();

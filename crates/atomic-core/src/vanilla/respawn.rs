@@ -662,6 +662,9 @@ impl TenantRuntime {
             self.changed_dimension(g, eid, from, at);
         }
         self.update_sleeping_players(g);
+        if !won {
+            self.respawned(g, eid);
+        }
     }
 
     /// `PlayerList.sendLevelInfo`
@@ -687,17 +690,6 @@ impl TenantRuntime {
         out.push(encode_ticking_state(g.tick_rate.tickrate, g.tick_rate.frozen, comp));
         out.push(encode_ticking_step(g.tick_rate.frozen_ticks_to_run, comp));
         out
-    }
-
-    /// `PlayerList.sendPlayerPermissionLevel`
-    pub(crate) fn permission_packets(&self, g: &TenantInner, p: &crate::tenant::ConnectedPlayer) -> [bytes::Bytes; 2] {
-        let op = g.is_op(&p.username);
-        let commands = if p.network_operator {
-            self.assets.network_commands(op)
-        } else {
-            self.assets.commands(op)
-        };
-        [encode_entity_event(p.entity_id, if op { 28 } else { 24 }, self.compression), commands]
     }
 
     /// `PlayerList.sendAllPlayerInfo` and the active effects.

@@ -592,6 +592,8 @@ pub type ProfileProperties = Vec<(String, String, Option<String>)>;
 pub struct ListedPlayer<'a> {
     pub uuid: Uuid,
     pub name: &'a str,
+    /// How the list shows the name, when it is not just the name.
+    pub shown: Option<crate::text::Text>,
     pub gamemode: u8,
     /// Milliseconds.
     pub latency: i32,
@@ -620,7 +622,10 @@ pub fn encode_player_info_add(players: &[ListedPlayer], compression: Option<usiz
             w.write_varint(p.gamemode as i32);
             w.write_bool(true); // listed
             w.write_varint(p.latency);
-            w.write_bool(false); // display name
+            w.write_bool(p.shown.is_some());
+            if let Some(name) = &p.shown {
+                name.write_nbt(w);
+            }
             w.write_varint(0); // list order
             w.write_bool(p.hat);
         }
@@ -635,6 +640,21 @@ pub fn encode_player_info_latency(players: &[(Uuid, i32)], compression: Option<u
         for (uuid, ms) in players {
             w.write_uuid(*uuid);
             w.write_varint(*ms);
+        }
+    })
+}
+
+/// `PlayerInfoUpdate` with only `UPDATE_DISPLAY_NAME` (0x20).
+pub fn encode_player_info_names(players: &[(Uuid, Option<crate::text::Text>)], compression: Option<usize>) -> Bytes {
+    build_packet(play_cb::PLAYER_INFO_UPDATE, compression, |w| {
+        w.write_u8(0x20);
+        w.write_varint(players.len() as i32);
+        for (uuid, name) in players {
+            w.write_uuid(*uuid);
+            w.write_bool(name.is_some());
+            if let Some(name) = name {
+                name.write_nbt(w);
+            }
         }
     })
 }

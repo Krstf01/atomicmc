@@ -1,0 +1,317 @@
+//! Only for the tests of AtomicMC: tries every part of the SDK, and says what came of it. It is no example of style.
+
+use atomic_sdk::prelude::*;
+use atomic_sdk::{Before, fail};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+    /// Crash in the setup.
+    broken: bool,
+    /// Register this command as well.
+    extra_command: Option<String>,
+    /// Multiply all damage players take.
+    damage: Option<f32>,
+    /// A block at whose breaking the plugin crashes.
+    crash_on: Option<String>,
+}
+
+pub const ECHO: Export<String, String> = Export::new("probe", "echo");
+const LOOP: Export<String, String> = Export::new("other", "echo");
+
+#[derive(Clone)]
+struct Warp {
+    name: &'static str,
+    x: f64,
+}
+
+fn debug<T: std::fmt::Debug>(r: Result<T>) -> String {
+    match r {
+        Ok(v) => format!("ok {v:?}"),
+        Err(e) => format!("error {:?}: {}", e.code, e.message),
+    }
+}
+
+fn hear<E: atomic_sdk::HasAfter + std::fmt::Debug>(app: &mut App, log: &Rc<RefCell<Vec<String>>>) {
+    let log = log.clone();
+    app.after::<E>(move |e| log.borrow_mut().push(format!("{e:?}")));
+}
+
+fn setup(app: &mut App) -> Result<()> {
+    let config: Config = app.config()?;
+    if config.broken {
+        panic!("broken on purpose");
+    }
+    app.permission("probe.secret", "For the tests", Access::Granted);
+    let here = app.instance().address();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    hear::<BlockBreak>(app, &log);
+    hear::<BlockPlace>(app, &log);
+    hear::<BlockUse>(app, &log);
+    hear::<ItemUse>(app, &log);
+    hear::<ItemDrop>(app, &log);
+    hear::<PlayerDamage>(app, &log);
+    hear::<Chat>(app, &log);
+    hear::<EntityDeath>(app, &log);
+    hear::<PlayerDeath>(app, &log);
+    hear::<PlayerRespawn>(app, &log);
+    hear::<PlayerJoin>(app, &log);
+    hear::<PlayerLeave>(app, &log);
+
+    app.before::<Chat>(|e| {
+        if e.message == "secret" {
+            e.deny("Do not say that");
+        } else if e.message.contains("duck") {
+            e.message = e.message.replace("duck", "****");
+        }
+    });
+    app.before::<PlayerCommand>(|e| {
+        if e.line.starts_with("me ") {
+            e.deny("No /me here");
+        }
+    });
+    app.before::<BlockPlace>(|e| {
+        if e.block.is("tnt") || e.block.is("lava") {
+            e.deny(format!("No {} here", e.block.name()));
+        }
+    });
+    app.before::<EntityAttack>(|e: &mut Before<EntityAttack>| {
+        if e.entity.is("cow") {
+            e.deny("Leave the cow alone");
+        }
+    });
+    app.before::<EntityUse>(|e| {
+        if e.entity.is("minecraft:villager") {
+            e.deny("Closed today");
+        }
+    });
+    if let Some(block) = config.crash_on {
+        app.before::<BlockBreak>(move |e| assert!(!e.block.is(&block), "crash on purpose at {}", e.pos));
+    }
+    let tried = Rc::new(RefCell::new(String::new()));
+    if let Some(factor) = config.damage {
+        let tried = tried.clone();
+        app.before::<PlayerDamage>(move |e| {
+            // Changing the game in the middle of a fight has to be refused.
+            *tried.borrow_mut() = debug(server::run_command("kill @e[type=!player]"));
+            if factor == 0.0 {
+                e.deny_silently();
+            } else {
+                e.amount *= factor;
+            }
+        });
+    }
+
+    let ticks = Rc::new(Cell::new(0));
+    let count = ticks.clone();
+    app.every(10, move || count.set(count.get() + 1));
+
+    app.export(&ECHO, |caller, text| Ok(format!("{text} for {} at {:?} in {}", caller.plugin, caller.scope, caller.instance)));
+    let slow = app.job("slow", |(ms, text): (u64, String)| {
+        server::sleep_ms(ms);
+        let shot = server::snapshot()?;
+        let world = debug(Dimension::Overworld.block(BlockPos::default()));
+        let echo = debug(ECHO.call(&text));
+        Ok(format!("{} players in {}; {world}; {echo}", shot.players.len(), shot.instance.address()))
+    });
+    let fails = app.job("fails", |()| -> Result<()> { fail("the job failed on purpose") });
+    let place = here.clone();
+    app.on_message("greet", move |from, text: String| {
+        server::broadcast(format!("{from} says {text}"));
+        Ok(format!("{} heard {text}", place))
+    });
+    app.on_stop(|| {
+        let _ = storage::set("stopped", &true);
+    });
+
+    if let Some(name) = &config.extra_command {
+        app.command(name).run(|cx, ()| cx.reply("extra"));
+    }
+    app.command("warp")
+        .arg(arg::choice_by(
+            "warp",
+            |sender| {
+                let mut all = vec![Warp { name: "mine", x: 5.5 }, Warp { name: "farm", x: -5.5 }];
+                all.extend(sender.has("probe.secret").then_some(Warp { name: "vault", x: 9.5 }));
+                Ok(all)
+            },
+            |w: &Warp| w.name.into(),
+        ))
+        .run(|cx, (warp,)| {
+            let at = cx.player.info()?.position;
+            cx.player.teleport(Position { x: warp.x, ..at })
+        });
+
+    app.command("probe").alias("pb").about("Try something").group(|p| {
+        let said = log.clone();
+        p.command("log").run(move |cx, ()| {
+            for line in said.borrow_mut().drain(..) {
+                cx.reply(line);
+            }
+        });
+        p.command("ticks").run(move |cx, ()| cx.reply(format!("ticks {}", ticks.get())));
+        p.command("tried").run(move |cx, ()| cx.reply(tried.borrow().clone()));
+        p.command("secret").permission("probe.secret").run(|cx, ()| cx.reply("you found it"));
+        p.command("reach").run(|cx, ()| {
+            let names = |r: Result<Vec<atomic_sdk::InstanceInfo>>| {
+                debug(r.map(|l| l.into_iter().map(|i| format!("{}/{}:{}", i.service, i.instance, i.players)).collect::<Vec<_>>()))
+            };
+            cx.reply(format!("instances {}", names(network::instances())));
+            let players = network::players().map(|l| l.into_iter().map(|p| format!("{}@{}", p.player.name, p.instance)).collect::<Vec<_>>());
+            cx.reply(format!("players {}", debug(players)));
+        });
+        p.command("send").arg(arg::word("instance")).arg(arg::text("text")).run_async(|cx, (to, text)| async move {
+            let answer: Result<String> = network::send(&to, "greet", &text).await;
+            cx.reply(format!("answer {}", debug(answer)));
+        });
+        p.command("go").arg(arg::word("to")).run_async(|cx, (to,)| async move {
+            let result = cx.player.transfer(&to).await;
+            storage::set("went", &format!("{result:?}"))?;
+            cx.reply(format!("transfer {result:?}"));
+            Ok(())
+        });
+        p.command("twice").arg(arg::word("a")).arg(arg::word("b")).run_async(|cx, (a, b)| async move {
+            let _first = cx.player.transfer(&a);
+            let second = cx.player.transfer(&b).await;
+            storage::set("went", &format!("{second:?}"))
+        });
+        p.command("went").run(|cx, ()| {
+            cx.reply(debug(storage::get::<String>("went")));
+        });
+        p.command("stopped").run(|cx, ()| cx.reply(debug(storage::get::<bool>("stopped"))));
+        p.command("job").arg(arg::integer("ms").min(0)).run_async(move |cx, (ms,)| {
+            let slow = slow.clone();
+            async move {
+                let result = slow.run((ms as u64, "hi".into())).await;
+                cx.reply(format!("job {}", debug(result)));
+            }
+        });
+        p.command("badjob").run_async(move |cx, ()| {
+            let fails = fails.clone();
+            async move { cx.reply(format!("job {}", debug(fails.run(()).await))) }
+        });
+        p.command("wait").arg(arg::integer("ticks").min(1).max(1000)).run_async(|cx, (ticks,)| async move {
+            let before = server::stats().tick;
+            wait(ticks as u32).await;
+            cx.reply(format!("waited {}", server::stats().tick - before));
+        });
+        p.command("count").run(|cx, ()| {
+            let n = storage::transaction(|tx| {
+                let n: u64 = tx.get("count")?.unwrap_or(0) + 1;
+                tx.set("count", &n)?;
+                Ok(n)
+            })?;
+            cx.reply(format!("count {n}"));
+            Ok(())
+        });
+        p.command("keys").run(|cx, ()| {
+            for (key, value) in [("a/1", 1), ("a/2", 2), ("b/1", 3)] {
+                storage::set(key, &value)?;
+            }
+            storage::remove("a/2")?;
+            storage::set("a/3", &4)?;
+            cx.reply(format!("{:?} {:?}", storage::keys("a/")?, storage::all::<i32>("a/")?));
+            Ok(())
+        });
+        p.command("echo").arg(arg::text("text")).run(|cx, (text,)| cx.reply(debug(ECHO.call(&text))));
+        p.command("nobody").run(|cx, ()| {
+            cx.reply(debug(LOOP.call(&"x".into())));
+            cx.reply(debug(Export::<(), ()>::new("probe", "nothing").call(&())));
+        });
+        p.command("crash").run(|_, ()| -> () { panic!("crash on purpose") });
+        p.command("spin").run(|_, ()| -> () {
+            loop {
+                std::hint::black_box(0);
+            }
+        });
+        p.command("fail").run(|_, ()| -> Result<()> { fail("this failed on purpose") });
+        p.command("args")
+            .arg(arg::integer("n").min(1).max(5))
+            .arg(arg::choice("mode", ["easy", "hard"]))
+            .arg(arg::duration("time"))
+            .arg(arg::block("block"))
+            .arg(arg::item("item"))
+            .arg(arg::player("who").optional())
+            .arg(arg::decimal("x").optional())
+            .run(|cx, (n, mode, time, block, item, who, x)| {
+                cx.reply(format!("{n} {mode} {time:?} {block} {item} {:?} {x:?}", who.map(|w| w.name)));
+            });
+        p.command("at").arg(arg::block_pos("pos")).arg(arg::dimension("dimension").optional()).run(|cx, (pos, d)| {
+            cx.reply(format!("{pos} {d:?} {}", debug(d.unwrap_or_default().block(pos))));
+        });
+        p.command("build").run(|cx, ()| {
+            let at = cx.player.info()?.position.block().offset(2, 0, 2);
+            let area = Area::new(at, at.offset(2, 1, 2));
+            let filled = Dimension::Overworld.fill(area, "stone")?;
+            let changed = Dimension::Overworld.set_block(at, "oak_log[axis=x]")?;
+            let read = Dimension::Overworld.read(area)?;
+            cx.reply(format!("{filled} {changed} {:?} {}", read.palette, read.get(at.offset(1, 1, 1)).is_some_and(|b| b.is("stone"))));
+            let far = Area::new(at, at.offset(100, 100, 100));
+            cx.reply(debug(Dimension::Overworld.fill(far, "stone")));
+            cx.reply(debug(Dimension::Overworld.set_block(at, "stoone")));
+            Ok(())
+        });
+        p.command("items").run(|cx, ()| {
+            let sword = Item::new("diamond_sword").name(Text::new("Biter").red()).component("enchantments", "{sharpness:5}").with_data("owner", &cx.player.name);
+            let left = cx.player.give(sword)?;
+            let pearls = cx.player.give(Item::new("ender_pearl").count(20))?;
+            let held = cx.player.inventory()?.into_iter().flatten().find(|i| i.is("diamond_sword"));
+            let owner = held.as_ref().and_then(|i| i.data("owner")).unwrap_or("nobody").to_string();
+            let wrong = cx.player.take(Item::new("diamond_sword").with_data("owner", "Somebody"))?;
+            let many = cx.player.take(Item::new("ender_pearl").count(21))?;
+            let some = cx.player.take(Item::new("ender_pearl").count(17))?;
+            let fits = cx.player.fits(&Item::new("dirt").count(9999))?;
+            cx.reply(format!("{left} {pearls} {owner} {wrong} {many} {some} {fits}"));
+            cx.reply(debug(cx.player.give(Item::new("nonsense"))));
+            cx.reply(debug(cx.player.give(Item::new("stone").component("lore", "{{"))));
+            Ok(())
+        });
+        p.command("show").run(|cx, ()| {
+            cx.player.action_bar(Text::new("above").gold());
+            cx.player.title("Big", Text::new("small").italic(true));
+            cx.player.sound("entity.pig.ambient");
+            cx.player.sidebar("Side", ["one", "two", "three"]);
+            cx.player.sidebar("Side", ["one", "2"]);
+        });
+        p.command("hide").run(|cx, ()| cx.player.clear_sidebar());
+        p.command("life").run(|cx, ()| {
+            cx.player.set_health(7.0)?;
+            cx.player.set_food(9)?;
+            cx.player.set_gamemode(GameMode::Creative)?;
+            let info = cx.player.info()?;
+            cx.reply(format!("{} {} {:?} {}", info.health, info.food, info.gamemode, info.rank.name));
+            Ok(())
+        });
+        p.command("die").run(|cx, ()| cx.player.set_health(0.0));
+        p.command("kick").run(|cx, ()| cx.player.kick("Out with you"));
+        p.command("nether").run(|cx, ()| cx.player.teleport(Position::new(Dimension::TheNether, 0.5, 100.0, 0.5)));
+        p.command("vanilla").arg(arg::text("line")).run(|cx, (line,)| cx.reply(debug(server::run_command(&line))));
+        p.command("menu").run(|cx, ()| {
+            let clicks = Rc::new(Cell::new(0));
+            let who = cx.player.clone();
+            Menu::new("Probe")
+                .rows(1)
+                .button(0, Item::new("stone"), move |c| {
+                    clicks.set(clicks.get() + 1);
+                    c.menu.set(1, Some(Item::new("dirt").count(clicks.get())));
+                    c.player.tell(format!("{:?} {}", c.click, clicks.get()));
+                })
+                .button(8, Item::new("barrier"), |c| c.menu.close())
+                .on_close(move |_| who.tell("closed"))
+                .show(&cx.player)?;
+            Ok(())
+        });
+        p.command("remember").run(|cx, ()| {
+            // What a copy keeps in memory belongs to its Instance.
+            thread_local!(static SEEN: Cell<u32> = const { Cell::new(0) });
+            SEEN.with(|s| s.set(s.get() + 1));
+            cx.reply(format!("seen {}", SEEN.with(Cell::get)));
+        });
+    });
+    info!("ready in {here}");
+    Ok(())
+}
+
+atomic_sdk::plugin!(setup);

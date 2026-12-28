@@ -305,6 +305,11 @@ impl TenantRuntime {
             let _ = g.players[&eid].tx.try_send(encode_block_update(pos, st as i32, comp));
             return false;
         }
+        if !self.may_break(g, eid, pos, st) {
+            g.undo_on_client(eid, pos, 0, comp);
+            return false;
+        }
+        self.broke(g, eid, pos, st);
         self.will_destroy(g, dim, pos, st, creative, eid, interner);
         self.unpack_loot(g, dim, pos, Some(eid));
         let Some((old, ev)) = g.world_for_mut(dim).set_block_with_events(pos, blocks::AIR, tick, interner) else { return false };

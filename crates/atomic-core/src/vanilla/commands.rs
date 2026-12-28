@@ -133,7 +133,7 @@ impl TenantRuntime {
             let admin = Text::tr("chat.type.admin", vec![name, msg]).color("gray").flag("italic");
             let pkt = encode_system_chat_text(&admin, false, comp);
             for (eid, p) in g.players.iter() {
-                if *eid != src && g.is_op(&p.username) {
+                if *eid != src && g.allows(*eid, crate::permissions::HEARS_COMMANDS) {
                     let _ = p.tx.try_send(pkt.clone());
                 }
             }
@@ -195,13 +195,12 @@ impl TenantRuntime {
             return false;
         };
         let args: Vec<&str> = toks.iter().skip(1).map(String::as_str).collect();
-        // Commands of permission level 0; the rest does not exist for others than operators.
-        let open = matches!(root, "list" | "me" | "msg" | "tell" | "w" | "teammsg" | "tm" | "trigger" | "random" | "help");
+        // A command somebody may not use does not exist for them.
         let allowed = match src {
-            super::command_blocks::BLOCK => Self::block_may(root),
-            _ => g.players.get(&src).is_some_and(|p| g.is_op(&p.username)),
+            super::command_blocks::BLOCK => super::brigadier::is_open(root) || Self::block_may(root),
+            _ => g.allows_command(src, root),
         };
-        if !open && !allowed {
+        if !allowed {
             return false;
         }
         match root {

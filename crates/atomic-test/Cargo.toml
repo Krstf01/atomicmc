@@ -1,0 +1,11 @@
+[package]
+name = "atomic-test"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Test AtomicMC plugins against the real server"
+
+[dependencies]
+atomic-plugin-api = { path = "../atomic-plugin-api" }
+serde = { workspace = true }
+serde_json = { workspace = true }

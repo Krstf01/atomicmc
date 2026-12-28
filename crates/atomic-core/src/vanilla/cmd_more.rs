@@ -310,9 +310,13 @@ impl TenantRuntime {
             }
             "ban-ip" | "pardon-ip" => self.cmd_ban_ip(g, eid, root == "ban-ip", a),
             "help" => {
-                let op = g.players.get(&eid).is_none_or(|p| g.is_op(&p.username));
-                match super::brigadier::help(line.split_once(' ').map_or("", |l| l.1), op) {
-                    Some(l) => {
+                let op = g.home.is_some() || g.players.get(&eid).is_none_or(|p| g.is_op(&p.username));
+                let about = line.split_once(' ').map_or("", |l| l.1);
+                let own = self.typed_help(g, eid, about);
+                let may = |root: &str| g.home.is_none() || !g.players.contains_key(&eid) || g.allows_command(eid, root);
+                match super::brigadier::help(about, op, &may).or_else(|| (!own.is_empty()).then(Vec::new)) {
+                    Some(mut l) => {
+                        l.extend(own);
                         g.result = Some(l.len() as i32);
                         l.into_iter().for_each(|s| self.cmd_success(g, eid, Text::lit(s), false));
                         Ok(())
