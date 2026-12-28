@@ -25,6 +25,12 @@ The first version. It is **experimental**: the shape has been tried with the [re
 - Exports for other plugins, and messages between the copies of a plugin.
 - Tests against the real server, from Rust and through JSON lines.
 
+### Servers with 1.0
+
+What changed on servers without a change to the SDK. Plugins built with 1.0 work on all of them.
+
+- **After 1.21.8-103:** `network reload` can add, remove and rename Services and Instances while plugins run. Every copy starts anew when an Instance got another name. `/network` belongs to the server, so a plugin cannot have a command with that name any more.
+
 ## How this is kept up to date
 
 For those who work on AtomicMC. The SDK is `crates/atomic-plugin-api`, `crates/atomic-sdk` and `crates/atomic-test`.
@@ -32,7 +38,7 @@ For those who work on AtomicMC. The SDK is `crates/atomic-plugin-api`, `crates/a
 1. Change the code, and in the same commit `reference.md`. If it touches how the server and plugins talk, change `abi.md`, too.
 2. If the current version was part of a release already, raise `VERSION` in `crates/atomic-plugin-api/src/lib.rs`: the second number for additions; the first number together with `ABI` for anything that breaks plugins. Files of released versions in `schema/` are never changed.
 3. Run `ATOMIC_UPDATE_DOCS=1 cargo test -p atomic-plugin-api --features schema`, which writes the schema of the current version.
-4. Describe the change here. For a new version, add a section and a row to the table, and link the row of the last one to the reference at its release tag.
+4. Describe the change here. If only the server changed, but plugins notice, write it under "Servers with" the current version. For a new version, add a section and a row to the table, and link the row of the last one to the reference at its release tag.
 5. Run `cargo test -p reference-tests --test docs` in `plugins/`. It compiles every example in this folder and looks whether everything the SDK has is in the reference.
 
 The tests fail when a step was forgotten.

@@ -24,6 +24,10 @@ use uuid::Uuid;
 pub const MANAGE: &str = "atomicmc.permissions.manage";
 /// `/instance` and `/server`
 pub const SWITCH: &str = "atomicmc.instance.use";
+/// `/plugins` and `/plugins reload`
+pub const PLUGINS: &str = "atomicmc.plugins.manage";
+/// `/network reload`
+pub const NETWORK: &str = "atomicmc.network.manage";
 /// Joining although the whitelist does not have the player.
 pub const SKIP_WHITELIST: &str = "atomicmc.whitelist.bypass";
 /// What vanilla grants with permission level 2 and up apart from commands: command blocks, data tags of placed
@@ -113,7 +117,8 @@ type Known = FxHashMap<String, bool>;
 
 pub struct Permissions {
     book: RwLock<Book>,
-    places: BTreeMap<String, Place>,
+    /// In the order of their addresses.
+    places: RwLock<Arc<Vec<Arc<Place>>>>,
     declared: RwLock<BTreeMap<String, (PermissionSpec, String)>>,
     /// Goes up with every change, so that Instances know when to look again.
     epoch: AtomicU64,
@@ -125,6 +130,11 @@ pub struct Permissions {
 }
 
 const KNOWN_LIMIT: usize = 4096;
+
+pub(crate) fn in_order(mut places: Vec<Place>) -> Arc<Vec<Arc<Place>>> {
+    places.sort_by_key(Place::address);
+    Arc::new(places.into_iter().map(Arc::new).collect())
+}
 
 impl Permissions {
     /// Read `permissions.json`, or begin with the built-in ranks.
@@ -140,7 +150,7 @@ impl Permissions {
         let this = Self {
             next_expiry: AtomicU64::new(book.next_expiry()),
             book: RwLock::new(book),
-            places: places.into_iter().map(|p| (p.id.clone(), p)).collect(),
+            places: RwLock::new(in_order(places)),
             declared: RwLock::default(),
             epoch: AtomicU64::new(1),
             known: Mutex::default(),
@@ -251,12 +261,23 @@ impl Permissions {
         book.players.values().chain(book.waiting.values()).filter(has).map(|s| s.name.clone()).collect()
     }
 
-    pub fn places(&self) -> impl Iterator<Item = &Place> {
-        self.places.values()
+    pub(crate) fn all_places(&self) -> Arc<Vec<Arc<Place>>> {
+        self.places.read().clone()
     }
 
-    pub fn place(&self, address: &str) -> Option<&Place> {
-        self.places.values().find(|p| p.address() == address)
+    pub fn places(&self) -> impl Iterator<Item = Arc<Place>> + use<> {
+        let all = self.all_places();
+        (0..all.len()).map(move |i| all[i].clone())
+    }
+
+    pub fn place(&self, address: &str) -> Option<Arc<Place>> {
+        self.places().find(|p| p.address() == address)
+    }
+
+    /// There are other Instances now, or some have other names.
+    pub(crate) fn set_places(&self, places: Arc<Vec<Arc<Place>>>) {
+        *self.places.write() = places;
+        self.changed(&self.book.read());
     }
 
     /// Replace what plugins say about their permissions.
@@ -268,10 +289,10 @@ impl Permissions {
 
     /// Permissions somebody knows about, for completion.
     pub fn known_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = [MANAGE, SWITCH, SKIP_WHITELIST, GAME_MASTER, HEARS_COMMANDS].map(String::from).to_vec();
+        let mut names: Vec<String> = [MANAGE, SWITCH, SKIP_WHITELIST, GAME_MASTER, HEARS_COMMANDS, PLUGINS, NETWORK].map(String::from).to_vec();
         names.extend(crate::vanilla::brigadier::roots(true).map(of_command));
         names.extend(self.declared.read().keys().cloned());
-        names.extend(self.places.values().map(|p| of_destination(&p.service, &p.instance)));
+        names.extend(self.places().map(|p| of_destination(&p.service, &p.instance)));
         let book = self.book.read();
         names.extend(book.ranks.values().flat_map(|r| &r.rules).map(|r| r.permission.clone()));
         names.sort();
@@ -388,7 +409,7 @@ impl Permissions {
     }
 
     fn address(&self, id: &str) -> String {
-        self.places.get(id).map_or_else(|| id.into(), Place::address)
+        self.places().find(|p| p.id == id).map_or_else(|| id.into(), |p| p.address())
     }
 }
 

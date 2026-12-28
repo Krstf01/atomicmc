@@ -489,22 +489,29 @@ impl TenantRuntime {
     pub fn handle_client_info(&self, eid: i32, info: ClientInfo, view_distance: i32) {
         let g = &mut *self.inner.lock();
         let comp = self.compression();
-        let max = g.settings.view_distance.max(2);
         let Some(p) = g.players.get_mut(&eid) else { return };
         let hat = p.client.hat();
         p.client = ClientInfo { address: p.client.address, ..info };
         let uuid = p.uuid;
-        let vd = view_distance.clamp(2, max);
-        if vd != p.view_distance {
-            p.view_distance = vd;
-            let _ = p.tx.try_send(encode_set_render_distance(vd, comp));
-            self.update_view(g, eid);
-        }
+        p.wanted_view = view_distance;
+        self.fit_view(g, eid);
         if hat != info.hat() {
             let pkt = encode_player_info_hat(uuid, info.hat(), comp);
             for o in g.players.values() {
                 let _ = o.tx.try_send(pkt.clone());
             }
+        }
+    }
+
+    /// Show a player as much as the client asks for and the world allows.
+    pub(crate) fn fit_view(&self, g: &mut TenantInner, eid: i32) {
+        let max = g.settings.view_distance.max(2);
+        let Some(p) = g.players.get_mut(&eid) else { return };
+        let vd = p.wanted_view.clamp(2, max);
+        if vd != p.view_distance {
+            p.view_distance = vd;
+            let _ = p.tx.try_send(encode_set_render_distance(vd, self.compression()));
+            self.update_view(g, eid);
         }
     }
 

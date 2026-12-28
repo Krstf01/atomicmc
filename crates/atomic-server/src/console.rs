@@ -8,12 +8,14 @@ pub struct Said {
     pub stop: bool,
 }
 
-const HELP: [&str; 9] = [
+const HELP: [&str; 11] = [
     "op <player>, deop <player> – make somebody an admin of the whole Network, or not any more",
     "rank ... – ranks: list, info, create, delete, grant, revoke, parent, prefix, suffix, weight",
     "perm ... – permissions: rank, user, why, restrict, delegate, history",
     "plugins – plugins and where they are installed",
     "plugins reload – load all plugins and their configuration anew",
+    "network reload – read all configuration files again: settings, Services, Instances and plugins",
+    "network reload --preview – only say what that would change",
     "list – who is online, and where",
     "save-all – save everything now",
     "stop – save everything and stop",
@@ -39,6 +41,13 @@ fn plugins(hv: &Hypervisor, reload: bool) -> Vec<String> {
         format!("{} for {place}, from {}", c.name, c.file.display())
     };
     set.plugins.iter().map(one).collect()
+}
+
+fn network(hv: &Hypervisor, preview: bool) -> Vec<String> {
+    match &hv.layout {
+        Some(layout) => layout.reload(preview),
+        None => vec!["This needs server.toml or network.toml".into()],
+    }
 }
 
 fn list(hv: &Hypervisor) -> Vec<String> {
@@ -70,6 +79,9 @@ pub fn run(hv: &Hypervisor, line: &str) -> Said {
         ["help"] => HELP.map(String::from).to_vec(),
         ["plugins"] => plugins(hv, false),
         ["plugins", "reload"] => plugins(hv, true),
+        ["network", "reload"] => network(hv, false),
+        ["network", "reload", "--preview"] => network(hv, true),
+        ["network", ..] => vec!["Usage: network reload [--preview]".into()],
         ["list"] => list(hv),
         ["save-all", ..] => {
             println!("Saving the game (this may take a moment!)");

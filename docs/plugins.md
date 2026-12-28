@@ -43,6 +43,8 @@ The server checks all plugins before it opens its port. If a file is missing, a 
 
 `plugins reload` in the console, or `/plugins reload` with the permission `atomicmc.plugins.manage`, loads all plugins and their settings again while everybody keeps playing. If something is wrong, nothing changes and you see why. Open menus and sidebars of plugins close, and what a plugin only kept in memory is gone.
 
+To change other settings, Services or Instances at the same time, use [`network reload`](reload.md), which loads the plugins as well. `plugins reload` tells you to if the files have other Services or Instances than those that run.
+
 `plugins` lists what is installed. `/plugins` in the game shows how the plugins of that Instance are doing.
 
 ## The reference plugins

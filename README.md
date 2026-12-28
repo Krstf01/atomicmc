@@ -23,7 +23,7 @@ These numbers come from the full suite at [checkpoint `b760ef1`](https://github.
 
 ## Features
 
-- **Standalone and Network layouts.** Run one server from `server.toml`, or configure multiple isolated Instances behind one listener with `network.toml`.
+- **Standalone and Network layouts.** Run one server from `server.toml`, or configure multiple isolated Instances behind one listener with `network.toml`. `network reload` applies changes to settings, Services and Instances [while everybody plays](docs/reload.md).
 - **Instance transfers.** Players use `/instance` or `/server` to switch Instances on the same connection. Each Instance has its own worlds, inventory, and saved player positions.
 - **Ranks and permissions.** Built in for every server, with inheritance, scopes, temporary grants, and `/perm why` to explain a decision. [Guide](docs/permissions.md).
 - **Plugins (experimental).** Sandboxed WebAssembly plugins with typed commands, events, menus, storage, transfers, and live reload. [SDK documentation](docs/sdk/README.md).

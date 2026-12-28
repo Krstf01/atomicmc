@@ -21,7 +21,7 @@ use crate::mob_ai::{
     ArrowProjectile, DroppedItemEntity, MobExtra, PrimedTntEntity,
     ProjectileKind, VehicleEntity, VehicleKind, WorldMob,
 };
-use crate::layout::Layout;
+use crate::layout::{Instance, Layout};
 use crate::permissions::{Place, SKIP_WHITELIST};
 use crate::plugins::{Pace, Return, Room, Sidebar, copies::Copies};
 use crate::panel::{now_epoch, AccessLists, ConsoleLine, TenantSettings};
@@ -49,7 +49,7 @@ use atomic_world::overlay::{
 use atomic_world::section::SectionInterner;
 use atomic_world::{ChunkPos, Dimension};
 use bytes::Bytes;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -104,9 +104,27 @@ pub struct TenantTickResult {
 /// The place of an Instance in its Network.
 pub struct Home {
     pub layout: Arc<Layout>,
-    pub place: Place,
+    /// Its configuration, which outlives the one of the Network if the Instance is removed from that.
+    pub(crate) instance: RwLock<Arc<Instance>>,
     pub room: Arc<Room>,
     pub pace: Pace,
+    /// The configuration does not have it any more. Its players go to the entry Service, and then it falls asleep.
+    pub(crate) closing: AtomicBool,
+}
+
+impl Home {
+    pub(crate) fn new(layout: Arc<Layout>, instance: Arc<Instance>, place: Arc<Place>) -> Self {
+        let (instance, room) = (RwLock::new(instance), Room::new(place));
+        Self { layout, instance, room, pace: Pace::default(), closing: AtomicBool::new(false) }
+    }
+
+    pub fn place(&self) -> Arc<Place> {
+        self.room.place()
+    }
+
+    pub(crate) fn instance(&self) -> Arc<Instance> {
+        self.instance.read().clone()
+    }
 }
 
 /// Somebody should go to another Instance. The connection of the player carries it out.
@@ -115,6 +133,8 @@ pub struct TransferRequest {
     pub destination: String,
     /// The plugin that waits for the outcome; the player hears it otherwise.
     pub answer: Option<Return>,
+    /// The Instance closes, so the player cannot stay.
+    pub closing: bool,
 }
 
 impl std::ops::Drop for TransferRequest {
@@ -159,6 +179,8 @@ pub struct ConnectedPlayer {
     /// Entity a spectator looks through.
     pub camera: Option<i32>,
     pub view_distance: i32,
+    /// What the client asked for.
+    pub wanted_view: i32,
     pub center_chunk: ChunkPos,
     pub loaded_chunks: FxHashSet<ChunkPos>,
     pub inventory: PlayerInventory,
@@ -519,7 +541,7 @@ impl TenantInner {
         if self.settings.whitelist_enabled {
             let listed = self.access.whitelist.iter().any(|w| w.name.eq_ignore_ascii_case(name))
                 || match &self.home {
-                    Some(home) => home.layout.permissions.has(uuid, SKIP_WHITELIST, Some(&home.place)),
+                    Some(home) => home.layout.permissions.has(uuid, SKIP_WHITELIST, Some(&home.place())),
                     None => self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name)),
                 };
             if !listed {
@@ -727,8 +749,8 @@ pub struct TenantRuntime {
     pub interner: Arc<SectionInterner>,
     pub assets: Arc<SharedProtocolAssets>,
     pub(crate) home: Option<Arc<Home>>,
-    /// Where the survival state goes.
-    saver: (Arc<Saver>, PathBuf),
+    /// Where the survival state goes. An Instance of a Network has its folder in its configuration.
+    pub(crate) saver: (Arc<Saver>, PathBuf),
     pub inner: Mutex<TenantInner>,
 }
 
@@ -1159,6 +1181,7 @@ impl TenantRuntime {
                 held_slot,
                 gamemode,
                 view_distance: vd,
+                wanted_view: requested_vd,
                 center_chunk: center,
                 loaded_chunks,
                 inventory,
@@ -1305,11 +1328,17 @@ impl TenantRuntime {
     /// can never be overtaken by an earlier one.
     pub(crate) fn queue_save(&self, g: &mut TenantInner) {
         g.survival_dirty = false;
-        let (saver, data_dir) = &self.saver;
-        saver.submit(
-            self.tenant_hash,
-            SaveJob { data_dir: data_dir.clone(), host: self.host.clone(), snapshot: g.survival_snapshot() },
-        );
+        let job = SaveJob { data_dir: self.data_dir(), host: self.host.clone(), snapshot: g.survival_snapshot() };
+        self.saver.0.submit(self.tenant_hash, job);
+    }
+
+    pub(crate) fn data_dir(&self) -> PathBuf {
+        self.home.as_ref().map_or_else(|| self.saver.1.clone(), |home| home.instance().worlds.clone())
+    }
+
+    /// `survival/main`, if there is a Network.
+    pub(crate) fn address(&self) -> Option<String> {
+        self.home.as_ref().map(|home| home.place().address())
     }
 
     pub fn remove_player(&self, entity_id: i32, current_tick: u64) -> Option<PersistedPlayerState> {
@@ -2480,6 +2509,7 @@ impl TenantRuntime {
         let mut chunk_jobs = Vec::new();
         self.last_active_tick.store(global_tick, Ordering::Relaxed);
         self.tick_plugins(&mut guard);
+        self.clear_out(&guard);
         guard.world.source.touch();
         if let Some(w) = guard.nether_world.as_deref() {
             w.source.touch();

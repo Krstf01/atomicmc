@@ -246,7 +246,7 @@ impl Hypervisor {
             .expect("failed to build reqwest client");
 
         let tick_profile = config.profile_ticks.then(|| Mutex::new(VecDeque::with_capacity(TICK_PROFILE_CAPACITY)));
-        Ok(Arc::new(Self {
+        let this = Arc::new(Self {
             config,
             layout,
             managed_sessions: Mutex::new(std::collections::HashMap::new()),
@@ -278,7 +278,11 @@ impl Hypervisor {
             sub_vitals_ns: AtomicU64::new(0),
             sub_mob_ai_ns: AtomicU64::new(0),
             sub_items_ns: AtomicU64::new(0),
-        }))
+        });
+        if let Some(layout) = &this.layout {
+            let _ = layout.server.set(Arc::downgrade(&this));
+        }
+        Ok(this)
     }
 
     pub fn shared_keypair(&self) -> Arc<ServerKeypair> {
@@ -297,7 +301,7 @@ impl Hypervisor {
         if let Some(active) = self.active_tenants.get(&h) {
             return active.inner.lock().settings.online_mode;
         }
-        panel::load_settings(self.tenant_data_dir(&host), &host, self.config.max_view_distance).online_mode
+        panel::load_settings(&self.config.data_dir, &host, self.config.max_view_distance).online_mode
     }
 
     pub fn normalize_host(raw: &str) -> String {
@@ -321,23 +325,23 @@ impl Hypervisor {
         norm
     }
 
-    pub(crate) fn tenant_data_dir(&self, host: &str) -> &std::path::Path {
-        self.layout.as_ref().and_then(|layout| layout.instance(host))
-            .map_or(self.config.data_dir.as_path(), |instance| instance.worlds.as_path())
+    /// The last saves of Instances whose folder was taken away while they were awake.
+    pub(crate) fn removed_dir(&self) -> PathBuf {
+        self.config.data_dir.join("removed")
     }
 
     /// Save what commands changed. In a managed layout the configuration file has some of it.
-    fn keep_access(&self, host: &str, settings: &TenantSettings, access: &panel::AccessLists, gamemode: u8) {
-        let data_dir = self.tenant_data_dir(host);
-        let _ = panel::save_settings(data_dir, host, settings);
-        if let Some((layout, instance)) = self.layout.as_ref().and_then(|layout| Some((layout, layout.instance(host)?))) {
-            layout.keep_command_settings(instance, crate::layout::CommandSettings::of(settings, gamemode));
+    fn keep_access(&self, tenant: &TenantRuntime, settings: &TenantSettings, access: &panel::AccessLists, gamemode: u8) {
+        let (data_dir, host) = (tenant.data_dir(), &tenant.host);
+        let _ = panel::save_settings(&data_dir, host, settings);
+        if let Some(home) = &tenant.home {
+            home.layout.keep_command_settings(&home.instance(), crate::layout::CommandSettings::of(settings, gamemode));
         }
-        let _ = panel::save_access_lists(data_dir, host, access);
+        let _ = panel::save_access_lists(&data_dir, host, access);
     }
 
     /// The Instance behind an address, for somebody who may go to those that are open to them.
-    pub(crate) fn route_instance(&self, address: &str, player: uuid::Uuid) -> Option<&crate::layout::Instance> {
+    pub(crate) fn route_instance(&self, address: &str, player: uuid::Uuid) -> Option<Arc<crate::layout::Instance>> {
         let layout = self.layout.as_ref()?;
         let players = |instance: &crate::layout::Instance| {
             let id = AtomicStore::tenant_hash(&instance.storage_id);
@@ -349,13 +353,13 @@ impl Hypervisor {
     }
 
     pub(crate) fn entry_host(&self, raw_host: &str, player: uuid::Uuid) -> String {
-        self.layout.as_ref().and_then(|layout| self.route_instance(&layout.entry_service, player))
+        self.layout.as_ref().and_then(|layout| self.route_instance(&layout.now().entry_service, player))
             .map_or_else(|| raw_host.to_owned(), |instance| instance.storage_id.clone())
     }
 
     /// Answer Minecraft Server List Ping (`Status`) WITHOUT waking a frozen tenant!
     pub fn status_for_host(&self, raw_host: &str) -> (String, usize, usize) {
-        if let Some(layout) = &self.layout {
+        if let Some(layout) = self.layout.as_ref().map(|layout| layout.now()) {
             let service = &layout.services[&layout.entry_service];
             let instance = match &service.routing {
                 crate::layout::Routing::Fixed(name) => &service.instances[name],
@@ -396,33 +400,52 @@ impl Hypervisor {
 
     /// Wake a frozen tenant (or auto-provision a new isolated world) in sub-millisecond latency!
     pub fn wake_or_get_tenant(&self, raw_host: &str) -> Arc<TenantRuntime> {
-        self.wake(raw_host, 0)
+        self.wake(raw_host, 0).expect("without a Network every name has a world")
     }
 
     /// Wake a world for somebody who is about to join: until the guard is gone it stays awake,
-    /// however long its terrain takes.
-    pub fn wake_for_join(&self, raw_host: &str) -> (Arc<TenantRuntime>, JoinGuard) {
-        let t = self.wake(raw_host, 1);
-        (t.clone(), JoinGuard(t))
+    /// however long its terrain takes. There is none if the Network does not have this Instance.
+    pub fn wake_for_join(&self, raw_host: &str) -> Option<(Arc<TenantRuntime>, JoinGuard)> {
+        let t = self.wake(raw_host, 1)?;
+        Some((t.clone(), JoinGuard(t)))
     }
 
-    fn wake(&self, raw_host: &str, joins: usize) -> Arc<TenantRuntime> {
+    fn wake(&self, raw_host: &str, joins: usize) -> Option<Arc<TenantRuntime>> {
         let host = self.resolve_host(raw_host);
         let h = AtomicStore::tenant_hash(&host);
+        let _gate = self.layout.as_ref().map(|layout| layout.gate.read());
 
         if let Some(existing) = self.active_tenants.get(&h) {
             existing.joining.fetch_add(joins, Ordering::Relaxed);
-            return Arc::clone(existing.value());
+            return Some(Arc::clone(existing.value()));
         }
+        let managed = match &self.layout {
+            Some(layout) => {
+                let instance = layout.instance(&host)?;
+                if layout.network && !instance.is_there() {
+                    let file = instance.config.display();
+                    tracing::error!("{file} is gone, so its Instance stays asleep. If you moved or removed it, use `network reload`");
+                    return None;
+                }
+                Some(instance)
+            }
+            None => None,
+        };
 
         let t0 = Instant::now();
         self.saver.settle(h);
+        if let Some(instance) = &managed {
+            // It was removed while somebody was there, and is back.
+            if let Err(e) = crate::reload::bring_saves(&host, &self.removed_dir(), &instance.worlds) {
+                tracing::error!("{host} stays asleep, because its latest saves cannot be moved out of {}: {e}", self.removed_dir().display());
+                return None;
+            }
+        }
         let snap = self.store.load_tenant(h).unwrap_or_default();
-        let managed = self.layout.as_ref().and_then(|layout| layout.instance(&host));
         let (mut meta, is_new) = match snap.meta {
             Some(m) => (m, false),
             None => {
-                let seed = managed.and_then(|instance| instance.seed).or(self.config.shared_template_seed).unwrap_or(h);
+                let seed = managed.as_ref().and_then(|instance| instance.seed).or(self.config.shared_template_seed).unwrap_or(h);
                 let m = PersistedTenantMeta {
                     host: host.clone(),
                     seed,
@@ -431,22 +454,22 @@ impl Hypervisor {
                     world_age: 0,
                     time_of_day: 1000,
                     motd: format!("AtomicMC Tenant [{host}]"),
-                    level_type: managed.map_or(self.config.level_type, |instance| instance.level_type) as u8,
+                    level_type: managed.as_ref().map_or(self.config.level_type, |instance| instance.level_type) as u8,
                 };
                 (m, true)
             }
         };
 
-        if let Some(instance) = managed {
+        if let Some(instance) = &managed {
             meta.motd.clone_from(&instance.motd);
             meta.max_players = instance.max_players;
         }
 
         let cur_tick = self.global_tick.load(Ordering::Relaxed);
-        let data_dir = self.tenant_data_dir(&host);
+        let data_dir = managed.as_ref().map_or(&self.config.data_dir, |instance| &instance.worlds);
         let mut settings = panel::load_settings(data_dir, &host, self.config.max_view_distance);
         let mut access = panel::load_access_lists(data_dir, &host);
-        if let Some((layout, instance)) = self.layout.as_ref().zip(managed) {
+        if let Some((layout, instance)) = self.layout.as_ref().zip(managed.as_ref()) {
             settings.view_distance = instance.settings.view_distance;
             settings.pvp = instance.settings.pvp;
             settings.hardcore = instance.settings.hardcore;
@@ -462,10 +485,8 @@ impl Hypervisor {
             let _ = self.store.save_tenant_meta(h, &meta);
         }
         let survival_save = if is_new { None } else { survival_persist::load_survival_state(data_dir, &host) };
-        let home = self.layout.as_ref().and_then(|layout| {
-            let place = layout.place(&host)?.clone();
-            let room = crate::plugins::Room::new(place.clone());
-            Some(Arc::new(crate::tenant::Home { layout: Arc::clone(layout), place, room, pace: Default::default() }))
+        let home = self.layout.as_ref().zip(managed.as_ref()).and_then(|(layout, instance)| {
+            Some(Arc::new(crate::tenant::Home::new(Arc::clone(layout), Arc::clone(instance), layout.place(&host)?)))
         });
         let runtime = TenantRuntime::new(
             h,
@@ -499,7 +520,7 @@ impl Hypervisor {
         self.total_wakes.fetch_add(1, Ordering::Relaxed);
         self.total_wake_ns.fetch_add(elapsed_ns, Ordering::Relaxed);
 
-        chosen
+        Some(chosen)
     }
 
     /// Bulk-provision `count` independent persistent Minecraft worlds directly into Frozen storage!
@@ -579,7 +600,7 @@ impl Hypervisor {
         let mut slowest_tenant: Option<TenantTickSample> = None;
         for (index, res, wall_ns) in results {
             let tenant = &active_list[index];
-            let (h, host) = (tenant.tenant_hash, &tenant.host);
+            let h = tenant.tenant_hash;
             if profile_start.is_some() && slowest_tenant.is_none_or(|s| s.wall_ns < wall_ns) {
                 slowest_tenant = Some(TenantTickSample { tenant_hash: h, wall_ns, phases: res.timings });
             }
@@ -597,7 +618,7 @@ impl Hypervisor {
                 let _ = self.store.save_tenant_meta(h, &m);
             }
             if let Some((settings, lists, gamemode)) = res.access {
-                self.keep_access(host, &settings, &lists, gamemode);
+                self.keep_access(tenant, &settings, &lists, gamemode);
             }
             if res.should_hibernate {
                 let removed = self
@@ -699,7 +720,7 @@ impl Hypervisor {
             // Survival state (inventories, vitals, block entities, nether/end deltas) too.
             t.queue_save(&mut guard);
             if std::mem::take(&mut guard.access_dirty) {
-                self.keep_access(&t.host, &guard.settings, &guard.access, guard.meta.gamemode);
+                self.keep_access(t, &guard.settings, &guard.access, guard.meta.gamemode);
             }
         }
         self.saver.settle_all();
@@ -713,7 +734,7 @@ impl Hypervisor {
         let mut files = 0;
         for entry in self.active_tenants.iter() {
             let t = entry.value();
-            let root = panel::tenant_root_dir(self.tenant_data_dir(&t.host), &t.host);
+            let root = panel::tenant_root_dir(&t.data_dir(), &t.host);
             match t.export_anvil(&root) {
                 Ok(n) => files += n,
                 Err(e) => tracing::warn!("anvil export failed for {}: {e}", t.host),

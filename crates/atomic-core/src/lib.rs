@@ -13,6 +13,7 @@ pub mod net;
 pub mod panel;
 pub mod permissions;
 pub mod plugins;
+pub mod reload;
 pub mod survival_persist;
 pub mod tenant;
 pub mod vanilla;

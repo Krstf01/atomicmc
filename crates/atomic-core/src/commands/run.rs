@@ -30,7 +30,7 @@ impl World for Here<'_> {
         let permissions = self.permissions();
         match needs {
             Needs::Nothing => true,
-            Needs::Permission(p) => permissions.has(self.p.uuid, p, Some(&self.home.place)),
+            Needs::Permission(p) => permissions.has(self.p.uuid, p, Some(&self.home.place())),
             Needs::Managing => permissions.manages_something(&actor(self.p)),
         }
     }
@@ -109,7 +109,7 @@ impl TenantInner {
     pub(crate) fn allows(&self, eid: i32, permission: &str) -> bool {
         let Some(p) = self.players.get(&eid) else { return false };
         match &self.home {
-            Some(home) => home.layout.permissions.has(p.uuid, permission, Some(&home.place)),
+            Some(home) => home.layout.permissions.has(p.uuid, permission, Some(&home.place())),
             None => self.is_op(&p.username),
         }
     }
@@ -168,8 +168,18 @@ impl TenantRuntime {
                         });
                         Ok(vec!["Loading the plugins …".into()])
                     }
+                    Do::ReloadNetwork => {
+                        let preview = matches!(values.first(), Some(Some(_)));
+                        let (layout, tx, comp) = (here.home.layout.clone(), here.p.tx.clone(), self.compression);
+                        std::thread::spawn(move || {
+                            for line in layout.reload(preview) {
+                                let _ = tx.try_send(encode_system_chat_text(&Text::lit(line), false, comp));
+                            }
+                        });
+                        Ok(vec!["Reading the configuration …".into()])
+                    }
                     _ => {
-                        let (permissions, place) = (here.permissions(), &here.home.place);
+                        let (permissions, place) = (here.permissions(), here.home.place());
                         builtin::manage(permissions, &actor(here.p), what, &values, Some(&place.id))
                     }
                 };
@@ -188,10 +198,10 @@ impl TenantRuntime {
 
     fn switch_command(&self, g: &mut TenantInner, eid: i32, values: &[Option<Value>]) {
         let Some(here) = g.here(eid) else { return };
-        let current = here.home.place.address();
+        let current = here.home.place().address();
         match values.first() {
             Some(Some(to)) => {
-                here.p.request_transfer(TransferRequest { destination: to.text().into(), answer: None });
+                here.p.request_transfer(TransferRequest { destination: to.text().into(), answer: None, closing: false });
                 g.outcome = (true, 1);
             }
             _ => {
@@ -319,7 +329,7 @@ impl TenantRuntime {
     /// there is nothing around it.
     pub(crate) fn decorated_name(&self, p: &ConnectedPlayer) -> Option<Text> {
         let home = self.home.as_ref()?;
-        let rank = home.layout.permissions.shown_rank(p.uuid, Some(&home.place));
+        let rank = home.layout.permissions.shown_rank(p.uuid, Some(&home.place()));
         let nothing = Default::default();
         if rank.prefix == nothing && rank.suffix == nothing {
             return None;

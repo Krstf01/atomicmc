@@ -1,6 +1,6 @@
 use crate::migrate::{self, Operators};
 use atomic_core::disk::Disk;
-use atomic_core::layout::{self, Commanded, CommandSettings, Instance, Layout, Routing, Service};
+use atomic_core::layout::{self, Commanded, CommandSettings, Configured, Instance, Layout, Routing, Service, Structure};
 use atomic_core::panel::TenantSettings;
 use atomic_core::permissions::Permissions;
 use atomic_core::plugins::{PluginConfig, PluginHost};
@@ -15,6 +15,8 @@ use std::sync::Arc;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const STANDALONE_ID: &str = "standalone";
+/// Every `storage_id` there ever was, one in each line.
+const STORAGE_IDS: &str = "state/storage-ids.txt";
 const UPGRADE_MARKER: &str = "state/upgrade-in-progress";
 const BACKUP_CONFIG: &str = "state/standalone-server.toml";
 const GAMEMODES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
@@ -210,33 +212,83 @@ pub struct Loaded {
     pub bind: SocketAddrV4,
     pub metrics_bind: SocketAddrV4,
     pub online_mode: bool,
+    missing: Missing,
 }
 
+/// What the files do not have yet, although the server needs it.
+#[derive(Default)]
+struct Missing {
+    storage_ids: Vec<(PathBuf, String)>,
+    folders: Vec<PathBuf>,
+    /// The list of all of them, if there are new ones.
+    known_ids: Option<(PathBuf, String)>,
+}
+
+impl Missing {
+    fn add(self) -> Result<()> {
+        for (path, id) in self.storage_ids {
+            record_storage_id(&path, &id)?;
+        }
+        for folder in self.folders {
+            fs::create_dir_all(folder)?;
+        }
+        if let Some((path, ids)) = self.known_ids {
+            fs::rename(write_temp(&path, &ids)?, path)?;
+        }
+        Ok(())
+    }
+}
+
+/// Options of the command line, which count more than the files.
+pub type Adjust = Box<dyn Fn(&mut Loaded) + Send + Sync>;
+
 impl Loaded {
+    /// The settings that only count when the server starts.
+    fn at_start(&self) -> [(&'static str, String); 3] {
+        [("bind", self.bind.to_string()), ("metrics_bind", self.metrics_bind.to_string()), ("online_mode", self.online_mode.to_string())]
+    }
+
+    fn configured(self, root: PathBuf, started: &[(&'static str, String); 3]) -> Configured {
+        let now = self.at_start();
+        let restart = started.iter().zip(&now).filter(|(old, new)| old != new);
+        let restart = restart.map(|((name, old), (_, new))| format!("{name} {old} → {new}")).collect();
+        let Self { network, entry_service, motd, services, plugins, operators, missing, .. } = self;
+        Configured {
+            network,
+            structure: Structure { entry_service, motd, services },
+            plugins,
+            restart,
+            settle: Box::new(|| missing.add().map_err(|e| e.to_string())),
+            carry_over: Box::new(move |permissions, preview| {
+                if preview {
+                    return Ok(migrate::plan(&operators, permissions));
+                }
+                migrate::apply(&root, &operators, permissions).map_err(|e| e.to_string())
+            }),
+        }
+    }
     pub fn permissions(&self, root: &Path, disk: &Arc<Disk>) -> Result<Permissions> {
         let places = layout::places(&self.services);
         Ok(Permissions::open(&root.join("state/permissions"), places, self.online_mode, disk.clone())?)
     }
 
     /// Everything the Network shares: its permissions, carried over from old lists of operators if there are any, and
-    /// its plugins, all of them checked.
-    pub fn open(self, root: &Path) -> Result<Arc<Layout>> {
+    /// its plugins, all of them checked. `adjust` was applied to this already and is for the times it is read again.
+    pub fn open(self, root: &Path, adjust: Adjust) -> Result<Arc<Layout>> {
         let disk = Arc::new(Disk::start()?);
         let permissions = self.permissions(root, &disk)?;
         for line in migrate::apply(root, &self.operators, &permissions)? {
             tracing::info!("{line}");
         }
-        let again = root.to_owned();
-        let rescan = Box::new(move || load(&again).map(|l| l.plugins).map_err(|e| e.to_string()));
-        let layout = Arc::new(Layout {
-            network: self.network,
-            entry_service: self.entry_service,
-            motd: self.motd,
-            services: self.services,
-            store_settings,
-            permissions,
-            plugins: PluginHost::new(&root.join("state"), disk, Some(rescan)),
+        let (again, started) = (root.to_owned(), self.at_start());
+        let source = Box::new(move || {
+            let mut loaded = read_all(&again).map_err(|e| e.to_string())?;
+            adjust(&mut loaded);
+            Ok(loaded.configured(again.clone(), &started))
         });
+        let structure = Structure { entry_service: self.entry_service, motd: self.motd, services: self.services };
+        let plugins = PluginHost::new(&root.join("state"), disk);
+        let layout = Arc::new(Layout::new(self.network, structure, store_settings, permissions, plugins, Some(source)));
         layout.start_plugins(self.plugins)?;
         Ok(layout)
     }
@@ -430,7 +482,19 @@ pub fn lock(root: &Path) -> Result<File> {
     Ok(file)
 }
 
+/// Read the configuration for the start of the server. A new folder gets one, and new Instances what they need.
 pub fn load(root: &Path) -> Result<Loaded> {
+    let any = root.join("server.toml").try_exists()? || root.join("network.toml").try_exists()? || root.join(UPGRADE_MARKER).try_exists()?;
+    if !any {
+        begin(root)?;
+    }
+    let mut loaded = read_all(root)?;
+    std::mem::take(&mut loaded.missing).add()?;
+    Ok(loaded)
+}
+
+/// Read the configuration and change nothing.
+fn read_all(root: &Path) -> Result<Loaded> {
     let server = root.join("server.toml");
     let network = root.join("network.toml");
     if root.join(UPGRADE_MARKER).try_exists()? {
@@ -448,20 +512,25 @@ pub fn load(root: &Path) -> Result<Loaded> {
         return load_network(root, read(&network)?);
     }
     if !standalone {
-        for folder in ["services", "worlds", "state"] {
-            let path = root.join(folder);
-            if path.try_exists()?
-                && fs::read_dir(path)?.any(|entry| entry.map_or(true, |entry| entry.file_name() != "layout.lock"))
-            {
-                return Err(format!(
-                    "Found existing data in {folder}/. Restore server.toml or network.toml before starting."
-                )
-                .into());
-            }
-        }
-        write_new(&server, &Standalone::default())?;
+        return Err("There is neither a server.toml nor a network.toml".into());
     }
     load_standalone(root, &server)
+}
+
+/// The configuration of a new server.
+fn begin(root: &Path) -> Result<()> {
+    for folder in ["services", "worlds", "state"] {
+        let path = root.join(folder);
+        if path.try_exists()?
+            && fs::read_dir(path)?.any(|entry| entry.map_or(true, |entry| entry.file_name() != "layout.lock"))
+        {
+            return Err(format!(
+                "Found existing data in {folder}/. Restore server.toml or network.toml before starting."
+            )
+            .into());
+        }
+    }
+    write_new(&root.join("server.toml"), &Standalone::default())
 }
 
 fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
@@ -481,8 +550,9 @@ fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
         .gameplay
         .instance(STANDALONE_ID.into(), root.join("worlds/survival"), server.clone(), false)
         .map_err(|error| format!("{}: {error}", server.display()))?;
-    folders(root, &["plugins", "scripts", "worlds/survival", "state", "logs"])?;
-    let service = Service { routing: Routing::Fixed("main".into()), instances: BTreeMap::from([("main".into(), instance)]) };
+    let folders = ["plugins", "scripts", "worlds/survival", "state", "logs"].map(|f| root.join(f)).to_vec();
+    let instances = BTreeMap::from([("main".into(), Arc::new(instance))]);
+    let service = Service { routing: Routing::Fixed("main".into()), instances };
     Ok(Loaded {
         network: false,
         entry_service: "survival".into(),
@@ -493,6 +563,7 @@ fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
         bind: config.bind,
         metrics_bind: config.metrics_bind,
         online_mode: config.online_mode,
+        missing: Missing { folders, ..Missing::default() },
     })
 }
 
@@ -511,7 +582,8 @@ fn configured_directories(root: &Path, config_file: &str) -> Result<BTreeMap<Str
     Ok(paths)
 }
 
-/// A renamed Instance keeps the id of its first name, which a new one of that name cannot have.
+/// A renamed Instance keeps the id of its first name, and the saves of a removed one stay. A new one of that name cannot
+/// have the same id.
 fn unused_storage_id(ids: &BTreeSet<String>, name: &str) -> String {
     std::iter::once(name.to_owned())
         .chain((2..).map(|n| format!("{name}.{n}")))
@@ -548,7 +620,13 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
         }
         found.push((name, service, instances));
     }
-    let mut unrecorded = Vec::new();
+    let mut missing = Missing::default();
+    let known_file = root.join(STORAGE_IDS);
+    let known: BTreeSet<String> = match fs::read_to_string(&known_file) {
+        Ok(text) => text.lines().map(Into::into).collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
+        Err(e) => return Err(format!("{}: {e}", known_file.display()).into()),
+    };
     for (name, file, configured) in found {
         let mut instances = BTreeMap::new();
         let service_path = root.join("services").join(&name);
@@ -562,9 +640,16 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
             let id = match file.storage_id {
                 Some(id) => id,
                 None => {
-                    let id = unused_storage_id(&ids, &format!("{name}.{instance_name}"));
+                    let first = format!("{name}.{instance_name}");
+                    // Somebody may have written the file anew. The saves next to it tell whose it is.
+                    let saves = atomic_core::panel::tenant_root_dir(&instance_path.join("worlds/survival"), &first);
+                    let id = if !ids.contains(&first) && saves.try_exists()? {
+                        first
+                    } else {
+                        unused_storage_id(&ids.union(&known).cloned().collect(), &first)
+                    };
                     ids.insert(id.clone());
-                    unrecorded.push((instance_file.clone(), id.clone()));
+                    missing.storage_ids.push((instance_file.clone(), id.clone()));
                     id
                 }
             };
@@ -583,7 +668,8 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
                 .gameplay
                 .instance(id, worlds, instance_file.clone(), private || file.private)
                 .map_err(|error| format!("{}: {error}", instance_file.display()))?;
-            instances.insert(instance_name, instance);
+            missing.folders.extend(["plugins", "scripts", "worlds/survival"].map(|f| instance_path.join(f)));
+            instances.insert(instance_name, Arc::new(instance));
         }
         if instances.is_empty() {
             return Err(format!("Service {name:?} has no configured Instances").into());
@@ -597,22 +683,17 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
             (Route::Random, None) => Routing::Random,
             _ => return Err(format!("Service {name:?} can only set instance with fixed routing").into()),
         };
+        missing.folders.push(service_path.join("plugins"));
         services.insert(name, Service { routing, instances });
     }
     if !services.contains_key(&config.entry_service) {
         return Err(format!("entry_service {:?} does not name a configured Service", config.entry_service).into());
     }
-    for (path, id) in unrecorded {
-        record_storage_id(&path, &id)?;
+    if !ids.is_subset(&known) {
+        let all: String = ids.union(&known).map(|id| format!("{id}\n")).collect();
+        missing.known_ids = Some((known_file, all));
     }
-    for (name, service) in &services {
-        let path = root.join("services").join(name);
-        folders(&path, &["plugins"])?;
-        for instance in service.instances.keys() {
-            folders(&path.join("instances").join(instance), &["plugins", "scripts", "worlds/survival"])?;
-        }
-    }
-    folders(root, &["plugins", "scripts", "templates", "state", "runtime", "logs"])?;
+    missing.folders.extend(["plugins", "scripts", "templates", "state", "runtime", "logs"].map(|f| root.join(f)));
     Ok(Loaded {
         network: true,
         entry_service: config.entry_service,
@@ -623,6 +704,7 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
         bind: config.bind,
         metrics_bind: config.metrics_bind,
         online_mode: config.online_mode,
+        missing,
     })
 }
 

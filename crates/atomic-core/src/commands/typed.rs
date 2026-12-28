@@ -1,7 +1,7 @@
 //! Commands from a description: the server's own ones and those of plugins. The same description parses a line,
 //! completes it, and becomes part of the command tree clients get.
 
-use crate::permissions::{At, Permissions, Place, Target};
+use crate::permissions::{At, Permissions, Target};
 use atomic_plugin_api::{ArgKind, ArgValue, BlockPos, CommandSpec, Dimension, Player, PlayerId, Suggestion};
 use atomic_protocol::text::Text;
 use atomic_protocol::types::PacketWriter;
@@ -453,7 +453,7 @@ impl<W: World> Line<'_, W> {
                 services.dedup();
                 let words: Vec<String> = match before {
                     "--service" => services,
-                    "--instance" => permissions.places().map(Place::address).collect(),
+                    "--instance" => permissions.places().map(|p| p.address()).collect(),
                     "--for" => ["1h", "1d", "7d", "30d"].map(String::from).to_vec(),
                     _ => FLAGS[..if *time { 4 } else { 3 }].iter().filter(|f| !typed.contains(**f)).map(|f| (*f).into()).collect(),
                 };
@@ -707,6 +707,7 @@ fn write_argument(arg: &Arg, last: bool, runs: bool, next: Option<i32>, first: u
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::permissions::Place;
     use crate::disk::Disk;
     use atomic_plugin_api::ArgSpec;
     use std::sync::Arc;

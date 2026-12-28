@@ -1,12 +1,14 @@
 //! A Network: its Services, their Instances, and what all of them share.
 
+use crate::hypervisor::Hypervisor;
 use crate::panel::TenantSettings;
 use crate::permissions::{Permissions, Place, of_destination};
-use crate::plugins::PluginHost;
+use crate::plugins::{PluginConfig, PluginHost};
 use atomic_world::source::LevelType;
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, Weak};
 use uuid::Uuid;
 
 /// What commands change in the configuration file.
@@ -31,25 +33,29 @@ impl CommandSettings {
 
 /// The settings a sleeping Instance wakes up with, and those its configuration file has.
 pub struct Commanded {
-    current: CommandSettings,
-    written: CommandSettings,
+    pub(crate) current: CommandSettings,
+    pub(crate) written: CommandSettings,
+    /// The game mode comes from the command line, whatever the file says.
+    pub(crate) fixed_gamemode: bool,
 }
 
 impl Commanded {
-    pub fn new(configured: CommandSettings) -> Mutex<Self> {
-        Mutex::new(Self { current: configured, written: configured })
+    pub fn new(configured: CommandSettings) -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self { current: configured, written: configured, fixed_gamemode: false }))
     }
 
     /// A command line option holds for this run and stays out of the file.
     pub fn override_gamemode(&mut self, gamemode: u8) {
         self.current.gamemode = gamemode;
         self.written.gamemode = gamemode;
+        self.fixed_gamemode = true;
     }
 }
 
 /// Writes what differs between the two settings into a configuration file.
 pub type StoreSettings = fn(&Path, &CommandSettings, &CommandSettings) -> Result<(), String>;
 
+#[derive(Clone)]
 pub struct Instance {
     pub storage_id: String,
     pub worlds: PathBuf,
@@ -61,9 +67,11 @@ pub struct Instance {
     /// Only for those who have the permission to join it.
     pub private: bool,
     pub settings: TenantSettings,
-    pub commanded: Mutex<Commanded>,
+    /// Stays the same when the configuration is read again.
+    pub commanded: Arc<Mutex<Commanded>>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub enum Routing {
     Fixed(String),
     FewestPlayers,
@@ -72,18 +80,44 @@ pub enum Routing {
 
 pub struct Service {
     pub routing: Routing,
-    pub instances: BTreeMap<String, Instance>,
+    pub instances: BTreeMap<String, Arc<Instance>>,
 }
 
-pub struct Layout {
-    pub network: bool,
+/// What `network reload` can change while the server runs.
+#[derive(Default)]
+pub struct Structure {
     pub entry_service: String,
     /// Shown in the list of servers instead of the message of an Instance.
     pub motd: Option<String>,
     pub services: BTreeMap<String, Service>,
+}
+
+/// Everything the configuration says at one moment.
+pub struct Configured {
+    pub network: bool,
+    pub structure: Structure,
+    pub plugins: Vec<PluginConfig>,
+    /// What only counts when the server starts, and is not what it started with.
+    pub restart: Vec<String>,
+    /// Makes the files ready for this, such as the folders of a new Instance. Nothing is touched before.
+    pub settle: Box<dyn FnOnce() -> Result<(), String>>,
+    /// Makes ranks out of old lists of operators, or only says how.
+    pub carry_over: Box<dyn FnOnce(&Permissions, bool) -> Result<Vec<String>, String>>,
+}
+
+/// Reads the configuration again and changes nothing.
+pub type Source = Box<dyn Fn() -> Result<Configured, String> + Send + Sync>;
+
+pub struct Layout {
+    pub network: bool,
+    structure: RwLock<Arc<Structure>>,
     pub store_settings: StoreSettings,
     pub permissions: Permissions,
     pub plugins: PluginHost,
+    pub(crate) source: Option<Source>,
+    /// Instances wake up behind this, so that none does while everything changes.
+    pub(crate) gate: RwLock<()>,
+    pub(crate) server: OnceLock<Weak<Hypervisor>>,
 }
 
 /// Every Instance of these Services as a place for permissions.
@@ -92,7 +126,30 @@ pub fn places(services: &BTreeMap<String, Service>) -> Vec<Place> {
     all.map(|(service, (name, i))| Place { id: i.storage_id.clone(), service: service.clone(), instance: name.clone() }).collect()
 }
 
+impl Structure {
+    pub fn instance(&self, id: &str) -> Option<&Arc<Instance>> {
+        self.services.values().flat_map(|service| service.instances.values()).find(|instance| instance.storage_id == id)
+    }
+}
+
 impl Layout {
+    pub fn new(
+        network: bool, structure: Structure, store_settings: StoreSettings, permissions: Permissions, plugins: PluginHost,
+        source: Option<Source>,
+    ) -> Self {
+        let structure = RwLock::new(Arc::new(structure));
+        Self { network, structure, store_settings, permissions, plugins, source, gate: RwLock::new(()), server: OnceLock::new() }
+    }
+
+    /// The Services and Instances as they are at this moment.
+    pub fn now(&self) -> Arc<Structure> {
+        self.structure.read().clone()
+    }
+
+    pub(crate) fn put(&self, structure: Arc<Structure>) {
+        *self.structure.write() = structure;
+    }
+
     pub(crate) fn command_settings(&self, instance: &Instance) -> CommandSettings {
         instance.commanded.lock().current
     }
@@ -110,16 +167,16 @@ impl Layout {
         commanded.current = now;
     }
 
-    pub fn instance(&self, id: &str) -> Option<&Instance> {
-        self.services.values().flat_map(|service| service.instances.values()).find(|instance| instance.storage_id == id)
+    pub fn instance(&self, id: &str) -> Option<Arc<Instance>> {
+        self.now().instance(id).cloned()
     }
 
-    pub fn place(&self, id: &str) -> Option<&Place> {
+    pub fn place(&self, id: &str) -> Option<Arc<Place>> {
         self.permissions.places().find(|p| p.id == id)
     }
 
     pub fn address(&self, id: &str) -> Option<String> {
-        self.place(id).map(Place::address)
+        self.place(id).map(|p| p.address())
     }
 
     /// Whether a player may go to an Instance, as far as it is private.
@@ -133,7 +190,7 @@ impl Layout {
     /// Services and Instances a player may go to.
     pub fn destinations(&self, player: Uuid) -> Vec<String> {
         let mut all = Vec::new();
-        for (name, service) in &self.services {
+        for (name, service) in &self.now().services {
             let open = service.instances.iter().filter(|(i, instance)| self.open_to(player, name, i, instance));
             let open: Vec<String> = open.map(|(i, _)| format!("{name}/{i}")).collect();
             if !open.is_empty() {
@@ -150,20 +207,22 @@ impl Layout {
         address: &str,
         players: impl Fn(&Instance) -> usize,
         open: impl Fn(&str, &str, &Instance) -> bool,
-    ) -> Option<&Instance> {
+    ) -> Option<Arc<Instance>> {
+        let now = self.now();
         if let Some((service, instance)) = address.split_once('/') {
-            return self.services.get(service)?.instances.get(instance);
+            return now.services.get(service)?.instances.get(instance).cloned();
         }
-        let service = self.services.get(address)?;
+        let service = now.services.get(address)?;
         let any_open = service.instances.iter().any(|(name, i)| open(address, name, i));
         let choice = service.instances.iter().filter(|(name, i)| !any_open || open(address, name, i)).map(|(_, i)| i);
-        match &service.routing {
+        let chosen = match &service.routing {
             Routing::Fixed(name) => service.instances.get(name),
             Routing::FewestPlayers => choice.min_by_key(|instance| players(instance)),
             Routing::Random => {
                 use rand::seq::IteratorRandom;
                 choice.choose(&mut rand::thread_rng())
             }
-        }
+        };
+        chosen.cloned()
     }
 }

@@ -109,7 +109,7 @@ impl Permissions {
         match (outer, inner) {
             (At::Network, _) => true,
             (At::Service(a), At::Service(b)) => a == b,
-            (At::Service(s), At::Instance(i)) => self.places.get(i).is_some_and(|p| p.service == *s),
+            (At::Service(s), At::Instance(i)) => self.places().any(|p| p.id == *i && p.service == *s),
             (At::Instance(a), At::Instance(b)) => a == b,
             _ => false,
         }
@@ -459,6 +459,15 @@ impl Permissions {
         book.delegations.iter().map(line).collect()
     }
 
+    /// Whether anything is said for exactly this place.
+    pub(crate) fn counts_at(&self, at: &At) -> bool {
+        let book = self.book.read();
+        let players = book.players.values().chain(book.waiting.values());
+        book.ranks.values().any(|r| r.rules.iter().any(|r| r.at == *at))
+            || players.into_iter().any(|s| s.rules.iter().any(|r| r.at == *at) || s.ranks.iter().any(|a| a.at == *at))
+            || book.delegations.iter().any(|d| d.at == *at)
+    }
+
     /// `/perm why`
     pub fn explain(&self, target: &Target, permission: &str, place: Option<&Place>) -> Vec<String> {
         let place_name = place.map_or_else(|| "the whole Network".into(), Place::address);
@@ -593,11 +602,11 @@ mod tests {
         fn has(&self, name: &str, permission: &str, at: &str) -> bool {
             let place = self.p.place(at);
             assert!(place.is_some() || at.is_empty());
-            self.p.has(self.id(name), permission, place)
+            self.p.has(self.id(name), permission, place.as_deref())
         }
 
         fn why(&self, name: &str, permission: &str, at: &str) -> String {
-            self.p.explain(&self.p.target(name).unwrap(), permission, self.p.place(at)).join("\n")
+            self.p.explain(&self.p.target(name).unwrap(), permission, self.p.place(at).as_deref()).join("\n")
         }
     }
 
@@ -744,7 +753,7 @@ mod tests {
         d.p.settle();
         let again = open(&d.folder, false);
         assert_eq!(*again.book.read(), *d.p.book.read());
-        assert!(again.has(d.id("Bob"), "x", again.place("lobby/main")));
+        assert!(again.has(d.id("Bob"), "x", again.place("lobby/main").as_deref()));
         std::fs::write(d.folder.join("permissions.json"), "{").unwrap();
         let places = Vec::new();
         assert!(Permissions::open(&d.folder, places, false, Arc::new(Disk::start().unwrap())).is_err());
@@ -775,7 +784,7 @@ mod tests {
         };
         set("vip", 5, "&6VIP ");
         set("mod", 9, "[&aMod&r] ");
-        let shown = |at| d.p.shown_rank(d.id("Bob"), d.p.place(at));
+        let shown = |at| d.p.shown_rank(d.id("Bob"), d.p.place(at).as_deref());
         assert_eq!((shown("survival/main").name.as_str(), shown("lobby/main").name.as_str()), ("vip", "mod"));
         assert_eq!(shown("survival/main").prefix.to_json(), r#"{"text":"VIP ","color":"gold"}"#);
         assert_eq!(shown("lobby/main").prefix.plain(), "[Mod] ");

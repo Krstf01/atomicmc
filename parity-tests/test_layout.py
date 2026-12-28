@@ -1,5 +1,6 @@
 """AtomicMC-specific acceptance test. Does not read or write Paper goldens."""
 
+import itertools
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import socket
 import struct
 import subprocess
 import tempfile
+import threading
 import time
 import tomllib
 import unittest
@@ -126,8 +128,8 @@ class LayoutTest(unittest.TestCase):
         client.sock.close()
         return json.loads(mc.PacketReader(payload).read_str())
 
-    def connect(self, name=ADMIN, virtual_host="any-address.example"):
-        client = Client.connect(HOST, PORT, name, virtual_host=virtual_host, timeout=20)
+    def connect(self, name=ADMIN, virtual_host="any-address.example", **options):
+        client = Client.connect(HOST, PORT, name, virtual_host=virtual_host, timeout=20, **options)
         self.clients.append(client)
         return client
 
@@ -414,6 +416,103 @@ class LayoutTest(unittest.TestCase):
         network.write_text(network.read_text(encoding="utf-8") + 'motd = "The whole Network"\n', encoding="utf-8")
         self.start()
         self.assertEqual(self.status()["description"]["text"], "The whole Network")
+
+    def test_a_single_server_reloads_and_keeps_its_command_line(self):
+        self.start("--gamemode", "2")
+        config = self.root / "server.toml"
+        first = config.read_text(encoding="utf-8")
+        player = self.connect("Player", view_distance=12)
+        self.wait(player, lambda c: len(c.chunks) >= 81, "Chunks of view distance 4")
+        config.write_text(first.replace("view_distance = 4", "view_distance = 7").replace("max_players = 20", "max_players = 30")
+                          .replace("127.0.0.1:25565", "127.0.0.1:25566").replace('gamemode = "survival"', 'gamemode = "creative"')
+                          .replace('motd = "An AtomicMC Server"', 'motd = "Changed"').replace("online_mode = false", "online_mode = true"),
+                          encoding="utf-8")
+        self.console("network reload --preview", "This was a preview")
+        self.assertEqual(self.status()["description"]["text"], "An AtomicMC Server")
+        said = self.console("network reload", "Needs a restart of the server: online_mode false → true")
+        # The command line has the last word about the listeners and the game mode.
+        self.assertNotIn("bind", said)
+        self.assertNotIn("gamemode", said)
+        status = self.status()
+        self.assertEqual((status["description"]["text"], status["players"]["max"]), ("Changed", 30))
+        self.wait(player, lambda c: len(c.chunks) >= 225, "Chunks of view distance 7")
+        self.console("op Newcomer", "Newcomer")
+        self.command(self.connect("Newcomer"), "data get entity @s playerGameType", ", 2)")
+        config.unlink()
+        self.console("network reload", "Nothing changed. There is neither a server.toml nor a network.toml")
+        self.assertFalse(config.exists())
+        config.write_text(first, encoding="utf-8")
+
+    def test_reloads_while_players_hop(self):
+        """Instances come, go and get other names while players move between them. Nothing hangs, and nothing is lost."""
+        self.install_network(survival="", lobby="", arena="")
+        self.start()
+        names = [f"Hopper{i}" for i in range(4)]
+        hoppers = [self.connect(name) for name in names]
+        for client in hoppers:
+            client.drain_until(lambda c: c.pos is not None, timeout=5)
+        for i, name in enumerate(names):
+            self.console(f"perm user allow {name} minecraft.command.give", name)
+            hoppers[i].send_command(f"give @s diamond {i + 1}")
+            self.wait(hoppers[i], lambda c: c.has_item("diamond"), "Received diamonds")
+        done = threading.Event()
+        problems = []
+
+        def move(old, new):
+            # Windows refuses while the server has one of the files open, which is over in a moment.
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    return old.rename(new)
+                except PermissionError:
+                    if new.exists() or time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.01)
+
+        def hop(client, places):
+            try:
+                while not done.is_set():
+                    client.send_command(f"instance {next(places)}")
+                    client.drain(0.12)
+            except Exception as error:  # Reported by the test itself.
+                problems.append(f"{client.username}: {error!r}")
+
+        places = ["lobby", "arena", "survival", "nowhere", "cave"]
+        threads = [threading.Thread(target=hop, args=(c, itertools.cycle(places[i:] + places[:i]))) for i, c in enumerate(hoppers)]
+        for thread in threads:
+            thread.start()
+        services = self.root / "services"
+        away = self.root / "away"
+        try:
+            for count in range(12):
+                move(services / "arena", away)
+                self.console("network reload", "Removed Instance arena/main")
+                time.sleep(0.15)
+                move(away, services / "arena")
+                self.console("network reload", "New Instance arena/main")
+                old, new = ("lobby", "cave") if count % 2 == 0 else ("cave", "lobby")
+                move(services / old, services / new)
+                self.console("network reload", f"{old}/main is {new}/main now")
+                time.sleep(0.15)
+        finally:
+            done.set()
+            for thread in threads:
+                thread.join(20)
+        self.assertFalse(problems)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(sorted(path.name for path in services.iterdir()), ["arena", "lobby", "survival"])
+        for i, client in enumerate(hoppers):
+            client.drain(0.5)
+            self.assertFalse(client._closed)
+            if not client.has_item("diamond"):
+                self.switch(client, "instance survival", "survival/main")
+            self.wait(client, lambda c: any(s and s["count"] == i + 1 for s in c.player_inventory), "Diamonds are still there")
+        self.leave(*hoppers)
+        self.wait_until_asleep()
+        self.assertFalse((self.root / "state/removed").exists())
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        self.assertNotIn("ERROR", log)
+        self.assertNotIn("panicked", log)
 
     def test_saves_are_complete_when_a_world_wakes(self):
         """Leaving, falling asleep and coming back at once never shows an older state."""

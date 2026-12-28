@@ -165,7 +165,7 @@ async fn prepare_instance(
     let hv = Arc::clone(hv);
     // Storage hydration and terrain generation stay off the Tokio I/O pool.
     Arc::clone(&hv).chunk_pool.spawn(move || {
-        let (tenant, hold) = hv.wake_for_join(&host);
+        let Some((tenant, hold)) = hv.wake_for_join(&host) else { return };
         tenant.prepare_join(player);
         let _ = tx.send((tenant, hold));
     });
@@ -265,14 +265,15 @@ async fn admit(
     hv: &Arc<Hypervisor>,
     layout: &crate::layout::Layout,
     source: &TenantRuntime,
-    destination: &str,
+    wanted: &TransferRequest,
     player: Uuid,
     name: &str,
     address: Option<std::net::IpAddr>,
 ) -> Result<(Arc<TenantRuntime>, crate::hypervisor::JoinGuard), TransferError> {
-    let next = hv.route_instance(destination, player).ok_or(TransferError::Unknown)?;
+    let next = hv.route_instance(&wanted.destination, player).ok_or(TransferError::Unknown)?;
     let place = layout.place(&next.storage_id).ok_or(TransferError::Unknown)?;
-    if !layout.open_to(player, &place.service, &place.instance, next) {
+    // Whoever cannot stay comes in like somebody who joins the Network.
+    if !wanted.closing && !layout.open_to(player, &place.service, &place.instance, &next) {
         return Err(TransferError::Private);
     }
     if next.storage_id == source.host {
@@ -512,6 +513,10 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                         phase1_guard = Some(Phase1Guard::enter(&hv));
                         let host = hv.entry_host(&target_host, player_uuid);
                         let Some((tenant, hold)) = prepare_instance(&hv, host, player_uuid).await else {
+                            let comp = if compression_enabled { comp_cfg } else { None };
+                            let why = "The server is being changed right now. Try again in a moment";
+                            let packet = build_packet(config_cb::DISCONNECT, comp, |w| w.write_nbt_text(why));
+                            let _ = write_encrypted(&mut stream, &mut cipher, &packet).await;
                             return;
                         };
                         tenant_opt = Some(tenant);
@@ -578,7 +583,7 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
         let (requests, mut requested) = tokio::sync::mpsc::unbounded_channel::<TransferRequest>();
         let busy = Arc::new(AtomicBool::new(false));
         let control = hv.layout.as_ref().filter(|layout| layout.network).map(|_| Control { requests, busy: Arc::clone(&busy) });
-        let from = fallback.as_ref().and_then(|_| origin.clone());
+        let from = request.as_ref().filter(|_| refusal.is_none()).and_then(|_| origin.clone());
         let plan = match tenant.add_player(
             player_uuid,
             username.clone(),
@@ -661,7 +666,7 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
         // Phase 1 playable burst complete — release priority gate so background outer-ring streaming resumes!
         drop(phase1_guard.take());
         if let Some(request) = request.take() {
-            let address = hv.layout.as_ref().and_then(|layout| layout.address(&tenant.host)).unwrap_or_default();
+            let address = tenant.address().unwrap_or_default();
             if let Some(reason) = refusal.take() {
                 // The last places went while the client was on its way. It is back where it was.
                 if request.answer.is_none() {
@@ -748,8 +753,13 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                 }
             }
             if let (Some(wanted), Some(layout)) = (wanted, &hv.layout) {
-                let (next_tenant, next_hold) = match admit(&hv, layout, &tenant, &wanted.destination, player_uuid, &username, client_info.address).await {
+                let (next_tenant, next_hold) = match admit(&hv, layout, &tenant, &wanted, player_uuid, &username, client_info.address).await {
                     Ok(next) => next,
+                    Err(why) if wanted.closing => {
+                        let reason = format!("{} was closed. {why}", tenant.address().unwrap_or_default());
+                        let _ = write_encrypted(&mut stream, &mut cipher, &encode_play_disconnect(&reason, active_comp)).await;
+                        return;
+                    }
                     Err(why) => {
                         busy.store(false, Ordering::Release);
                         answer(wanted, Err(why), &tx, active_comp);
@@ -764,7 +774,7 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                 let written = write_encrypted(&mut stream, &mut cipher, &write_batch).await;
                 if let Some(player) = tenant.inner.lock().players.get_mut(&entity_id) {
                     client_info = player.client;
-                    player.leaves_to = layout.address(&next_tenant.host);
+                    player.leaves_to = next_tenant.address();
                 }
                 let switch = configure_transfer(
                     &mut stream, &mut cipher, &mut read_buf, &hv, active_comp, &mut client_info, &mut client_vd,
@@ -777,9 +787,8 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                     answer(wanted, Err(TransferError::PlayerLeft), &tx, active_comp);
                     return;
                 }
-                let (source, hold) = hv.wake_for_join(&tenant.host);
-                fallback = Some((source, hold));
-                origin = layout.address(&tenant.host);
+                fallback = hv.wake_for_join(&tenant.host);
+                origin = tenant.address();
                 drop(player_session);
                 tenant = next_tenant;
                 join_hold = Some(next_hold);

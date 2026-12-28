@@ -1,0 +1,492 @@
+//! `network reload`: read all configuration files again while the server runs.
+//!
+//! Everything is read and checked first. Only then does anything change, all at once, and nobody can wake an Instance
+//! in between. Instances that are awake take their new settings over between two ticks.
+
+use crate::layout::{CommandSettings, Instance, Layout, Routing, Structure};
+use crate::panel::tenant_root_dir;
+use crate::permissions::{At, Place};
+use crate::plugins::{Map, Plugin, Set};
+use crate::tenant::{TenantInner, TenantRuntime, TransferRequest};
+use atomic_protocol::packets::{
+    encode_change_difficulty, encode_server_data, encode_set_simulation_distance, encode_system_chat,
+};
+use atomic_protocol::text::Text;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Weak};
+
+const GAMEMODES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
+const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
+
+/// Settings a command can change as well, where the file has another value than the server last knew of. Those are
+/// edits of the owner. For everything else, what commands did stays.
+#[derive(Clone, Copy, Default)]
+struct Edits {
+    difficulty: Option<u8>,
+    whitelist: Option<bool>,
+    gamemode: Option<u8>,
+}
+
+impl Edits {
+    fn between(known: CommandSettings, file: CommandSettings, fixed_gamemode: bool) -> Self {
+        fn edit<T: PartialEq>(known: T, file: T) -> Option<T> {
+            (known != file).then_some(file)
+        }
+        Self {
+            difficulty: edit(known.difficulty, file.difficulty),
+            whitelist: edit(known.whitelist, file.whitelist),
+            gamemode: edit(known.gamemode, file.gamemode).filter(|_| !fixed_gamemode),
+        }
+    }
+
+    fn apply(self, to: &mut CommandSettings) {
+        to.difficulty = self.difficulty.unwrap_or(to.difficulty);
+        to.whitelist = self.whitelist.unwrap_or(to.whitelist);
+        to.gamemode = self.gamemode.unwrap_or(to.gamemode);
+    }
+}
+
+fn on(yes: bool) -> String {
+    if yes { "on" } else { "off" }.into()
+}
+
+fn routing(r: &Routing) -> String {
+    match r {
+        Routing::Fixed(name) => format!("fixed to {name}"),
+        Routing::FewestPlayers => "fewest_players".into(),
+        Routing::Random => "random".into(),
+    }
+}
+
+/// What is different about an Instance, as `setting old → new`.
+fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edits) -> Vec<String> {
+    let mut then = now;
+    edits.apply(&mut then);
+    let (a, b) = (&old.settings, &new.settings);
+    let quoted = |s: &str| format!("{s:?}");
+    let named = |names: [&str; 4], i: u8| names[usize::from(i).min(3)].to_string();
+    let seed = |s: Option<u64>| s.map_or("random".into(), |s| (s as i64).to_string());
+    let level = |i: &Instance| format!("{:?}", i.level_type).to_lowercase();
+    let settings = [
+        ("motd", quoted(&old.motd), quoted(&new.motd)),
+        ("max_players", old.max_players.to_string(), new.max_players.to_string()),
+        ("gamemode", named(GAMEMODES, now.gamemode), named(GAMEMODES, then.gamemode)),
+        ("difficulty", named(DIFFICULTIES, now.difficulty), named(DIFFICULTIES, then.difficulty)),
+        ("view_distance", a.view_distance.to_string(), b.view_distance.to_string()),
+        ("whitelist", on(now.whitelist), on(then.whitelist)),
+        ("pvp", on(a.pvp), on(b.pvp)),
+        ("hardcore", on(a.hardcore), on(b.hardcore)),
+        ("spawn_monsters", on(a.spawn_monsters), on(b.spawn_monsters)),
+        ("spawn_animals", on(a.spawn_animals), on(b.spawn_animals)),
+        ("allow_nether", on(a.allow_nether), on(b.allow_nether)),
+        ("private", on(old.private), on(new.private)),
+        ("seed", seed(old.seed), seed(new.seed)),
+        ("level_type", level(old), level(new)),
+    ];
+    let changed = settings.into_iter().filter(|(_, old, new)| old != new);
+    changed
+        .map(|(name, old, new)| {
+            let note = match name {
+                "seed" | "level_type" => " (only for a world that does not exist yet)",
+                "hardcore" => " (players see it when they join again)",
+                _ => "",
+            };
+            format!("{name} {old} → {new}{note}")
+        })
+        .collect()
+}
+
+/// What is different about the plugins, and whether anything is.
+fn plugin_differences(old: &Set, new: &Set) -> Vec<String> {
+    let key = |p: &Plugin| (p.config.name.clone(), p.config.scope, p.config.service.clone(), p.config.instance.clone());
+    let find = |set: &Set, p: &Plugin| set.plugins.iter().find(|o| key(o) == key(p)).cloned();
+    let mut lines = Vec::new();
+    for p in &new.plugins {
+        match find(old, p) {
+            None => lines.push(format!("New {}", p.config.title())),
+            Some(o) => {
+                let mut what = Vec::new();
+                if o.print != p.print {
+                    what.push("another file");
+                }
+                if o.config.config != p.config.config || o.config.transfers != p.config.transfers {
+                    what.push("other settings");
+                }
+                if !what.is_empty() {
+                    lines.push(format!("The {} has {}", p.config.title(), what.join(" and ")));
+                }
+            }
+        }
+    }
+    let gone = old.plugins.iter().filter(|p| find(new, p).is_none());
+    lines.extend(gone.map(|p| format!("Removed {}", p.config.title())));
+    lines
+}
+
+/// Move the saves of an Instance to another folder. Those that are there already are older: they are from before the
+/// Instance got that folder.
+pub(crate) fn bring_saves(id: &str, from: &Path, to: &Path) -> std::io::Result<()> {
+    fn walk(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            let to = to.join(entry.file_name());
+            if entry.file_type()?.is_dir() {
+                walk(&entry.path(), &to)?;
+            } else {
+                std::fs::rename(entry.path(), to)?;
+            }
+        }
+        std::fs::remove_dir(from)
+    }
+    let (old, new) = (tenant_root_dir(from, id), tenant_root_dir(to, id));
+    if from == to || !old.is_dir() {
+        return Ok(());
+    }
+    walk(&old, &new)?;
+    // tenants, survival, worlds, the Instance, instances and the Service, as far as nothing else is in them.
+    let _ = old.ancestors().skip(1).take(6).try_for_each(std::fs::remove_dir);
+    Ok(())
+}
+
+fn bring_or_say(id: &str, from: &Path, to: &Path) {
+    // On Windows a virus scanner can be in the way for a moment. What was moved before stays moved.
+    for last in [false, false, true] {
+        match bring_saves(id, from, to) {
+            Ok(()) => return,
+            Err(e) if last => tracing::error!("Some saves of {id} are still in {}: {e}", from.display()),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+    }
+}
+
+impl Instance {
+    /// Whether its folder is still where the configuration had it.
+    pub(crate) fn is_there(&self) -> bool {
+        std::fs::read_to_string(&self.config).is_ok_and(|text| text.contains(&self.storage_id))
+    }
+
+    /// Whether its folder was taken away. The server may have saved to where it was since.
+    fn was_taken(&self) -> bool {
+        let Some(folder) = self.config.parent() else { return false };
+        std::fs::read_dir(folder).map_or(true, |mut all| all.all(|e| e.is_ok_and(|e| e.file_name() == "worlds")))
+    }
+}
+
+type Located<'a> = BTreeMap<&'a str, (&'a Arc<Instance>, Place)>;
+
+/// Every Instance by its `storage_id`, with its names.
+fn located(s: &Structure) -> Located<'_> {
+    let all = s.services.iter().flat_map(|(service, s)| s.instances.iter().map(move |i| (service, i)));
+    all.map(|(service, (name, i))| {
+        let place = Place { id: i.storage_id.clone(), service: service.clone(), instance: name.clone() };
+        (i.storage_id.as_str(), (i, place))
+    })
+    .collect()
+}
+
+impl Layout {
+    /// Read all configuration again and take it over, or only say what would change.
+    pub fn reload(&self, preview: bool) -> Vec<String> {
+        let mut lines = self.try_reload(preview).unwrap_or_else(|why| vec![format!("Nothing changed. {why}")]);
+        if lines.is_empty() {
+            lines.push("Nothing has changed in the files".into());
+        } else if preview {
+            lines.push("This was a preview. `network reload` does it".into());
+        }
+        if !preview {
+            lines.iter().for_each(|line| tracing::info!("network reload: {line}"));
+        }
+        lines
+    }
+
+    fn try_reload(&self, preview: bool) -> Result<Vec<String>, String> {
+        let _one = self.plugins.loading.lock();
+        let source = self.source.as_ref().ok_or("There is no configuration to read again")?;
+        let old = self.now();
+        let before = located(&old);
+        // Commands may write to the files while they are read. That does not make it an edit of the owner.
+        let known: BTreeMap<&str, CommandSettings> = before.iter().map(|(id, i)| (*id, i.0.commanded.lock().written)).collect();
+
+        let mut found = source()?;
+        if found.network != self.network {
+            return Err("A single server and a Network cannot turn into each other while the server runs. Restart it for that".into());
+        }
+        let mut edits: BTreeMap<String, Edits> = BTreeMap::new();
+        for new in found.structure.services.values_mut().flat_map(|s| s.instances.values_mut()) {
+            let Some((old, _)) = before.get(new.storage_id.as_str()) else { continue };
+            let new = Arc::get_mut(new).ok_or("The configuration is in use already")?;
+            let (file, fixed) = {
+                let c = new.commanded.lock();
+                (c.written, c.fixed_gamemode)
+            };
+            edits.insert(new.storage_id.clone(), Edits::between(known[new.storage_id.as_str()], file, fixed));
+            new.commanded = old.commanded.clone();
+        }
+        let map = Map::of(Arc::new(found.structure));
+        let new = map.structure.clone();
+        let after = located(&new);
+        let set = self.plugins.prepare(found.plugins)?;
+        let permissions = self.check_plugins(&set, &map)?;
+        let running = self.plugins.set();
+
+        // ---- what is different ----
+        let mut lines = Vec::new();
+        if old.entry_service != new.entry_service {
+            lines.push(format!("entry_service {} → {}", old.entry_service, new.entry_service));
+        }
+        if old.motd != new.motd {
+            let shown = |m: &Option<String>| m.as_ref().map_or("that of the entry Instance".into(), |m| format!("{m:?}"));
+            lines.push(format!("motd {} → {}", shown(&old.motd), shown(&new.motd)));
+        }
+        for (name, service) in &new.services {
+            if let Some(o) = old.services.get(name).filter(|o| o.routing != service.routing) {
+                lines.push(format!("{name}: routing {} → {}", routing(&o.routing), routing(&service.routing)));
+            }
+        }
+        let mut renamed_services = BTreeSet::new();
+        for (id, (instance, place)) in &after {
+            let address = place.address();
+            let Some((was, old_place)) = before.get(id) else {
+                lines.push(format!("New Instance {address}"));
+                continue;
+            };
+            if old_place != place {
+                lines.push(format!("{} is {address} now", old_place.address()));
+                if !new.services.contains_key(&old_place.service) {
+                    renamed_services.insert((old_place.service.clone(), place.service.clone()));
+                }
+            }
+            let now = was.commanded.lock().current;
+            lines.extend(differences(was, instance, now, edits[*id]).into_iter().map(|d| format!("{address}: {d}")));
+        }
+        for (id, (_, place)) in before.iter().filter(|(id, _)| !after.contains_key(*id)) {
+            let players = self.plugins.room(id).map_or(0, |r| r.players.lock().len());
+            let there = match players {
+                0 => "Nobody is there".into(),
+                1 => format!("1 player goes to {}", new.entry_service),
+                n => format!("{n} players go to {}", new.entry_service),
+            };
+            lines.push(format!("Removed Instance {}. {there}. Its saves stay on the disk", place.address()));
+        }
+        for (from, to) in renamed_services {
+            let rules = self.permissions.counts_at(&At::Service(from.clone()));
+            let stored = running.plugins.iter().any(|p| p.config.scope == atomic_plugin_api::Scope::Service && p.config.service.as_ref() == Some(&from));
+            if rules || stored {
+                let what = match (rules, stored) {
+                    (true, true) => "Rules and stored data of plugins",
+                    (true, false) => "Rules",
+                    _ => "Stored data of plugins",
+                };
+                lines.push(format!("{what} for the Service {from} do not move to {to}, because they belong to its name"));
+            }
+        }
+        let plugins = plugin_differences(&running, &set);
+        let same_places = map.places == self.permissions.all_places();
+        let same_files = running.plugins.iter().map(|p| &p.config).eq(set.plugins.iter().map(|p| &p.config));
+        // A plugin knows the names of its Instance from the start.
+        let restart_plugins = !plugins.is_empty() || !same_files || !same_places && !set.plugins.is_empty();
+        if !plugins.is_empty() {
+            lines.extend(plugins);
+            lines.push("All plugins start anew".into());
+        }
+        if !found.restart.is_empty() {
+            lines.push(format!("Needs a restart of the server: {}", found.restart.join(", ")));
+        }
+        if preview {
+            lines.extend((found.carry_over)(&self.permissions, true)?);
+            return Ok(lines);
+        }
+
+        // ---- and now for real ----
+        (found.settle)()?;
+        {
+            let _gate = self.gate.write();
+            for (id, (instance, _)) in after.iter().filter(|(id, _)| before.contains_key(*id)) {
+                let mut c = instance.commanded.lock();
+                let e = edits[*id];
+                let (mut current, mut written) = (c.current, c.written);
+                e.apply(&mut current);
+                e.apply(&mut written);
+                (c.current, c.written) = (current, written);
+            }
+            self.permissions.set_places(map.places.clone());
+            self.put(new.clone());
+            if restart_plugins {
+                self.permissions.declare(permissions);
+                self.plugins.put(set);
+            }
+            let server = self.server.get().and_then(Weak::upgrade);
+            let awake: Vec<Arc<TenantRuntime>> =
+                server.iter().flat_map(|s| s.active_tenants.iter().map(|t| t.value().clone()).collect::<Vec<_>>()).collect();
+            for tenant in &awake {
+                match after.get(tenant.host.as_str()) {
+                    Some((instance, place)) => {
+                        let edits = edits.get(&tenant.host).copied().unwrap_or_default();
+                        tenant.follow(instance, place, edits);
+                    }
+                    None => tenant.close(server.as_ref().map(|s| s.removed_dir())),
+                }
+            }
+            if let Some(server) = &server {
+                for (id, (was, _)) in before.iter().filter(|(id, _)| !awake.iter().any(|t| t.host == ***id)) {
+                    let to = match after.get(id) {
+                        Some((instance, _)) => instance.worlds.clone(),
+                        None if was.was_taken() => server.removed_dir(),
+                        None => continue,
+                    };
+                    server.saver.settle(atomic_storage::AtomicStore::tenant_hash(id));
+                    bring_or_say(id, &was.worlds, &to);
+                }
+            }
+        }
+        // What commands changed while a file was not where it was expected.
+        for (instance, _) in after.values() {
+            let current = instance.commanded.lock().current;
+            self.keep_command_settings(instance, current);
+        }
+        match (found.carry_over)(&self.permissions, false) {
+            Ok(more) => lines.extend(more),
+            Err(why) => lines.push(format!("The lists of operators stay as they are. {why}")),
+        }
+        Ok(lines)
+    }
+}
+
+fn tell(g: &TenantInner, packet: &bytes::Bytes) {
+    for p in g.players.values() {
+        let _ = p.tx.try_send(packet.clone());
+    }
+}
+
+impl TenantRuntime {
+    /// Take over the configuration as it is now.
+    fn follow(&self, new: &Arc<Instance>, place: &Place, edits: Edits) {
+        let Some(home) = &self.home else { return };
+        let _live = atomic_world::source::Live::enter();
+        let comp = self.compression();
+        let g = &mut *self.inner.lock();
+        let old = home.instance();
+        home.closing.store(false, Ordering::Relaxed);
+        if *home.place() != *place {
+            home.room.rename(Arc::new(place.clone()));
+        }
+        *home.instance.write() = new.clone();
+        if old.worlds != new.worlds {
+            self.saver.0.settle(self.tenant_hash);
+            bring_or_say(&self.host, &old.worlds, &new.worlds);
+            self.queue_save(g);
+        }
+
+        g.meta.max_players = new.max_players;
+        if g.meta.motd != new.motd {
+            g.meta.motd.clone_from(&new.motd);
+            let packet = encode_server_data(&Text::lit(new.motd.clone()), comp);
+            tell(g, &packet);
+        }
+        let (now, set) = (&mut g.settings, &new.settings);
+        now.pvp = set.pvp;
+        now.hardcore = set.hardcore;
+        now.spawn_monsters = set.spawn_monsters;
+        now.spawn_animals = set.spawn_animals;
+        now.allow_nether = set.allow_nether;
+        if now.view_distance != set.view_distance {
+            now.view_distance = set.view_distance;
+            let packet = encode_set_simulation_distance(set.view_distance.clamp(2, 10), comp);
+            let ids: Vec<i32> = g.players.keys().copied().collect();
+            for eid in ids {
+                self.fit_view(g, eid);
+                let _ = g.players[&eid].tx.try_send(packet.clone());
+            }
+        }
+
+        if let Some(whitelist) = edits.whitelist {
+            g.settings.whitelist_enabled = whitelist;
+        }
+        if let Some(gamemode) = edits.gamemode {
+            g.meta.gamemode = gamemode;
+        }
+        if let Some(difficulty) = edits.difficulty {
+            g.settings.difficulty = difficulty;
+            let packet = encode_change_difficulty(difficulty, false, comp);
+            tell(g, &packet);
+        }
+        g.access_dirty |= edits.whitelist.is_some() || edits.gamemode.is_some() || edits.difficulty.is_some();
+    }
+
+    /// The configuration has this Instance no more. If its folder is gone, what is left to save goes to `removed` until
+    /// the Instance comes back.
+    fn close(&self, removed: Option<PathBuf>) {
+        let Some(home) = &self.home else { return };
+        if home.closing.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let g = &mut *self.inner.lock();
+        tell(g, &encode_system_chat(&format!("{} was closed", home.place().address()), false, self.compression()));
+        let was = home.instance();
+        if let Some(worlds) = removed.filter(|_| was.was_taken()) {
+            *home.instance.write() = Arc::new(Instance { worlds: worlds.clone(), ..(*was).clone() });
+            self.saver.0.settle(self.tenant_hash);
+            bring_or_say(&self.host, &was.worlds, &worlds);
+            self.queue_save(g);
+        }
+    }
+
+    /// Send away everybody who is still in an Instance that closes.
+    pub(crate) fn clear_out(&self, g: &TenantInner) {
+        let Some(home) = self.home.as_ref().filter(|h| h.closing.load(Ordering::Relaxed)) else { return };
+        let stays = |p: &&crate::tenant::ConnectedPlayer| p.control.as_ref().is_some_and(|c| !c.busy.load(Ordering::Acquire));
+        for p in g.players.values().filter(stays) {
+            let destination = home.layout.now().entry_service.clone();
+            p.request_transfer(TransferRequest { destination, answer: None, closing: true });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_win_and_commands_stay_otherwise() {
+        let s = |difficulty, whitelist, gamemode| CommandSettings { difficulty, whitelist, gamemode };
+        // The file had 1, off and 0. A command made it hard, which the file has as well by now.
+        let mut current = s(3, false, 0);
+        let e = Edits::between(s(3, false, 0), s(3, true, 0), false);
+        e.apply(&mut current);
+        assert_eq!(current, s(3, true, 0));
+        // The file could not be written, so it still says 1. That is no edit.
+        let mut current = s(3, false, 0);
+        Edits::between(s(1, false, 0), s(1, false, 0), false).apply(&mut current);
+        assert_eq!(current, s(3, false, 0));
+        // The game mode comes from the command line.
+        let e = Edits::between(s(1, false, 2), s(1, false, 1), true);
+        assert_eq!(e.gamemode, None);
+    }
+
+    #[test]
+    fn saves_follow_a_renamed_folder() {
+        let root = std::env::temp_dir().join(format!("atomic-reload-{}", uuid::Uuid::new_v4()));
+        let (from, to) = (root.join("services/a/instances/x/worlds/survival"), root.join("services/a/instances/y/worlds/survival"));
+        let write = |worlds: &Path, id: &str, text: &str| {
+            let file = tenant_root_dir(worlds, id).join(".atomic/survival.json");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let read = |worlds: &Path, id: &str| std::fs::read_to_string(tenant_root_dir(worlds, id).join(".atomic/survival.json")).ok();
+        write(&from, "a.x", "new");
+        write(&to, "a.x", "old");
+        bring_saves("a.x", &from, &to).unwrap();
+        assert_eq!(read(&to, "a.x").as_deref(), Some("new"));
+        assert!(!root.join("services/a/instances/x").exists());
+        assert!(root.join("services/a/instances/y").exists());
+        // Somebody else lives in the old folder by now.
+        write(&from, "a.x", "newer");
+        write(&from, "a.x.2", "other");
+        bring_saves("a.x", &from, &to).unwrap();
+        assert_eq!((read(&to, "a.x").as_deref(), read(&from, "a.x.2").as_deref()), (Some("newer"), Some("other")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

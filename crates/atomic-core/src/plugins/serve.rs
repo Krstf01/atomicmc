@@ -1,7 +1,7 @@
 //! Does what plugins ask for while they run in the game.
 
 use super::engine::Desk;
-use super::{Letter, Plugin, Return, gone, values};
+use super::{Letter, Map, Plugin, Return, gone, values};
 use crate::permissions::Place;
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime, TransferRequest};
 use crate::vanilla::args::Source;
@@ -58,16 +58,20 @@ pub(super) fn log(plugin: &Plugin, place: &Place, level: Level, message: &str) {
 }
 
 /// Instances a plugin may look at from outside.
-fn within<'a>(plugin: &'a Plugin, layout: &'a crate::layout::Layout) -> Result<impl Iterator<Item = &'a Place>, Error> {
+fn within<'a>(plugin: &'a Plugin, map: &'a Map) -> Result<impl Iterator<Item = &'a Arc<Place>>, Error> {
     if plugin.config.scope == Scope::Instance {
         let message = "A plugin of an Instance cannot look beyond it. Install it on the Service or the Network for that";
         return Err(Error::new(ErrorCode::Forbidden, message));
     }
-    Ok(layout.permissions.places().filter(|p| plugin.config.reaches(p)))
+    Ok(map.places.iter().filter(|p| plugin.config.reaches(p)))
 }
 
-/// Requests that are answered alike in the game and in the background.
-pub(super) fn anywhere(plugin: &Plugin, layout: &crate::layout::Layout, place: &Place, request: &Request) -> Option<Answer> {
+/// Requests that are answered alike in the game and in the background. `map` is there when plugins are tried out for
+/// Services and Instances that do not exist yet.
+pub(super) fn anywhere(
+    plugin: &Plugin, layout: &crate::layout::Layout, map: Option<&Map>, place: &Place, request: &Request,
+) -> Option<Answer> {
+    let map = || map.cloned().unwrap_or_else(|| layout.map());
     Some(match request {
         Request::Log { level, message } => {
             log(plugin, place, *level, message);
@@ -78,23 +82,24 @@ pub(super) fn anywhere(plugin: &Plugin, layout: &crate::layout::Layout, place: &
         Request::StorageList { prefix, after, limit } => {
             ok(plugin.storage.list(prefix, after.as_deref(), (*limit as usize).min(10_000)))
         }
-        Request::Instances => within(plugin, layout).and_then(|places| {
-            let one = |p: &Place| {
+        Request::Instances => {
+            let map = map();
+            let one = |p: &Arc<Place>| {
                 let room = layout.plugins.room(&p.id);
                 InstanceInfo {
                     service: p.service.clone(),
                     instance: p.instance.clone(),
                     players: room.as_ref().map_or(0, |r| r.players.lock().len() as u32),
-                    max_players: layout.instance(&p.id).map_or(0, |i| u32::from(i.max_players)),
+                    max_players: map.structure.instance(&p.id).map_or(0, |i| u32::from(i.max_players)),
                     awake: room.is_some(),
                 }
             };
-            ok(places.map(one).collect::<Vec<_>>())
-        }),
-        Request::NetworkPlayers => within(plugin, layout).and_then(|places| {
+            within(plugin, &map).and_then(|places| ok(places.map(one).collect::<Vec<_>>()))
+        }
+        Request::NetworkPlayers => within(plugin, &map()).and_then(|places| {
             let rooms = places.filter_map(|p| layout.plugins.room(&p.id));
             let everybody = rooms.flat_map(|room| {
-                let instance = room.place.address();
+                let instance = room.place().address();
                 let one = |(id, name): &(uuid::Uuid, String)| Located {
                     player: atomic_plugin_api::Player { id: PlayerId(*id), name: name.clone() },
                     instance: instance.clone(),
@@ -150,7 +155,7 @@ impl InWorld<'_> {
             refuse(back, TransferError::Forbidden);
         } else {
             let p = &self.g.players[&eid];
-            p.request_transfer(TransferRequest { destination, answer: Some(back) });
+            p.request_transfer(TransferRequest { destination, answer: Some(back), closing: false });
         }
         ok(op)
     }
@@ -412,7 +417,7 @@ impl InWorld<'_> {
                 let frozen = self.rt.freeze(self.g);
                 let (op, back) = self.operation()?;
                 let home = self.rt.home.as_ref().expect("checked by operation");
-                home.layout.plugins.pool.submit(&home.layout, &self.plugin().config.name, &home.place, name, input, frozen, back)?;
+                home.layout.plugins.pool.submit(&home.layout, &self.plugin().config.name, &home.place(), name, input, frozen, back)?;
                 let plugin = self.plugin;
                 self.g.plugins.as_mut().map(|c| c.jobs.insert(op, plugin));
                 ok(op)
@@ -422,10 +427,11 @@ impl InWorld<'_> {
             Request::SendMessage { instance, topic, payload } => {
                 let home = self.rt.home.as_ref().ok_or_else(|| unavailable("There is no Network"))?;
                 let plugin = self.plugin();
-                let place = within(&plugin, &home.layout)?.find(|p| p.address() == instance);
+                let map = home.layout.map();
+                let place = within(&plugin, &map)?.find(|p| p.address() == instance);
                 let place = place.ok_or_else(|| gone(&format!("No Instance {instance} is within reach of this plugin")))?;
                 let room = home.layout.plugins.room(&place.id).ok_or_else(|| unavailable(format!("{instance} is asleep")))?;
-                let from = home.place.address();
+                let from = home.place().address();
                 let (op, back) = self.operation()?;
                 let plugin = plugin.config.name.clone();
                 room.letters.lock().push(Letter::Message { plugin, topic, from, payload, answer: Some(back) });
@@ -463,7 +469,7 @@ fn each(from: BlockPos, to: BlockPos) -> impl Iterator<Item = BlockPos> {
 impl Desk for InWorld<'_> {
     fn serve(&mut self, request: Request) -> Answer {
         let Some(home) = &self.rt.home else { return Err(unavailable("There is no Network")) };
-        match anywhere(&self.plugin(), &home.layout, &home.place, &request) {
+        match anywhere(&self.plugin(), &home.layout, None, &home.place(), &request) {
             Some(answer) => answer,
             None => self.act(request),
         }
@@ -554,7 +560,7 @@ impl TenantRuntime {
             sneaking: p.vitals.is_sneaking,
             ping_ms: p.ping.ms.max(0) as u32,
             held_slot: p.held_slot,
-            rank: home.layout.permissions.shown_rank(p.uuid, Some(&home.place)),
+            rank: home.layout.permissions.shown_rank(p.uuid, Some(&home.place())),
         })
     }
 

@@ -190,8 +190,9 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = args.data_dir.unwrap_or_else(|| if legacy { legacy_dir } else { args.root.join("state") });
     let bind = args
         .bind
+        .clone()
         .unwrap_or_else(|| managed.as_ref().map_or_else(|| "127.0.0.1:25565".into(), |layout| layout.bind.to_string()));
-    let metrics_bind = args.metrics_bind.unwrap_or_else(|| {
+    let metrics_bind = args.metrics_bind.clone().unwrap_or_else(|| {
         managed.as_ref().map_or_else(|| "127.0.0.1:25580".into(), |layout| layout.metrics_bind.to_string())
     });
     let online_mode = args.online_mode || managed.as_ref().is_some_and(|layout| layout.online_mode);
@@ -203,35 +204,35 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     if args.view_distance.is_some_and(|vd| !(2..=32).contains(&vd)) || args.gamemode.is_some_and(|mode| mode > 3) {
         return Err("view distance must be 2–32 and gamemode must be 0–3".into());
     }
-    let managed = managed.map(|mut loaded| {
+    let (view_distance, gamemode, shared_seed) = (args.view_distance, args.gamemode, args.shared_seed);
+    let listeners = (args.online_mode, bind.parse().ok(), metrics_bind.parse().ok());
+    let (own_bind, own_metrics) = (args.bind.is_some(), args.metrics_bind.is_some());
+    let adjust: layout::Adjust = Box::new(move |loaded| {
         for instance in loaded.services.values_mut().flat_map(|service| service.instances.values_mut()) {
-            if let Some(vd) = args.view_distance {
+            let instance = std::sync::Arc::get_mut(instance).expect("nobody else has it yet");
+            if let Some(vd) = view_distance {
                 instance.settings.view_distance = vd;
             }
-            if let Some(mode) = args.gamemode {
-                instance.commanded.get_mut().override_gamemode(mode);
+            if let Some(mode) = gamemode {
+                instance.commanded.lock().override_gamemode(mode);
             }
             if let Some(level) = level_type {
                 instance.level_type = level;
             }
-            if let Some(seed) = args.shared_seed {
+            if let Some(seed) = shared_seed {
                 instance.seed = Some(seed);
             }
         }
-        loaded.online_mode = online_mode;
-        loaded
+        loaded.online_mode |= listeners.0;
+        if let Some(bind) = listeners.1.filter(|_| own_bind) {
+            loaded.bind = bind;
+        }
+        if let Some(bind) = listeners.2.filter(|_| own_metrics) {
+            loaded.metrics_bind = bind;
+        }
     });
-    let max_view_distance = managed
-        .as_ref()
-        .and_then(|layout| {
-            layout
-                .services
-                .values()
-                .flat_map(|service| service.instances.values())
-                .map(|instance| instance.settings.view_distance)
-                .max()
-        })
-        .unwrap_or_else(|| args.view_distance.unwrap_or(4));
+    // Instances of a Network have limits of their own, which can change while the server runs.
+    let max_view_distance = if managed.is_some() { 32 } else { args.view_distance.unwrap_or(4) };
 
     let logging = tracing_subscriber::fmt().with_env_filter(
         tracing_subscriber::EnvFilter::try_from_default_env()
@@ -244,7 +245,12 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         logging.init();
     }
-    let topology = managed.map(|loaded| loaded.open(&args.root)).transpose()?;
+    let topology = managed
+        .map(|mut loaded| {
+            adjust(&mut loaded);
+            loaded.open(&args.root, adjust)
+        })
+        .transpose()?;
 
     let boot_t0 = Instant::now();
     let rt = tokio::runtime::Builder::new_multi_thread()

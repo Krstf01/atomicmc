@@ -1,18 +1,16 @@
 //! The commands of AtomicMC itself: ranks, permissions, Instances and plugins.
 
 use super::typed::{Arg, Kind, Needs, Owner, Spec, Value};
-use crate::permissions::{Actor, At, Change, DEFAULT, Holder, Permissions, SWITCH, Target};
+use crate::permissions::{Actor, At, Change, DEFAULT, Holder, NETWORK, PLUGINS, Permissions, SWITCH, Target};
 use atomic_plugin_api::{ArgKind, ArgValue};
 use std::sync::OnceLock;
-
-/// Lets a player see the plugins and load them anew.
-pub const PLUGINS: &str = "atomicmc.plugins.manage";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Do {
     Switch,
     Plugins,
     ReloadPlugins,
+    ReloadNetwork,
     RankList,
     RankInfo,
     RankCreate,
@@ -187,11 +185,14 @@ pub fn commands(network: bool) -> Vec<Spec> {
     plugins.run = Some(Owner::Server(Do::Plugins));
     plugins.needs = Needs::Permission(PLUGINS.into());
     all.push(plugins);
+    let preview = Arg { optional: true, ..arg("preview", Kind::Api(ArgKind::Choice { values: vec!["--preview".into()] })) };
+    let reload = run("reload", "Read all configuration files again. --preview only says what would change", Do::ReloadNetwork, vec![preview]);
+    all.push(Spec { needs: Needs::Permission(NETWORK.into()), ..group("network", "The configuration of the whole Network", vec![reload]) });
     all
 }
 
 /// Names no plugin can have for a command.
-pub const RESERVED: [&str; 5] = ["instance", "server", "rank", "perm", "plugins"];
+pub const RESERVED: [&str; 6] = ["instance", "server", "rank", "perm", "plugins", "network"];
 
 /// Make somebody an admin of the whole Network, or stop them being one.
 pub fn set_admin(permissions: &Permissions, actor: &Actor, who: &str, admin: bool) -> Result<String, String> {
@@ -248,7 +249,7 @@ pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>]
                 Some(At::Network) => None,
                 None => here.and_then(|id| p.places().find(|p| p.id == id)),
             };
-            return Ok(p.explain(&target(0), &text(1), place));
+            return Ok(p.explain(&target(0), &text(1), place.as_deref()));
         }
         Do::RankCreate => Change::CreateRank { rank: text(0) },
         Do::RankDelete => Change::DeleteRank { rank: text(0) },
@@ -286,7 +287,7 @@ pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>]
         Do::UndelegateRank | Do::UndelegateUser => {
             Change::Undelegate { to: holder(what == Do::UndelegateRank)?, permission: text(1), at: at(2) }
         }
-        Do::Switch | Do::Plugins | Do::ReloadPlugins => return Err("Not here".into()),
+        Do::Switch | Do::Plugins | Do::ReloadPlugins | Do::ReloadNetwork => return Err("Not here".into()),
     };
     p.change(actor, change).map(|did| vec![did])
 }

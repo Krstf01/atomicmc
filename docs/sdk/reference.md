@@ -84,7 +84,8 @@ Use a `tag` such as `1.21.8-110` instead of the branch to stay with one release.
 
 **Each Instance runs its own copy of a plugin.** A plugin that is installed for the whole Network and reaches three Instances that are awake runs three times. Each copy has its own memory.
 
-- `setup` runs for each copy: when the first player arrives in an Instance that was asleep, and when plugins are reloaded.
+- `setup` runs for each copy: when the first player arrives in an Instance that was asleep, and when plugins are reloaded. That is `plugins reload`, and [`network reload`](../reload.md) if a plugin, its settings or the name of an Instance changed.
+- Services and Instances can appear, disappear and get other names while the server runs. Ask `network::instances()` when you need them instead of keeping the list.
 - The copy ends when the Instance falls asleep, a moment after the last player left. Whatever was in memory is gone. Put what has to last into [storage](#14-storage).
 - Handlers run on the thread that has the Instance at that moment, one after the other. There are no data races, so `Rc`, `Cell` and `RefCell` are all you need for state. `Mutex`, threads and async runtimes do not help.
 - The game waits while a handler runs. A tick has 50 ms for everything. Move anything that takes more than a millisecond or two into a [job](#17-background-jobs).
@@ -223,7 +224,7 @@ The server parses the line, checks it, completes it with Tab, colors it while it
 
 **The context** has `cx.player`, the [`Player`](#7-players) who ran it, `cx.reply(text)`, and `cx.error(text)` for red text. Only players run commands of plugins; the console does not.
 
-**Names** have lower case letters, digits, `-` and `_`. A plugin cannot take the name of a vanilla command, of `/instance`, `/server`, `/rank`, `/perm` or `/plugins`, or of a command of another plugin in the same Instance. The server says so at the start.
+**Names** have lower case letters, digits, `-` and `_`. A plugin cannot take the name of a vanilla command, of `/instance`, `/server`, `/rank`, `/perm`, `/plugins` or `/network`, or of a command of another plugin in the same Instance. The server says so at the start.
 
 ### Subcommands
 

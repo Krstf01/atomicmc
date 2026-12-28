@@ -209,15 +209,14 @@ impl Server {
         let text = |e: Box<dyn std::error::Error>| e.to_string();
         let lock = crate::layout::lock(&root).map_err(text)?;
         let loaded = crate::layout::load(&root).map_err(text)?;
-        let view = loaded.services.values().flat_map(|s| s.instances.values()).map(|i| i.settings.view_distance).max();
         let online_mode = loaded.online_mode;
-        let layout = loaded.open(&root).map_err(text)?;
+        let layout = loaded.open(&root, Box::new(|_| {})).map_err(text)?;
         layout.plugins.start_trace();
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(|e| e.to_string())?;
         let config = HypervisorConfig {
             data_dir: root.join("state"),
             storage_shards: 1,
-            max_view_distance: view.unwrap_or(2),
+            max_view_distance: 32,
             spawn_ambient_mobs: false,
             online_mode,
             ..HypervisorConfig::default()

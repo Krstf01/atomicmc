@@ -28,6 +28,7 @@ Everybody has the rank `default`. It allows the commands everybody has in vanill
 | `atomicmc.whitelist.bypass` | Joining without being on the whitelist |
 | `atomicmc.permissions.manage` | Changing ranks and permissions, if it is granted for the whole Network |
 | `atomicmc.plugins.manage` | `/plugins` and `/plugins reload` |
+| `atomicmc.network.manage` | [`/network reload`](reload.md) |
 
 Plugins add their own. Tab completes all that are known. `minecraft.command.*` stands for everything that begins like that, and `*` for everything.
 

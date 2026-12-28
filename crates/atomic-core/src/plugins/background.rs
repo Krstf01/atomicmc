@@ -6,10 +6,10 @@
 use super::copies::{SETUP_LIMIT, check, exporter, setup_message};
 use super::engine::{Copy, Desk};
 use super::serve::{anywhere, invalid, ok, unavailable};
-use super::{Frozen, Plugin, Return, Set, gone};
+use super::{Frozen, Map, Plugin, Return, Set, gone};
 use crate::layout::Layout;
 use crate::permissions::Place;
-use atomic_plugin_api::{Call, Caller, Error, ErrorCode, InstanceName, Registration, Request, Snapshot};
+use atomic_plugin_api::{Call, Caller, Error, ErrorCode, InstanceName, PermissionSpec, Registration, Request, Snapshot};
 use parking_lot::{Condvar, Mutex};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -101,8 +101,8 @@ struct Bench<'a> {
     place: &'a Place,
     frozen: Frozen,
     copies: Vec<(usize, Option<Copy>, Registration)>,
-    /// Only looks whether plugins work: nothing is stored.
-    trial: bool,
+    /// Only looks whether plugins work in this Network: nothing is stored.
+    trial: Option<Map>,
     until: Instant,
 }
 
@@ -113,7 +113,7 @@ struct AtBench<'a, 'b> {
 
 impl<'a> Bench<'a> {
     fn new(layout: &'a Layout, set: &'a Set, place: &'a Place, frozen: Frozen) -> Self {
-        Self { layout, set, place, frozen, copies: Vec::new(), trial: false, until: Instant::now() + JOB_LIMIT }
+        Self { layout, set, place, frozen, copies: Vec::new(), trial: None, until: Instant::now() + JOB_LIMIT }
     }
 
     fn left(&self) -> Duration {
@@ -161,7 +161,7 @@ impl Desk for AtBench<'_, '_> {
     fn serve(&mut self, request: Request) -> Result<Value, Error> {
         let bench = &mut *self.bench;
         let plugin = bench.set.plugins[self.plugin].clone();
-        if let Some(answer) = anywhere(&plugin, bench.layout, bench.place, &request) {
+        if let Some(answer) = anywhere(&plugin, bench.layout, bench.trial.as_ref(), bench.place, &request) {
             return answer;
         }
         let players = &bench.frozen.players;
@@ -186,7 +186,7 @@ impl Desk for AtBench<'_, '_> {
                 std::thread::sleep(Duration::from_millis(ms).min(bench.left()));
                 ok(())
             }
-            Request::StorageCommit { .. } if bench.trial => ok(()),
+            Request::StorageCommit { .. } if bench.trial.is_some() => ok(()),
             Request::StorageCommit { expect, write } => ok(plugin.storage.commit(&expect, write)?),
             Request::CallExport { plugin: name, name: export, input } => {
                 let mut there = Vec::new();
@@ -207,10 +207,10 @@ impl Desk for AtBench<'_, '_> {
 
 impl Layout {
     /// Run the setup of every plugin for every Instance it reaches, without any effect, and look whether all of it
-    /// goes together.
-    pub(super) fn check_plugins(&self, set: &Set) -> Result<(), String> {
+    /// goes together in this Network. Gives back the permissions they have, each with its plugin.
+    pub(crate) fn check_plugins(&self, set: &Set, map: &Map) -> Result<Vec<(String, PermissionSpec)>, String> {
         let mut permissions = Vec::new();
-        for place in self.permissions.places() {
+        for place in map.places.iter() {
             let mut commands = Vec::new();
             for (index, plugin) in set.plugins.iter().enumerate().filter(|(_, p)| p.config.reaches(place)) {
                 let bad = |e: String| format!("{} in {}: {e}", plugin.config.title(), place.address());
@@ -219,21 +219,20 @@ impl Layout {
                     return Err(bad("it is enabled twice for this Instance, at different scopes".into()));
                 }
                 let mut bench = Bench::new(self, set, place, Frozen::default());
-                bench.trial = true;
+                bench.trial = Some(map.clone());
                 let registration = bench.start(index).map_err(|e| bad(e.message))?;
                 check(index, &registration, &mut commands).map_err(bad)?;
                 permissions.extend(registration.permissions.into_iter().map(|p| (plugin.config.name.clone(), p)));
             }
             for name in set.plugins.iter().filter(|p| p.config.reaches(place)).flat_map(|p| &p.config.transfers) {
                 let service = name.split('/').next().unwrap_or("");
-                let known = self.services.get(service).is_some_and(|s| name.split_once('/').is_none_or(|n| s.instances.contains_key(n.1)));
+                let known = map.structure.services.get(service).is_some_and(|s| name.split_once('/').is_none_or(|n| s.instances.contains_key(n.1)));
                 if !known {
                     return Err(invalid(format!("transfers: there is no Service or Instance {name:?}")).message);
                 }
             }
         }
-        self.permissions.declare(permissions);
-        Ok(())
+        Ok(permissions)
     }
 }
 
@@ -252,15 +251,9 @@ pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<V
     let look = || {
         let disk = Arc::new(Disk::start().map_err(|e| e.to_string())?);
         let place = Place { id: "test.main".into(), service: "test".into(), instance: "main".into() };
-        let layout = Layout {
-            network: true,
-            entry_service: "test".into(),
-            motd: None,
-            services: Default::default(),
-            store_settings: |_, _, _| Ok(()),
-            permissions: Permissions::open(&folder, vec![place.clone()], false, disk.clone())?,
-            plugins: PluginHost::new(&folder, disk.clone(), None),
-        };
+        let permissions = Permissions::open(&folder, vec![place.clone()], false, disk.clone())?;
+        let plugins = PluginHost::new(&folder, disk.clone());
+        let layout = Layout::new(true, Default::default(), |_, _, _| Ok(()), permissions, plugins, None);
         let config = PluginConfig {
             name: name.into(),
             scope: atomic_plugin_api::Scope::Network,
@@ -271,9 +264,9 @@ pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<V
             transfers: Vec::new(),
         };
         let storage = Arc::new(Storage::open(&folder.join("storage.jsonl"), disk)?);
-        let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage })] };
+        let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage, print: 0 })] };
         let mut bench = Bench::new(&layout, &set, &place, Frozen::default());
-        bench.trial = true;
+        bench.trial = Some(layout.map());
         let registration = bench.start(0).map_err(|e| e.message)?;
         check(0, &registration, &mut Vec::new())?;
         serde_json::to_value(registration).map_err(|e| e.to_string())

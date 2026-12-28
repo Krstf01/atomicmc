@@ -191,7 +191,7 @@ impl TenantRuntime {
         let mut desk = InWorld { rt: self, g, plugin: index };
         let result = copy.call(&mut desk, &message, limit);
         let took = begun.elapsed();
-        let place = &home.place;
+        let place = home.place();
         home.layout.plugins.trace(|| Trace {
             plugin: plugin.config.name.clone(),
             scope: plugin.config.scope,
@@ -253,7 +253,7 @@ impl TenantRuntime {
         let home = self.home.as_ref().ok_or("no Network")?;
         let plugin = g.plugins.as_ref().and_then(|c| c.installed.get(index)).map(|p| p.plugin.clone()).ok_or("gone")?;
         let started = plugin.module.start().and_then(|mut copy| {
-            let message = setup_message(&plugin, &home.place, false);
+            let message = setup_message(&plugin, &home.place(), false);
             let mut desk = InWorld { rt: self, g: &mut *g, plugin: index };
             let answer = copy.call(&mut desk, &message, SETUP_LIMIT).map_err(|c| c.0)?.map_err(|e| e.message)?;
             let registration: Registration = serde_json::from_value(answer).map_err(|e| e.to_string())?;
@@ -287,7 +287,8 @@ impl TenantRuntime {
             // Results of what the old copies began must not be taken for those of the new ones.
             (copies.next, copies.clock) = (old.next, old.clock);
         }
-        let here = copies.set.plugins.iter().filter(|p| p.config.reaches(&home.place));
+        let place = home.place();
+        let here = copies.set.plugins.iter().filter(|p| p.config.reaches(&place));
         copies.installed = here
             .map(|p| Installed {
                 plugin: p.clone(),
@@ -550,7 +551,7 @@ impl TenantRuntime {
 
     /// One plugin calls what another one exports.
     pub(super) fn call_export(&self, g: &mut TenantInner, from: usize, plugin: &str, name: &str, input: Value) -> Result<Value, Error> {
-        let instance = self.home.as_ref().map_or_else(String::new, |h| h.place.address());
+        let instance = self.home.as_ref().map_or_else(String::new, |h| h.place().address());
         let installed = &g.plugins.as_ref().ok_or_else(|| gone("No plugins"))?.installed;
         let caller = &installed[from].plugin.config;
         let caller = Caller { plugin: caller.name.clone(), scope: caller.scope, instance };
@@ -603,7 +604,7 @@ impl Layout {
     /// Load the plugins of the configuration for the first time, and make sure that all of them work.
     pub fn start_plugins(&self, configs: Vec<super::PluginConfig>) -> Result<(), String> {
         let set = self.plugins.prepare(configs)?;
-        self.check_plugins(&set)?;
+        self.permissions.declare(self.check_plugins(&set, &self.map())?);
         self.plugins.put(set);
         Ok(())
     }
@@ -611,9 +612,13 @@ impl Layout {
     /// Load everything anew. If anything is wrong, the plugins that run stay.
     pub fn reload_plugins(&self) -> Result<String, String> {
         let _one = self.plugins.loading.lock();
-        let rescan = self.plugins.rescan.as_ref().ok_or("There is no configuration to load plugins from")?;
-        let set = self.plugins.prepare(rescan()?)?;
-        self.check_plugins(&set)?;
+        let found = self.source.as_ref().ok_or("There is no configuration to load plugins from")?()?;
+        let map = self.map();
+        if found.network != self.network || super::Map::of(Arc::new(found.structure)).places != map.places {
+            return Err("There are other Services or Instances in the files now. Use `network reload`, which loads the plugins as well".into());
+        }
+        let set = self.plugins.prepare(found.plugins)?;
+        self.permissions.declare(self.check_plugins(&set, &map)?);
         let names: Vec<&str> = set.plugins.iter().map(|p| p.config.name.as_str()).collect();
         let said = if names.is_empty() { "No plugins are configured".into() } else { format!("Loaded {}", names.join(", ")) };
         self.plugins.put(set);

@@ -23,7 +23,8 @@ pub use screen::Sidebar;
 pub(crate) use serve::refused;
 
 use crate::disk::Disk;
-use crate::permissions::Place;
+use crate::layout::{Layout, Structure};
+use crate::permissions::{Place, in_order};
 use atomic_plugin_api::{Error, ErrorCode, PlayerInfo, Scope, Stats};
 use background::Pool;
 use parking_lot::{Mutex, RwLock};
@@ -72,7 +73,7 @@ impl PluginConfig {
     }
 
     /// `plugin shop (Instance survival/main)`, for messages.
-    fn title(&self) -> String {
+    pub(crate) fn title(&self) -> String {
         match (&self.scope, &self.service, &self.instance) {
             (Scope::Service, Some(service), _) => format!("plugin {} of Service {service}", self.name),
             (Scope::Instance, _, Some(id)) => format!("plugin {} of Instance {id}", self.name),
@@ -85,6 +86,27 @@ pub struct Plugin {
     pub config: PluginConfig,
     module: engine::Module,
     storage: Arc<Storage>,
+    /// Tells whether the file is still the same.
+    pub(crate) print: u64,
+}
+
+/// The Services and Instances as plugins get to see them.
+#[derive(Clone)]
+pub(crate) struct Map {
+    pub places: Arc<Vec<Arc<Place>>>,
+    pub structure: Arc<Structure>,
+}
+
+impl Map {
+    pub fn of(structure: Arc<Structure>) -> Self {
+        Self { places: in_order(crate::layout::places(&structure.services)), structure }
+    }
+}
+
+impl Layout {
+    pub(crate) fn map(&self) -> Map {
+        Map { places: self.permissions.all_places(), structure: self.now() }
+    }
 }
 
 /// All plugins as they were loaded together. Another load makes another set.
@@ -119,14 +141,24 @@ impl Return {
 
 /// What others may know of an Instance that is awake, without waiting for its tick.
 pub struct Room {
-    pub place: Place,
+    pub id: String,
+    place: RwLock<Arc<Place>>,
     pub players: Mutex<Vec<(Uuid, String)>>,
     pub letters: Mutex<Vec<Letter>>,
 }
 
 impl Room {
-    pub(crate) fn new(place: Place) -> Arc<Self> {
-        Arc::new(Self { place, players: Mutex::default(), letters: Mutex::default() })
+    pub(crate) fn new(place: Arc<Place>) -> Arc<Self> {
+        Arc::new(Self { id: place.id.clone(), place: RwLock::new(place), players: Mutex::default(), letters: Mutex::default() })
+    }
+
+    /// Where the Instance is, by the names it has at this moment.
+    pub fn place(&self) -> Arc<Place> {
+        self.place.read().clone()
+    }
+
+    pub(crate) fn rename(&self, place: Arc<Place>) {
+        *self.place.write() = place;
     }
 }
 
@@ -160,9 +192,6 @@ impl Pace {
     }
 }
 
-/// Reads the configuration of all plugins again.
-pub type Rescan = Box<dyn Fn() -> Result<Vec<PluginConfig>, String> + Send + Sync>;
-
 pub struct PluginHost {
     engine: engine::Engine,
     state: PathBuf,
@@ -171,9 +200,8 @@ pub struct PluginHost {
     storages: Mutex<BTreeMap<PathBuf, Arc<Storage>>>,
     rooms: Mutex<BTreeMap<String, Weak<Room>>>,
     pool: Pool,
-    rescan: Option<Rescan>,
-    /// One load at a time.
-    loading: Mutex<()>,
+    /// One load at a time, of plugins or of everything.
+    pub(crate) loading: Mutex<()>,
     trace: Mutex<Option<Vec<Trace>>>,
 }
 
@@ -193,7 +221,7 @@ const TRACE_LIMIT: usize = 100_000;
 
 impl PluginHost {
     /// `state` is the folder of the Network's own data.
-    pub fn new(state: &Path, disk: Arc<Disk>, rescan: Option<Rescan>) -> Self {
+    pub fn new(state: &Path, disk: Arc<Disk>) -> Self {
         Self {
             engine: engine::Engine::new(),
             state: state.into(),
@@ -202,7 +230,6 @@ impl PluginHost {
             storages: Mutex::default(),
             rooms: Mutex::default(),
             pool: Pool::default(),
-            rescan,
             loading: Mutex::new(()),
             trace: Mutex::new(None),
         }
@@ -229,7 +256,7 @@ impl PluginHost {
     }
 
     /// Everything in order, or the first thing that is not. Nothing changes until [`Self::put`].
-    fn prepare(&self, configs: Vec<PluginConfig>) -> Result<Set, String> {
+    pub(crate) fn prepare(&self, configs: Vec<PluginConfig>) -> Result<Set, String> {
         let mut plugins: Vec<Arc<Plugin>> = Vec::with_capacity(configs.len());
         let mut modules: Vec<(PathBuf, Arc<Vec<u8>>)> = Vec::new();
         for config in configs {
@@ -244,19 +271,25 @@ impl PluginHost {
             };
             let module = self.engine.load(&wasm).map_err(|e| bad(format!("{}: {e}", config.file.display())))?;
             let storage = self.storage(&config).map_err(bad)?;
-            plugins.push(Arc::new(Plugin { module, storage, config }));
+            let print = {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut h = DefaultHasher::new();
+                wasm.hash(&mut h);
+                h.finish()
+            };
+            plugins.push(Arc::new(Plugin { module, storage, config, print }));
         }
         Ok(Set { number: self.number() + 1, plugins })
     }
 
-    fn put(&self, set: Set) {
+    pub(crate) fn put(&self, set: Set) {
         *self.set.write() = Arc::new(set);
     }
 
     /// An Instance is awake.
     pub(crate) fn enter(&self, room: &Arc<Room>) {
         let mut rooms = self.rooms.lock();
-        let known = rooms.entry(room.place.id.clone()).or_default();
+        let known = rooms.entry(room.id.clone()).or_default();
         if known.as_ptr() != Arc::as_ptr(room) {
             *known = Arc::downgrade(room);
         }

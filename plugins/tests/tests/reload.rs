@@ -1,0 +1,420 @@
+//! `network reload`: what `docs/reload.md` promises.
+
+use atomic_test::{Plugin, Server, TestServer};
+use std::cell::RefCell;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
+
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const PLAY: &str = "[gameplay]\nlevel_type = \"flat\"\ndifficulty = \"peaceful\"\nview_distance = 2\n";
+
+/// The server may be saving something at this moment, which is over soon.
+fn patiently(act: impl Fn() -> std::io::Result<()>) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while let Err(e) = act() {
+        let busy = matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::DirectoryNotEmpty);
+        assert!(busy && Instant::now() < until, "{e}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+impl Folder {
+    /// A Network with `lobby/main` and `survival/main`.
+    fn network() -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let this = Self(std::env::temp_dir().join(format!("atomic-reload-{}-{count}", std::process::id())));
+        let network = "bind = \"127.0.0.1:0\"\nmetrics_bind = \"127.0.0.1:0\"\nentry_service = \"lobby\"\n";
+        this.write("network.toml", network);
+        this.instance("lobby", "main");
+        this.instance("survival", "main");
+        this
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.0.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.0.join(path)).unwrap()
+    }
+
+    fn edit(&self, path: &str, from: &str, to: &str) {
+        let text = self.read(path);
+        assert!(text.contains(from), "{path} has no {from}: {text}");
+        self.write(path, &text.replace(from, to));
+    }
+
+    fn instance(&self, service: &str, name: &str) {
+        let file = format!("services/{service}/service.toml");
+        if !self.0.join(&file).exists() {
+            self.write(&file, &format!("routing = \"fixed\"\ninstance = \"{name}\"\n"));
+        }
+        self.write(&format!("services/{service}/instances/{name}/instance.toml"), PLAY);
+    }
+
+    fn rename(&self, from: &str, to: &str) {
+        patiently(|| fs::rename(self.0.join(from), self.0.join(to)));
+    }
+
+    fn remove(&self, path: &str) {
+        patiently(|| fs::remove_dir_all(self.0.join(path)));
+    }
+
+    fn has(&self, path: &str) -> bool {
+        self.0.join(path).exists()
+    }
+
+    fn start(&self) -> Server {
+        TestServer::new().root(&self.0).start()
+    }
+}
+
+const MAIN: &str = "services/survival/instances/main/instance.toml";
+
+fn reload(server: &Server) -> String {
+    let said = server.console("network reload").join("\n");
+    server.settle();
+    said
+}
+
+fn plugin(name: &str) -> PathBuf {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let _ = Plugin::build(repository.join("plugins").join(name));
+    repository.join("plugins/target/wasm32-unknown-unknown/release").join(format!("{}.wasm", name.replace('-', "_")))
+}
+
+#[test]
+fn settings_change_while_people_play() {
+    let folder = Folder::network();
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    alice.command("instance survival");
+    server.settle();
+    assert_eq!(alice.instance(), "survival/main");
+    assert_eq!(server.console("network reload"), ["Nothing has changed in the files"]);
+
+    // What a command did is in the file, and no edit.
+    assert!(server.run("survival/main", "difficulty easy"));
+    server.tick(2);
+    folder.edit(MAIN, "view_distance = 2", "view_distance = 5 # more\nmax_players = 7\npvp = false\nwhitelist = true\nseed = 5");
+    folder.edit("network.toml", "metrics_bind = \"127.0.0.1:0\"", "metrics_bind = \"127.0.0.1:9\"\nmotd = \"Hello\"");
+    let before = folder.read(MAIN);
+
+    let preview = server.console("network reload --preview").join("\n");
+    for line in [
+        "motd that of the entry Instance → \"Hello\"",
+        "survival/main: view_distance 2 → 5",
+        "survival/main: max_players 20 → 7",
+        "survival/main: pvp on → off",
+        "survival/main: whitelist off → on",
+        "survival/main: seed random → 5 (only for a world that does not exist yet)",
+        "Needs a restart of the server: metrics_bind 127.0.0.1:0 → 127.0.0.1:9",
+        "This was a preview",
+    ] {
+        assert!(preview.contains(line), "{line} is missing in:\n{preview}");
+    }
+    assert!(!preview.contains("difficulty"), "{preview}");
+    assert_eq!(server.stats("survival/main").max_players, 20);
+
+    let said = reload(&server);
+    assert!(said.contains("survival/main: max_players 20 → 7") && !said.contains("preview"), "{said}");
+    assert_eq!(server.stats("survival/main").max_players, 7);
+    assert!(!server.run("survival/main", "difficulty easy"), "it is easy already");
+    assert!(!server.run("survival/main", "whitelist on"), "it is on already");
+    bob.command("instance survival");
+    server.settle();
+    bob.expect("whitelist");
+    assert_eq!((alice.instance().as_str(), bob.instance().as_str()), ("survival/main", "lobby/main"));
+
+    // An edit wins over what a command did before.
+    folder.edit(MAIN, "difficulty = \"easy\"", "difficulty = \"hard\"");
+    assert!(reload(&server).contains("survival/main: difficulty easy → hard"));
+    assert!(!server.run("survival/main", "difficulty hard"), "it is hard already");
+    // And a command wins over an old edit, also after a restart.
+    assert!(server.run("survival/main", "difficulty normal"));
+    server.tick(2);
+    let file = folder.read(MAIN);
+    assert_eq!(file, before.replace("difficulty = \"easy\"", "difficulty = \"normal\""), "comments and order stay");
+    // The restart is still due.
+    assert_eq!(server.console("network reload").len(), 1);
+}
+
+#[test]
+fn a_mistake_changes_nothing() {
+    let folder = Folder::network();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    folder.edit(MAIN, "view_distance = 2", "view_distance = 3\nmax_players = 9");
+    let mistakes = [
+        ("services/lobby/instances/main/instance.toml", "peaceful", "very hard", "very hard"),
+        ("services/lobby/service.toml", "routing = \"fixed\"", "routing = fixed", "service.toml"),
+        ("network.toml", "\"lobby\"", "\"hub\"", "hub"),
+        ("network.toml", "entry_service", "plugins = [\"nope\"]\nentry_service", "nope"),
+    ];
+    for (file, from, to, says) in mistakes {
+        let good = folder.read(file);
+        folder.edit(file, from, to);
+        for line in ["network reload --preview", "network reload"] {
+            let said = server.console(line).join("\n");
+            assert!(said.starts_with("Nothing changed. ") && said.contains(says), "{said}");
+        }
+        folder.write(file, &good);
+    }
+    alice.command("instance survival");
+    server.settle();
+    assert_eq!(server.stats("survival/main").max_players, 20);
+    reload(&server);
+    assert_eq!(server.stats("survival/main").max_players, 9);
+}
+
+#[test]
+fn instances_come_and_go() {
+    let folder = Folder::network();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    let arena = "services/games/instances/arena/instance.toml";
+    folder.instance("games", "arena");
+    assert!(server.console("network reload --preview").contains(&"New Instance games/arena".to_string()));
+    assert!(!folder.read(arena).contains("storage_id"), "a preview touches no file");
+    alice.command("instance games");
+    server.settle();
+    assert_eq!(alice.instance(), "lobby/main");
+
+    assert!(reload(&server).contains("New Instance games/arena"));
+    assert!(folder.read(arena).contains("storage_id = \"games.arena\""));
+    assert!(alice.suggest("instance g").contains(&"games/arena".to_string()));
+    alice.command("instance games/arena");
+    server.settle();
+    assert_eq!(alice.instance(), "games/arena");
+    assert!(server.run("games/arena", "give Alice diamond 3"));
+
+    // Away with it, while somebody is there.
+    fs::create_dir_all(folder.0.join("away")).unwrap();
+    folder.rename("services/games", "away/games");
+    assert!(server.console("network reload --preview").join("\n").contains("Removed Instance games/arena. 1 player goes to lobby"));
+    assert_eq!(alice.instance(), "games/arena");
+    alice.messages();
+    reload(&server);
+    assert_eq!(alice.instance(), "lobby/main");
+    alice.expect("games/arena was closed");
+    assert_eq!(alice.state().count("diamond"), 0);
+    alice.command("instance games/arena");
+    server.settle();
+    assert_eq!(alice.instance(), "lobby/main");
+    server.tick(40);
+
+    // It comes back with everything, although the last save was after the folder was gone.
+    let last = "state/removed/tenants/games.arena";
+    assert!(!folder.has("services/games") && folder.has(last));
+    folder.rename("away/games", "services/games");
+    assert!(reload(&server).contains("New Instance games/arena"));
+    alice.command("instance games/arena");
+    server.settle();
+    assert_eq!(alice.state().count("diamond"), 3);
+    assert!(!folder.has("state/removed"));
+
+    // A new one with the same name does not get anything of the old one.
+    let ground = alice.state().position.block().offset(2, -1, 0);
+    assert!(server.run("games/arena", &format!("setblock {} {} {} gold_block", ground.x, ground.y, ground.z)));
+    folder.rename("services/games", "away/games");
+    reload(&server);
+    server.tick(40);
+    folder.instance("games", "arena");
+    reload(&server);
+    assert!(folder.read(arena).contains("storage_id = \"games.arena.2\""));
+    alice.command("instance games/arena");
+    server.settle();
+    assert_eq!(alice.state().count("diamond"), 0);
+    assert!(server.block("games/arena", ground).is("grass_block"));
+    alice.command("instance lobby");
+    server.settle();
+    server.tick(40);
+    folder.remove("services/games");
+    folder.rename("away/games", "services/games");
+    let said = reload(&server);
+    assert!(said.contains("New Instance games/arena") && said.contains("Removed Instance games/arena"), "{said}");
+    alice.command("instance games/arena");
+    server.settle();
+    assert_eq!(alice.state().count("diamond"), 3);
+    assert!(server.block("games/arena", ground).is("gold_block"));
+
+    // Without its instance.toml it is off, and everything else stays where it is.
+    folder.rename(arena, "arena.toml");
+    assert!(reload(&server).contains("Service \"games\" has no configured Instances"));
+    folder.instance("games", "other");
+    folder.edit("services/games/service.toml", "\"arena\"", "\"other\"");
+    reload(&server);
+    server.tick(40);
+    assert_eq!(alice.instance(), "lobby/main");
+    assert!(folder.has("services/games/instances/arena/worlds/survival/tenants/games.arena") && !folder.has("state/removed"));
+}
+
+#[test]
+fn a_renamed_instance_keeps_its_saves_and_its_players() {
+    let folder = Folder::network();
+    let layouts = "[plugin.scoreboard.config.layouts.survival]\ntitle = \"S\"\nlines = [\"{instance}\"]\n";
+    folder.edit("network.toml", "entry_service", "plugins = [\"scoreboard\"]\nentry_service");
+    folder.write("network.toml", &format!("{}{layouts}[plugin.scoreboard.config.layouts.old]\ntitle = \"O\"\nlines = [\"{{instance}}\"]\n", folder.read("network.toml")));
+    fs::create_dir_all(folder.0.join("plugins")).unwrap();
+    fs::copy(plugin("scoreboard"), folder.0.join("plugins/scoreboard.wasm")).unwrap();
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    alice.command("instance survival");
+    server.settle();
+    server.tick(25);
+    server.settle();
+    assert_eq!(alice.state().sidebar.unwrap().lines, ["survival/main"]);
+    assert!(server.run("survival/main", "give Alice diamond 3"));
+
+    folder.rename("services/survival/instances/main", "services/survival/instances/first");
+    // Before the reload nobody can wake up an Instance without its files, and those who are there play on.
+    server.tick(100);
+    assert!(server.console("network reload").join("").contains("survival"), "service.toml still names main");
+    folder.edit("services/survival/service.toml", "\"main\"", "\"first\"");
+    let said = reload(&server);
+    assert!(said.contains("survival/main is survival/first now"), "{said}");
+    assert!(said.contains("survival: routing fixed to main → fixed to first"), "{said}");
+    assert_eq!(alice.instance(), "survival/first");
+    server.tick(25);
+    server.settle();
+    assert_eq!(alice.state().sidebar.unwrap().lines, ["survival/first"], "plugins know the new name");
+
+    // The whole Service, too.
+    folder.rename("services/survival", "services/old");
+    server.console("perm user allow Alice some.thing --service survival");
+    let said = reload(&server);
+    assert!(said.contains("survival/first is old/first now"), "{said}");
+    assert!(said.contains("Rules for the Service survival do not move to old"), "{said}");
+    assert_eq!(alice.instance(), "old/first");
+    bob.command("instance old");
+    server.settle();
+    assert_eq!(bob.instance(), "old/first");
+    alice.leave();
+    bob.leave();
+    server.tick(40);
+    assert!(!folder.has("services/survival"), "nothing is left behind");
+    let save = "services/old/instances/first/worlds/survival/tenants/survival.main";
+    assert!(folder.has(save));
+
+    server.restart();
+    let alice = server.join("Alice");
+    alice.command("instance old");
+    server.settle();
+    assert_eq!(alice.state().count("diamond"), 3);
+}
+
+#[test]
+fn an_instance_without_its_files_stays_asleep() {
+    let folder = Folder::network();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    alice.command("instance survival");
+    server.settle();
+    assert!(server.run("survival/main", "give Alice diamond 3"));
+    alice.command("instance lobby");
+    server.settle();
+    server.tick(40);
+    folder.rename("services/survival", "services/moved");
+    alice.messages();
+    alice.command("instance survival");
+    server.settle();
+    assert_eq!(alice.instance(), "lobby/main");
+    assert!(!folder.has("services/survival"), "no second, empty world");
+    reload(&server);
+    alice.command("instance moved");
+    server.settle();
+    assert_eq!(alice.state().count("diamond"), 3);
+}
+
+#[test]
+fn players_reload_with_the_permission_and_the_entry_can_move() {
+    let folder = Folder::network();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    alice.command("network reload");
+    alice.expect("command.unknown.command");
+    server.console("perm user allow Alice atomicmc.network.manage");
+    server.tick(2);
+    assert!(alice.suggest("network reload ").contains(&"--preview".to_string()));
+
+    folder.edit("network.toml", "\"lobby\"", "\"survival\"");
+    folder.edit("services/survival/service.toml", "routing", "private = true\nrouting");
+    alice.messages();
+    alice.command("network reload");
+    let said = RefCell::new(String::new());
+    server.wait_until("the answer", || {
+        alice.messages().iter().for_each(|m| *said.borrow_mut() += &m.text);
+        said.borrow().contains("survival/main: private off → on")
+    });
+    assert!(said.borrow().contains("entry_service lobby → survival"));
+    let bob = server.join("Bob");
+    assert_eq!(bob.instance(), "survival/main", "whoever joins comes in");
+    bob.command("instance lobby");
+    server.settle();
+    bob.command("instance survival");
+    server.settle();
+    assert_eq!(bob.instance(), "lobby/main", "but it is private otherwise");
+
+    // Everybody ends up in the entry Service, although it is private.
+    folder.rename("services/lobby", "lobby");
+    reload(&server);
+    assert_eq!((alice.instance().as_str(), bob.instance().as_str()), ("survival/main", "survival/main"));
+
+    // If there is no room for somebody, that is said.
+    folder.rename("lobby", "services/lobby");
+    folder.edit(MAIN, "view_distance = 2", "view_distance = 2\nmax_players = 1");
+    reload(&server);
+    alice.command("instance lobby");
+    server.settle();
+    assert_eq!(alice.instance(), "lobby/main");
+    folder.remove("services/lobby");
+    server.console("network reload");
+    server.tick(5);
+    server.wait_until("Alice to be gone", || server.stats("survival/main").network_players == 1);
+}
+
+#[test]
+fn plugins_belong_to_it() {
+    let folder = Folder::network();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    alice.command("instance survival");
+    server.settle();
+    fs::create_dir_all(folder.0.join("services/survival/plugins")).unwrap();
+    fs::copy(plugin("scoreboard"), folder.0.join("services/survival/plugins/scoreboard.wasm")).unwrap();
+    let table = "plugins = [\"scoreboard\"]\n\n[plugin.scoreboard.config.layouts.survival]\ntitle = \"S\"\nlines = [\"one\"]\n";
+    let file = "services/survival/service.toml";
+    folder.write(file, &format!("{}{table}", folder.read(file)));
+    // A new Instance at the same time. `plugins reload` does not do half of it.
+    folder.instance("games", "arena");
+    assert!(server.console("plugins reload")[0].contains("network reload"));
+    assert!(reload(&server).contains("New plugin scoreboard of Service survival"));
+    let lines = || {
+        server.tick(25);
+        server.settle();
+        alice.state().sidebar.map(|s| s.lines).unwrap_or_default()
+    };
+    assert_eq!(lines(), ["one"]);
+    folder.edit(file, "\"one\"", "\"two\"");
+    let said = reload(&server);
+    assert_eq!(said, "The plugin scoreboard of Service survival has other settings\nAll plugins start anew");
+    assert_eq!(lines(), ["two"]);
+    // Something else does not make plugins start anew.
+    server.trace();
+    folder.edit(MAIN, "view_distance = 2", "view_distance = 3");
+    reload(&server);
+    assert!(!server.trace().iter().any(|t| t.what == "setup" && t.thread.contains("tick")));
+}

@@ -34,7 +34,7 @@ From source, `python tools/example_network.py my-network` builds the plugins and
 
 ## Make it yours
 
-**Names and texts.** The message in the list of servers is `motd` in `network.toml`. The scoreboard is there, too. The compass is in `services/lobby/instances/main/instance.toml`, the shop and the spawn in `services/survival/instances/main/instance.toml`. Type `plugins reload` after a change to a plugin; other settings need a restart.
+**Names and texts.** The message in the list of servers is `motd` in `network.toml`. The scoreboard is there, too. The compass is in `services/lobby/instances/main/instance.toml`, the shop and the spawn in `services/survival/instances/main/instance.toml`. Type `network reload` after a change, and it is there while everybody keeps playing. `network reload --preview` only says what would change.
 
 **A lobby of your own.** Build in the lobby as an admin; everybody else is in adventure mode there. `/setworldspawn` moves the place where players appear.
 
@@ -59,6 +59,8 @@ to = "hardcore"
 name = "Hardcore"
 item = "wither_skeleton_skull"
 ```
+
+`network reload` opens it. [Changing a server while it runs](reload.md) has more about that.
 
 **Your own plugins.** `atomic-server plugin new my-plugin`, then follow the [tutorial](sdk/tutorial.md).
 
