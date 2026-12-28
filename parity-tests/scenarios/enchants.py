@@ -411,6 +411,28 @@ def _unbreaking(ctx: ScenarioContext) -> None:
     ctx.ask(f"gamemode creative {ME}")
 
 
+def _pierces(ctx: ScenarioContext) -> None:
+    """One arrow and six cows in a row: how far it gets does not depend on who dies on the way."""
+    y = yard(ctx, "stone")
+    y.ask(f"tp {ME} {y.rel(0.5, 0, -6.5)} 0 0")
+    ctx.bot.drain(0.1)
+    ctx.bot.send_move(ctx.ox + 0.5, float(ctx.oy), ctx.oz - 6.5, 0.0, 0.0, True)
+    for level in (0, 1, 2, 4):
+        for name, weak in (("nobody", ()), ("first", (0,)), ("second", (1,)), ("all", range(6))):
+            for i in range(6):
+                health = 1 if i in weak else 900
+                y.ask(f"summon cow {y.rel(0.5, 0.6, i - 4.0)} {{NoAI:1b,NoGravity:1b,Tags:[c{i}],PersistenceRequired:1b,attributes:[{{id:max_health,base:900d}}],Health:{health}f}}")
+            enchanted = f",enchantments={{piercing:{level}}}" if level else ""
+            ctx.ask(f"item replace entity {ME} weapon.mainhand with crossbow[charged_projectiles=[{{id:arrow}}]{enchanted}]")
+            ctx.step_ticks(2)
+            ctx.bot.send_use_item(0, 0, 0)
+            ctx.step_ticks(12)
+            left = [_hp(y, f"@e[tag=c{i},limit=1]") for i in range(6)]
+            y.check(f"{level}_{name}", ["dead" if h == 0 else "well" if h in (1, 900) else "hurt" for h in left])
+            y.ask("kill @e[type=!player,distance=..30]")
+            ctx.step_ticks(25)
+
+
 def get_scenarios() -> list[Scenario]:
     def make(name: str, run: Callable[[ScenarioContext], None]) -> Scenario:
         return Scenario(id=f"enchants_{name}", category="enchants", description=f"Enchantments and bites: {name.replace('_', ' ')}", run_fn=run)
@@ -437,4 +459,5 @@ def get_scenarios() -> list[Scenario]:
         make("friends", _friends),
         make("defends", _defends),
         make("wolf", _wolf),
+        make("pierces", _pierces),
     ]
