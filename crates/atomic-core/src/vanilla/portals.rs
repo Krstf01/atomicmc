@@ -360,7 +360,7 @@ impl TenantRuntime {
         {
             let g = &*g;
             let mut look = |id: i32, dim: Dimension, p: [f64; 3], w: f64, h: f64| {
-                let Some(world) = g.world_for(dim) else { return };
+                let Some(world) = g.world_for(dim).filter(|w| w.awake(p[0], p[2])) else { return };
                 if let Some((gate, at)) = touched(world, &Aabb::of_entity(p[0], p[1], p[2], w, h)) {
                     inside.push((id, dim, gate, at));
                 }

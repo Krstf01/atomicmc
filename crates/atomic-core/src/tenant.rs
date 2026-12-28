@@ -2574,6 +2574,7 @@ impl TenantRuntime {
         for _run in 0..n_runs {
         let runs_normally = guard.tick_rate.begin_run();
         let server_tick = guard.tick_rate.server_ticks;
+        crate::vanilla::block_entities::find_ticking(&mut guard);
         // ServerGamePacketListenerImpl.tick -> PlayerChunkSender.sendNextChunks (every server tick)
         let chunk_prepare = profile.then(Instant::now);
         {

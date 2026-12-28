@@ -354,6 +354,23 @@ pub(crate) fn ticks_here(g: &TenantInner, dim: Dimension, pos: BlockPos) -> bool
     dim == Dimension::Overworld && near(s.x as f64, s.z as f64, 2)
 }
 
+/// Tell the worlds where chunks tick, as [`ticks_here`] has it.
+pub(crate) fn find_ticking(g: &mut TenantInner) {
+    let far = g.settings.view_distance.clamp(2, 10);
+    let mut all: Vec<(Dimension, ChunkPos, i32)> =
+        g.players.values().map(|p| (p.dimension, ChunkPos::from_block(p.x.floor() as i32, p.z.floor() as i32), far)).collect();
+    all.extend(g.state.forced.iter().map(|(dim, x, z)| (Dimension::from_u8(*dim), ChunkPos::new(*x, *z), 0)));
+    let s = g.spawn_point();
+    all.push((Dimension::Overworld, ChunkPos::from_block(s.x, s.z), 2));
+    for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+        if g.world_for(dim).is_some() {
+            let w = g.world_for_mut(dim);
+            w.ticking.clear();
+            w.ticking.extend(all.iter().filter(|t| t.0 == dim).map(|t| (t.1, t.2)));
+        }
+    }
+}
+
 impl TenantRuntime {
     pub(crate) fn tick_block_entities(&self, g: &mut TenantInner) {
         if g.block_entities.is_idle() {
@@ -365,6 +382,11 @@ impl TenantRuntime {
                 Some(BlockEntityState::BrewingStand(_)) => Ticker::Brewing,
                 Some(BlockEntityState::Hopper(_)) => Ticker::Hopper,
                 Some(BlockEntityState::Beacon(_)) => Ticker::Beacon,
+                // What is there is only known once the chunk is, and that is not needed before somebody comes near.
+                Some(BlockEntityState::Generic) if g.world_for(k.0).is_none_or(|w| !w.awake(k.1.x as f64, k.1.z as f64)) => {
+                    g.block_entities.fresh.push(k);
+                    continue;
+                }
                 Some(BlockEntityState::Generic) => match state_name(g.world_for_mut(k.0).get_block(k.1)) {
                     "conduit" => Ticker::Conduit,
                     "creaking_heart" => Ticker::Heart,
