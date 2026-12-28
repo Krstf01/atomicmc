@@ -151,7 +151,7 @@ const TICK_PROFILE_CAPACITY: usize = 16_384;
 pub struct Hypervisor {
     pub config: HypervisorConfig,
     pub layout: Option<crate::layout::Layout>,
-    pub(crate) managed_sessions: Mutex<std::collections::HashSet<uuid::Uuid>>,
+    pub(crate) managed_sessions: Mutex<std::collections::HashMap<uuid::Uuid, Arc<crate::conn::LiveSession>>>,
     pub started_at: Instant,
     pub store: Arc<AtomicStore>,
     pub protocol_assets: Arc<SharedProtocolAssets>,
@@ -248,7 +248,7 @@ impl Hypervisor {
         Ok(Arc::new(Self {
             config,
             layout,
-            managed_sessions: Mutex::new(std::collections::HashSet::new()),
+            managed_sessions: Mutex::new(std::collections::HashMap::new()),
             started_at: Instant::now(),
             store,
             protocol_assets,
@@ -423,7 +423,9 @@ impl Hypervisor {
 
         if let Some(instance) = managed {
             meta.motd.clone_from(&instance.motd);
-            meta.gamemode = instance.gamemode;
+            if is_new {
+                meta.gamemode = instance.gamemode;
+            }
             meta.max_players = instance.max_players;
         }
         if is_new {
@@ -434,15 +436,22 @@ impl Hypervisor {
         let data_dir = self.tenant_data_dir(&host);
         let mut settings = panel::load_settings(data_dir, &host, self.config.max_view_distance);
         if let Some(instance) = managed {
-            settings.difficulty = instance.settings.difficulty;
             settings.view_distance = instance.settings.view_distance;
-            settings.whitelist_enabled = instance.settings.whitelist_enabled;
             settings.pvp = instance.settings.pvp;
             settings.hardcore = instance.settings.hardcore;
             settings.spawn_monsters = instance.settings.spawn_monsters;
             settings.spawn_animals = instance.settings.spawn_animals;
             settings.allow_nether = instance.settings.allow_nether;
             settings.online_mode = self.config.online_mode;
+            let configured = panel::ConfiguredSettings {
+                difficulty: instance.settings.difficulty,
+                whitelist_enabled: instance.settings.whitelist_enabled,
+                gamemode: instance.gamemode,
+            };
+            if settings.apply_configured(&mut meta.gamemode, configured) {
+                let _ = self.store.save_tenant_meta(h, &meta);
+                let _ = panel::save_settings(data_dir, &host, &settings);
+            }
         }
         let access = panel::load_access_lists(data_dir, &host);
         let survival_save = if is_new { None } else { survival_persist::load_survival_state(data_dir, &host) };

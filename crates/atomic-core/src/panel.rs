@@ -68,6 +68,35 @@ pub struct TenantSettings {
     pub spawn_monsters: bool,
     pub spawn_animals: bool,
     pub allow_nether: bool,
+    /// What the layout's configuration said when it was last applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configured: Option<ConfiguredSettings>,
+}
+
+/// Settings that commands can change as well. The configuration file only wins where it was edited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfiguredSettings {
+    pub difficulty: u8,
+    pub whitelist_enabled: bool,
+    pub gamemode: u8,
+}
+
+impl TenantSettings {
+    /// Take over the values that changed in the configuration since it was last applied and leave
+    /// the others as they were set in the game. Returns whether anything has to be saved.
+    pub(crate) fn apply_configured(&mut self, gamemode: &mut u8, now: ConfiguredSettings) -> bool {
+        let before = self.configured.replace(now);
+        if before.is_none_or(|b| b.difficulty != now.difficulty) {
+            self.difficulty = now.difficulty;
+        }
+        if before.is_none_or(|b| b.whitelist_enabled != now.whitelist_enabled) {
+            self.whitelist_enabled = now.whitelist_enabled;
+        }
+        if before.is_none_or(|b| b.gamemode != now.gamemode) {
+            *gamemode = now.gamemode;
+        }
+        before != Some(now)
+    }
 }
 
 impl Default for TenantSettings {
@@ -87,6 +116,7 @@ impl Default for TenantSettings {
             spawn_monsters: true,
             spawn_animals: true,
             allow_nether: true,
+            configured: None,
         }
     }
 }

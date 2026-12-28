@@ -11,17 +11,19 @@ use crate::tenant::TenantRuntime;
 use atomic_protocol::crypto::{mojang_server_hash, Aes128Cfb8Pair};
 use atomic_protocol::ids::*;
 use atomic_protocol::packets::*;
+use atomic_protocol::text::Text;
 use atomic_protocol::types::{build_packet, try_decode_frame, PacketReader};
 use atomic_world::overlay::encode_chunk_from_snapshot;
 use bytes::{Bytes, BytesMut};
 use rand::RngCore;
 use serde::Deserialize;
+use std::collections::hash_map::Entry;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use tracing::debug;
 use uuid::Uuid;
 
@@ -90,11 +92,54 @@ impl Drop for Phase1Guard {
     }
 }
 
-struct ManagedSession<'a>(&'a Hypervisor, Uuid);
+/// `ReadTimeoutHandler`: how long a client may say nothing before it plays. Keep alives watch it after that.
+const PRE_PLAY_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a replaced connection has to say goodbye before it is dropped where it stands.
+const REPLACED_GRACE: Duration = Duration::from_secs(1);
+
+/// A connection as another login of the same player sees it.
+#[derive(Default)]
+pub(crate) struct LiveSession {
+    replaced: watch::Sender<bool>,
+    done: watch::Sender<bool>,
+}
+
+struct ManagedSession<'a>(&'a Hypervisor, Uuid, Arc<LiveSession>);
+
+impl<'a> ManagedSession<'a> {
+    /// The newest login wins (duplicate_login). It waits until the old connection has saved its player.
+    async fn claim(hv: &'a Hypervisor, uuid: Uuid, session: &Arc<LiveSession>) -> Self {
+        loop {
+            let old = match hv.managed_sessions.lock().entry(uuid) {
+                Entry::Occupied(old) => Arc::clone(old.get()),
+                Entry::Vacant(free) => {
+                    free.insert(Arc::clone(session));
+                    return Self(hv, uuid, Arc::clone(session));
+                }
+            };
+            old.replaced.send_replace(true);
+            let _ = old.done.subscribe().wait_for(|done| *done).await;
+        }
+    }
+}
 
 impl Drop for ManagedSession<'_> {
     fn drop(&mut self) {
         self.0.managed_sessions.lock().remove(&self.1);
+        self.2.done.send_replace(true);
+    }
+}
+
+/// Takes the player out of the world and saves them, however the connection ends.
+struct PlayerSession<'a> {
+    hv: &'a Hypervisor,
+    tenant: Arc<TenantRuntime>,
+    entity_id: i32,
+}
+
+impl Drop for PlayerSession<'_> {
+    fn drop(&mut self) {
+        disconnect_player(self.hv, &self.tenant, self.entity_id);
     }
 }
 
@@ -268,7 +313,20 @@ fn send_instance_suggestions(
     true
 }
 
-pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
+pub async fn handle_connection(stream: TcpStream, hv: Arc<Hypervisor>) {
+    let session = Arc::new(LiveSession::default());
+    let mut replaced = session.replaced.subscribe();
+    let expired = async {
+        let _ = replaced.wait_for(|replaced| *replaced).await;
+        tokio::time::sleep(REPLACED_GRACE).await;
+    };
+    tokio::select! {
+        () = serve_connection(stream, hv, &session) => {}
+        () = expired => {}
+    }
+}
+
+async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &Arc<LiveSession>) {
     let _ = stream.set_nodelay(true);
     let mut read_buf = BytesMut::with_capacity(512);
     let mut cipher: Option<Aes128Cfb8Pair> = None;
@@ -291,7 +349,6 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
     let mut login_complete = false;
     let mut configuration_sent = false;
     let mut _managed_session = None;
-
 
     // Step 1: Pre-Play phases (Handshake -> Status | Login [Offline or Online RSA+AES] -> Configuration)
     loop {
@@ -476,14 +533,7 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                             return;
                         }
                         if hv.layout.is_some() {
-                            if !hv.managed_sessions.lock().insert(player_uuid) {
-                                let disc = build_packet(config_cb::DISCONNECT, comp_cfg, |w| {
-                                    w.write_nbt_text("This player is already connected to AtomicMC");
-                                });
-                                let _ = write_encrypted(&mut stream, &mut cipher, &disc).await;
-                                return;
-                            }
-                            _managed_session = Some(ManagedSession(&hv, player_uuid));
+                            _managed_session = Some(ManagedSession::claim(&hv, player_uuid, session).await);
                         }
                         state = ConnState::Configuration;
                         phase1_guard = Some(Phase1Guard::enter(&hv));
@@ -525,12 +575,8 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                 },
             },
             Ok(None) => {
-                let n = match read_decrypted(&mut stream, &mut cipher, &mut read_buf).await {
-                    Ok(0) => return,
-                    Ok(n) => n,
-                    Err(_) => return,
-                };
-                if n == 0 {
+                let read = read_decrypted(&mut stream, &mut cipher, &mut read_buf);
+                if !matches!(tokio::time::timeout(PRE_PLAY_TIMEOUT, read).await, Ok(Ok(1..))) {
                     return;
                 }
             }
@@ -545,13 +591,13 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
         return;
     };
 
-
     let network_operator = hv.layout.as_ref().is_some_and(|layout| {
         layout.network && layout.transfer_operators.iter().any(|op| op.eq_ignore_ascii_case(&username))
     });
     let mut fallback = None;
     let mut feedback = None;
     let mut transferred = false;
+    let mut replaced = session.replaced.subscribe();
     'session: loop {
         // Step 2: Enter Play state — bounded channel (256 packets; Phase 2 outer chunks always leave >=96 slots headroom!)
         // Never-dropping outbound queue (slow clients are disconnected, not desynchronised).
@@ -585,6 +631,7 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
         drop(join_hold.take());
         drop(fallback.take());
         let entity_id = plan.entity_id;
+        let player_session = PlayerSession { hv: &hv, tenant: Arc::clone(&tenant), entity_id };
         let source = plan.source;
         let active_comp = if compression_enabled { comp_cfg } else { None };
         // Phase 1 (Fast-Path Playable Core): encode ONLY center 3x3 = 9 chunks off-lock on `chunk_pool`!
@@ -609,7 +656,6 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
         let core_pkts = match core_rx.await {
             Ok(v) => v,
             Err(_) => {
-                disconnect_player(&hv, &tenant, entity_id);
                 return;
             }
         };
@@ -630,7 +676,6 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
             }
             burst.extend_from_slice(&plan.spawn_sync_packet);
             if write_encrypted(&mut stream, &mut cipher, &burst).await.is_err() {
-                disconnect_player(&hv, &tenant, entity_id);
                 return;
             }
         }
@@ -685,12 +730,11 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                                     &mut stream, &mut cipher, &mut read_buf, &hv, active_comp, &mut client_info, &mut client_vd,
                                 );
                                 if !matches!(tokio::time::timeout(Duration::from_secs(30), switch).await, Ok(Ok(()))) {
-                                    disconnect_player(&hv, &tenant, entity_id);
                                     return;
                                 }
                                 let (source, hold) = hv.wake_for_join(&tenant.host);
                                 fallback = Some((source, hold));
-                                disconnect_player(&hv, &tenant, entity_id);
+                                drop(player_session);
                                 tenant = next_tenant;
                                 join_hold = Some(next_hold);
                                 phase1_guard = Some(Phase1Guard::enter(&hv));
@@ -705,7 +749,6 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                     }
                     Ok(None) => break,
                     Err(_) => {
-                        disconnect_player(&hv, &tenant, entity_id);
                         return;
                     }
                 }
@@ -718,21 +761,23 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                 read_res = read_decrypted(&mut stream, &mut cipher, &mut read_buf) => {
                     match read_res {
                         Ok(0) | Err(_) => {
-                            disconnect_player(&hv, &tenant, entity_id);
                             return;
                         }
                         Ok(_) => {}
                     }
                 }
+                () = async { let _ = replaced.wait_for(|replaced| *replaced).await; } => {
+                    let reason = Text::tr("multiplayer.disconnect.duplicate_login", vec![]);
+                    let _ = write_encrypted(&mut stream, &mut cipher, &encode_play_disconnect_text(&reason, active_comp)).await;
+                    return;
+                }
                 maybe_pkt = rx.recv() => {
                     let Some(first) = maybe_pkt else {
-                        disconnect_player(&hv, &tenant, entity_id);
                         return;
                     };
                     write_batch.clear();
                     write_batch.extend_from_slice(&first);
                     if rx.overflowed() {
-                        disconnect_player(&hv, &tenant, entity_id);
                         return;
                     }
                     // An empty message asks to close the connection after what came before it.
@@ -745,7 +790,6 @@ pub async fn handle_connection(mut stream: TcpStream, hv: Arc<Hypervisor>) {
                         }
                     }
                     if write_encrypted(&mut stream, &mut cipher, &write_batch).await.is_err() || closing {
-                        disconnect_player(&hv, &tenant, entity_id);
                         return;
                     }
                     if write_batch.capacity() > 16_384 {

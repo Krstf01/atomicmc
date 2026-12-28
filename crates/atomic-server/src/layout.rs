@@ -210,13 +210,30 @@ fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
     toml::from_str(&source).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
-fn write_new(path: &Path, config: &impl Serialize) -> Result<()> {
-    let contents = toml::to_string_pretty(config)?;
+fn write_temp(path: &Path, contents: &str) -> Result<PathBuf> {
     let temp = path.with_extension("toml.tmp");
     let mut file = File::create(&temp)?;
     std::io::Write::write_all(&mut file, contents.as_bytes())?;
     file.sync_all()?;
-    drop(file);
+    Ok(temp)
+}
+
+/// Write the generated `storage_id` above whatever the owner has in the file. The saves belong to
+/// this id, so the directories around the file can be renamed afterwards.
+fn record_storage_id(path: &Path, id: &str) -> Result<()> {
+    let record = || -> Result<()> {
+        let source = fs::read_to_string(path)?;
+        let source = source.strip_prefix('\u{feff}').unwrap_or(&source);
+        let header = "# Identifies the saves of this Instance. Keep it when renaming directories.";
+        let temp = write_temp(path, &format!("{header}\nstorage_id = \"{id}\"\n\n{source}"))?;
+        fs::rename(temp, path)?;
+        Ok(())
+    };
+    record().map_err(|error| format!("{}: cannot record storage_id: {error}", path.display()).into())
+}
+
+fn write_new(path: &Path, config: &impl Serialize) -> Result<()> {
+    let temp = write_temp(path, &toml::to_string_pretty(config)?)?;
     if path.try_exists()? {
         return Err(format!("{} already exists", path.display()).into());
     }
@@ -312,21 +329,53 @@ fn configured_directories(root: &Path, config_file: &str) -> Result<BTreeMap<Str
     Ok(paths)
 }
 
+/// A renamed Instance keeps the id of its first name, which a new one of that name cannot have.
+fn unused_storage_id(ids: &BTreeSet<String>, name: &str) -> String {
+    std::iter::once(name.to_owned())
+        .chain((2..).map(|n| format!("{name}.{n}")))
+        .find(|id| !ids.contains(id))
+        .expect("unbounded candidates")
+}
+
 fn load_network(root: &Path, config: Network) -> Result<Loaded> {
     validate_operators(&config.operators)?;
     let mut services = BTreeMap::new();
+    let mut found = Vec::new();
     let mut ids = BTreeSet::new();
     for (name, path) in configured_directories(&root.join("services"), "service.toml")? {
-        let file: ServiceFile = read(&path.join("service.toml"))?;
-        let mut instances = BTreeMap::new();
+        let service: ServiceFile = read(&path.join("service.toml"))?;
+        let mut instances = Vec::new();
         for (instance_name, instance_path) in configured_directories(&path.join("instances"), "instance.toml")? {
             let instance_file = instance_path.join("instance.toml");
             let file: InstanceFile = read(&instance_file)?;
-            let id = file.storage_id.unwrap_or_else(|| format!("{name}.{instance_name}"));
-            validate_storage_id(&id)?;
-            if !ids.insert(id.clone()) {
-                return Err(format!("{}: duplicate storage_id {id:?}", instance_file.display()).into());
+            if let Some(id) = &file.storage_id {
+                validate_storage_id(id)?;
+                if !ids.insert(id.clone()) {
+                    return Err(format!(
+                        "{}: duplicate storage_id {id:?}. Remove the line from a copied Instance to give it its own saves.",
+                        instance_file.display()
+                    )
+                    .into());
+                }
             }
+            instances.push((instance_name, instance_path, file));
+        }
+        found.push((name, service, instances));
+    }
+    let mut unrecorded = Vec::new();
+    for (name, file, configured) in found {
+        let mut instances = BTreeMap::new();
+        for (instance_name, instance_path, file) in configured {
+            let instance_file = instance_path.join("instance.toml");
+            let id = match file.storage_id {
+                Some(id) => id,
+                None => {
+                    let id = unused_storage_id(&ids, &format!("{name}.{instance_name}"));
+                    ids.insert(id.clone());
+                    unrecorded.push((instance_file.clone(), id.clone()));
+                    id
+                }
+            };
             let instance = file
                 .gameplay
                 .instance(id, instance_path.join("worlds/survival"))
@@ -349,6 +398,9 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
     }
     if !services.contains_key(&config.entry_service) {
         return Err(format!("entry_service {:?} does not name a configured Service", config.entry_service).into());
+    }
+    for (path, id) in unrecorded {
+        record_storage_id(&path, &id)?;
     }
     for (name, service) in &services {
         let path = root.join("services").join(name);

@@ -2393,12 +2393,13 @@ impl TenantRuntime {
                 } else {
                     None
                 };
+                let access = std::mem::take(&mut guard.access_dirty).then(|| (guard.settings.clone(), guard.access.clone()));
                 return TenantTickResult {
                     should_hibernate: true,
                     dirty_deltas: deltas,
                     meta_snapshot: Some(meta),
                     survival_save: sv,
-                    access: None,
+                    access,
                     timings,
                 };
             }

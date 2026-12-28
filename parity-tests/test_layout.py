@@ -10,6 +10,7 @@ import tempfile
 import time
 import tomllib
 import unittest
+import urllib.request
 
 from harness import mc_protocol as mc
 
@@ -106,21 +107,56 @@ class LayoutTest(unittest.TestCase):
         self.clients.append(client)
         return client
 
-    def assert_duplicate_rejected(self):
-        with socket.create_connection((HOST, PORT), timeout=3) as sock:
-            duplicate = Client(sock, ADMIN)
-            duplicate._send_packet(0, mc.pack_varint(mc.PROTOCOL_VERSION) + mc.pack_str(HOST)
-                                   + struct.pack(">H", PORT) + mc.pack_varint(2))
-            duplicate._send_packet(mc.LOGIN_SB_HELLO, mc.pack_str(ADMIN) + duplicate.uuid.bytes)
-            packet, payload = duplicate._recv_packet(timeout=3)
-            if packet == mc.LOGIN_CB_COMPRESSION:
-                duplicate.compression = mc.PacketReader(payload).read_varint()
-                packet, payload = duplicate._recv_packet(timeout=3)
-            self.assertEqual(packet, mc.LOGIN_CB_FINISHED)
-            duplicate._send_packet(mc.LOGIN_SB_ACK)
-            packet, payload = duplicate._recv_packet(timeout=3)
-            self.assertEqual(packet, mc.CFG_CB_DISCONNECT)
-            self.assertIn(b"already connected", payload)
+    def login(self, name):
+        """Log in by hand and stop before the configuration is answered."""
+        client = Client(socket.create_connection((HOST, PORT), timeout=3), name)
+        self.clients.append(client)
+        client._send_packet(0, mc.pack_varint(mc.PROTOCOL_VERSION) + mc.pack_str(HOST)
+                            + struct.pack(">H", PORT) + mc.pack_varint(2))
+        client._send_packet(mc.LOGIN_SB_HELLO, mc.pack_str(name) + client.uuid.bytes)
+        packet, payload = client._recv_packet(timeout=3)
+        if packet == mc.LOGIN_CB_COMPRESSION:
+            client.compression = mc.PacketReader(payload).read_varint()
+            packet, payload = client._recv_packet(timeout=3)
+        self.assertEqual(packet, mc.LOGIN_CB_FINISHED)
+        client._send_packet(mc.LOGIN_SB_ACK)
+        return client
+
+    def last_packet(self, client, timeout=5):
+        """The last packet before the server closes the connection."""
+        last = None
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                last = client._recv_packet(timeout=0.2) or last
+            except (ConnectionError, OSError):
+                client.sock.close()
+                return last
+        self.fail("The server kept the connection open")
+
+    def leave(self, *clients):
+        for client in clients:
+            client.close()
+            self.clients.remove(client)
+
+    def wait_until_asleep(self):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            with urllib.request.urlopen(f"http://{HOST}:{METRICS}/metrics", timeout=3) as response:
+                if json.load(response)["active_tenants"] == 0:
+                    return
+            time.sleep(0.1)
+        self.fail("The Instances stayed awake")
+
+    def install_network(self, **services):
+        (self.root / "network.toml").write_text(
+            f'bind = "{HOST}:{PORT}"\nmetrics_bind = "{HOST}:{METRICS}"\n'
+            f'entry_service = "survival"\noperators = ["{ADMIN}"]\n', encoding="utf-8")
+        for name, settings in services.items():
+            self.install_service(name, "fixed", {"main": f'operators = ["{ADMIN}"]\n' + settings})
+
+    def instance_file(self, service):
+        return self.root / "services" / service / "instances/main/instance.toml"
 
     def wait(self, client, predicate, description):
         self.assertTrue(client.drain_until(predicate, timeout=8), f"{description}: {client.chat_log[-8:]}")
@@ -163,6 +199,127 @@ class LayoutTest(unittest.TestCase):
         self.stop()
         self.assertTrue((data / "tenants/primary.example/.atomic/survival.json").is_file())
         self.assertFalse((data / "tenants/other.example").exists())
+
+    def test_renamed_service_keeps_its_saves(self):
+        self.install_network(survival="", lobby="")
+        path = self.instance_file("lobby")
+        original = "\ufeff# My lobby\n" + path.read_text(encoding="utf-8")
+        path.write_text(original, encoding="utf-8")
+        self.start()
+        self.assertEqual(tomllib.loads(path.read_text(encoding="utf-8"))["storage_id"], "lobby.main")
+        self.assertTrue(path.read_text(encoding="utf-8").endswith(original.lstrip("\ufeff")))
+        admin = self.connect()
+        self.switch(admin, "instance lobby", "lobby/main")
+        admin.send_command("give @s diamond")
+        self.wait(admin, lambda c: c.has_item("diamond"), "Received lobby inventory")
+        x, y, z = (int(value) for value in admin.pos)
+        x += 2
+        self.command(admin, f"setblock {x} {y} {z} diamond_block", "commands.setblock.success")
+        self.stop()
+        recorded = path.read_text(encoding="utf-8")
+
+        # The old name is free for a new Service, which must not share the saves.
+        (self.root / "services/lobby").rename(self.root / "services/hub")
+        self.install_service("lobby", "fixed", {"main": f'operators = ["{ADMIN}"]\n'})
+        self.start()
+        self.assertEqual(self.instance_file("hub").read_text(encoding="utf-8"), recorded)
+        self.assertEqual(tomllib.loads(path.read_text(encoding="utf-8"))["storage_id"], "lobby.main.2")
+        admin = self.connect()
+        self.switch(admin, "instance hub", "hub/main")
+        self.wait(admin, lambda c: c.has_item("diamond"), "Inventory after renaming the Service")
+        self.wait(admin, lambda c: c.get_block_from_chunks(x, y, z) == "minecraft:diamond_block", "Block after renaming the Service")
+        self.switch(admin, "instance lobby", "lobby/main")
+        self.assertFalse(admin.has_item("diamond"))
+        self.wait(admin, lambda c: c.get_block_from_chunks(x, y, z) == "minecraft:air", "New Service starts empty")
+
+    def test_settings_changed_in_the_game_stay(self):
+        self.install_network(survival="")
+
+        def expect(difficulty, whitelist, gamemode, newcomer):
+            admin = self.connect()
+            self.command(admin, "difficulty", f"options.difficulty.{difficulty}")
+            self.command(admin, "op Friend", "commands.op.failed")
+            self.command(admin, "whitelist " + ("on" if whitelist else "off"), "alreadyOn" if whitelist else "alreadyOff")
+            self.command(admin, f"whitelist add {newcomer}", "commands.whitelist.add.success")
+            self.connect(newcomer)
+            self.command(admin, f"data get entity {newcomer} playerGameType", f", {gamemode})")
+            self.leave(self.clients[-1])
+            self.leave(admin)
+            self.wait_until_asleep()
+
+        self.start()
+        admin = self.connect()
+        self.command(admin, "op Friend", "commands.op.success")
+        self.command(admin, "defaultgamemode creative", "commands.defaultgamemode.success")
+        self.command(admin, "difficulty hard", "commands.difficulty.success")
+        # Leaving in the same moment must not lose the last change either.
+        self.command(admin, "whitelist on", "commands.whitelist.enabled")
+        self.leave(admin)
+        self.wait_until_asleep()
+        expect("hard", True, 1, "NewA")
+        with self.assertRaises(ConnectionError):
+            self.connect("Stranger")
+        self.stop()
+        self.start()
+        expect("hard", True, 1, "NewB")
+        self.stop()
+
+        # An edited value wins, the ones next to it stay as they were set in the game.
+        path = self.instance_file("survival")
+        path.write_text(path.read_text(encoding="utf-8").replace('"peaceful"', '"easy"'), encoding="utf-8")
+        self.start()
+        expect("easy", True, 1, "NewC")
+        admin = self.connect()
+        self.command(admin, "whitelist off", "commands.whitelist.disabled")
+        self.leave(admin)
+        self.wait_until_asleep()
+        expect("easy", False, 1, "NewD")
+        self.stop()
+        path.write_text(path.read_text(encoding="utf-8") + 'gamemode = "adventure"\nwhitelist = true\n', encoding="utf-8")
+        self.start()
+        expect("easy", True, 2, "NewE")
+
+    def test_newest_login_replaces_the_old_connection(self):
+        self.install_network(survival="", lobby="")
+        self.start()
+        watcher = self.connect("Watcher")
+        old = self.connect()
+        old.send_command("give @s diamond 5")
+        self.wait(old, lambda c: c.has_item("diamond"), "Received inventory")
+        started = time.monotonic()
+        new = self.connect()
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertTrue(new.has_item("diamond"))
+        packet, payload = self.last_packet(old)
+        self.assertEqual(packet, 0x1C)  # Disconnect (Play CB)
+        self.assertIn(b"multiplayer.disconnect.duplicate_login", payload)
+        self.command(watcher, "list", "commands.list.players(2")
+
+        # From another Instance, where the world itself would not notice.
+        self.switch(new, "instance lobby", "lobby/main")
+        new.send_command("give @s emerald")
+        self.wait(new, lambda c: c.has_item("emerald"), "Received lobby inventory")
+        third = self.connect()
+        self.last_packet(new)
+        self.assertTrue(third.has_item("diamond"))
+        self.assertFalse(third.has_item("emerald"))
+        self.switch(third, "instance lobby", "lobby/main")
+        self.assertTrue(third.has_item("emerald"))
+        self.command(third, "list", "commands.list.players(1")
+        self.leave(third)
+
+        # A client that froze while joining.
+        frozen = self.login("Frozen")
+        started = time.monotonic()
+        self.connect("Frozen")
+        self.assertLess(time.monotonic() - started, 5)
+        self.last_packet(frozen)
+
+        # Nobody else is needed to get rid of a client that never answers.
+        started = time.monotonic()
+        silent = self.login("Silent")
+        self.last_packet(silent, timeout=40)
+        self.assertGreater(time.monotonic() - started, 29)
 
     def test_scaffold_upgrade_transfer_and_restart(self):
         self.start()
@@ -236,7 +393,6 @@ class LayoutTest(unittest.TestCase):
         admin = self.connect()
         guest = self.connect("LayoutGuest", virtual_host="lobby")
         staff = self.connect("LayoutStaff")
-        self.assert_duplicate_rejected()
         self.assertEqual(admin.pos, survival_position)
         self.assertTrue(admin.has_item("diamond"))
         self.wait(admin, lambda c: c.get_block_from_chunks(x, y, z) == "minecraft:diamond_block", "Migrated standalone block")
@@ -303,7 +459,9 @@ class LayoutTest(unittest.TestCase):
         self.assertIn("Both server.toml and network.toml", self.run_cli(success=False))
         config.unlink()
         instance = self.root / "services/lobby/instances/a/instance.toml"
-        instance.write_text('storage_id = "standalone"\n' + instance.read_text(encoding="utf-8"), encoding="utf-8")
+        recorded = instance.read_text(encoding="utf-8")
+        self.assertIn('storage_id = "lobby.a"', recorded)
+        instance.write_text(recorded.replace('storage_id = "lobby.a"', 'storage_id = "standalone"'), encoding="utf-8")
         self.assertIn("duplicate storage_id", self.run_cli(success=False))
         print("PASS ambiguous layout and duplicate storage ID rejected", flush=True)
 

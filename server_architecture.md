@@ -137,7 +137,7 @@ Run `atomic-server` from the directory you want to use, or pass `--root <directo
 
 Set `operators = ["YourMinecraftName"]` under `[gameplay]` in `server.toml` to grant vanilla operator access. The same setting in an `instance.toml` grants access to that Instance. The top-level `operators` list in `network.toml` grants permission to use `/instance` and `/server` throughout the Network. Vanilla commands, selectors, and grants have Instance scope.
 
-Stop the server before upgrading. Use `atomic-server upgrade --preview` to see the migration target and `atomic-server upgrade` to apply it. The upgrade creates `survival/main`, moves the existing worlds and extension folders, and saves the original settings in `state/standalone-server.toml`. Standalone operators are carried into both the main Instance and the Network transfer list. If the upgrade is interrupted, run the same command again. The stable `storage_id` identifies the Instance's player and world records. Keep it when renaming a Service or Instance. Back up `state/` and the Instance's `worlds/` together.
+Stop the server before upgrading. Use `atomic-server upgrade --preview` to see the migration target and `atomic-server upgrade` to apply it. The upgrade creates `survival/main`, moves the existing worlds and extension folders, and saves the original settings in `state/standalone-server.toml`. Standalone operators are carried into both the main Instance and the Network transfer list. If the upgrade is interrupted, run the same command again. The stable `storage_id` identifies the Instance's player and world records. The server writes one into every `instance.toml` that has none. Keep it when renaming a Service or Instance, and remove the line from a copied `instance.toml` so that the copy gets its own. Back up `state/` and the Instance's `worlds/` together.
 
 To add a lobby, create `services/lobby/service.toml` with the following content.
 
@@ -156,6 +156,10 @@ difficulty = "peaceful"
 ```
 
 Use `/instance` to list destinations, `/instance lobby` to use the Service's routing policy, or `/server survival/main` to choose an exact Instance. The server also supports `routing = "fewest_players"` and `routing = "random"`, which use the configured Instances in that Service. Remove the `instance` setting for either policy. `entry_service` controls where new connections start. A transfer restores the player's inventory and position for its destination. Changing `seed` or `level_type` applies when the Instance first generates its world.
+
+`/difficulty`, `/whitelist on|off`, and `/defaultgamemode` persist across restarts and leave the configuration file alone. Editing `difficulty`, `whitelist`, or `gamemode` in the file applies the new value at the next start. Values you did not edit stay as they were set in the game.
+
+A player who logs in again replaces their previous connection. The server saves the old session first, whichever Instance it was in.
 
 Phase 1 scaffolds extension folders and preserves their config entries. The plugin and script runtimes, dynamic Instance lifecycle, and embedded rank service are later phases. Use `--data-dir` for the legacy fleet control API. Managed layouts expose health, metrics, and save endpoints.
 
