@@ -32,6 +32,10 @@ These numbers come from the full suite at [checkpoint `b760ef1`](https://github.
 
 ## Quick start
 
+Download the file for your system from the [releases](https://github.com/matyas-toth/atomicmc/releases), put it into an empty folder, and start it there. Files are named `atomicserver-{minecraft version}-{build}-{system}` and exist for Windows and Linux on x64 and ARM64. On Linux, run `chmod +x` on the file first. Pre-releases are published automatically from every change that passes the Rust and layout tests.
+
+### Build from source
+
 Install a current stable Rust toolchain. On Windows, install the Visual Studio C++ Build Tools and run these commands from a Developer PowerShell.
 
 ```sh

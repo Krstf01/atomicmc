@@ -5,13 +5,17 @@ use atomic_core::conn::handle_connection;
 use atomic_core::{Hypervisor, HypervisorConfig};
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tracing::{error, info};
 
+/// The Minecraft version and the number of the build, which release builds get from CI.
+static VERSION: LazyLock<String> =
+    LazyLock::new(|| format!("{}-{}", atomic_protocol::MC_VERSION, option_env!("ATOMIC_BUILD").unwrap_or("dev")));
+
 #[derive(Parser, Debug)]
-#[command(name = "atomic-server", about = "AtomicMC Multi-Tenant Serverless Minecraft 1.21.8 Hypervisor")]
+#[command(name = "atomic-server", version = VERSION.as_str(), about = "AtomicMC Multi-Tenant Serverless Minecraft 1.21.8 Hypervisor")]
 struct Args {
     /// Directory containing server.toml or network.toml
     #[arg(long, default_value = ".", global = true)]
@@ -281,7 +285,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
         let boot_ms = boot_t0.elapsed().as_secs_f64() * 1000.0;
         info!(
             "AtomicMC {} (proto {}) ready in {:.2} ms | MC={} | Metrics=http://{}/metrics | KnownTenants={} | SharedAssets={} B",
-            atomic_protocol::MC_VERSION,
+            *VERSION,
             atomic_protocol::PROTOCOL_VERSION,
             boot_ms,
             bind,
