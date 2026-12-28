@@ -218,6 +218,7 @@ impl Watch {
             ("mobs", t.mob_ai_ns),
             ("tracking", t.tracking_ns),
             ("items", t.items_ns),
+            ("tnt", t.tnt_ns),
             ("block_entities", t.furnaces_ns),
             ("fluids", t.fluids_ns),
             ("redstone", t.redstone_ns),

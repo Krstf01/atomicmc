@@ -90,6 +90,7 @@ pub struct SubsystemTimings {
     pub env_effects_ns: u64,
     pub plugins_ns: u64,
     pub tracking_ns: u64,
+    pub tnt_ns: u64,
 }
 
 fn profile_elapsed(start: Option<Instant>) -> u64 {
@@ -2828,6 +2829,7 @@ impl TenantRuntime {
         if runs_normally {
         // 4. Primed TNT (PrimedTnt.tick: gravity, move, drag, fuse) & explosions
         if !guard.primed_tnts.is_empty() {
+            let timer = profile.then(Instant::now);
             let mut exploded = Vec::new();
             {
                 let TenantInner { primed_tnts, worlds, .. } = &mut *guard;
@@ -2850,6 +2852,7 @@ impl TenantRuntime {
                 let cy = tnt.y + 0.0625 * 0.98;
                 self.explode(&mut guard, tnt.dimension, (tnt.x, cy, tnt.z), Blast::new(4.0, Interaction::Tnt), interner);
             }
+            timings.tnt_ns += profile_elapsed(timer);
         }
 
         // LivingEntity.baseTick: invulnerableTime counts down every tick for every mob (NoAI too).

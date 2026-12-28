@@ -600,7 +600,7 @@ Making a World happens beside the game and takes a moment. `reset` and `delete` 
 | `server::find_player(name) -> Option<Player>` | Somebody in this Instance by name. |
 | `server::broadcast(text)` | A line of chat for everybody in this Instance. |
 | `server::stats() -> Stats` | `tick` (age of the Instance), `mspt`, `tps`, `players`, `max_players`, `network_players`. |
-| `server::timings() -> Result<Timings>` | Where the time of the latest tick went, in milliseconds: `tick` (counts up with every tick), `total`, and `parts` by name: `plugins`, `players`, `mobs`, `tracking`, `items`, `block_entities`, `fluids`, `redstone`, `block_updates`, `random_ticks`, `spawning`, `environment`, `chunks`, `saving` and `other`. Only measured while a plugin asks, so the first call fails with `Unavailable`; ask in every tick. Not in jobs. |
+| `server::timings() -> Result<Timings>` | Where the time of the latest tick went, in milliseconds: `tick` (counts up with every tick), `total`, and `parts` by name: `plugins`, `players`, `mobs`, `tracking`, `items`, `tnt`, `block_entities`, `fluids`, `redstone`, `block_updates`, `random_ticks`, `spawning`, `environment`, `chunks`, `saving` and `other`. Only measured while a plugin asks, so the first call fails with `Unavailable`; ask in every tick. Not in jobs. |
 | `server::spawn_point() -> Result<BlockPos>` | Where players appear for the first time. |
 | `server::now_ms() -> u64` | Milliseconds since 1970. `std::time` does not work in plugins. |
 | `server::run_command(line) -> Result<CommandResult>` | Runs a vanilla command with the rights of a command block, at the spawn of the overworld. `success: bool` and `result: i32`, as for `/execute store`. Nobody sees any output. |
