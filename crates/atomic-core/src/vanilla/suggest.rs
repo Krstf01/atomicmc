@@ -481,7 +481,7 @@ impl TenantRuntime {
             ("tick", _) if last == "step" => f.any(["1t", "1s"]),
             ("tick", _) => f.any(["60s", "1d", "3d"]),
             ("op", _) => f.any(g.players.values().map(|p| p.username.clone()).filter(|n| !g.is_op(n)).collect::<Vec<_>>()),
-            ("deop", _) if g.access.ops.is_empty() => f.any(g.players.values().map(|p| p.username.clone()).collect::<Vec<_>>()),
+            ("deop", _) if g.everybody_is_op() => f.any(g.players.values().map(|p| p.username.clone()).collect::<Vec<_>>()),
             ("deop", _) => f.any(g.access.ops.iter().map(|o| o.name.clone()).collect::<Vec<_>>()),
             ("pardon", _) => f.any(g.access.banned.iter().map(|o| o.name.clone()).collect::<Vec<_>>()),
             ("whitelist", _) if last == "add" => {

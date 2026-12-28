@@ -232,52 +232,150 @@ class LayoutTest(unittest.TestCase):
         self.assertFalse(admin.has_item("diamond"))
         self.wait(admin, lambda c: c.get_block_from_chunks(x, y, z) == "minecraft:air", "New Service starts empty")
 
-    def test_settings_changed_in_the_game_stay(self):
+    def test_commands_and_configuration_agree(self):
         self.install_network(survival="")
+        path = self.instance_file("survival")
+        template = (
+            "# Our server\r\n"
+            "[gameplay]\r\n"
+            "level_type = \"flat\" # like a pancake\r\n"
+            "difficulty   =   'peaceful'   # for the kids\r\n"
+            "\r\n"
+            "# Who may do everything\r\n"
+            "operators = [\r\n"
+            f"    \"{ADMIN}\", # the owner\r\n"
+            "    \"Moody\",\r\n"
+            "]\r\n"
+            "motd = \"Hi\"\r\n"
+        )
+        path.write_bytes(template.encode())
 
-        def expect(difficulty, whitelist, gamemode, newcomer):
-            admin = self.connect()
-            self.command(admin, "difficulty", f"options.difficulty.{difficulty}")
-            self.command(admin, "op Friend", "commands.op.failed")
-            self.command(admin, "whitelist " + ("on" if whitelist else "off"), "alreadyOn" if whitelist else "alreadyOff")
-            self.command(admin, f"whitelist add {newcomer}", "commands.whitelist.add.success")
-            self.connect(newcomer)
-            self.command(admin, f"data get entity {newcomer} playerGameType", f", {gamemode})")
-            self.leave(self.clients[-1])
-            self.leave(admin)
+        def gameplay():
+            return tomllib.loads(path.read_bytes().decode())["gameplay"]
+
+        def leave_and_sleep():
+            self.leave(*self.clients)
             self.wait_until_asleep()
 
+        def expect(difficulty, whitelist, gamemode, newcomer):
+            """What the game does and what the file says, awake and after a nap."""
+            for _ in range(2):
+                admin = self.connect()
+                self.command(admin, "difficulty", f"options.difficulty.{difficulty}")
+                self.command(admin, "op Friend", "commands.op.failed")
+                self.command(admin, "deop Moody", "commands.deop.failed")
+                self.command(admin, "whitelist " + ("on" if whitelist else "off"), "alreadyOn" if whitelist else "alreadyOff")
+                leave_and_sleep()
+            admin = self.connect()
+            self.command(admin, f"whitelist add {newcomer}", "commands.whitelist.add.success")
+            self.connect(newcomer)
+            names = ["survival", "creative", "adventure"]
+            self.command(admin, f"data get entity {newcomer} playerGameType", f", {names.index(gamemode)})")
+            leave_and_sleep()
+            config = gameplay()
+            self.assertEqual((config["difficulty"], config.get("whitelist", False), config.get("gamemode", "survival")),
+                             (difficulty, whitelist, gamemode))
+            self.assertEqual(config["operators"], [ADMIN, "Friend"])
+
         self.start()
+        recorded = path.read_bytes().decode()
         admin = self.connect()
         self.command(admin, "op Friend", "commands.op.success")
+        self.command(admin, "deop Moody", "commands.deop.success")
         self.command(admin, "defaultgamemode creative", "commands.defaultgamemode.success")
-        self.command(admin, "difficulty hard", "commands.difficulty.success")
-        # Leaving in the same moment must not lose the last change either.
         self.command(admin, "whitelist on", "commands.whitelist.enabled")
-        self.leave(admin)
-        self.wait_until_asleep()
-        expect("hard", True, 1, "NewA")
+        # Leaving in the same moment must not lose the last change either.
+        self.command(admin, "difficulty hard", "commands.difficulty.success")
+        leave_and_sleep()
+        changed = path.read_bytes().decode()
+        self.assertNotIn("\n", changed.replace("\r\n", ""))
+        for line in ("# Our server", 'level_type = "flat" # like a pancake', 'difficulty   =   "hard"   # for the kids',
+                     "# Who may do everything", f'    "{ADMIN}", # the owner', 'motd = "Hi"'):
+            self.assertIn(line, changed.split("\r\n"))
+        self.assertEqual(changed.split("\r\n")[:3], recorded.split("\r\n")[:3])
         with self.assertRaises(ConnectionError):
             self.connect("Stranger")
+        expect("hard", True, "creative", "NewA")
         self.stop()
         self.start()
-        expect("hard", True, 1, "NewB")
-        self.stop()
+        expect("hard", True, "creative", "NewB")
 
-        # An edited value wins, the ones next to it stay as they were set in the game.
-        path = self.instance_file("survival")
-        path.write_text(path.read_text(encoding="utf-8").replace('"peaceful"', '"easy"'), encoding="utf-8")
-        self.start()
-        expect("easy", True, 1, "NewC")
+        # An edit made while the server runs survives a command, and applies after the restart.
+        path.write_bytes(path.read_bytes().replace(b'motd = "Hi"', b'motd = "Hello"\r\ngamemode = "adventure"').replace(
+            b'gamemode = "creative"\r\n', b""))
         admin = self.connect()
         self.command(admin, "whitelist off", "commands.whitelist.disabled")
-        self.leave(admin)
-        self.wait_until_asleep()
-        expect("easy", False, 1, "NewD")
+        leave_and_sleep()
+        self.assertEqual((gameplay()["motd"], gameplay()["gamemode"], gameplay()["whitelist"]), ("Hello", "adventure", False))
         self.stop()
-        path.write_text(path.read_text(encoding="utf-8") + 'gamemode = "adventure"\nwhitelist = true\n', encoding="utf-8")
+        path.write_bytes(path.read_bytes().replace(b'"hard"', b'"easy"'))
         self.start()
-        expect("easy", True, 2, "NewE")
+        expect("easy", False, "adventure", "NewC")
+
+        # A file that cannot be read keeps nobody from playing, and catches up with the next change.
+        good = path.read_bytes()
+        path.write_bytes(b"[gameplay\r\n" + good)
+        admin = self.connect()
+        self.command(admin, "difficulty normal", "commands.difficulty.success")
+        leave_and_sleep()
+        admin = self.connect()
+        self.command(admin, "difficulty", "options.difficulty.normal")
+        path.write_bytes(good)
+        self.command(admin, "whitelist on", "commands.whitelist.enabled")
+        leave_and_sleep()
+        self.assertEqual((gameplay()["difficulty"], gameplay()["whitelist"]), ("normal", True))
+        self.stop()
+
+        # Whoever is taken off the list in the file is no operator any more.
+        path.write_bytes(path.read_bytes().replace(f'"{ADMIN}"'.encode(), b'"Somebody"'))
+        self.start()
+        admin = self.connect("Friend")
+        self.command(admin, f"deop {ADMIN}", "commands.deop.failed")
+        self.command(admin, "deop Friend", "commands.deop.success")
+        self.wait(admin, lambda c: b"\x0adifficulty" not in c.command_tree, "Commands of the operators are gone")
+        leave_and_sleep()
+        self.assertEqual(gameplay()["operators"], ["Somebody"])
+
+    def test_operators_from_before_move_into_the_configuration(self):
+        self.start()
+        self.stop()
+        config = self.root / "server.toml"
+        flat = config.read_text(encoding="utf-8").replace('level_type = "normal"', 'level_type = "flat"')
+        config.write_text(flat, encoding="utf-8")
+        ops = self.root / "worlds/survival/tenants/standalone/ops.json"
+        ops.parent.mkdir(parents=True, exist_ok=True)
+        ops.write_text(json.dumps([{"name": ADMIN, "level": 4}]), encoding="utf-8")
+        self.start()
+        admin = self.connect()
+        self.command(admin, "difficulty hard", "commands.difficulty.success")
+        self.stop()
+        gameplay = tomllib.loads(config.read_text(encoding="utf-8"))["gameplay"]
+        self.assertEqual((gameplay["operators"], gameplay["difficulty"]), ([ADMIN], "hard"))
+        self.assertEqual(json.loads(ops.read_text(encoding="utf-8")), [])
+
+    def test_saves_are_complete_when_a_world_wakes(self):
+        """Leaving, falling asleep and coming back at once never shows an older state."""
+        self.install_network(survival="", lobby="")
+        self.start()
+        admin = self.connect()
+        x, y, z = (int(value) for value in admin.pos)
+        self.command(admin, f"fill {x + 3} {y} {z - 16} {x + 34} {y + 2} {z + 15} "
+                            "chest{Items:[{Slot:0b,id:\"minecraft:stone\",count:5}]}", "commands.fill.success")
+        for count in range(1, 9):
+            if count > 1:
+                self.command(admin, "clear @s", "commands.clear")
+            admin.send_command(f"give @s diamond {count}")
+            self.wait(admin, lambda c: any(i and i["count"] == count for i in c.player_inventory), "Received diamonds")
+            self.command(admin, f"item replace block {x + 3} {y} {z} container.0 with emerald {count}", "commands.item")
+            if count % 2:
+                self.leave(admin)
+                self.wait_until_asleep()
+                admin = self.connect()
+            else:
+                self.switch(admin, "instance lobby", "lobby/main")
+                self.switch(admin, "instance survival", "survival/main")
+            self.assertEqual([i["count"] for i in admin.player_inventory if i], [count])
+            self.command(admin, f"data get block {x + 3} {y} {z} Items[0].count", f", {count})")
 
     def test_newest_login_replaces_the_old_connection(self):
         self.install_network(survival="", lobby="")

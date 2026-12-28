@@ -1209,11 +1209,11 @@ impl Cmd<'_> {
                 for name in l {
                     // Without a list everybody is an operator.
                     let has = self.g.access.ops.iter().any(|w| w.name.eq_ignore_ascii_case(&name))
-                        || root == "op" && self.g.access.ops.is_empty() && self.g.players.values().any(|p| p.username.eq_ignore_ascii_case(&name));
+                        || root == "op" && self.g.everybody_is_op() && self.g.players.values().any(|p| p.username.eq_ignore_ascii_case(&name));
                     if has == (root == "op") {
                         continue;
                     }
-                    if self.g.access.ops.is_empty() && root == "op" {
+                    if self.g.everybody_is_op() && root == "op" {
                         // Whoever gives out the first one keeps what everybody had until now.
                         if let Some(me) = self.g.players.get(&self.eid).map(|p| p.username.clone()) {
                             self.g.access.ops.push(OpEntry { name: me, level: 4, added_at: now });
@@ -1225,11 +1225,10 @@ impl Cmd<'_> {
                         self.g.access.ops.push(OpEntry { name: name.clone(), level: 4, added_at: now });
                     }
                     any = true;
-                    let level = if has { 24 } else { 28 };
-                    let tree = self.rt.assets.commands(!has);
                     if let Some(p) = self.g.players.values().find(|p| p.username.eq_ignore_ascii_case(&name)) {
-                        let _ = p.tx.try_send(encode_entity_event(p.entity_id, level, self.comp()));
-                        let _ = p.tx.try_send(tree);
+                        for packet in self.rt.permission_packets(self.g, p) {
+                            let _ = p.tx.try_send(packet);
+                        }
                     }
                     self.ok(&format!("commands.{root}.success"), vec![Text::lit(name)], true);
                 }
@@ -1326,6 +1325,7 @@ impl Cmd<'_> {
         let [m] = a else { return None };
         let gm = ["survival", "creative", "adventure", "spectator"].iter().position(|x| x == m)?;
         self.g.meta.gamemode = gm as u8;
+        self.g.access_dirty = true;
         self.ok("commands.defaultgamemode.success", vec![Text::tr(format!("gameMode.{m}"), vec![])], true)
     }
 

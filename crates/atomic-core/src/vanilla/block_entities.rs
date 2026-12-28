@@ -58,6 +58,31 @@ pub struct BlockEntities {
     pub hives: FxHashMap<Key, i64>,
 }
 
+/// A copy of all block entities to be saved.
+#[derive(Default)]
+pub struct BlockEntitySnapshot {
+    first: Vec<Key>,
+    all: Vec<(Key, BlockEntityState)>,
+}
+
+impl BlockEntitySnapshot {
+    pub fn len(&self) -> usize {
+        self.all.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    /// Those that tick come first, in the order they tick.
+    pub fn ordered(&self) -> impl Iterator<Item = (Key, &BlockEntityState)> {
+        let ranks: FxHashMap<Key, usize> = self.first.iter().enumerate().rev().map(|(i, k)| (*k, i)).collect();
+        let mut l: Vec<_> = self.all.iter().map(|(k, v)| (ranks.get(k).copied().unwrap_or(usize::MAX), *k, v)).collect();
+        l.sort_by_key(|e| e.0);
+        l.into_iter().map(|(_, k, v)| (k, v))
+    }
+}
+
 #[derive(Default, Clone, Copy)]
 struct Conduit {
     active: bool,
@@ -121,10 +146,11 @@ impl BlockEntities {
     }
 
     /// Everything, ticking ones first and in their order.
-    pub fn ordered(&self) -> Vec<(Key, &BlockEntityState)> {
-        let first: Vec<Key> = self.tickers.iter().map(|t| t.0).chain(self.fresh.iter().copied()).collect();
-        let rest = self.map.keys().filter(|k| !first.contains(k)).copied().collect::<Vec<_>>();
-        first.into_iter().chain(rest).filter_map(|k| Some((k, self.map.get(&k)?))).collect()
+    pub fn snapshot(&self) -> BlockEntitySnapshot {
+        BlockEntitySnapshot {
+            first: self.tickers.iter().map(|t| t.0).chain(self.fresh.iter().copied()).collect(),
+            all: self.map.iter().map(|(k, v)| (*k, v.clone())).collect(),
+        }
     }
 
     /// A crafter shows for a while that it has crafted.

@@ -1,4 +1,4 @@
-use atomic_core::layout::{Instance, Layout, Routing, Service};
+use atomic_core::layout::{Commanded, CommandSettings, Instance, Layout, Routing, Service};
 use atomic_core::panel::TenantSettings;
 use atomic_world::source::LevelType;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -11,6 +11,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const STANDALONE_ID: &str = "standalone";
 const UPGRADE_MARKER: &str = "state/upgrade-in-progress";
 const BACKUP_CONFIG: &str = "state/standalone-server.toml";
+const GAMEMODES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
+const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -53,21 +55,13 @@ impl Default for Gameplay {
 }
 
 impl Gameplay {
-    fn instance(self, storage_id: String, worlds: PathBuf) -> Result<Instance> {
-        let gamemode = match self.gamemode.as_str() {
-            "survival" => 0,
-            "creative" => 1,
-            "adventure" => 2,
-            "spectator" => 3,
-            mode => return Err(format!("unknown gamemode {mode:?}").into()),
+    fn instance(self, storage_id: String, worlds: PathBuf, config: PathBuf) -> Result<Instance> {
+        let index = |names: [&str; 4], kind: &str, name: &str| match names.iter().position(|n| *n == name) {
+            Some(index) => Ok(index as u8),
+            None => Err(format!("unknown {kind} {name:?}")),
         };
-        let difficulty = match self.difficulty.as_str() {
-            "peaceful" => 0,
-            "easy" => 1,
-            "normal" => 2,
-            "hard" => 3,
-            difficulty => return Err(format!("unknown difficulty {difficulty:?}").into()),
-        };
+        let gamemode = index(GAMEMODES, "gamemode", &self.gamemode)?;
+        let difficulty = index(DIFFICULTIES, "difficulty", &self.difficulty)?;
         let level_type = LevelType::from_name(&self.level_type).ok_or("level_type must be normal or flat")?;
         if !(2..=32).contains(&self.view_distance) || self.max_players == 0 {
             return Err("view_distance must be 2–32 and max_players must be positive".into());
@@ -76,15 +70,13 @@ impl Gameplay {
         Ok(Instance {
             storage_id,
             worlds,
+            config,
             motd: self.motd,
             max_players: self.max_players,
-            gamemode,
             level_type,
             seed: self.seed.map(|seed| seed as u64),
             settings: TenantSettings {
-                difficulty,
                 view_distance: self.view_distance,
-                whitelist_enabled: self.whitelist,
                 pvp: self.pvp,
                 hardcore: self.hardcore,
                 spawn_monsters: self.spawn_monsters,
@@ -92,7 +84,12 @@ impl Gameplay {
                 allow_nether: self.allow_nether,
                 ..TenantSettings::default()
             },
-            operators: self.operators,
+            commanded: Commanded::new(CommandSettings {
+                difficulty,
+                whitelist: self.whitelist,
+                gamemode,
+                operators: self.operators,
+            }),
         })
     }
 }
@@ -197,12 +194,121 @@ fn validate_storage_id(id: &str) -> Result<()> {
 }
 
 fn validate_operators(operators: &[String]) -> Result<()> {
-    for name in operators {
-        if !(1..=16).contains(&name.len()) || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-            return Err(format!("invalid operator name {name:?}").into());
+    match operators.iter().find(|name| !valid_operator(name)) {
+        Some(name) => Err(format!("invalid operator name {name:?}").into()),
+        None => Ok(()),
+    }
+}
+
+fn valid_operator(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// Take names off a list and add others. What follows a comma up to the end of the line belongs to
+/// the name before it, so comments stay with their names.
+fn edit_names<'a>(list: &mut toml_edit::Array, gone: impl Fn(&str) -> bool, new: impl IntoIterator<Item = &'a String>) {
+    fn split(gap: &str) -> (&str, &str) {
+        gap.split_at(gap.find('\n').unwrap_or(0))
+    }
+    let text = |raw: Option<&toml_edit::RawString>| raw.and_then(|raw| raw.as_str()).unwrap_or_default().to_owned();
+    // Every name with the gap before it; the last gap ends the list.
+    let mut names: Vec<(String, toml_edit::Value)> = Vec::new();
+    let mut gap = String::new();
+    for value in list.iter() {
+        gap += &text(value.decor().prefix());
+        names.push((std::mem::take(&mut gap), value.clone()));
+        gap = text(value.decor().suffix());
+    }
+    gap += &text(Some(list.trailing()));
+
+    while let Some(at) = names.iter().position(|(_, name)| name.as_str().is_some_and(&gone)) {
+        let (before, _) = names.remove(at);
+        let last = at == names.len();
+        let after = names.get_mut(at).map_or(&mut gap, |next| &mut next.0);
+        *after = if before.contains('\n') || after.contains('\n') {
+            format!("{}{}", split(&before).0, split(after).1)
+        } else if last {
+            std::mem::take(after)
+        } else {
+            before
+        };
+    }
+    for name in new {
+        if names.iter().any(|(_, n)| n.as_str().is_some_and(|n| n.eq_ignore_ascii_case(name))) {
+            continue;
+        }
+        let before = if gap.contains('\n') || names.iter().any(|(gap, _)| gap.contains('\n')) {
+            let indent = names.iter().find_map(|(gap, _)| gap.rsplit_once('\n')).map_or("    ", |(_, indent)| indent);
+            let (comment, rest) = split(&gap);
+            let before = format!("{comment}\n{indent}");
+            gap = rest.to_owned();
+            before
+        } else {
+            " ".repeat(names.len().min(1))
+        };
+        names.push((before, name.as_str().into()));
+    }
+
+    let comma = list.trailing_comma() && !names.is_empty();
+    list.clear();
+    for (before, value) in names {
+        list.push_formatted(value.decorated(before, ""));
+    }
+    list.set_trailing(gap);
+    list.set_trailing_comma(comma);
+}
+
+/// Write what commands changed into `[gameplay]`. Comments, order and everything else in the file
+/// stay as the owner has them, including edits made since the server started.
+fn store_settings(path: &Path, before: &CommandSettings, now: &CommandSettings) -> std::result::Result<(), String> {
+    use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
+
+    fn set(table: &mut dyn TableLike, key: &str, mut value: Value) {
+        match table.get_mut(key).and_then(Item::as_value_mut) {
+            Some(old) => {
+                *value.decor_mut() = old.decor().clone();
+                *old = value;
+            }
+            None => {
+                table.insert(key, Item::Value(value));
+            }
         }
     }
-    Ok(())
+
+    let store = || -> Result<()> {
+        let source = fs::read_to_string(path)?;
+        let mut document: DocumentMut = source.strip_prefix('\u{feff}').unwrap_or(&source).parse()?;
+        let gameplay = document
+            .entry("gameplay")
+            .or_insert_with(|| Item::Table(Table::new()))
+            .as_table_like_mut()
+            .ok_or("gameplay must be a table")?;
+        if before.difficulty != now.difficulty {
+            set(gameplay, "difficulty", DIFFICULTIES[usize::from(now.difficulty)].into());
+        }
+        if before.gamemode != now.gamemode {
+            set(gameplay, "gamemode", GAMEMODES[usize::from(now.gamemode)].into());
+        }
+        if before.whitelist != now.whitelist {
+            set(gameplay, "whitelist", now.whitelist.into());
+        }
+        let has = |names: &[String], name: &str| names.iter().any(|n| n.eq_ignore_ascii_case(name));
+        let gone: Vec<_> = before.operators.iter().filter(|name| !has(&now.operators, name)).cloned().collect();
+        let new = now.operators.iter().filter(|name| !has(&before.operators, name) && valid_operator(name));
+        let new: Vec<_> = new.collect();
+        if !gone.is_empty() || !new.is_empty() {
+            if gameplay.get("operators").is_none() {
+                set(gameplay, "operators", Array::new().into());
+            }
+            let listed = gameplay
+                .get_mut("operators")
+                .and_then(Item::as_array_mut)
+                .ok_or("operators must be a list")?;
+            edit_names(listed, |name| has(&gone, name), new);
+        }
+        rewrite(path, &source, &document.to_string())
+    };
+    store().map_err(|error| error.to_string())
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
@@ -218,6 +324,16 @@ fn write_temp(path: &Path, contents: &str) -> Result<PathBuf> {
     Ok(temp)
 }
 
+/// Replace a configuration file, with the line endings it had.
+fn rewrite(path: &Path, before: &str, contents: &str) -> Result<()> {
+    let mut contents = contents.replace("\r\n", "\n");
+    if before.contains("\r\n") {
+        contents = contents.replace('\n', "\r\n");
+    }
+    fs::rename(write_temp(path, &contents)?, path)?;
+    Ok(())
+}
+
 /// Write the generated `storage_id` above whatever the owner has in the file. The saves belong to
 /// this id, so the directories around the file can be renamed afterwards.
 fn record_storage_id(path: &Path, id: &str) -> Result<()> {
@@ -225,9 +341,7 @@ fn record_storage_id(path: &Path, id: &str) -> Result<()> {
         let source = fs::read_to_string(path)?;
         let source = source.strip_prefix('\u{feff}').unwrap_or(&source);
         let header = "# Identifies the saves of this Instance. Keep it when renaming directories.";
-        let temp = write_temp(path, &format!("{header}\nstorage_id = \"{id}\"\n\n{source}"))?;
-        fs::rename(temp, path)?;
-        Ok(())
+        rewrite(path, source, &format!("{header}\nstorage_id = \"{id}\"\n\n{source}"))
     };
     record().map_err(|error| format!("{}: cannot record storage_id: {error}", path.display()).into())
 }
@@ -292,7 +406,7 @@ pub fn load(root: &Path) -> Result<Loaded> {
     let config: Standalone = read(&server)?;
     let instance = config
         .gameplay
-        .instance(STANDALONE_ID.into(), root.join("worlds/survival"))
+        .instance(STANDALONE_ID.into(), root.join("worlds/survival"), server.clone())
         .map_err(|error| format!("{}: {error}", server.display()))?;
     folders(root, &["plugins", "scripts", "worlds/survival", "state", "logs"])?;
     Ok(Loaded {
@@ -300,6 +414,7 @@ pub fn load(root: &Path) -> Result<Loaded> {
             network: false,
             entry_service: "survival".into(),
             transfer_operators: Vec::new(),
+            store_settings,
             services: BTreeMap::from([(
                 "survival".into(),
                 Service {
@@ -378,7 +493,7 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
             };
             let instance = file
                 .gameplay
-                .instance(id, instance_path.join("worlds/survival"))
+                .instance(id, instance_path.join("worlds/survival"), instance_file.clone())
                 .map_err(|error| format!("{}: {error}", instance_file.display()))?;
             instances.insert(instance_name, instance);
         }
@@ -415,6 +530,7 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
             network: true,
             entry_service: config.entry_service,
             transfer_operators: config.operators,
+            store_settings,
             services,
         },
         bind: config.bind,
@@ -435,7 +551,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
         return Err("Upgrade requires a standalone server and an unused services/survival path.".into());
     }
     let config: Standalone = read(if backup.try_exists()? { &backup } else { &from })?;
-    config.gameplay.clone().instance(STANDALONE_ID.into(), instance.join("worlds/survival"))?;
+    config.gameplay.clone().instance(STANDALONE_ID.into(), instance.join("worlds/survival"), from.clone())?;
     println!("Upgrade standalone into survival/main. Keep the existing worlds, player data and listener settings.");
     if preview {
         return Ok(());
@@ -506,4 +622,39 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
     fs::remove_file(marker)?;
     println!("Network layout is ready. Original settings are in {BACKUP_CONFIG}.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_keep_their_comments() {
+        let edit = |list: &str, gone: &str, new: &str| {
+            let mut document: toml_edit::DocumentMut = format!("x = {list} # end\n").parse().unwrap();
+            let new: Vec<String> = new.split_whitespace().map(String::from).collect();
+            edit_names(document["x"].as_array_mut().unwrap(), |name| gone.split(' ').any(|g| g == name), &new);
+            let text = document.to_string();
+            text.parse::<toml_edit::DocumentMut>().unwrap();
+            text.strip_prefix("x = ").unwrap().strip_suffix(" # end\n").unwrap().to_owned()
+        };
+        for (list, gone, new, expected) in [
+            ("[]", "", "A B", r#"["A", "B"]"#),
+            (r#"["A"]"#, "A", "", "[]"),
+            (r#"["A"]"#, "A", "B", r#"["B"]"#),
+            (r#"["A", "B", "C"]"#, "A", "", r#"["B", "C"]"#),
+            (r#"["A", "B", "C"]"#, "B", "D a", r#"["A", "C", "D"]"#),
+            (r#"["A", "B", "C"]"#, "C", "", r#"["A", "B"]"#),
+            (r#"[ "A", "B" ]"#, "", "C", r#"[ "A", "B", "C" ]"#),
+            ("[\n]", "", "A", "[\n    \"A\"\n]"),
+            ("[\n  \"A\", # a\n  \"B\", # b\n]", "B", "C", "[\n  \"A\", # a\n  \"C\",\n]"),
+            ("[\n  \"A\", # a\n  \"B\", # b\n]", "A", "C", "[\n  \"B\", # b\n  \"C\",\n]"),
+            ("[\n  \"A\", # a\n  \"B\" # b\n]", "", "C", "[\n  \"A\", # a\n  \"B\", # b\n  \"C\"\n]"),
+            ("[\n  \"A\", # a\n  \"B\" # b\n]", "B", "", "[\n  \"A\" # a\n]"),
+            ("[\n  # one\n  \"A\",\n  # two\n  \"B\",\n]", "A", "", "[\n  # two\n  \"B\",\n]"),
+            ("[\n  \"A\", # a\n]", "A", "", "[\n]"),
+        ] {
+            assert_eq!(edit(list, gone, new), expected, "{list} - {gone} + {new}");
+        }
+    }
 }

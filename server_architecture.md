@@ -157,7 +157,7 @@ difficulty = "peaceful"
 
 Use `/instance` to list destinations, `/instance lobby` to use the Service's routing policy, or `/server survival/main` to choose an exact Instance. The server also supports `routing = "fewest_players"` and `routing = "random"`, which use the configured Instances in that Service. Remove the `instance` setting for either policy. `entry_service` controls where new connections start. A transfer restores the player's inventory and position for its destination. Changing `seed` or `level_type` applies when the Instance first generates its world.
 
-`/difficulty`, `/whitelist on|off`, and `/defaultgamemode` persist across restarts and leave the configuration file alone. Editing `difficulty`, `whitelist`, or `gamemode` in the file applies the new value at the next start. Values you did not edit stay as they were set in the game.
+`/difficulty`, `/whitelist on|off`, `/defaultgamemode`, `/op`, and `/deop` update `[gameplay]` in `server.toml` or the `instance.toml` of the Instance. Comments, formatting, and your other settings stay as they are. Edits you make to the file apply at the next start. The names on the whitelist and the ban lists live next to the world.
 
 A player who logs in again replaces their previous connection. The server saves the old session first, whichever Instance it was in.
 

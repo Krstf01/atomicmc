@@ -173,7 +173,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 instance.settings.view_distance = vd;
             }
             if let Some(mode) = args.gamemode {
-                instance.gamemode = mode;
+                instance.commanded.get_mut().override_gamemode(mode);
             }
             if let Some(level) = level_type {
                 instance.level_type = level;

@@ -5,7 +5,8 @@
 //! preserving AtomicMC's ~58 B RAM / ~87 B disk dormant world baseline!
 
 use crate::combat::PlayerVitals;
-use crate::vanilla::block_entities::BlockEntities;
+use crate::vanilla::block_entities::{BlockEntities, BlockEntitySnapshot};
+use crate::vanilla::nbt::{to_snbt, Compound, Tag};
 use crate::inventory::{
     BeaconState, BlockEntityState, BrewingStandState, ChestState, DispenserState, FurnaceState,
     HopperState, PlayerInventory, SerItem,
@@ -17,6 +18,7 @@ use atomic_world::Dimension;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,6 +169,33 @@ pub struct TenantSurvivalSave {
     pub state: Option<Box<crate::vanilla::server_state::ServerState>>,
 }
 
+/// What a world hands over to be saved, as it was cheapest to copy.
+#[derive(Default)]
+pub struct SurvivalSnapshot {
+    pub players: Vec<Arc<SavedPlayerSurvival>>,
+    pub block_entities: BlockEntitySnapshot,
+    pub entities: Vec<Compound>,
+    pub block_entity_extra: Vec<((Dimension, BlockPos), Compound)>,
+    /// Everything else as it is saved.
+    pub rest: TenantSurvivalSave,
+}
+
+impl SurvivalSnapshot {
+    pub fn into_save(self) -> TenantSurvivalSave {
+        TenantSurvivalSave {
+            players: self.players.into_iter().map(Arc::unwrap_or_clone).collect(),
+            block_entities: serialize_block_entities(&self.block_entities),
+            entities: self.entities.into_iter().map(|c| to_snbt(&Tag::Compound(c))).collect(),
+            block_entity_extra: self
+                .block_entity_extra
+                .into_iter()
+                .map(|((d, p), c)| (d as u8, p.x, p.y, p.z, to_snbt(&Tag::Compound(c))))
+                .collect(),
+            ..self.rest
+        }
+    }
+}
+
 pub fn load_survival_state(data_dir: &Path, host: &str) -> Option<TenantSurvivalSave> {
     let path = tenant_root_dir(data_dir, host)
         .join(".atomic")
@@ -189,8 +218,15 @@ pub fn save_survival_state(
     }
     let dir = tenant_root_dir(data_dir, host).join(".atomic");
     fs::create_dir_all(&dir)?;
-    let bytes = serde_json::to_vec(save).unwrap_or_default();
-    fs::write(dir.join("survival.json"), bytes)
+    let bytes = serde_json::to_vec(save)?;
+    // Never leave half a file behind: it has everybody's inventory.
+    let (path, temp) = (dir.join("survival.json"), dir.join("survival.json.tmp"));
+    fs::write(&temp, &bytes)?;
+    fs::rename(&temp, &path).or_else(|_| {
+        // Windows refuses while another program looks at the file.
+        fs::write(&path, &bytes)?;
+        fs::remove_file(&temp)
+    })
 }
 
 pub fn hydrate_block_entities(
@@ -351,10 +387,10 @@ pub fn hydrate_block_entities(
 }
 
 pub fn serialize_block_entities(
-    map: &BlockEntities,
+    all: &BlockEntitySnapshot,
 ) -> Vec<SavedBlockEntity> {
-    let mut out = Vec::with_capacity(map.len());
-    for ((dim, pos), state) in map.ordered() {
+    let mut out = Vec::with_capacity(all.len());
+    for ((dim, pos), state) in all.ordered() {
         match state {
             BlockEntityState::Chest(ch) => {
                 let slots: Vec<(u8, SerItem)> = ch

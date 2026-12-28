@@ -22,8 +22,9 @@ use crate::mob_ai::{
     ProjectileKind, VehicleEntity, VehicleKind, WorldMob,
 };
 use crate::panel::{now_epoch, AccessLists, ConsoleLine, TenantSettings};
+use crate::saver::{SaveJob, Saver};
 use crate::survival_persist::{
-    build_player_survival_record, hydrate_block_entities, serialize_block_entities,
+    build_player_survival_record, hydrate_block_entities, SurvivalSnapshot,
     SavedPlayerSurvival, TenantSurvivalSave,
 };
 use atomic_protocol::ids::damage_type_id;
@@ -48,6 +49,7 @@ use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -90,9 +92,8 @@ pub struct TenantTickResult {
     pub should_hibernate: bool,
     pub dirty_deltas: Vec<(BlockPos, u16)>,
     pub meta_snapshot: Option<PersistedTenantMeta>,
-    pub survival_save: Option<TenantSurvivalSave>,
-    /// Settings and access lists to save after a command changed them.
-    pub access: Option<(TenantSettings, AccessLists)>,
+    /// Settings, access lists and default game mode to save after a command changed them.
+    pub access: Option<(TenantSettings, AccessLists, u8)>,
     pub timings: SubsystemTimings,
 }
 
@@ -319,14 +320,15 @@ pub struct TenantInner {
     pub meta: PersistedTenantMeta,
     pub settings: TenantSettings,
     pub access: AccessLists,
-    managed_operators: Option<Vec<String>>,
+    /// Belongs to a layout with a configuration file.
+    managed: bool,
     pub world: TenantWorld,
     pub nether_world: Option<Box<TenantWorld>>,
     pub end_world: Option<Box<TenantWorld>>,
     pub block_entities: crate::vanilla::block_entities::BlockEntities,
     pub players: FxHashMap<i32, ConnectedPlayer>,
     pub offline_players: FxHashMap<Uuid, PersistedPlayerState>,
-    pub offline_survival: FxHashMap<Uuid, SavedPlayerSurvival>,
+    pub offline_survival: FxHashMap<Uuid, Arc<SavedPlayerSurvival>>,
     pub mobs: Vec<WorldMob>,
     pub vehicles: Vec<VehicleEntity>,
     pub dropped_items: Vec<DroppedItemEntity>,
@@ -418,11 +420,15 @@ pub struct TenantInner {
 impl TenantInner {
     /// Only legacy hostname-routed tenants grant operator access when the list is empty.
     pub fn is_op(&self, name: &str) -> bool {
-        let configured = self.managed_operators.as_ref().map_or_else(
-            || self.access.ops.is_empty(),
-            |operators| operators.iter().any(|op| op.eq_ignore_ascii_case(name)),
-        );
-        configured || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name))
+        self.everybody_is_op() || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name))
+    }
+
+    fn take_access(&mut self) -> Option<(TenantSettings, AccessLists, u8)> {
+        std::mem::take(&mut self.access_dirty).then(|| (self.settings.clone(), self.access.clone(), self.meta.gamemode))
+    }
+
+    pub(crate) fn everybody_is_op(&self) -> bool {
+        !self.managed && self.access.ops.is_empty()
     }
 
     pub(crate) fn check_join(&self, name: &str, address: Option<std::net::IpAddr>) -> Result<(), &'static str> {
@@ -438,10 +444,7 @@ impl TenantInner {
         if self.settings.whitelist_enabled {
             let listed = self.access.whitelist.iter().any(|w| w.name.eq_ignore_ascii_case(name))
                 || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name));
-            let configured = self.managed_operators.as_ref().is_some_and(|operators| {
-                operators.iter().any(|op| op.eq_ignore_ascii_case(name))
-            });
-            if !listed && !configured {
+            if !listed {
                 return Err("You are not whitelisted on this server");
             }
         }
@@ -568,14 +571,16 @@ impl TenantInner {
         }
     }
 
-    pub fn build_survival_save(&self) -> TenantSurvivalSave {
-        let mut players_map: FxHashMap<Uuid, SavedPlayerSurvival> = self.offline_survival.clone();
-        for p in self.players.values() {
-            players_map.insert(
-                p.uuid,
-                build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned, p.shoulders.as_deref()),
-            );
-        }
+    /// Copies what has to be saved. The world is locked meanwhile, so whatever can wait is left to
+    /// [`SurvivalSnapshot::into_save`].
+    pub fn survival_snapshot(&self) -> SurvivalSnapshot {
+        let online: FxHashSet<Uuid> = self.players.values().map(|p| p.uuid).collect();
+        let offline = self.offline_survival.iter().filter(|(uuid, _)| !online.contains(*uuid)).map(|(_, p)| Arc::clone(p));
+        let players = offline
+            .chain(self.players.values().map(|p| {
+                Arc::new(build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned, p.shoulders.as_deref()))
+            }))
+            .collect();
         let mut nether_deltas = Vec::new();
         if let Some(nw) = &self.nether_world {
             for (&cpos, ov) in &nw.chunks {
@@ -604,33 +609,24 @@ impl TenantInner {
                 }
             }
         }
-        TenantSurvivalSave {
-            players: players_map.into_values().collect(),
-            block_entities: serialize_block_entities(&self.block_entities),
-            nether_deltas,
-            end_deltas,
+        SurvivalSnapshot {
+            players,
+            block_entities: self.block_entities.snapshot(),
             entities: crate::vanilla::persist::snapshot_entities(self),
-            block_entity_extra: self
-                .block_entity_extra
-                .iter()
-                .map(|(&(d, p), c)| {
-                    (
-                        d as u8,
-                        p.x,
-                        p.y,
-                        p.z,
-                        crate::vanilla::nbt::to_snbt(&crate::vanilla::nbt::Tag::Compound(c.clone())),
-                    )
-                })
-                .collect(),
-            gamerules: self.gamerules.non_default(),
-            world_spawn: self.world_spawn,
-            populated: self.populated.save(),
-            sequences: self.world.loot.save(),
-            state: {
-                let mut s = self.state.clone();
-                s.board = self.scoreboard.clone();
-                (!s.is_empty()).then_some(s)
+            block_entity_extra: self.block_entity_extra.iter().map(|(&k, c)| (k, c.clone())).collect(),
+            rest: TenantSurvivalSave {
+                nether_deltas,
+                end_deltas,
+                gamerules: self.gamerules.non_default(),
+                world_spawn: self.world_spawn,
+                populated: self.populated.save(),
+                sequences: self.world.loot.save(),
+                state: {
+                    let mut s = self.state.clone();
+                    s.board = self.scoreboard.clone();
+                    (!s.is_empty()).then_some(s)
+                },
+                ..Default::default()
             },
         }
     }
@@ -652,6 +648,8 @@ pub struct TenantRuntime {
     /// Process-wide shared section interner (immutable chunk section storage).
     pub interner: Arc<SectionInterner>,
     pub assets: Arc<SharedProtocolAssets>,
+    /// Where the survival state goes.
+    saver: (Arc<Saver>, PathBuf),
     pub inner: Mutex<TenantInner>,
 }
 
@@ -711,7 +709,7 @@ impl TenantRuntime {
         meta: PersistedTenantMeta,
         settings: TenantSettings,
         access: AccessLists,
-        managed_operators: Option<Vec<String>>,
+        managed: bool,
         deltas: &[(BlockPos, u16)],
         offline_players: FxHashMap<Uuid, PersistedPlayerState>,
         survival_save: Option<TenantSurvivalSave>,
@@ -720,6 +718,7 @@ impl TenantRuntime {
         spawn_ambient_mobs: bool,
         interner: Arc<SectionInterner>,
         assets: Arc<SharedProtocolAssets>,
+        saver: (Arc<Saver>, PathBuf),
     ) -> Arc<Self> {
         let level = LevelType::from_u8(meta.level_type);
         let mut world = TenantWorld::with_source(WorldSource::get(Dimension::Overworld, meta.seed, level));
@@ -750,7 +749,7 @@ impl TenantRuntime {
             block_entities = hydrate_block_entities(&sv.block_entities);
             for p in sv.players {
                 if let Ok(u) = Uuid::parse_str(&p.uuid) {
-                    offline_survival.insert(u, p);
+                    offline_survival.insert(u, Arc::new(p));
                 }
             }
             if !sv.nether_deltas.is_empty() {
@@ -809,11 +808,12 @@ impl TenantRuntime {
             game_time: AtomicU64::new(meta.world_age.max(0) as u64),
             interner,
             assets,
+            saver,
             inner: Mutex::new(TenantInner {
                 meta,
                 settings,
                 access,
-                managed_operators,
+                managed,
                 world,
                 nether_world,
                 end_world,
@@ -1205,11 +1205,18 @@ impl TenantRuntime {
         out
     }
 
-    pub fn remove_player(
-        &self,
-        entity_id: i32,
-        current_tick: u64,
-    ) -> Option<(PersistedPlayerState, Option<TenantSurvivalSave>)> {
+    /// Hand the survival state over to be written. Under the world's lock, so that a later state
+    /// can never be overtaken by an earlier one.
+    pub(crate) fn queue_save(&self, g: &mut TenantInner) {
+        g.survival_dirty = false;
+        let (saver, data_dir) = &self.saver;
+        saver.submit(
+            self.tenant_hash,
+            SaveJob { data_dir: data_dir.clone(), host: self.host.clone(), snapshot: g.survival_snapshot() },
+        );
+    }
+
+    pub fn remove_player(&self, entity_id: i32, current_tick: u64) -> Option<PersistedPlayerState> {
         let mut guard = self.inner.lock();
         let interner = self.interner.clone();
         self.wake_up(&mut guard, entity_id, true, false, &interner);
@@ -1236,7 +1243,7 @@ impl TenantRuntime {
         // Vanilla saves every player's full state (no "default state" shortcut).
         guard.offline_survival.insert(
             removed.uuid,
-            build_player_survival_record(
+            Arc::new(build_player_survival_record(
                 removed.uuid,
                 removed.dimension,
                 &removed.vitals,
@@ -1247,9 +1254,8 @@ impl TenantRuntime {
                 &removed.adv,
                 removed.warned,
                 removed.shoulders.as_deref(),
-            ),
+            )),
         );
-        guard.survival_dirty = true;
 
         let comp = self.compression;
         let rm_info = encode_player_info_remove(&[removed.uuid], comp);
@@ -1265,12 +1271,8 @@ impl TenantRuntime {
         if count == 0 {
             guard.empty_since_tick = Some(current_tick);
         }
-        let sv = if guard.survival_dirty {
-            Some(guard.build_survival_save())
-        } else {
-            None
-        };
-        Some((saved, sv))
+        self.queue_save(&mut guard);
+        Some(saved)
     }
 
     pub(crate) fn spawn_dropped_item_locked(
@@ -2375,7 +2377,6 @@ impl TenantRuntime {
                     should_hibernate: false,
                     dirty_deltas: Vec::new(),
                     meta_snapshot: None,
-                    survival_save: None,
                     access: None,
                     timings,
                 };
@@ -2387,18 +2388,14 @@ impl TenantRuntime {
             if global_tick.saturating_sub(since) >= hibernate_grace_ticks {
                 let deltas = guard.world.take_dirty_deltas();
                 let meta = guard.meta.clone();
-                let sv = if guard.survival_dirty {
-                    guard.survival_dirty = false;
-                    Some(guard.build_survival_save())
-                } else {
-                    None
-                };
-                let access = std::mem::take(&mut guard.access_dirty).then(|| (guard.settings.clone(), guard.access.clone()));
+                if guard.survival_dirty {
+                    self.queue_save(&mut guard);
+                }
+                let access = guard.take_access();
                 return TenantTickResult {
                     should_hibernate: true,
                     dirty_deltas: deltas,
                     meta_snapshot: Some(meta),
-                    survival_save: sv,
                     access,
                     timings,
                 };
@@ -2407,7 +2404,6 @@ impl TenantRuntime {
                 should_hibernate: false,
                 dirty_deltas: Vec::new(),
                 meta_snapshot: None,
-                survival_save: None,
                 access: None,
                 timings,
             };
@@ -3073,15 +3069,13 @@ impl TenantRuntime {
         let save_snapshot = profile.then(Instant::now);
         let mut deltas_out = Vec::new();
         let mut meta_out = None;
-        let mut sv_out = None;
         if global_tick.saturating_sub(guard.last_flush_tick) >= 200
             && (!guard.world.dirty_deltas.is_empty() || guard.survival_dirty)
         {
             deltas_out = guard.world.take_dirty_deltas();
             meta_out = Some(guard.meta.clone());
             if guard.survival_dirty {
-                sv_out = Some(guard.build_survival_save());
-                guard.survival_dirty = false;
+                self.queue_save(&mut guard);
             }
             guard.last_flush_tick = global_tick;
         }
@@ -3106,7 +3100,7 @@ impl TenantRuntime {
             .collect();
         timings.chunk_snapshot_ns += profile_elapsed(chunk_snapshot);
         let player_breaks = std::mem::take(&mut guard.pending_player_breaks);
-        let access = std::mem::take(&mut guard.access_dirty).then(|| (guard.settings.clone(), guard.access.clone()));
+        let access = guard.take_access();
         drop(guard);
         for (eid, pos) in player_breaks {
             let act = PlayerActionPacket { status: 255, location: pos, face: 1, sequence: -1 };
@@ -3138,7 +3132,6 @@ impl TenantRuntime {
             should_hibernate: false,
             dirty_deltas: deltas_out,
             meta_snapshot: meta_out,
-            survival_save: sv_out,
             timings,
         }
     }

@@ -6,7 +6,6 @@
 //!   2-phase progressive chunk streaming, and full vanilla survival Play packet dispatch.
 
 use crate::hypervisor::Hypervisor;
-use crate::survival_persist;
 use crate::tenant::TenantRuntime;
 use atomic_protocol::crypto::{mojang_server_hash, Aes128Cfb8Pair};
 use atomic_protocol::ids::*;
@@ -814,16 +813,8 @@ fn read_client_info(r: &mut PacketReader) -> Option<(crate::vanilla::player_sync
 
 fn disconnect_player(hv: &Hypervisor, tenant: &TenantRuntime, entity_id: i32) {
     let tick = hv.global_tick.load(Ordering::Relaxed);
-    if let Some((saved, sv_opt)) = tenant.remove_player(entity_id, tick) {
+    if let Some(saved) = tenant.remove_player(entity_id, tick) {
         let _ = hv.store.save_player_state(tenant.tenant_hash, &saved);
-        if let Some(sv) = sv_opt {
-            if hv.layout.is_some() {
-                let guard = tenant.inner.lock();
-                let _ = survival_persist::save_survival_state(hv.tenant_data_dir(&tenant.host), &tenant.host, &guard.build_survival_save());
-            } else {
-                let _ = survival_persist::save_survival_state(&hv.config.data_dir, &tenant.host, &sv);
-            }
-        }
     }
 }
 

@@ -154,6 +154,7 @@ pub struct Hypervisor {
     pub(crate) managed_sessions: Mutex<std::collections::HashMap<uuid::Uuid, Arc<crate::conn::LiveSession>>>,
     pub started_at: Instant,
     pub store: Arc<AtomicStore>,
+    pub saver: crate::saver::SaveThread,
     pub protocol_assets: Arc<SharedProtocolAssets>,
     pub interner: Arc<SectionInterner>,
     pub wire_cache: Arc<SharedChunkWireCache>,
@@ -251,6 +252,7 @@ impl Hypervisor {
             managed_sessions: Mutex::new(std::collections::HashMap::new()),
             started_at: Instant::now(),
             store,
+            saver: crate::saver::SaveThread::start().expect("failed to spawn save thread"),
             protocol_assets,
             interner,
             wire_cache,
@@ -322,6 +324,21 @@ impl Hypervisor {
     pub(crate) fn tenant_data_dir(&self, host: &str) -> &std::path::Path {
         self.layout.as_ref().and_then(|layout| layout.instance(host))
             .map_or(self.config.data_dir.as_path(), |instance| instance.worlds.as_path())
+    }
+
+    /// Save what commands changed. In a managed layout the configuration file has the operators.
+    fn keep_access(&self, host: &str, settings: &TenantSettings, access: &panel::AccessLists, gamemode: u8) {
+        let data_dir = self.tenant_data_dir(host);
+        let _ = panel::save_settings(data_dir, host, settings);
+        let managed = self.layout.as_ref().and_then(|layout| Some((layout, layout.instance(host)?)));
+        let stored = managed.is_some_and(|(layout, instance)| {
+            layout.keep_command_settings(instance, crate::layout::CommandSettings::of(settings, access, gamemode))
+        });
+        let _ = if stored {
+            panel::save_access_lists(data_dir, host, &panel::AccessLists { ops: Vec::new(), ..access.clone() })
+        } else {
+            panel::save_access_lists(data_dir, host, access)
+        };
     }
 
     pub(crate) fn route_instance(&self, address: &str) -> Option<&crate::layout::Instance> {
@@ -401,6 +418,7 @@ impl Hypervisor {
         }
 
         let t0 = Instant::now();
+        self.saver.settle(h);
         let snap = self.store.load_tenant(h).unwrap_or_default();
         let managed = self.layout.as_ref().and_then(|layout| layout.instance(&host));
         let (mut meta, is_new) = match snap.meta {
@@ -423,19 +441,14 @@ impl Hypervisor {
 
         if let Some(instance) = managed {
             meta.motd.clone_from(&instance.motd);
-            if is_new {
-                meta.gamemode = instance.gamemode;
-            }
             meta.max_players = instance.max_players;
-        }
-        if is_new {
-            let _ = self.store.save_tenant_meta(h, &meta);
         }
 
         let cur_tick = self.global_tick.load(Ordering::Relaxed);
         let data_dir = self.tenant_data_dir(&host);
         let mut settings = panel::load_settings(data_dir, &host, self.config.max_view_distance);
-        if let Some(instance) = managed {
+        let mut access = panel::load_access_lists(data_dir, &host);
+        if let Some((layout, instance)) = self.layout.as_ref().zip(managed) {
             settings.view_distance = instance.settings.view_distance;
             settings.pvp = instance.settings.pvp;
             settings.hardcore = instance.settings.hardcore;
@@ -443,24 +456,28 @@ impl Hypervisor {
             settings.spawn_animals = instance.settings.spawn_animals;
             settings.allow_nether = instance.settings.allow_nether;
             settings.online_mode = self.config.online_mode;
-            let configured = panel::ConfiguredSettings {
-                difficulty: instance.settings.difficulty,
-                whitelist_enabled: instance.settings.whitelist_enabled,
-                gamemode: instance.gamemode,
-            };
-            if settings.apply_configured(&mut meta.gamemode, configured) {
-                let _ = self.store.save_tenant_meta(h, &meta);
-                let _ = panel::save_settings(data_dir, &host, &settings);
+            // Operators the file does not have yet: it could not be written, or they are older.
+            let missing = std::mem::take(&mut access.ops);
+            layout.command_settings(instance).apply(&mut settings, &mut access, &mut meta.gamemode);
+            if !missing.is_empty() {
+                for op in missing {
+                    if !access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(&op.name)) {
+                        access.ops.push(op);
+                    }
+                }
+                self.keep_access(&host, &settings, &access, meta.gamemode);
             }
         }
-        let access = panel::load_access_lists(data_dir, &host);
+        if is_new {
+            let _ = self.store.save_tenant_meta(h, &meta);
+        }
         let survival_save = if is_new { None } else { survival_persist::load_survival_state(data_dir, &host) };
         let runtime = TenantRuntime::new(
             h,
             meta,
             settings,
             access,
-            managed.map(|instance| instance.operators.clone()),
+            managed.is_some(),
             &snap.block_deltas,
             snap.players,
             survival_save,
@@ -469,6 +486,7 @@ impl Hypervisor {
             self.config.spawn_ambient_mobs,
             Arc::clone(&self.interner),
             Arc::clone(&self.protocol_assets),
+            (Arc::clone(&self.saver), data_dir.to_owned()),
         );
 
         // Race-safe insertion: if another player simultaneously woke the same tenant, reuse winner
@@ -576,19 +594,8 @@ impl Hypervisor {
             if let Some(m) = res.meta_snapshot {
                 let _ = self.store.save_tenant_meta(h, &m);
             }
-            if let Some((settings, lists)) = res.access {
-                let _ = crate::panel::save_settings(self.tenant_data_dir(host), host, &settings);
-                let _ = crate::panel::save_access_lists(self.tenant_data_dir(host), host, &lists);
-            }
-            if let Some(sv) = res.survival_save {
-                if self.layout.is_some() {
-                    // A transfer can save a departure after the tick captured its snapshot.
-                    // Serialize managed saves under the Instance lock with the current state.
-                    let guard = tenant.inner.lock();
-                    let _ = survival_persist::save_survival_state(self.tenant_data_dir(host), host, &guard.build_survival_save());
-                } else {
-                    let _ = survival_persist::save_survival_state(&self.config.data_dir, host, &sv);
-                }
+            if let Some((settings, lists, gamemode)) = res.access {
+                self.keep_access(host, &settings, &lists, gamemode);
             }
             if res.should_hibernate {
                 let removed = self
@@ -675,15 +682,12 @@ impl Hypervisor {
                 );
             }
             // Survival state (inventories, vitals, block entities, nether/end deltas) too.
-            let sv = guard.build_survival_save();
-            guard.survival_dirty = false;
-            let _ = survival_persist::save_survival_state(self.tenant_data_dir(&t.host), &t.host, &sv);
-            if self.layout.is_some() && guard.access_dirty {
-                let _ = panel::save_settings(self.tenant_data_dir(&t.host), &t.host, &guard.settings);
-                let _ = panel::save_access_lists(self.tenant_data_dir(&t.host), &t.host, &guard.access);
-                guard.access_dirty = false;
+            t.queue_save(&mut guard);
+            if std::mem::take(&mut guard.access_dirty) {
+                self.keep_access(&t.host, &guard.settings, &guard.access, guard.meta.gamemode);
             }
         }
+        self.saver.settle_all();
         let _ = self.store.flush_all();
     }
 

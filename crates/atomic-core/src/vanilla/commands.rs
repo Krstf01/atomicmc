@@ -421,6 +421,7 @@ impl TenantRuntime {
                 }
                 Some(d) => {
                     g.settings.difficulty = d;
+                    g.access_dirty = true;
                     let pkt = encode_change_difficulty(d, false, self.compression);
                     for p in g.players.values() {
                         let _ = p.tx.try_send(pkt.clone());
