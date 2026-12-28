@@ -1,6 +1,12 @@
 {
   "category": "crafting",
   "checks": {
+    "has": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 8b, id: \"minecraft:iron_pickaxe\", count: 1}])"
+      ]
+    },
     "inv_after_iron_pickaxe": {
       "kind": "exact",
       "value": {
@@ -22,11 +28,11 @@
       "value": true
     }
   },
-  "content_sha256": "6d4746e57065b51d2476d227c2c3e3a0b361007b6d0d393fcf9e27d3531e3351",
+  "content_sha256": "2fceeca8121ab85890b51feaad3b9570d2ba1f244235907c71d1c5ec2a3adbb3",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "paper_version": "1.21.8",
-  "recorded_at": "2026-12-25T14:40:28.137340+00:00",
+  "recorded_at": "2026-12-28T16:56:58.852013+00:00",
   "scenario_id": "craft_3x3_iron_pickaxe",
-  "scenario_sha256": "aa9c92c27c19ae76fbfae23af4c5ed1ee12e8994fb2f22dedc16cca59fe3d1c8",
+  "scenario_sha256": "cfe5f8f894da235dd8fffebb28a768063afc3d06fbeb5c0025ffdf88bc901f8e",
   "schema_version": 1
 }

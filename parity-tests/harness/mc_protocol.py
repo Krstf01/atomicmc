@@ -706,7 +706,8 @@ class ProtocolClient:
         self.open_window_title: str = ""
         self.open_window_slots: list[dict[str, Any] | None] = []
         self.cursor: dict[str, Any] | None = None
-        self.state_id: int = 0
+        # Every window counts its own states; clicks name the one they were made in.
+        self.state_ids: dict[int, int] = {}
         self.container_properties: dict[int, int] = {}
 
         # Tracked world/entity state
@@ -1351,7 +1352,7 @@ class ProtocolClient:
             elif pid == CB_CONTAINER_SET_CONTENT:
                 r = PacketReader(payload)
                 wid = r.read_varint()
-                self.state_id = r.read_varint()
+                self.state_ids[wid] = r.read_varint()
                 cnt = max(0, r.read_varint())
                 slots = [read_slot(r) for _ in range(cnt)]
                 carried = read_slot(r) if r.remaining() > 0 else None
@@ -1365,7 +1366,7 @@ class ProtocolClient:
             elif pid == CB_CONTAINER_SET_SLOT:
                 r = PacketReader(payload)
                 wid = r.read_varint()
-                self.state_id = r.read_varint()
+                self.state_ids[wid] = r.read_varint()
                 slot_idx = r.read_i16()
                 item = read_slot(r)
                 if wid == -1 and slot_idx == -1:
@@ -1652,7 +1653,7 @@ class ProtocolClient:
     ) -> None:
         body = (
             pack_varint(window_id)
-            + pack_varint(self.state_id)
+            + pack_varint(self.state_ids.get(window_id, 0))
             + struct.pack(">hb", slot, button)
             + pack_varint(mode)
             + pack_varint(0)  # changed slots map (0)
