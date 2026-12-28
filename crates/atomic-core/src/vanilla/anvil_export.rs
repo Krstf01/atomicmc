@@ -10,7 +10,7 @@ use std::path::Path;
 
 use atomic_protocol::types::BlockPos;
 use atomic_world::mca::{build_region_file, encode_chunk_anvil_nbt_with_extra, MC_1_21_8_DATA_VERSION};
-use atomic_world::{ChunkPos, Dimension};
+use atomic_world::{ChunkPos, Dimension, DimensionKind, World};
 
 use super::entity_nbt::block_entity_nbt;
 use super::nbt::{encode_root, write_named, Compound, Tag};
@@ -18,10 +18,10 @@ use super::selector::EntityKind;
 use crate::tenant::{TenantInner, TenantRuntime};
 
 fn dim_dir(root: &Path, dim: Dimension) -> std::path::PathBuf {
-    match dim {
-        Dimension::Overworld => root.join("world"),
-        Dimension::TheNether => root.join("world_nether").join("DIM-1"),
-        Dimension::TheEnd => root.join("world_the_end").join("DIM1"),
+    match dim.kind {
+        DimensionKind::Overworld => root.join("world"),
+        DimensionKind::TheNether => root.join("world_nether").join("DIM-1"),
+        DimensionKind::TheEnd => root.join("world_the_end").join("DIM1"),
     }
 }
 
@@ -46,7 +46,7 @@ impl TenantRuntime {
 fn export_inner(g: &TenantInner, root: &Path) -> std::io::Result<usize> {
     let mut files = 0usize;
     let views = g.entity_views();
-    for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+    for dim in World::FIRST.dimensions() {
         let Some(world) = g.world_for(dim) else { continue };
         let base = dim_dir(root, dim);
 

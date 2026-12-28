@@ -277,7 +277,7 @@ impl TenantRuntime {
                 } else if lights {
                     self.set_state(g, dim, &interner, front, with(st, "lit", "true"), 3);
                     g.block_event(dim, Event::BlockChange, front, -1);
-                } else if name_of(st) == "tnt" && g.gamerules.get_bool(super::gamerules::rule::TNT_EXPLODES) {
+                } else if name_of(st) == "tnt" && g.rules(dim).get_bool(super::gamerules::rule::TNT_EXPLODES) {
                     self.prime_tnt(g, dim, front);
                     self.set_state(g, dim, &interner, front, blocks::AIR, 3);
                 } else {
@@ -299,7 +299,7 @@ impl TenantRuntime {
                 (if ok { shrunk(&s, 1) } else { s }, optional(ok))
             }
             "tnt" => {
-                if !g.gamerules.get_bool(super::gamerules::rule::TNT_EXPLODES) {
+                if !g.rules(dim).get_bool(super::gamerules::rule::TNT_EXPLODES) {
                     return (s, 1001);
                 }
                 self.prime_tnt(g, dim, front);
@@ -309,7 +309,7 @@ impl TenantRuntime {
             "wither_skeleton_skull" => {
                 let w = g.world_for_mut(dim);
                 let ready = blocks::is_air(st) && front.y >= dim.min_y() + 2 && find(w, front, &["   ", "###", "~#~"], &wither_part).is_some();
-                if ready && g.settings.difficulty > 0 {
+                if ready && g.difficulty(dim) > 0 {
                     let rot = match dir {
                         Dir::South => "0",
                         Dir::West => "4",
@@ -555,7 +555,7 @@ impl TenantRuntime {
         if !(blocks::is_air(st) || gives_way || container && fluids::container_can_place(st, kind, true)) {
             return false;
         }
-        if dim == Dimension::TheNether && water {
+        if dim.is_nether() && water {
             let pitch = 2.6 + (g.world_for_mut(dim).rand_f32() - g.world_for_mut(dim).rand_f32()) * 0.8;
             g.play_sound(dim, centre(pos), "block.fire.extinguish", 4, 0.5, pitch, None, self.compression());
             return true;
@@ -664,7 +664,7 @@ impl TenantRuntime {
 
     /// `WitherSkullBlock.checkSpawn`
     pub(crate) fn build_wither(&self, g: &mut TenantInner, dim: Dimension, pos: BlockPos) {
-        if g.settings.difficulty == 0 {
+        if g.difficulty(dim) == 0 {
             return;
         }
         let Some(m) = find(g.world_for_mut(dim), pos, &["^^^", "###", "~#~"], &wither_part) else { return };

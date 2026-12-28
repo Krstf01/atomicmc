@@ -37,13 +37,14 @@ pub mod server;
 pub mod storage;
 mod tasks;
 mod world;
+pub mod worlds;
 
 pub use app::{App, Export, Job};
 pub use atomic_plugin_api as api;
 pub use atomic_plugin_api::{
     Access, Block, BlockPos, Caller, Click, CommandResult, Dimension, Entity, Error, ErrorCode, GameMode, Hand,
     InstanceInfo, InstanceName, Item, Level, Moved, Player, PlayerId, PlayerInfo, Position, RankInfo, Scope, Snapshot,
-    Stats, Text, TransferError,
+    Space, Stats, Text, TransferError, World, WorldInfo, WorldSource,
 };
 pub use commands::{Command, CommandContext, Commands, Outcome};
 pub use events::{Before, CanBefore, HasAfter};
@@ -69,7 +70,8 @@ pub mod prelude {
     pub use crate::{
         Access, App, Area, Before, Block, BlockPos, Click, CommandContext, Dimension, DimensionExt, Error, ErrorCode,
         Export, GameMode, Hand, Item, Job, Menu, MenuClick, OpenMenu, Player, PlayerExt, PlayerId, PlayerInfo, Position,
-        Result, Scope, Snapshot, Stats, Text, TransferError, arg, network, server, spawn, storage, wait,
+        Result, Scope, Snapshot, Space, Stats, Text, TransferError, World, WorldInfo, WorldSource, arg, network, server, spawn,
+        storage, wait, worlds,
     };
     pub use crate::{debug, error, info, warn};
     pub use serde::{Deserialize, Serialize};

@@ -482,7 +482,7 @@ impl Cx<'_> {
         e.alive
             && e.vulnerable_player()
             && (self.m().anger_target == Some(e.id)
-                || e.player && self.m().anger_ticks > 0 && super::angry::angry_at(self.m()).is_none() && self.g.gamerules.get_bool(rule::UNIVERSAL_ANGER))
+                || e.player && self.m().anger_ticks > 0 && super::angry::angry_at(self.m()).is_none() && self.g.rules(self.dim).get_bool(rule::UNIVERSAL_ANGER))
     }
 
     /// Mobs of a class within a box around this mob.
@@ -821,7 +821,7 @@ impl Cx<'_> {
                     return false;
                 }
                 let Some(e) = self.ent(id) else { return false };
-                if e.player && self.g.gamerules.get_bool(rule::UNIVERSAL_ANGER) || ignore.is_some_and(|c| c.matches(&e)) {
+                if e.player && self.g.rules(self.dim).get_bool(rule::UNIVERSAL_ANGER) || ignore.is_some_and(|c| c.matches(&e)) {
                     return false;
                 }
                 let cond = Cond { see: false, invisible: false, ..COMBAT };
@@ -842,7 +842,7 @@ impl Cx<'_> {
                 true
             }),
             Goal::ResetAnger { at, .. } => {
-                self.g.gamerules.get_bool(rule::UNIVERSAL_ANGER)
+                self.g.rules(self.dim).get_bool(rule::UNIVERSAL_ANGER)
                     && self.m().last_hurt_by.is_some_and(|(id, t)| t > *at && self.g.players.contains_key(&id))
             }
             Goal::Special(g) => super::special::can_use(self, g, every),

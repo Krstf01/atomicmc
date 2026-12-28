@@ -715,7 +715,7 @@ impl TenantRuntime {
                 }
                 self.use_up(u);
                 let t = u.rand(2401) + 3600;
-                let (by, level) = (u.g.players.get(&u.eid).map(|p| p.uuid), (u.g.settings.difficulty as i32 - 1).min(0));
+                let (by, level) = (u.g.players.get(&u.eid).map(|p| p.uuid), (u.g.difficulty(u.dim()) as i32 - 1).min(0));
                 let m = u.mm();
                 let k = m.keep_mut();
                 (k.converting, k.converter) = (t, by);
@@ -780,7 +780,7 @@ impl TenantRuntime {
             "panda" => {
                 use crate::mob::pandas;
                 let p = pandas::state(u.m()).unwrap_or_default();
-                let scared = u.g.thundering && pandas::variant(u.m()) == "worried";
+                let scared = u.g.thundering(u.dim()) && pandas::variant(u.m()) == "worried";
                 if scared {
                     return R::Pass;
                 }

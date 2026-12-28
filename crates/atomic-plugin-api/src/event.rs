@@ -1,6 +1,6 @@
 //! What happens in an Instance.
 
-use crate::{Block, BlockPos, Dimension, Entity, Hand, Item, Player, PlayerId, Text};
+use crate::{Block, BlockPos, Dimension, World, Entity, Hand, Item, Player, PlayerId, Text};
 use serde::{Deserialize, Serialize};
 
 /// When a handler hears of an event.
@@ -98,6 +98,9 @@ events! {
     /// A player breaks a block. Before and after.
     BlockBreak {
         player: Player,
+        /// Not written for the first World. Since 1.1.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
         dimension: Dimension,
         pos: BlockPos,
         block: Block,
@@ -106,6 +109,9 @@ events! {
     /// A player places a block or empties a bucket. Before and after.
     BlockPlace {
         player: Player,
+        /// Not written for the first World. Since 1.1.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
         dimension: Dimension,
         /// Where the new block goes. Large blocks such as doors take up more than this.
         pos: BlockPos,
@@ -119,6 +125,9 @@ events! {
     /// afterwards only if the block or item did something.
     BlockUse {
         player: Player,
+        /// Not written for the first World. Since 1.1.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
         dimension: Dimension,
         pos: BlockPos,
         block: Block,
@@ -218,6 +227,9 @@ events! {
 
     /// Something explodes. Before only. A handler may take positions out of `blocks` to spare them.
     Explosion {
+        /// Not written for the first World. Since 1.1.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
         dimension: Dimension,
         x: f64,
         y: f64,

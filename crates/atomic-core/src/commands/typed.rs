@@ -19,6 +19,10 @@ pub enum Kind {
     Permission,
     /// `--service survival --for 7d`
     Options { time: bool },
+    /// A World of the Instance, also one that is not loaded.
+    World,
+    /// Something in this folder of the server.
+    File(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -60,6 +64,8 @@ pub enum Needs {
     Permission(String),
     /// Managing at least some permissions.
     Managing,
+    /// Managing Worlds, or going to at least one of them.
+    SomeWorld,
 }
 
 #[derive(Clone, Debug)]
@@ -157,6 +163,14 @@ pub trait World {
     fn players(&self) -> Vec<(Uuid, String)>;
     /// Services and Instances one can go to.
     fn destinations(&self) -> Vec<String>;
+    /// Worlds of the Instance one can go to.
+    fn worlds(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// What there is in a folder of the server.
+    fn files(&self, _folder: &str) -> Vec<String> {
+        Vec::new()
+    }
     /// Where `~` counts from.
     fn position(&self) -> Option<[f64; 3]>;
 }
@@ -291,6 +305,15 @@ impl<W: World> Line<'_, W> {
                 return Ok((text(name), end));
             }
             Kind::Options { time } => return self.options(*time, from),
+            Kind::World => {
+                let (name, end) = word(line, from)?;
+                if !self.world.worlds().contains(&name) {
+                    return wrong(from, format!("There is no World {name}"));
+                }
+                return Ok((text(name), end));
+            }
+            // Names of files may have spaces.
+            Kind::File(_) => return Ok((text(to_end().trim_matches('"').to_string()), line.len())),
         };
         if let ArgKind::Text = api {
             return Ok((text(to_end()), line.len()));
@@ -459,6 +482,8 @@ impl<W: World> Line<'_, W> {
                 };
                 return (start, words.into_iter().map(Into::into).collect());
             }
+            Kind::World => self.world.worlds().into_iter().map(Into::into).collect(),
+            Kind::File(folder) => self.world.files(folder).into_iter().map(Into::into).collect(),
             Kind::Api(api) => match api {
                 ArgKind::Boolean => vec!["true".into(), "false".into()],
                 ArgKind::Choice { values } => values.iter().map(|v| v.as_str().into()).collect(),
@@ -566,7 +591,7 @@ pub fn suggest<W: World>(list: &[Spec], world: &W, line: &str) -> Option<(Range<
     for arg in &spec.args {
         // What is still being typed may be wrong; it is only passed over once something comes after it.
         if let Ok((value, end)) = reader.read(&arg.kind, at) {
-            if end < line.len() && !matches!(arg.kind, Kind::Options { .. } | Kind::Ranks) {
+            if end < line.len() && !matches!(arg.kind, Kind::Options { .. } | Kind::Ranks | Kind::File(_)) {
                 previous.push(match value {
                     Value::Api(v) => Some(v),
                     _ => None,
@@ -682,7 +707,7 @@ fn write_argument(arg: &Arg, last: bool, runs: bool, next: Option<i32>, first: u
         }
         Kind::Api(ArgKind::Boolean) => w.write_varint(0),
         Kind::Api(ArgKind::Word) => [5, phrase].iter().for_each(|v| w.write_varint(*v)),
-        Kind::Api(ArgKind::Text) | Kind::Ranks | Kind::Options { .. } => [5, greedy].iter().for_each(|v| w.write_varint(*v)),
+        Kind::Api(ArgKind::Text) | Kind::Ranks | Kind::Options { .. } | Kind::File(_) => [5, greedy].iter().for_each(|v| w.write_varint(*v)),
         Kind::Api(ArgKind::Block) => w.write_varint(12),
         Kind::Api(ArgKind::BlockPos) => w.write_varint(8),
         Kind::Api(ArgKind::Dimension) => w.write_varint(41),

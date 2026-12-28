@@ -1,6 +1,7 @@
 //! Players, places, items and text.
 
 use crate::Data;
+use crate::{Error, ErrorCode};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -120,6 +121,133 @@ pub struct Snapshot {
     pub players: Vec<PlayerInfo>,
 }
 
+/// A World of an Instance by its name, such as `farms`. The first one, `survival`, is always there. Since 1.1.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct World {
+    len: u8,
+    name: [u8; 32],
+}
+
+impl World {
+    /// The World every Instance has.
+    pub const FIRST: Self = Self::of("survival");
+
+    const fn of(name: &str) -> Self {
+        let bytes = name.as_bytes();
+        let mut out = Self { len: bytes.len() as u8, name: [0; 32] };
+        let mut i = 0;
+        while i < bytes.len() {
+            out.name[i] = bytes[i];
+            i += 1;
+        }
+        out
+    }
+
+    /// A World by its name. Whether the Instance has one shows once it is used. Names have up to 32 lower case letters,
+    /// digits, `-` and `_`.
+    pub fn named(name: &str) -> Result<Self, Error> {
+        let fits = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_');
+        if (1..=32).contains(&name.len()) && name.bytes().all(fits) {
+            Ok(Self::of(name))
+        } else {
+            Err(Error::new(ErrorCode::Invalid, format!("{name:?} cannot be the name of a World")))
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        std::str::from_utf8(&self.name[..usize::from(self.len)]).unwrap_or_default()
+    }
+
+    pub fn is_first(&self) -> bool {
+        *self == Self::FIRST
+    }
+
+    /// A dimension of this World.
+    pub const fn at(self, dimension: Dimension) -> Space {
+        Space { world: self, dimension }
+    }
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self::FIRST
+    }
+}
+
+impl std::fmt::Display for World {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl std::fmt::Debug for World {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "World({})", self.name())
+    }
+}
+
+impl PartialEq<str> for World {
+    fn eq(&self, name: &str) -> bool {
+        self.name() == name
+    }
+}
+
+impl PartialEq<&str> for World {
+    fn eq(&self, name: &&str) -> bool {
+        self.name() == *name
+    }
+}
+
+impl Serialize for World {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for World {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Self::named(&name).map_err(|e| serde::de::Error::custom(e.message))
+    }
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for World {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "World".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "string",
+            "pattern": "^[a-z0-9_-]{1,32}$",
+            "description": "A World of an Instance by its name, such as `farms`. The first one, `survival`, is always there. Since 1.1."
+        })
+    }
+}
+
+/// A dimension of a World. Since 1.1.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Space {
+    pub world: World,
+    pub dimension: Dimension,
+}
+
+/// A World as `worlds::list` shows it. Since 1.1.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorldInfo {
+    pub world: World,
+    /// `normal`, `flat`, `empty`, `nether` or `end`.
+    pub kind: String,
+    /// The schematic or folder it was made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made_from: Option<String>,
+    /// Where players come in.
+    pub spawn: Position,
+    pub players: u32,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -157,6 +285,9 @@ impl std::fmt::Display for BlockPos {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Position {
+    /// Not written for the first World. Since 1.1.
+    #[serde(default, skip_serializing_if = "World::is_first")]
+    pub world: World,
     #[serde(default)]
     pub dimension: Dimension,
     pub x: f64,
@@ -169,8 +300,19 @@ pub struct Position {
 }
 
 impl Position {
+    /// A place in the first World.
     pub const fn new(dimension: Dimension, x: f64, y: f64, z: f64) -> Self {
-        Self { dimension, x, y, z, yaw: 0.0, pitch: 0.0 }
+        Self { world: World::FIRST, dimension, x, y, z, yaw: 0.0, pitch: 0.0 }
+    }
+
+    /// The same place in another World. Since 1.1.
+    pub const fn in_world(self, world: World) -> Self {
+        Self { world, ..self }
+    }
+
+    /// The dimension this is in, with its World. Since 1.1.
+    pub const fn space(&self) -> Space {
+        Space { world: self.world, dimension: self.dimension }
     }
 
     /// The block this point is in.
@@ -178,7 +320,7 @@ impl Position {
         BlockPos::new(self.x.floor() as i32, self.y.floor() as i32, self.z.floor() as i32)
     }
 
-    /// Ignores the dimension.
+    /// Ignores the World and the dimension.
     pub fn distance(&self, other: &Self) -> f64 {
         ((self.x - other.x).powi(2) + (self.y - other.y).powi(2) + (self.z - other.z).powi(2)).sqrt()
     }

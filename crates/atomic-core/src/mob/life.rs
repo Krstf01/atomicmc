@@ -165,7 +165,7 @@ impl TenantRuntime {
     /// `Mob.checkDespawn`; true when the mob is gone.
     pub(super) fn check_despawn(&self, g: &mut TenantInner, i: usize, players: &[(Dimension, f64, f64, f64)], now: u64) -> bool {
         let m = &g.mobs[i];
-        let gone = if g.settings.difficulty == 0 && hates_peace(m.def().name, m) {
+        let gone = if g.difficulty(m.dimension) == 0 && hates_peace(m.def().name, m) {
             true
         } else if m.ext.as_ref().is_some_and(|e| e.persistence_required) || m.carried != 0 {
             g.mobs[i].no_action = 0;
@@ -240,7 +240,7 @@ impl TenantRuntime {
         }
         let Some(amount) = self.before_hurt(g, idx, amount, dtype, from) else { return none };
         if name == "axolotl" {
-            let mut r = Rng(now ^ (g.mobs[idx].entity_id as u64) << 32 ^ g.world_for_mut(Dimension::Overworld).rand_u64());
+            let mut r = Rng(now ^ (g.mobs[idx].entity_id as u64) << 32 ^ g.world_for_mut(Dimension::OVERWORLD).rand_u64());
             super::beasts::may_play_dead(&mut g.mobs[idx], amount, from.by.is_some() || from.direct.is_some(), &mut r);
         }
         let m = &mut g.mobs[idx];
@@ -399,9 +399,10 @@ impl TenantRuntime {
         }
         let comp = self.compression();
         let now = g.meta.world_age.max(0) as u64;
-        let loot = g.gamerules.get_bool(rule::DO_MOB_LOOT);
+        let dim = g.mobs[idx].dimension;
+        let loot = g.rules(dim).get_bool(rule::DO_MOB_LOOT);
         let owner = g.mobs[idx].owner_uuid.and_then(|u| g.players.values().find(|p| p.uuid == u)).map(|p| p.entity_id);
-        if let Some(o) = owner.filter(|_| g.gamerules.get_bool(rule::SHOW_DEATH_MESSAGES)) {
+        if let Some(o) = owner.filter(|_| g.rules(dim).get_bool(rule::SHOW_DEATH_MESSAGES)) {
             // TamableAnimal.die
             let msg = crate::vanilla::death::pet_message(g, &g.mobs[idx], attacker);
             let _ = g.players[&o].tx.try_send(encode_system_chat_text(&msg, false, comp));
@@ -591,7 +592,7 @@ impl TenantRuntime {
 
 /// `Mob.isSunBurnTick` and what zombies, skeletons and phantoms do about it.
 pub(super) fn sun_burn(c: &mut Cx) {
-    if c.dim != Dimension::Overworld || c.m().def().flags & entity_flags::BURNS_IN_DAYLIGHT == 0 {
+    if !c.dim.is_overworld() || c.m().def().flags & entity_flags::BURNS_IN_DAYLIGHT == 0 {
         return;
     }
     if !c.bright_outside() {

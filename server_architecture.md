@@ -1,6 +1,6 @@
 # AtomicMC server architecture
 
-This design note records the direction for AtomicMC as a runtime for complete Minecraft networks. The two folder layouts, [ranks and permissions](docs/permissions.md), and a first [plugin SDK](docs/sdk/README.md) exist today. The other names, APIs, and configuration examples are proposals for future work. The current engine already serves isolated, persistent worlds from one process and one listener, wakes worlds on join, and hibernates them when empty. See [current engine architecture](ARCHITECTURE.md) and the [project roadmap](ROADMAP.md) for what ships today and what is planned.
+This design note records the direction for AtomicMC as a runtime for complete Minecraft networks. The two folder layouts, [ranks and permissions](docs/permissions.md), several [Worlds](docs/worlds.md) in an Instance, [reloading while everybody plays](docs/reload.md), and a first [plugin SDK](docs/sdk/README.md) exist today. The other names, APIs, and configuration examples are proposals for future work. The current engine already serves isolated, persistent worlds from one process and one listener, wakes worlds on join, and hibernates them when empty. See [current engine architecture](ARCHITECTURE.md) and the [project roadmap](ROADMAP.md) for what ships today and what is planned.
 
 ## One runtime for a Minecraft network
 
@@ -45,6 +45,8 @@ friends/
 ├── server.toml                  # Server settings and enabled plugins and scripts
 ├── worlds/
 │   └── survival/
+├── schematics/                  # Buildings to make Worlds of
+├── imports/                     # Vanilla worlds to import
 ├── plugins/
 │   └── claims.wasm
 ├── scripts/
@@ -108,6 +110,8 @@ my-network/
 │       │   └── bedwars.wasm         # Queue, routing, match rules, and arena lifecycle
 │       └── instances/               # Permanent BedWars Instances, if configured
 │
+├── schematics/                      # Buildings to make Worlds of
+├── imports/                         # Vanilla worlds to import
 ├── templates/
 │   └── lighthouse/                  # Reusable map and Instance defaults
 ├── state/
@@ -133,7 +137,7 @@ Preserve the existing Worlds, player identities, saves, and rank assignments. Mo
 
 ### Running Phase 1
 
-Run `atomic-server` from the directory you want to use, or pass `--root <directory>`. The first boot of a fresh directory writes `server.toml` and creates `worlds/survival/`, `plugins/`, `scripts/`, `state/`, and `logs/`. The server defaults to `127.0.0.1:25565` and local offline mode. Set `online_mode = true` before exposing a listener to untrusted clients. In offline mode, player names are self-asserted.
+Run `atomic-server` from the directory you want to use, or pass `--root <directory>`. The first boot of a fresh directory writes `server.toml` and creates `worlds/survival/`, `schematics/`, `imports/`, `plugins/`, `scripts/`, `state/`, and `logs/`. The server defaults to `127.0.0.1:25565` and local offline mode. Set `online_mode = true` before exposing a listener to untrusted clients. In offline mode, player names are self-asserted.
 
 Type `op YourMinecraftName` into the console to become an admin of the whole Network. Everybody can use `/instance` and `/server`; everything else follows [ranks and permissions](docs/permissions.md). Vanilla commands and selectors have Instance scope.
 
@@ -159,7 +163,7 @@ The optional `motd` in `network.toml` is shown in the list of servers instead of
 
 Use `/instance` to list destinations, `/instance lobby` to use the Service's routing policy, or `/server survival/main` to choose an exact Instance. The server also supports `routing = "fewest_players"` and `routing = "random"`, which use the configured Instances in that Service. Remove the `instance` setting for either policy. `entry_service` controls where new connections start. A transfer restores the player's inventory and position for its destination. Changing `seed` or `level_type` applies when the Instance first generates its world.
 
-`/difficulty`, `/whitelist on|off`, and `/defaultgamemode` update `[gameplay]` in `server.toml` or the `instance.toml` of the Instance. Comments, formatting, and your other settings stay as they are. Edits you make to the files apply with [`network reload`](docs/reload.md) or at the next start. The names on the whitelist and the ban lists live next to the world.
+`/difficulty`, `/whitelist on|off`, `/defaultgamemode`, and [`/setspawn`](docs/worlds.md#the-spawn-of-an-instance) update `[gameplay]` in `server.toml` or the `instance.toml` of the Instance. Comments, formatting, and your other settings stay as they are. Edits you make to the files apply with [`network reload`](docs/reload.md) or at the next start. The names on the whitelist and the ban lists live next to the world.
 
 A player who logs in again replaces their previous connection. The server saves the old session first, whichever Instance it was in.
 

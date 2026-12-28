@@ -2,7 +2,7 @@
 //! x major order and compare with the reference made in the same order.
 use atomic_world::worldgen::pipeline::Generator;
 use atomic_world::worldgen::proto::Carved;
-use atomic_world::Dimension;
+use atomic_world::DimensionKind;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -14,9 +14,9 @@ fn main() {
         let stem = std::path::Path::new(&path).file_stem().unwrap().to_string_lossy().into_owned();
         let p: Vec<&str> = stem.split('_').collect();
         let dim = match p[0] {
-            "overworld" => Dimension::Overworld,
-            "nether" => Dimension::TheNether,
-            _ => Dimension::TheEnd,
+            "overworld" => DimensionKind::Overworld,
+            "nether" => DimensionKind::TheNether,
+            _ => DimensionKind::TheEnd,
         };
         let g = Generator::with_structures(dim, p[1].parse().unwrap(), p[4] == "s1");
         let data = std::fs::read(&path).unwrap();

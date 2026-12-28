@@ -13,11 +13,12 @@ const BYPASS: &str = "spawn_protection.bypass";
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct Config {
-    /// Blocks around the spawn of the overworld that are protected, over the whole height.
+    /// Blocks around the spawn of the first World that are protected, over the whole height.
     radius: i32,
     /// Protect this box instead, given by two corners.
     area: Option<Area>,
-    /// The dimension of that box.
+    /// The World of that box, and its dimension.
+    world: World,
     dimension: Dimension,
     /// Shown above the hotbar.
     message: String,
@@ -32,6 +33,7 @@ impl Default for Config {
         Self {
             radius: 16,
             area: None,
+            world: World::FIRST,
             dimension: Dimension::Overworld,
             message: "The spawn is protected".into(),
             usable: Vec::new(),
@@ -42,7 +44,7 @@ impl Default for Config {
 
 /// The protected box. The spawn can be moved while the server runs, so it is looked up again now and then.
 struct Guard {
-    dimension: Dimension,
+    space: Space,
     fixed: Option<Area>,
     radius: i32,
     around_spawn: Cell<Option<Area>>,
@@ -55,8 +57,8 @@ impl Guard {
         }
     }
 
-    fn contains(&self, dimension: Dimension, pos: BlockPos) -> bool {
-        if dimension != self.dimension {
+    fn contains(&self, space: Space, pos: BlockPos) -> bool {
+        if space != self.space {
             return false;
         }
         if self.fixed.is_none() && self.around_spawn.get().is_none() {
@@ -66,42 +68,43 @@ impl Guard {
     }
 
     /// The area comes first: it is quick to check, and most of what happens is elsewhere.
-    fn stops(&self, player: &Player, dimension: Dimension, pos: BlockPos) -> bool {
-        self.contains(dimension, pos) && !player.has(BYPASS)
+    fn stops(&self, player: &Player, space: Space, pos: BlockPos) -> bool {
+        self.contains(space, pos) && !player.has(BYPASS)
     }
 }
 
 fn setup(app: &mut App) -> Result<()> {
-    let Config { radius, area, dimension, message, usable, pvp } = app.config()?;
+    let Config { radius, area, world, dimension, message, usable, pvp } = app.config()?;
     app.permission(BYPASS, "Build and use everything at the spawn", Access::Granted);
-    let dimension = if area.is_some() { dimension } else { Dimension::Overworld };
-    let guard = Rc::new(Guard { dimension, fixed: area, radius, around_spawn: Cell::new(None) });
+    // The spawn is in the first World.
+    let space = if area.is_some() { world.at(dimension) } else { Space::default() };
+    let guard = Rc::new(Guard { space, fixed: area, radius, around_spawn: Cell::new(None) });
 
     let g = guard.clone();
     app.every(100, move || g.look_up());
 
     let (g, why) = (guard.clone(), message.clone());
     app.before::<BlockBreak>(move |e| {
-        if g.stops(&e.player, e.dimension, e.pos) {
+        if g.stops(&e.player, e.world.at(e.dimension), e.pos) {
             e.deny(&why);
         }
     });
     let (g, why) = (guard.clone(), message.clone());
     app.before::<BlockPlace>(move |e| {
-        if g.stops(&e.player, e.dimension, e.pos) {
+        if g.stops(&e.player, e.world.at(e.dimension), e.pos) {
             e.deny(&why);
         }
     });
     let (g, why) = (guard.clone(), message.clone());
     app.before::<BlockUse>(move |e| {
-        if !usable.iter().any(|u| e.block.is(u)) && g.stops(&e.player, e.dimension, e.pos) {
+        if !usable.iter().any(|u| e.block.is(u)) && g.stops(&e.player, e.world.at(e.dimension), e.pos) {
             e.deny(&why);
         }
     });
     let (g, why) = (guard.clone(), message.clone());
     app.before::<EntityUse>(move |e| {
         let at = e.entity.position;
-        if e.entity.player.is_none() && g.stops(&e.player, at.dimension, at.block()) {
+        if e.entity.player.is_none() && g.stops(&e.player, at.space(), at.block()) {
             e.deny(&why);
         }
     });
@@ -109,14 +112,14 @@ fn setup(app: &mut App) -> Result<()> {
     app.before::<EntityAttack>(move |e| {
         let at = e.entity.position;
         let exempt = pvp && e.entity.player.is_some();
-        if !exempt && g.stops(&e.player, at.dimension, at.block()) {
+        if !exempt && g.stops(&e.player, at.space(), at.block()) {
             e.deny(&message);
         }
     });
     app.before::<Explosion>(move |e| {
-        let d = e.dimension;
-        if e.blocks.iter().any(|b| guard.contains(d, *b)) {
-            e.blocks.retain(|b| !guard.contains(d, *b));
+        let space = e.world.at(e.dimension);
+        if e.blocks.iter().any(|b| guard.contains(space, *b)) {
+            e.blocks.retain(|b| !guard.contains(space, *b));
         }
     });
     Ok(())

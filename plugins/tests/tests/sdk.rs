@@ -1,6 +1,6 @@
 //! Every part of the SDK, tried by the plugin in `probe` on the real server.
 
-use atomic_test::{BlockPos, Player, Plugin, Server, TestServer};
+use atomic_test::{BlockPos, Player, Plugin, Server, TestServer, World};
 use serde_json::json;
 
 fn probe() -> Plugin {
@@ -33,6 +33,44 @@ fn go(server: &Server, p: &Player, to: &str) {
     p.command(&format!("instance {to}"));
     server.settle();
     assert_eq!(p.instance(), to);
+}
+
+#[test]
+fn worlds_are_made_told_apart_and_taken_away() {
+    let server = network().plugin(probe()).start();
+    let alice = server.join("Alice");
+    answers(&alice, "probe worlds", "survival flat 0 -60 0 1");
+    alice.command("probe make arena empty");
+    server.settle();
+    let arena = World::named("arena").unwrap();
+    assert_eq!((alice.state().position.world, alice.state().position.block()), (arena, BlockPos::new(0, 64, 0)));
+    answers(&alice, "probe worlds", "arena empty 0 64 0 1");
+    answers(&alice, "probe mark", "arena Overworld false");
+    assert!(server.block_in("lobby/main", arena, BlockPos::new(0, 63, 0)).is("gold_block"));
+
+    // The probe hears where something happens.
+    alice.command("probe make copy arena");
+    server.settle();
+    let copy = World::named("copy").unwrap();
+    assert_eq!(alice.state().position.world, copy);
+    assert!(server.block_in("lobby/main", copy, BlockPos::new(0, 63, 0)).is("gold_block"));
+    answers(&alice, "probe reset copy", "ok");
+    assert!(alice.state().position.world.is_first());
+    assert!(server.block_in("lobby/main", copy, BlockPos::new(0, 63, 0)).is("stone"));
+    answers(&alice, "probe unmake copy", "ok");
+    answers(&alice, "probe unmake copy", "Gone");
+    answers(&alice, "probe unmake survival", "Invalid");
+    answers(&alice, "probe make Arena empty", "cannot be the name of a World");
+    alice.messages();
+    alice.command("probe make arena empty");
+    server.settle();
+    assert!(alice.messages().iter().any(|m| m.text.contains("There is a World arena already")));
+    alice.command("probe make other nothing.schem");
+    server.settle();
+    assert!(alice.messages().iter().any(|m| m.text.contains("There is no nothing.schem")));
+    // Another Instance has none of it.
+    go(&server, &alice, "survival/main");
+    assert_eq!(said(&alice, "probe worlds").len(), 1);
 }
 
 #[test]
@@ -83,7 +121,7 @@ fn events_come_before_and_after() {
     alice.command("me waves");
     alice.expect("No /me here");
     let heard: Vec<_> = bob.messages().into_iter().map(|m| m.text).collect();
-    assert_eq!(heard, ["<Alice> a ****"]);
+    assert_eq!(heard, ["Alice: a ****"]);
 
     let ground = alice.state().position.block().offset(0, -1, 0);
     alice.break_block(ground);

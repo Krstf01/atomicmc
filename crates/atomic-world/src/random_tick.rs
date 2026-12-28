@@ -13,7 +13,7 @@ use crate::vredstone::{
     bid, bname, face_sturdy, flag, has_scheduled, int, neighbor_changed, prop, rel, remove_block, schedule_tick, set, set_block,
     setb, seti, tagged, Cx, Dir, prio, UPDATE_ALL, UPDATE_CLIENTS, UPDATE_LIMIT,
 };
-use crate::{ChunkPos, Dimension};
+use crate::{ChunkPos, DimensionKind};
 
 fn dflt(name: &str) -> u16 {
     atomic_data::default_state_by_name(name).unwrap_or(blocks::AIR)
@@ -577,7 +577,7 @@ pub fn random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
         C::EyeblossomBlock => behavior::eyeblossom_change(w, cx, pos, st, true),
         C::FlowerPotBlock => {
             let open = is(st, "potted_open_eyeblossom");
-            if (open || is(st, "potted_closed_eyeblossom")) && w.dimension == Dimension::Overworld && open != w.env.natural_night {
+            if (open || is(st, "potted_closed_eyeblossom")) && w.dimension.kind == DimensionKind::Overworld && open != w.env.natural_night {
                 set_block(w, cx, pos, dflt(if open { "potted_closed_eyeblossom" } else { "potted_open_eyeblossom" }), UPDATE_ALL, UPDATE_LIMIT);
             }
         }
@@ -670,7 +670,7 @@ pub fn random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
             }
         }
         C::NetherPortalBlock => {
-            if w.dimension == Dimension::Overworld && w.env.do_mob_spawning && w.rand_int(2000) < w.env.difficulty as u32 {
+            if w.dimension.kind == DimensionKind::Overworld && w.env.do_mob_spawning && w.rand_int(2000) < w.env.difficulty as u32 {
                 let mut p = pos;
                 while is(w.get_block(p), "nether_portal") {
                     p = rel(p, Dir::Down);

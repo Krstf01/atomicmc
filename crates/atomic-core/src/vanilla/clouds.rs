@@ -310,7 +310,7 @@ impl TenantRuntime {
             let b = super::blast::Blast { breeze: true, ..super::blast::Blast::new(radius, super::blast::Interaction::Trigger) };
             self.explode(g, dim, (at[0], at[1] + size.1 / 2.0, at[2]), b, &interner);
         }
-        if wills & 2 != 0 && (player || g.gamerules.get_bool(super::gamerules::rule::MOB_GRIEFING)) {
+        if wills & 2 != 0 && (player || g.rules(dim).get_bool(super::gamerules::rule::MOB_GRIEFING)) {
             let p = BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
             let most = 2 + r.int(2) as usize;
             let mut set: Vec<BlockPos> = Vec::new();
@@ -333,7 +333,7 @@ impl TenantRuntime {
             }
         }
         if wills & 4 != 0 {
-            let most = g.gamerules.get_int(super::gamerules::rule::MAX_ENTITY_CRAMMING);
+            let most = g.rules(dim).get_int(super::gamerules::rule::MAX_ENTITY_CRAMMING);
             let b = Aabb::of_entity(at[0], at[1], at[2], size.0, size.1).inflate(2.0);
             let near = g.mobs.iter().filter(|m| m.dimension == dim && m.def().name == "slime" && crate::mob::mob_ent(m).bb().intersects(&b)).count() as i32;
             // Mth.clamp(0, room, 2)

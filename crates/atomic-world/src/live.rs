@@ -12,7 +12,7 @@ use crate::worldgen::random::{LegacyRandom, RandomSource, Rng};
 use crate::worldgen::structure::{self, Placing};
 use crate::worldgen::template::{self, BoundingBox, Mirror, Rotation, Settings};
 use crate::worldgen::biome;
-use crate::{blocks, ChunkPos, Dimension};
+use crate::{blocks, ChunkPos, DimensionKind};
 use atomic_protocol::types::BlockPos;
 use std::sync::Arc;
 
@@ -35,8 +35,8 @@ impl BlockView for LiveLevel<'_, '_> {
     fn get_block(&self, pos: BlockPos) -> u16 {
         self.w.get_block(pos)
     }
-    fn dimension(&self) -> Dimension {
-        self.w.dimension
+    fn dimension(&self) -> DimensionKind {
+        self.w.dimension.kind
     }
     fn raw_brightness(&self, pos: BlockPos) -> u8 {
         BlockView::raw_brightness(&*self.w, pos)
@@ -140,7 +140,7 @@ fn level<'a, 'b>(w: &'a mut TenantWorld, cx: &'a mut Cx<'b>) -> LiveLevel<'a, 'b
 
 /// `ConfiguredFeature.place` in a live world.
 pub fn place_feature(w: &mut TenantWorld, cx: &mut Cx, name: &'static str, pos: BlockPos) -> (bool, Extra) {
-    let f = Registry::of(w.dimension).configured(name);
+    let f = Registry::of(w.dimension.kind).configured(name);
     let mut r = LegacyRandom::new(w.rand_u64() as i64);
     let mut l = level(w, cx);
     let ok = f.place(&mut l, &mut r, pos);
@@ -171,7 +171,7 @@ pub fn dragon_work(w: &mut TenantWorld, cx: &mut Cx, work: DragonWork) -> Extra 
 
 /// A flower of the biome, as bone meal on grass makes them.
 pub fn place_flower(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos) {
-    let all = Registry::of(w.dimension).flowers(w.biome(pos));
+    let all = Registry::of(w.dimension.kind).flowers(w.biome(pos));
     if all.is_empty() {
         return;
     }

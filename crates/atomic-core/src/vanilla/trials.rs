@@ -166,7 +166,7 @@ impl TenantRuntime {
                 keep_long(&mut c, "next_mob_spawns_at", now + active.pause());
             }
         }
-        let can = g.settings.difficulty != 0 && g.gamerules.get_bool(super::gamerules::rule::DO_MOB_SPAWNING);
+        let can = g.difficulty(dim) != 0 && g.rules(dim).get_bool(super::gamerules::rule::DO_MOB_SPAWNING);
         let forget = |c: &mut Compound| {
             for k in ["registered_players", "total_mobs_spawned", "next_mob_spawns_at", "cooldown_ends_at"] {
                 c.remove(k);
@@ -491,7 +491,7 @@ impl TenantRuntime {
         let table = conf.0["items_to_drop_when_ominous"].as_str().unwrap_or("spawners/trial_chamber/items_to_drop_when_ominous").to_string();
         // lowResolutionPosition
         let low = BlockPos::new((pos.x as f32 / 30.0).floor() as i32, (pos.y as f32 / 20.0).floor() as i32, (pos.z as f32 / 30.0).floor() as i32);
-        let seed = (g.meta.seed as i64).wrapping_add(packed(low));
+        let seed = (g.source_for(dim).seed as i64).wrapping_add(packed(low));
         let l = self.roll_plain(g, dim, &table, seed);
         let mut r = self.trial_rng(g, dim);
         let total: i32 = l.iter().map(|s| s.count as i32).sum();

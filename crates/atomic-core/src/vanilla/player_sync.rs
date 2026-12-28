@@ -254,11 +254,11 @@ pub fn list_players<'a>(rt: &TenantRuntime, players: impl Iterator<Item = &'a Co
 
 /// `ServerPlayer.createCommonSpawnInfo`
 pub fn spawn_info<'a>(g: &TenantInner, dim: Dimension, gamemode: u8, prev: i8, death: Option<(Dimension, atomic_protocol::types::BlockPos)>, cooldown: u16) -> SpawnInfo<'a> {
-    let flat = dim == Dimension::Overworld && g.source_for(dim).generator().is_none();
+    let flat = dim.is_overworld() && g.source_for(dim).generator().is_none();
     SpawnInfo {
         dim_type_id: dim.dimension_type_id(),
         dim_name: dim.registry_name(),
-        hashed_seed: obfuscate_seed(g.meta.seed as i64),
+        hashed_seed: obfuscate_seed(g.source_for(dim).seed as i64),
         gamemode,
         prev_gamemode: prev,
         flat,
@@ -505,7 +505,8 @@ impl TenantRuntime {
 
     /// Show a player as much as the client asks for and the world allows.
     pub(crate) fn fit_view(&self, g: &mut TenantInner, eid: i32) {
-        let max = g.settings.view_distance.max(2);
+        let Some(dim) = g.players.get(&eid).map(|p| p.dimension) else { return };
+        let max = g.view_distance(dim).max(2);
         let Some(p) = g.players.get_mut(&eid) else { return };
         let vd = p.wanted_view.clamp(2, max);
         if vd != p.view_distance {

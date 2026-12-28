@@ -7,7 +7,7 @@ use super::noise::{lerp2, map, NormalNoise};
 use super::noise_chunk::NoiseChunk;
 use super::proto::Proto;
 use super::random::{PositionalRandom, RandomSource, Rng};
-use crate::{blocks, Dimension};
+use crate::{blocks, DimensionKind};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashMap;
@@ -160,9 +160,9 @@ impl Parser<'_> {
 pub type BiomeAt<'a> = dyn FnMut(BlockPos) -> u8 + 'a;
 
 impl SurfaceSystem {
-    pub fn new(random: &PositionalRandom, rule: &Value, default_block: u16, sea_level: i32, dim: Dimension) -> Self {
+    pub fn new(random: &PositionalRandom, rule: &Value, default_block: u16, sea_level: i32, dim: DimensionKind) -> Self {
         // `WorldGenerationContext`: the level range intersected with the generator range.
-        let height = if dim == Dimension::Overworld { 384 } else { 128 };
+        let height = if dim == DimensionKind::Overworld { 384 } else { 128 };
         let mut p = Parser { random, noises: Vec::new(), ids: FxHashMap::default(), min_y: dim.min_y(), height };
         let rule = p.rule(rule);
         let noises = p.noises;

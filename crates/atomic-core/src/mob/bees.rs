@@ -103,11 +103,11 @@ fn hive_valid(c: &Cx) -> bool {
 }
 
 fn raining(c: &Cx) -> bool {
-    c.dim == Dimension::Overworld && c.g.raining
+    c.dim.is_overworld() && c.g.raining(c.dim)
 }
 
 fn dark_or_wet(c: &Cx) -> bool {
-    c.dim == Dimension::Overworld && (!c.bright_outside() || c.g.raining)
+    c.dim.is_overworld() && (!c.bright_outside() || c.g.raining(c.dim))
 }
 
 fn wants_in(c: &Cx) -> bool {
@@ -716,7 +716,7 @@ impl TenantRuntime {
 
     /// `releaseOccupant`
     fn release_bee(&self, g: &mut TenantInner, dim: Dimension, p: BlockPos, st: u16, o: &Compound, how: Release) -> Option<i32> {
-        let wet = dim == Dimension::Overworld && (crate::tenant::sky_darken_and_angle(g).0 >= 4 || g.raining);
+        let wet = dim.is_overworld() && (crate::tenant::sky_darken_and_angle(g, dim).0 >= 4 || g.raining(dim));
         if wet && how != Release::Emergency {
             return None;
         }

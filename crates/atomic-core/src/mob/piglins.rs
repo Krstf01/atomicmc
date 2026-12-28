@@ -14,7 +14,6 @@ use crate::vanilla::player_hurt::Blame;
 use atomic_protocol::items::{item_name, ItemStack};
 use atomic_protocol::types::BlockPos;
 use atomic_world::vredstone::{flag, tagged};
-use atomic_world::Dimension;
 
 pub fn is_one(name: &str) -> bool {
     matches!(name, "piglin" | "piglin_brute" | "hoglin" | "zoglin")
@@ -54,7 +53,7 @@ fn between(c: &mut Cx, lo: i32, hi: i32) -> i64 {
 
 /// `isConverting`
 pub fn converting(m: &WorldMob) -> bool {
-    m.dimension != Dimension::TheNether && !m.no_ai() && m.def().name != "zoglin" && super::hurt::note(m, "IsImmuneToZombification") == 0.0
+    !m.dimension.is_nether() && !m.no_ai() && m.def().name != "zoglin" && super::hurt::note(m, "IsImmuneToZombification") == 0.0
 }
 
 pub fn dances(m: &WorldMob) -> bool {
@@ -575,7 +574,7 @@ fn with<R>(c: &mut Cx, id: i32, f: impl FnOnce(&mut Cx) -> R) -> Option<R> {
 }
 
 fn universal(c: &Cx) -> bool {
-    c.g.gamerules.get_bool(rule::UNIVERSAL_ANGER)
+    c.g.rules(c.dim).get_bool(rule::UNIVERSAL_ANGER)
 }
 
 fn hunts(c: &Cx) -> bool {
@@ -1024,7 +1023,7 @@ fn fallen(c: &Cx, id: i32) -> Option<(bool, bool, BlockPos)> {
 }
 
 fn forgives(c: &Cx) -> bool {
-    c.g.gamerules.get_bool(rule::FORGIVE_DEAD_PLAYERS)
+    c.g.rules(c.dim).get_bool(rule::FORGIVE_DEAD_PLAYERS)
 }
 
 /// Those that are over as soon as they have run.
@@ -1181,7 +1180,7 @@ pub fn shot(c: &mut Cx, b: &mut Own) -> Option<bool> {
             let Some(id) = c.br().who(Mem::Item) else { return Some(false) };
             let Some(at) = c.g.dropped_items.iter().find(|i| i.entity_id == id).map(|i| [i.x, i.y, i.z]) else { return Some(false) };
             let free = c.m().worn(1).is_empty() || !loved(&c.m().worn(1));
-            if !free || c.dist2(at) >= *far * *far || !c.g.state.in_border(crate::vanilla::sculk::block_of(at)) {
+            if !free || c.dist2(at) >= *far * *far || !c.g.in_border(c.dim, crate::vanilla::sculk::block_of(at)) {
                 return Some(false);
             }
             let b = c.brm();

@@ -419,7 +419,7 @@ impl TenantRuntime {
                         let setup = Self::arrow_setup(s, ammo, intangible, power == 1.0);
                         self.shoot_from_player(g, eid, kind, 2.0, power * 3.0, 1.0, 0.0, -0.1, setup);
                         self.hurt_hand(g, eid, hand, 1);
-                        let r = g.world_for_mut(Dimension::Overworld).rand_f32();
+                        let r = g.world_for_mut(Dimension::OVERWORLD).rand_f32();
                         self.award_used(g, eid, &s);
                         self.player_sound(g, eid, "entity.arrow.shoot", 7, 1.0, 1.0 / (r * 0.4 + 1.2) + power * 0.5, false);
                     }

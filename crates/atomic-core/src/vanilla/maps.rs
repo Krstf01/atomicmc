@@ -90,7 +90,7 @@ struct Banner {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Map {
     pub id: i32,
-    dim: u8,
+    dim: Dimension,
     x: i32,
     z: i32,
     pub scale: u8,
@@ -169,7 +169,7 @@ impl Map {
         let mid = |v: i32| ((v as f64 + 64.0) / i as f64).floor() as i32 * i + i / 2 - 64;
         Map {
             id,
-            dim: dim as u8,
+            dim,
             x: mid(x),
             z: mid(z),
             scale,
@@ -215,7 +215,7 @@ impl Map {
 
     /// `calculateRotation`
     fn turn(&self, day_time: Option<i64>, yaw: f64) -> u8 {
-        if let Some(t) = day_time.filter(|_| self.dim == Dimension::TheNether as u8) {
+        if let Some(t) = day_time.filter(|_| self.dim.is_nether()) {
             let i = (t / 10) as i32;
             return (i.wrapping_mul(i).wrapping_mul(34_187_121).wrapping_add(i.wrapping_mul(121)) >> 15 & 15) as u8;
         }
@@ -434,7 +434,7 @@ impl TenantRuntime {
     /// `renderBiomePreviewMap`: where the water is, in orange and brown.
     fn draw_biomes(&self, g: &mut TenantInner, id: i32) {
         let Some(k) = g.state.maps.iter().position(|m| m.id == id) else { return };
-        let (dim, x, z, i) = (Dimension::from_u8(g.state.maps[k].dim), g.state.maps[k].x, g.state.maps[k].z, 1 << g.state.maps[k].scale);
+        let (dim, x, z, i) = (g.state.maps[k].dim, g.state.maps[k].x, g.state.maps[k].z, 1 << g.state.maps[k].scale);
         let watery = atomic_world::worldgen::data::tag_entries("worldgen/biome", "water_on_map_outlines");
         let Some(s) = g.world_for(dim).map(|w| w.source.clone()) else { return };
         let Some(made) = s.generator() else { return };
@@ -592,9 +592,9 @@ impl TenantRuntime {
     /// `tickCarriedBy`
     fn carried(&self, g: &mut TenantInner, id: i32, eid: i32, s: &ItemStack, frame: Option<(BlockPos, i32, i32)>) {
         let Some(k) = g.state.maps.iter().position(|m| m.id == id) else { return };
-        let mut m = std::mem::replace(&mut g.state.maps[k], Map::fresh(-1, Dimension::Overworld, 0, 0, 0, false, false));
+        let mut m = std::mem::replace(&mut g.state.maps[k], Map::fresh(-1, Dimension::OVERWORLD, 0, 0, 0, false, false));
         m.read();
-        let time = Some(g.meta.time_of_day);
+        let time = Some(g.day_time(m.dim));
         m.holder(eid);
         let has = |g: &TenantInner, e: i32| g.players.get(&e).is_some_and(|p| p.inventory.slots.iter().any(|s| map_id(s) == Some(id)));
         let name = |g: &TenantInner, e: i32| g.players.get(&e).map(|p| p.username.clone());
@@ -605,7 +605,7 @@ impl TenantRuntime {
             let known = name(g, h);
             if known.is_some() && (has(g, h) || frame.is_some()) {
                 let p = &g.players[&h];
-                if frame.is_none() && p.dimension as u8 == m.dim && m.tracking {
+                if frame.is_none() && p.dimension == m.dim && m.tracking {
                     let (n, x, z, yaw) = (p.username.clone(), p.x, p.z, p.yaw as f64);
                     m.add_mark(0, time, &n, x, z, yaw, None);
                 }
@@ -653,14 +653,14 @@ impl TenantRuntime {
     fn draw(&self, g: &mut TenantInner, id: i32, eid: i32) {
         let Some(k) = g.state.maps.iter().position(|m| m.id == id) else { return };
         let Some((dim, px, pz)) = g.players.get(&eid).map(|p| (p.dimension, p.x, p.z)) else { return };
-        if g.state.maps[k].dim != dim as u8 {
+        if g.state.maps[k].dim != dim {
             return;
         }
         let i = 1 << g.state.maps[k].scale;
         let (cx, cz) = (g.state.maps[k].x, g.state.maps[k].z);
         let at = |v: f64, c: i32| ((v - c as f64).floor() as i32) / i + 64;
         let (mx, mz) = (at(px, cx), at(pz, cz));
-        let nether = dim == Dimension::TheNether;
+        let nether = dim.is_nether();
         let r = 128 / i / if nether { 2 } else { 1 };
         let h = g.state.maps[k].holder(eid);
         h.step += 1;
@@ -764,7 +764,7 @@ impl TenantRuntime {
                 let new = if lock {
                     Map { id: next, locked: true, holders: Vec::new(), frames: Vec::new(), ..old }
                 } else {
-                    Map::fresh(next, Dimension::from_u8(old.dim), old.x, old.z, (old.scale + 1).min(4), old.tracking, old.unlimited)
+                    Map::fresh(next, old.dim, old.x, old.z, (old.scale + 1).min(4), old.tracking, old.unlimited)
                 };
                 g.new_map(new);
                 s.set_component("map_id", &next.to_string());
@@ -799,17 +799,17 @@ mod tests {
 
     #[test]
     fn maps_line_up_with_a_grid() {
-        let m = Map::fresh(0, Dimension::Overworld, 0, 0, 0, true, false);
+        let m = Map::fresh(0, Dimension::OVERWORLD, 0, 0, 0, true, false);
         assert_eq!((m.x, m.z), (0, 0));
-        let m = Map::fresh(0, Dimension::Overworld, 100, -70, 0, true, false);
+        let m = Map::fresh(0, Dimension::OVERWORLD, 100, -70, 0, true, false);
         assert_eq!((m.x, m.z), (128, -128));
-        let m = Map::fresh(0, Dimension::Overworld, 100, -70, 2, true, false);
+        let m = Map::fresh(0, Dimension::OVERWORLD, 100, -70, 2, true, false);
         assert_eq!((m.x, m.z), (192, -320));
     }
 
     #[test]
     fn colours_survive_saving() {
-        let mut m = Map::fresh(3, Dimension::Overworld, 0, 0, 1, true, false);
+        let mut m = Map::fresh(3, Dimension::OVERWORLD, 0, 0, 1, true, false);
         m.set_color(5, 7, 40);
         m.set_color(127, 127, 9);
         let back: Map = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();

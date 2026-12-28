@@ -102,7 +102,7 @@ pub fn moves(c: &mut Cx) -> bool {
         let mut off = || c.rng().int(17) - 8;
         let p = BlockPos::new(at.x + off(), at.y + off(), at.z + off());
         let b = Aabb { min: [p.x as f64, p.y as f64, p.z as f64], max: [p.x as f64 + 1.0, p.y as f64 + 1.0, p.z as f64 + 1.0] }.deflate(1.0e-6);
-        if p.y <= c.dim.min_y() || !blocks::is_air(c.state(p)) || !c.g.state.in_border(p) || !block_collisions(c.w(), &b).is_empty() {
+        if p.y <= c.dim.min_y() || !blocks::is_air(c.state(p)) || !c.g.in_border(c.dim, p) || !block_collisions(c.w(), &b).is_empty() {
             continue;
         }
         let Some(d) = surface(c, p) else { continue };

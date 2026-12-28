@@ -142,6 +142,7 @@ dependencies = [
  "backtrace",
  "bytes",
  "dashmap",
+ "flate2",
  "md-5",
  "parking_lot",
  "rand 0.8.8",
@@ -151,10 +152,13 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "toml",
+ "toml_edit",
  "tracing",
  "uuid",
  "wasmtime",
  "wat",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -209,6 +213,7 @@ dependencies = [
  "atomic-world",
  "bytes",
  "clap",
+ "parking_lot",
  "serde",
  "serde_json",
  "tokio",
@@ -260,6 +265,7 @@ dependencies = [
  "parking_lot",
  "rayon",
  "rustc-hash",
+ "serde",
  "serde_json",
  "xxhash-rust",
 ]

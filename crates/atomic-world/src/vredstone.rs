@@ -2695,6 +2695,11 @@ pub(crate) fn stairs_shape(w: &dyn BlockView, pos: BlockPos, st: u16) -> &'stati
     "straight"
 }
 
+/// Stairs with the shape they get from those around them.
+pub(crate) fn connected_stairs(w: &dyn BlockView, pos: BlockPos, st: u16) -> u16 {
+    set(st, "shape", stairs_shape(w, pos, st))
+}
+
 /// Neighbour-dependent parts of `getStateForPlacement`: stair corner shapes
 /// (`StairBlock`), wire connections (`RedStoneWireBlock.getConnectionState`) and the repeater
 /// `locked` property. Other states are returned unchanged.
@@ -2948,7 +2953,7 @@ pub fn update_daylight_detector(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos,
     if !block_named(st, "daylight_detector") {
         return;
     }
-    let sky = if w.dimension == crate::Dimension::Overworld { w.light_at(pos).0 as i32 } else { 0 };
+    let sky = if w.dimension.is_overworld() { w.light_at(pos).0 as i32 } else { 0 };
     let mut i = sky - sky_darken;
     if flag(st, "inverted") {
         i = 15 - i;

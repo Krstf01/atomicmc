@@ -1,0 +1,224 @@
+//! What a World has besides its terrain, in its own folder. Nothing in the files has the name of the World, so a folder
+//! can be copied and renamed.
+
+use crate::mob::fight::Fight;
+use crate::survival_persist::{SavedBlockEntity, serialize_block_entities};
+use crate::tenant::TenantInner;
+use crate::vanilla::block_entities::BlockEntitySnapshot;
+use crate::vanilla::nbt::{Compound, Tag, to_snbt};
+use crate::vanilla::server_state::Border;
+use crate::vanilla::weather::Weather;
+use atomic_protocol::types::BlockPos;
+use atomic_world::overlay::ChunkOverlay;
+use atomic_world::{Dimension, DimensionKind, World};
+use flate2::Compression;
+use flate2::read::DeflateDecoder;
+use flate2::write::DeflateEncoder;
+use serde::{Deserialize, Serialize};
+use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::path::{Path, PathBuf};
+
+pub const STATE: &str = "world.json";
+pub const BLOCKS: &str = "blocks.dat";
+/// The end of it is the version of the block states.
+const MAGIC: &[u8; 16] = b"ATOMICBLK1.21.8\n";
+
+/// Biomes painted by commands: kind of the dimension, chunk, section, one name or 64.
+pub type Painted = Vec<(u8, i32, i32, u8, Vec<String>)>;
+/// Changed blocks by the kind of their dimension.
+pub type Blocks = [Vec<(BlockPos, u16)>; 3];
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorldSave {
+    pub day_time: i64,
+    pub weather: Weather,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border: Option<Border>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fight: Option<Box<Fight>>,
+    pub block_entities: Vec<SavedBlockEntity>,
+    pub block_entity_extra: Vec<(u8, i32, i32, i32, String)>,
+    /// Vanilla SNBT with `Dimension`, which is always the name of the first World's.
+    pub entities: Vec<String>,
+    /// Chunks that got their first mobs and block entities: 32x32 bit maps.
+    pub populated: Vec<(u8, i32, i32, Vec<u32>)>,
+    pub painted: Painted,
+}
+
+/// What a World hands over to be saved.
+pub struct WorldSnapshot {
+    pub world: World,
+    pub folder: PathBuf,
+    pub entities: Vec<Compound>,
+    /// All of its changed blocks, if there are new ones.
+    pub blocks: Option<Blocks>,
+    pub rest: WorldSave,
+}
+
+/// The changed blocks of a dimension.
+pub fn deltas(w: Option<&atomic_world::overlay::TenantWorld>) -> Vec<(BlockPos, u16)> {
+    let mut out = Vec::new();
+    let Some(w) = w else { return out };
+    for (c, overlay) in &w.chunks {
+        let (ChunkOverlay::Sparse(m) | ChunkOverlay::Materialized { deltas: m, .. }) = overlay;
+        out.extend(m.iter().map(|(k, st)| {
+            let (lx, y, lz) = atomic_world::overlay::unpack_local_pos(*k, w.dimension.min_y());
+            (BlockPos::new(c.x * 16 + lx as i32, y, c.z * 16 + lz as i32), *st)
+        }));
+    }
+    out
+}
+
+impl TenantInner {
+    /// Copy what has to be saved of all Worlds beside the first. `entities` are those of the whole Instance; the ones of
+    /// these Worlds are taken out.
+    pub(crate) fn world_snapshots(&mut self, folder: &Path, entities: &mut Vec<(Dimension, Compound)>) -> Vec<WorldSnapshot> {
+        if self.worlds.more.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::with_capacity(self.worlds.more.len());
+        for i in 0..self.worlds.more.len() {
+            let r = &self.worlds.more[i];
+            let (world, mutations) = (r.world, r.mutations());
+            let new = mutations != r.saved;
+            let blocks = new.then(|| std::array::from_fn(|k| deltas(r.dims[k].as_deref())));
+            let own;
+            (own, *entities) = std::mem::take(entities).into_iter().partition(|(d, _)| d.world == world);
+            let rest = WorldSave {
+                day_time: r.day_time,
+                weather: r.weather,
+                border: r.border,
+                fight: r.fight.clone(),
+                populated: self.populated.save(world),
+                painted: crate::vanilla::cmd_more::keep_painted(r.dims.iter().flatten().map(|w| &**w)),
+                ..Default::default()
+            };
+            out.push(WorldSnapshot { world, folder: folder.join(world.name()), entities: own.into_iter().map(|e| e.1).collect(), blocks, rest });
+            self.worlds.more[i].saved = mutations;
+        }
+        out
+    }
+}
+
+impl WorldSnapshot {
+    /// Write the files, if the World still has its folder. `known` is what is in them already.
+    pub fn write(self, block_entities: &BlockEntitySnapshot, extra: &[((Dimension, BlockPos), String)], known: &mut u64) -> Result<()> {
+        if !self.folder.join(super::config::FILE).is_file() {
+            return Ok(());
+        }
+        if let Some(blocks) = &self.blocks {
+            replace(&self.folder.join(BLOCKS), &pack(blocks)?)?;
+        }
+        let mut save = self.rest;
+        // The order in memory changes from time to time without a reason.
+        save.populated.sort_unstable();
+        save.block_entities = serialize_block_entities(block_entities, self.world);
+        save.entities = self.entities.into_iter().map(|c| to_snbt(&Tag::Compound(c))).collect();
+        let own = extra.iter().filter(|((d, _), _)| d.world == self.world);
+        save.block_entity_extra = own.map(|((d, p), s)| (d.kind as u8, p.x, p.y, p.z, s.clone())).collect();
+        save.block_entity_extra.sort_unstable();
+        let bytes = serde_json::to_vec(&save)?;
+        let sum = xxhash_rust::xxh3::xxh3_64(&bytes);
+        if *known != sum {
+            replace(&self.folder.join(STATE), &bytes)?;
+            *known = sum;
+        }
+        Ok(())
+    }
+}
+
+/// Never leave half a file behind.
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    let temp = path.with_extension("tmp");
+    std::fs::write(&temp, bytes)?;
+    std::fs::rename(&temp, path).or_else(|_| {
+        // Windows refuses while another program looks at the file.
+        std::fs::write(path, bytes)?;
+        std::fs::remove_file(&temp)
+    })
+}
+
+fn pack(blocks: &Blocks) -> Result<Vec<u8>> {
+    let mut z = DeflateEncoder::new(MAGIC.to_vec(), Compression::fast());
+    for list in blocks {
+        z.write_all(&(list.len() as u32).to_le_bytes())?;
+        let mut sorted: Vec<&(BlockPos, u16)> = list.iter().collect();
+        // Next to each other they compress well.
+        sorted.sort_unstable_by_key(|(p, _)| (p.x >> 4, p.z >> 4, p.y, p.z, p.x));
+        let mut raw = Vec::with_capacity(list.len() * 12);
+        for (p, st) in sorted {
+            raw.extend_from_slice(&p.x.to_le_bytes());
+            raw.extend_from_slice(&(p.y as i16).to_le_bytes());
+            raw.extend_from_slice(&p.z.to_le_bytes());
+            raw.extend_from_slice(&st.to_le_bytes());
+        }
+        z.write_all(&raw)?;
+    }
+    z.finish()
+}
+
+fn unpack(bytes: &[u8]) -> Result<Blocks> {
+    let broken = || Error::new(ErrorKind::InvalidData, "it is broken, or from another version");
+    let body = bytes.strip_prefix(MAGIC).ok_or_else(broken)?;
+    let mut raw = Vec::new();
+    DeflateDecoder::new(body).read_to_end(&mut raw)?;
+    let mut rest = raw.as_slice();
+    let mut out = Blocks::default();
+    for list in &mut out {
+        let (count, more) = rest.split_first_chunk::<4>().ok_or_else(broken)?;
+        let count = u32::from_le_bytes(*count) as usize;
+        let (entries, more) = more.split_at_checked(count.checked_mul(12).ok_or_else(broken)?).ok_or_else(broken)?;
+        rest = more;
+        list.reserve(count);
+        for e in entries.chunks_exact(12) {
+            let int = |i: usize| i32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]);
+            let short = |i: usize| u16::from_le_bytes([e[i], e[i + 1]]);
+            list.push((BlockPos::new(int(0), i32::from(short(4) as i16), int(6)), short(10)));
+        }
+    }
+    Ok(out)
+}
+
+/// Read what [`WorldSnapshot::write`] wrote. A World nobody was in yet has nothing.
+pub fn read(folder: &Path) -> std::result::Result<(Option<WorldSave>, Blocks), String> {
+    let open = |name: &str| match std::fs::read(folder.join(name)) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", folder.join(name).display())),
+    };
+    let bad = |name: &str, e: String| format!("{}: {e}", folder.join(name).display());
+    let state = open(STATE)?.map(|b| serde_json::from_slice(&b)).transpose().map_err(|e| bad(STATE, e.to_string()))?;
+    let blocks = open(BLOCKS)?.map(|b| unpack(&b)).transpose().map_err(|e| bad(BLOCKS, e.to_string()))?;
+    Ok((state, blocks.unwrap_or_default()))
+}
+
+/// The same place in a World of any name.
+pub fn there(world: World, kind: u8) -> Dimension {
+    world.dimension(DimensionKind::from_u8(kind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_come_back() {
+        let blocks: Blocks = [
+            (0..5000).map(|i| (BlockPos::new(i - 2500, i % 384 - 64, -i * 7), (i % 9000) as u16)).collect(),
+            Vec::new(),
+            vec![(BlockPos::new(-29_999_999, 255, 29_999_999), 27_000)],
+        ];
+        let packed = pack(&blocks).unwrap();
+        let back = unpack(&packed).unwrap();
+        for (a, b) in blocks.iter().zip(&back) {
+            let sorted = |l: &Vec<(BlockPos, u16)>| {
+                let mut l: Vec<_> = l.iter().map(|(p, s)| (p.x, p.y, p.z, *s)).collect();
+                l.sort_unstable();
+                l
+            };
+            assert_eq!(sorted(a), sorted(b));
+        }
+        assert!(unpack(&packed[..packed.len() - 9]).is_err() && unpack(b"something else entirely").is_err());
+    }
+}

@@ -9,7 +9,7 @@ use crate::blocks;
 use crate::section::{ChunkSection, SectionInterner};
 use crate::source::{BaseChunk, Heightmaps, LevelType, WorldSource};
 use crate::wire::{self, ChunkView};
-use crate::{ChunkPos, Dimension};
+use crate::{ChunkPos, Dimension, DimensionKind};
 use atomic_protocol::types::BlockPos;
 use bytes::Bytes;
 use dashmap::DashMap;
@@ -254,8 +254,8 @@ pub struct TenantWorld {
 }
 
 impl crate::lighting::LitWorld for TenantWorld {
-    fn dim(&self) -> Dimension {
-        self.dimension
+    fn dim(&self) -> DimensionKind {
+        self.dimension.kind
     }
 
     fn state(&self, p: BlockPos) -> u16 {
@@ -273,20 +273,26 @@ impl crate::lighting::LitWorld for TenantWorld {
 
 impl TenantWorld {
     pub fn new(seed: u64) -> Self {
-        Self::new_in_dimension(Dimension::Overworld, seed)
+        Self::new_in_dimension(DimensionKind::Overworld, seed)
     }
 
     /// Superflat overworld (tests and `level-type=flat`).
     pub fn flat(seed: u64) -> Self {
-        Self::with_source(WorldSource::get(Dimension::Overworld, seed, LevelType::Flat))
+        Self::with_source(WorldSource::get(DimensionKind::Overworld, seed, LevelType::Flat))
     }
 
-    pub fn new_in_dimension(dimension: Dimension, seed: u64) -> Self {
+    pub fn new_in_dimension(dimension: DimensionKind, seed: u64) -> Self {
         Self::with_source(WorldSource::get(dimension, seed, LevelType::Normal))
     }
 
+    /// A dimension of the first World.
     pub fn with_source(source: Arc<WorldSource>) -> Self {
-        let (dimension, seed) = (source.dim, source.seed);
+        Self::at(source.dim.into(), source)
+    }
+
+    pub fn at(dimension: Dimension, source: Arc<WorldSource>) -> Self {
+        debug_assert_eq!(dimension.kind, source.dim);
+        let seed = source.seed;
         Self {
             dimension,
             seed,
@@ -313,7 +319,7 @@ impl TenantWorld {
             touched_sections: FxHashMap::default(),
             env: LevelEnv::default(),
             loot: Arc::new(crate::loot::Sequences::new(seed as i64, &[])),
-            rng: seed ^ 0x9E37_79B9_7F4A_7C15 ^ ((dimension as u64) << 56),
+            rng: seed ^ 0x9E37_79B9_7F4A_7C15 ^ ((dimension.kind as u64) << 56),
         }
     }
 
@@ -670,7 +676,7 @@ impl TenantWorld {
             let own = self.sections(c);
             let all: Vec<Vec<Arc<ChunkSection>>> =
                 near.iter().map(|n| if self.is_ready(*n) { self.sections(*n) } else { own.clone() }).collect();
-            let light = ChunkLight::compute(self.dimension, &std::array::from_fn(|i| all[i].as_slice()), &[]);
+            let light = ChunkLight::compute(self.dimension.kind, &std::array::from_fn(|i| all[i].as_slice()), &[]);
             self.lit.insert(c, Arc::new(light));
         }
         self.settled.insert(c);
@@ -710,7 +716,7 @@ impl TenantWorld {
     /// Sky and block light at a place, as of the last update.
     pub fn light_at(&self, p: BlockPos) -> (u8, u8) {
         let y = p.y - self.dimension.min_y() + 16;
-        let sky = if self.dimension == Dimension::Overworld { 15 } else { 0 };
+        let sky = if self.dimension.is_overworld() { 15 } else { 0 };
         if y < 0 {
             return (0, 0);
         }
@@ -893,7 +899,10 @@ impl TenantWorld {
             }
         }
 
-        self.dirty_deltas.push((pos, new_state));
+        // The rest is saved as a whole.
+        if self.dimension == Dimension::OVERWORLD {
+            self.dirty_deltas.push((pos, new_state));
+        }
         self.total_mutations += 1;
         self.update_top(cpos, pos, new_state);
         Some(old)
@@ -1180,7 +1189,7 @@ impl TenantWorld {
     fn check_light(&mut self, c: ChunkPos, file: std::ffi::OsString) {
         use std::io::Write;
         let all: Vec<Vec<Arc<ChunkSection>>> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z))).map(|n| self.sections(n)).collect();
-        let want = ChunkLight::compute(self.dimension, &std::array::from_fn(|i| all[i].as_slice()), &[]);
+        let want = ChunkLight::compute(self.dimension.kind, &std::array::from_fn(|i| all[i].as_slice()), &[]);
         let have = self.chunk_light(c);
         let mut bad = Vec::new();
         for l in 0..want.sky.len() {
@@ -1274,7 +1283,7 @@ pub fn encode_chunk_from_snapshot(
     wire::encode_chunk(&view, compression)
 }
 
-type WireKey = (Dimension, u64, LevelType, i32, i32);
+type WireKey = (DimensionKind, u64, LevelType, u64, i32, i32);
 
 /// Bounded global cache of pre-encoded unmodified chunk packets.
 pub struct SharedChunkWireCache {
@@ -1295,7 +1304,7 @@ impl SharedChunkWireCache {
     }
 
     pub fn get_or_encode_unmodified(&self, source: &WorldSource, pos: ChunkPos, compression: Option<usize>) -> Bytes {
-        let key = (source.dim, source.seed, source.level, pos.x, pos.z);
+        let key = (source.dim, source.seed, source.level, source.map_id(), pos.x, pos.z);
         if let Some(hit) = self.map.get(&key) {
             self.hits.fetch_add(1, Ordering::Relaxed);
             return hit.value().clone();

@@ -3,7 +3,7 @@
 //! A world hands over a snapshot while it is locked, so snapshots arrive in the order they were
 //! taken. Only the newest one of a world waits; whoever needs the file calls [`Saver::settle`].
 
-use crate::survival_persist::{save_survival_state, SurvivalSnapshot};
+use crate::survival_persist::SurvivalSnapshot;
 use parking_lot::{Condvar, Mutex};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
@@ -19,10 +19,25 @@ pub struct SaveJob {
 }
 
 impl SaveJob {
-    fn write(self) {
+    fn write(self, known: &Mutex<FxHashMap<PathBuf, u64>>, failed: &Mutex<FxHashSet<PathBuf>>) {
         let host = self.host.clone();
-        let write = AssertUnwindSafe(|| save_survival_state(&self.data_dir, &self.host, &self.snapshot.into_save()));
-        match catch_unwind(write) {
+        let all: Vec<PathBuf> = self.snapshot.more_worlds.iter().filter(|w| w.blocks.is_some()).map(|w| w.folder.clone()).collect();
+        let write = AssertUnwindSafe(|| {
+            // Only one thread writes for an Instance, so what it knows of its folders can go with it.
+            let folders: Vec<PathBuf> = self.snapshot.more_worlds.iter().map(|w| w.folder.clone()).collect();
+            let mut own: FxHashMap<PathBuf, u64> = {
+                let mut all = known.lock();
+                folders.into_iter().filter_map(|f| all.remove_entry(&f)).collect()
+            };
+            let done = self.snapshot.write(&self.data_dir, &self.host, &mut own);
+            known.lock().extend(own);
+            done
+        });
+        let result = catch_unwind(write);
+        if !matches!(result, Ok(Ok(()))) {
+            failed.lock().extend(all);
+        }
+        match result {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::error!("Could not save {host}: {error}"),
             Err(_) => tracing::error!("Could not save {host}: the snapshot is broken"),
@@ -43,11 +58,24 @@ struct Queue {
 pub struct Saver {
     queue: Mutex<Queue>,
     changed: Condvar,
+    /// What the files of Worlds have in them, so that those nobody was in are not written again.
+    known: Mutex<FxHashMap<PathBuf, u64>>,
+    /// Worlds whose changed blocks did not get into their files.
+    failed: Mutex<FxHashSet<PathBuf>>,
 }
 
 impl Saver {
     pub fn submit(&self, tenant: u64, job: SaveJob) {
+        let mut job = job;
         let mut q = self.queue.lock();
+        if let Some(old) = q.waiting.get_mut(&tenant) {
+            // Changed blocks are only handed over once.
+            for w in &mut old.snapshot.more_worlds {
+                if let Some(new) = job.snapshot.more_worlds.iter_mut().find(|n| n.folder == w.folder && n.blocks.is_none()) {
+                    new.blocks = w.blocks.take();
+                }
+            }
+        }
         let replaced = q.waiting.insert(tenant, job);
         if replaced.is_none() {
             q.order.push_back(tenant);
@@ -67,9 +95,19 @@ impl Saver {
         let Some(job) = q.waiting.remove(&tenant) else { return };
         q.writing.insert(tenant);
         drop(q);
-        job.write();
+        job.write(&self.known, &self.failed);
         self.queue.lock().writing.remove(&tenant);
         self.changed.notify_all();
+    }
+
+    /// Whether the changed blocks of a World have to be handed over again.
+    pub fn take_failed(&self, folder: &std::path::Path) -> bool {
+        self.failed.lock().remove(folder)
+    }
+
+    /// The files of this folder are from somewhere else now.
+    pub fn forget(&self, folder: &std::path::Path) {
+        self.known.lock().remove(folder);
     }
 
     /// Returns once everything submitted so far is in its file.
@@ -128,6 +166,39 @@ impl Drop for SaveThread {
 mod tests {
     use super::*;
     use crate::survival_persist::load_survival_state;
+
+    #[test]
+    fn changed_blocks_of_a_world_are_not_lost_on_the_way() {
+        use crate::worlds::save::{WorldSave, WorldSnapshot, read};
+        use atomic_protocol::types::BlockPos;
+        use atomic_world::World;
+        let dir = std::env::temp_dir().join(format!("atomic-saver-{}", uuid::Uuid::new_v4()));
+        let folder = dir.join("farms");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("world.toml"), "type = \"flat\"").unwrap();
+        let saver = Saver::default();
+        let submit = |blocks: Option<u16>, day_time: i64| {
+            let blocks = blocks.map(|st| [vec![(BlockPos::new(1, 2, 3), st)], Vec::new(), Vec::new()]);
+            let rest = WorldSave { day_time, ..WorldSave::default() };
+            let world = WorldSnapshot { world: World::named("farms"), folder: folder.clone(), entities: Vec::new(), blocks, rest };
+            let snapshot = SurvivalSnapshot { more_worlds: vec![world], ..SurvivalSnapshot::default() };
+            saver.submit(1, SaveJob { data_dir: dir.clone(), host: "w".into(), snapshot });
+        };
+        // The second one replaces the first before it was written, and has no new blocks.
+        submit(Some(7), 1);
+        submit(None, 2);
+        saver.settle(1);
+        let (save, blocks) = read(&folder).unwrap();
+        assert_eq!((save.unwrap().day_time, blocks[0].as_slice()), (2, &[(BlockPos::new(1, 2, 3), 7)][..]));
+        assert!(!saver.take_failed(&folder));
+        // Something is in the way of the file.
+        std::fs::remove_file(folder.join("blocks.dat")).unwrap();
+        std::fs::create_dir(folder.join("blocks.dat")).unwrap();
+        submit(Some(8), 3);
+        saver.settle(1);
+        assert!(saver.take_failed(&folder) && !saver.take_failed(&folder));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn the_newest_snapshot_is_the_one_in_the_file() {

@@ -1024,7 +1024,7 @@ fn dig_position(c: &mut Cx) -> Option<BlockPos> {
         let Some(p) = c.land_pos(10 + 2 * i, 3) else { continue };
         let q = block_of(p);
         let q = BlockPos::new(q.x, q.y - 1, q.z);
-        if c.g.state.in_border(q) && can_dig(c, q) {
+        if c.g.in_border(c.dim, q) && can_dig(c, q) {
             return Some(q);
         }
     }
@@ -1493,7 +1493,7 @@ pub fn shot(c: &mut Cx, b: &mut Own) -> Option<bool> {
             let Some(id) = c.br().who(Mem::Item) else { return Some(false) };
             let p = c.pos();
             let near = c.g.dropped_items.iter().find(|i| i.entity_id == id).is_some_and(|i| {
-                (i.x - p[0]).powi(2) + (i.y - p[1]).powi(2) + (i.z - p[2]).powi(2) < *far * *far && c.g.state.in_border(block_of([i.x, i.y, i.z]))
+                (i.x - p[0]).powi(2) + (i.y - p[1]).powi(2) + (i.z - p[2]).powi(2) < *far * *far && c.g.in_border(c.dim, block_of([i.x, i.y, i.z]))
             });
             if !near || c.m().worn(0).is_empty() {
                 return Some(false);
@@ -1677,7 +1677,7 @@ pub fn start(c: &mut Cx, b: &mut Own) {
             let griefs = c.mob_griefing();
             let found = c.closest(|c, e| {
                 let n = atomic_data::entity_def(e.kind).map_or("", |d| d.name);
-                n != "goat" && (griefs || n != "armor_stand") && c.g.state.box_in_border(&e.bb()) && e.vulnerable_player() && !e.invulnerable
+                n != "goat" && (griefs || n != "armor_stand") && c.g.box_in_border(c.dim, &e.bb()) && e.vulnerable_player() && !e.invulnerable
             });
             *target = 0;
             if let Some(e) = found {

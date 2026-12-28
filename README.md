@@ -23,6 +23,7 @@ These numbers come from the full suite at [checkpoint `b760ef1`](https://github.
 
 ## Features
 
+- **[Worlds](docs/worlds.md).** Any number in an Instance: normal, flat or empty, from a schematic (`.schem`, `.litematic`, `.schematic`, `.nbt`) or an imported vanilla world, each with its own rules, difficulty, time and weather.
 - **Standalone and Network layouts.** Run one server from `server.toml`, or configure multiple isolated Instances behind one listener with `network.toml`. `network reload` applies changes to settings, Services and Instances [while everybody plays](docs/reload.md).
 - **Instance transfers.** Players use `/instance` or `/server` to switch Instances on the same connection. Each Instance has its own worlds, inventory, and saved player positions.
 - **Ranks and permissions.** Built in for every server, with inheritance, scopes, temporary grants, and `/perm why` to explain a decision. [Guide](docs/permissions.md).

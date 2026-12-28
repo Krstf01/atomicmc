@@ -1,6 +1,6 @@
 //! Compare structure layouts with `tools/dumpers/DumpStarts.java`.
 //! Usage: starts_check <dim_seed_cx_cz_n.txt ...>; `ONLY=<structure>` prints the first difference.
-use atomic_world::Dimension;
+use atomic_world::DimensionKind;
 use atomic_world::worldgen::pipeline::Generator;
 use atomic_world::worldgen::structure::defs;
 use atomic_world::worldgen::template::BoundingBox;
@@ -18,9 +18,9 @@ fn main() {
         let stem = std::path::Path::new(&path).file_stem().unwrap().to_string_lossy().into_owned();
         let p: Vec<&str> = stem.split('_').collect();
         let dim = match p[0] {
-            "overworld" => Dimension::Overworld,
-            "nether" => Dimension::TheNether,
-            _ => Dimension::TheEnd,
+            "overworld" => DimensionKind::Overworld,
+            "nether" => DimensionKind::TheNether,
+            _ => DimensionKind::TheEnd,
         };
         let i = |k: usize| p[k].parse::<i32>().unwrap();
         let g = Generator::new(dim, p[1].parse().unwrap());

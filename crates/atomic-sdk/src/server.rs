@@ -24,7 +24,7 @@ pub fn stats() -> Stats {
     ask(&Request::Stats).unwrap_or_default()
 }
 
-/// Where players appear for the first time, in the overworld. `/setworldspawn` can move it. Not known in a
+/// Where players appear for the first time in the first World. `/setworldspawn` can move it. Not known in a
 /// [`job`](crate::App::job).
 pub fn spawn_point() -> Result<BlockPos> {
     ask(&Request::Spawn)

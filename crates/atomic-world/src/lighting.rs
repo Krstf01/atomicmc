@@ -8,7 +8,7 @@ use crate::blocks::AIR;
 use crate::section::ChunkSection;
 use crate::shapes::{covers, face_rects, Rect};
 use crate::vredstone::Dir;
-use crate::{ChunkPos, Dimension};
+use crate::{ChunkPos, DimensionKind};
 use atomic_data::{block_class, state_luminance, state_opacity, BlockClass as C};
 use atomic_protocol::types::{BlockPos, PacketWriter};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -179,13 +179,13 @@ const W: usize = 48;
 
 impl ChunkLight {
     /// Light of a superflat or empty chunk whose neighbours are the same.
-    pub fn compute_alone(dim: Dimension, sections: &[Arc<ChunkSection>]) -> Self {
+    pub fn compute_alone(dim: DimensionKind, sections: &[Arc<ChunkSection>]) -> Self {
         Self::compute(dim, &[sections; 9], &[])
     }
 
     /// Light of the chunk in the middle of 3x3 (x major), with some blocks changed: their column
     /// counted from the first chunk (`[x, z]`), their height above the bottom, and what they are.
-    pub fn compute(dim: Dimension, near: &[&[Arc<ChunkSection>]; 9], changes: &[(usize, usize, usize, u16)]) -> Self {
+    pub fn compute(dim: DimensionKind, near: &[&[Arc<ChunkSection>]; 9], changes: &[(usize, usize, usize, u16)]) -> Self {
         let f = facts();
         let n = near[4].len();
         let min_y = dim.min_y();
@@ -196,7 +196,7 @@ impl ChunkLight {
         // Blocks on top shine into the section above.
         let used = if used == 0 { 0 } else { used + 1 };
         let h = used * 16;
-        let has_sky = dim == Dimension::Overworld;
+        let has_sky = dim == DimensionKind::Overworld;
         let mut states = vec![AIR; W * W * h];
         let mut glow: Vec<(u32, u8)> = Vec::new();
         for (c, sections) in near.iter().enumerate() {
@@ -363,7 +363,7 @@ impl ChunkLight {
 
 /// What the engine needs to know about a world.
 pub trait LitWorld {
-    fn dim(&self) -> Dimension;
+    fn dim(&self) -> DimensionKind;
     fn state(&self, p: BlockPos) -> u16;
     /// Light of a chunk to read; `None` when it is not there.
     fn light(&self, c: ChunkPos) -> Option<&ChunkLight>;
@@ -563,7 +563,7 @@ pub fn update<T: LitWorld>(w: &mut T, places: &FxHashSet<BlockPos>) -> Changed {
     };
     places.iter().for_each(|p| e.check(*p));
     e.run();
-    if dim == Dimension::Overworld {
+    if dim == DimensionKind::Overworld {
         e.sky = true;
         // From the top, so that every column is looked at once with all of its changes.
         let mut l: Vec<BlockPos> = places.iter().copied().collect();
@@ -597,7 +597,7 @@ mod tests {
             .flat_map(|x| (-1..=1).map(move |z| (x, z)))
             .map(|(x, z)| w.sections(ChunkPos::new(c.x + x, c.z + z)))
             .collect();
-        ChunkLight::compute(w.dimension, &std::array::from_fn(|i| s[i].as_slice()), &[])
+        ChunkLight::compute(w.dimension.kind, &std::array::from_fn(|i| s[i].as_slice()), &[])
     }
 
     #[test]

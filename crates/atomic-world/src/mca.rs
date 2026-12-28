@@ -607,12 +607,12 @@ pub fn import_mca_region_into_world(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Dimension;
+    use crate::DimensionKind;
 
     #[test]
     fn anvil_mca_region_export_and_import_roundtrip() {
         let interner = SectionInterner::new();
-        let mut src = TenantWorld::new_in_dimension(Dimension::Overworld, 42);
+        let mut src = TenantWorld::new_in_dimension(DimensionKind::Overworld, 42);
         let gold = atomic_data::default_state_by_name("gold_block").unwrap();
         let diamond = atomic_data::default_state_by_name("diamond_block").unwrap();
         let oak_log_id = atomic_data::block_id_by_name("oak_log").unwrap();
@@ -629,7 +629,7 @@ mod tests {
         assert!(mca.len() >= HEADER_BYTES + SECTOR_BYTES);
         assert_eq!(mca.len() % SECTOR_BYTES, 0);
 
-        let mut dst = TenantWorld::new_in_dimension(Dimension::Overworld, 42);
+        let mut dst = TenantWorld::new_in_dimension(DimensionKind::Overworld, 42);
         assert_ne!(dst.get_block(p1), gold);
         assert_ne!(dst.get_block(p2), diamond);
         assert_ne!(dst.get_block(p3), oak_log_x);

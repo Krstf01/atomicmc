@@ -193,7 +193,7 @@ impl TenantRuntime {
         let Holder::Entity(holder) = l.holder else { return };
         let (dim, at) = match end(g, id) {
             Some(e) => (e.dim, e.pos),
-            None => (end(g, holder).map_or(Dimension::Overworld, |e| e.dim), l.was),
+            None => (end(g, holder).map_or(Dimension::OVERWORLD, |e| e.dim), l.was),
         };
         if drops {
             if let Some(i) = atomic_data::item_id_by_name("lead") {
@@ -392,7 +392,8 @@ impl TenantRuntime {
             }
         }
         let Some(holder) = g.holder_of(id) else { return };
-        let drops = g.gamerules.get_bool(super::gamerules::rule::DO_ENTITY_DROPS);
+        let Some(dim) = end(g, id).map(|e| e.dim) else { return };
+        let drops = g.rules(dim).get_bool(super::gamerules::rule::DO_ENTITY_DROPS);
         let (Some(a), Some(b)) = (end(g, id), end(g, holder)) else {
             return self.unleash(g, id, drops);
         };
