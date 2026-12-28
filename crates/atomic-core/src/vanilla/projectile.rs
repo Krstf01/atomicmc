@@ -702,7 +702,7 @@ impl TenantRuntime {
         let may = if g.players.contains_key(&owner) {
             g.may_interact(owner, dim, pos)
         } else {
-            !g.mobs.iter().any(|m| m.entity_id == owner) || g.gamerules.get_bool(super::gamerules::rule::MOB_GRIEFING)
+            !g.mobs.iter().any(|m| m.entity_id == owner) || g.rules(dim).get_bool(super::gamerules::rule::MOB_GRIEFING)
         };
         match block_class(st) {
             C::TargetBlock => {
