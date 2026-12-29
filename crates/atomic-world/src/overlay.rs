@@ -211,6 +211,8 @@ pub struct TenantWorld {
     /// Base chunks players of this tenant see, so reads near them never wait for the generator.
     pub pinned: FxHashMap<ChunkPos, Arc<BaseChunk>>,
     pub chunks: FxHashMap<ChunkPos, ChunkOverlay>,
+    /// Where chunks tick, and how far around: players, the world spawn, forced chunks.
+    pub ticking: Vec<(ChunkPos, i32)>,
     /// Heightmaps of changed chunks.
     tops: FxHashMap<ChunkPos, Box<Heightmaps>>,
     /// Light of chunks where it is not what was generated.
@@ -298,6 +300,7 @@ impl TenantWorld {
             seed,
             source,
             pinned: FxHashMap::default(),
+            ticking: Vec::new(),
             chunks: FxHashMap::default(),
             tops: FxHashMap::default(),
             lit: FxHashMap::default(),
@@ -762,9 +765,18 @@ impl TenantWorld {
             || self.source.cached(pos).is_some()
     }
 
-    /// Whether whatever is at this place can tick. Asks for the chunk if it is missing.
+    /// Whether whatever is at this place can tick. Asks for the chunk if it is missing and somebody is near: a world
+    /// has things in thousands of chunks, and the players would wait until all of them are there.
     #[inline]
     pub fn awake(&self, x: f64, z: f64) -> bool {
+        let c = ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
+        let near = || self.ticking.iter().any(|(at, r)| (at.x - c.x).abs().max((at.z - c.z).abs()) <= *r);
+        self.pinned.contains_key(&c) || !crate::source::Live::is_on() || self.is_ready(c) || near() && self.source.request(c).is_some()
+    }
+
+    /// The same for callers that know that the chunk is needed.
+    #[inline]
+    pub fn awake_or_ask(&self, x: f64, z: f64) -> bool {
         let c = ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
         self.pinned.contains_key(&c) || !crate::source::Live::is_on() || self.is_ready(c) || self.source.request(c).is_some()
     }
@@ -1348,6 +1360,19 @@ impl SharedChunkWireCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_is_near_somebody_asks_for_terrain() {
+        // A seed of its own: other tests share the terrain of theirs.
+        let mut world = TenantWorld::new(0x0FA2_7E22);
+        let _live = crate::source::Live::enter();
+        assert!(!world.awake(5000.0, 5000.0));
+        world.ticking = vec![(ChunkPos::new(0, 0), 2)];
+        assert!(!world.awake(48.0, 0.0), "three chunks away");
+        assert_eq!(world.source.asked_for(), 0);
+        assert!(!world.awake(47.0, -32.0), "asked for, but not there yet");
+        assert_eq!(world.source.asked_for(), 1);
+    }
 
     #[test]
     fn sparse_to_materialized_cow_and_gravity() {

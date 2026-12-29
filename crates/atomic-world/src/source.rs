@@ -846,6 +846,12 @@ impl WorldSource {
         None
     }
 
+    /// Chunks that are being generated in the background, or wait for it.
+    #[cfg(test)]
+    pub(crate) fn asked_for(&self) -> usize {
+        self.in_flight.lock().len()
+    }
+
     /// Generate several chunks in parallel and wait for them.
     pub fn chunks(&self, list: &[ChunkPos]) -> Vec<Arc<BaseChunk>> {
         use rayon::prelude::*;

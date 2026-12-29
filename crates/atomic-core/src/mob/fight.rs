@@ -220,7 +220,7 @@ impl TenantRuntime {
         let fountain_ready = fountain_chunks_ready(w);
         let mut loaded = fountain_ready;
         for x in -8..=8 {
-            loaded &= w.awake((x * 16) as f64, 128.0);
+            loaded &= w.awake_or_ask((x * 16) as f64, 128.0);
         }
         if fountain_ready && !f.checked_legacy_fountain {
             self.repair_legacy_fountain(g, &mut f, interner);
