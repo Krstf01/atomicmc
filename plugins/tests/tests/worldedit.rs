@@ -212,6 +212,45 @@ fn everything_does_something() {
     }
 }
 
+/// What once stopped the game, and even the whole server.
+#[test]
+fn bad_formulas_only_fail() {
+    let server = start();
+    let alice = alice(&server);
+    ask(&server, &alice, "//pos1 0,150,0", "First");
+    ask(&server, &alice, "//pos2 28,178,28", "Second");
+    ask(&server, &alice, "//set stone", "blocks changed");
+    let begun = std::time::Instant::now();
+    for c in ["//g stone while(1){}", "//set =while(1){}", "//replace =while(1){} dirt", "//deform while(1){}"] {
+        alice.command(c);
+        let mut heard = Vec::new();
+        while !heard.iter().any(|m: &String| m.contains("takes too long")) {
+            let tick = std::time::Instant::now();
+            server.tick(1);
+            assert!(tick.elapsed().as_millis() < 1000, "{c} holds the game up for {:?}", tick.elapsed());
+            assert!(begun.elapsed().as_secs() < 30, "no answer to {c}, but {heard:?}");
+            heard.extend(alice.messages().into_iter().map(|m| m.text));
+        }
+    }
+    is(&server, at(0, 150, 0), "stone");
+    // The selection is still there, and nothing waits behind.
+    for c in [format!("//g dirt x{}", "+x".repeat(8000)), format!("//set =1{}", "!".repeat(8000))] {
+        alice.command(&c);
+        let begun = std::time::Instant::now();
+        // They take their time, and that is fine.
+        let mut heard = Vec::new();
+        while !heard.iter().any(|m: &String| m.contains("blocks changed")) {
+            heard.extend(alice.messages().into_iter().map(|m| m.text.chars().take(200).collect()));
+            assert!(begun.elapsed().as_secs() < 20, "no answer to {}, but {heard:?}", &c[..10]);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            server.tick(1);
+        }
+    }
+    is(&server, at(0, 150, 0), "stone");
+    ask(&server, &alice, "//undo 3", "ndo");
+    is(&server, at(0, 150, 0), "air");
+}
+
 #[test]
 fn limits_and_masks_hold() {
     let config = json!({ "limit": 1000, "max_radius": 20 });

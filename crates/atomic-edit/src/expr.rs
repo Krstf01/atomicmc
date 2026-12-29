@@ -2,7 +2,54 @@
 //! like in Java.
 
 use crate::noise;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+/// How long the formulas of one edit may take together.
+const TIME: Duration = Duration::from_secs(10);
+/// And how much longer for every block, so that a large region alone is no reason to fail.
+const PER_BLOCK: Duration = Duration::from_nanos(200);
+/// How often a loop may go round for one block.
+const ROUNDS: u32 = 100_000;
+
+/// Watches how long all formulas of an edit take. Once they are late they give nothing any more, so that the edit
+/// comes to an end soon.
+#[derive(Debug, Default)]
+pub struct Clock {
+    began: OnceLock<Instant>,
+    blocks: AtomicU64,
+    late: AtomicBool,
+}
+
+impl Clock {
+    pub fn is_late(&self) -> bool {
+        self.late.load(Ordering::Relaxed)
+    }
+
+    /// Look at the time.
+    fn look(&self) -> bool {
+        let blocks = self.blocks.load(Ordering::Relaxed).min(u32::MAX.into()) as u32;
+        if self.began.get_or_init(Instant::now).elapsed() > TIME + PER_BLOCK * blocks {
+            self.late.store(true, Ordering::Relaxed);
+        }
+        self.is_late()
+    }
+
+    /// Look at the time now and then, before a formula is worked out.
+    fn over(&self, blocks: u64) -> bool {
+        thread_local! {
+            static COUNT: Cell<u8> = const { Cell::new(0) };
+        }
+        let n = COUNT.get().wrapping_add(1);
+        COUNT.set(n);
+        if n % 64 == 0 {
+            self.blocks.fetch_add(64 * blocks, Ordering::Relaxed);
+        }
+        if n % 64 == 0 || self.began.get().is_none() { self.look() } else { self.is_late() }
+    }
+}
 
 /// What a formula can ask the world.
 pub trait Ask {
@@ -43,8 +90,11 @@ enum Node {
     Neg(Box<Node>),
     Not(Box<Node>),
     Bits(Box<Node>),
-    Factorial(Box<Node>),
+    /// So many times.
+    Factorial(Box<Node>, usize),
     Two(Op, Box<Node>, Box<Node>),
+    /// `a + b - c` and so on from the left. A tree of them would get as deep as the formula is long.
+    Chain(Box<Node>, Vec<(Op, Node)>),
     Pick(Box<Node>, Box<Node>, Box<Node>),
     Set(usize, Box<Node>),
     /// The new value counts, or the old one.
@@ -94,6 +144,7 @@ pub struct Expression {
     body: Node,
     slots: usize,
     seed: u64,
+    clock: Arc<Clock>,
     /// Whether [`Expression::row`] can work it out.
     even: bool,
 }
@@ -107,9 +158,8 @@ impl Node {
         match self {
             Node::Num(_) | Node::Var(_) => true,
             Node::Neg(a) | Node::Not(a) | Node::One(_, a) => a.even(free),
-            // What comes second is left out at times.
-            Node::Two(Op::And | Op::Or, a, b) => a.even(free) && b.even(false),
-            Node::Two(op, a, b) => !matches!(op, Op::Shl | Op::Shr) && a.even(free) && b.even(free),
+            Node::Two(op, a, b) => a.even(free) && b.even_after(*op, free),
+            Node::Chain(a, l) => a.even(free) && l.iter().all(|(op, b)| b.even_after(*op, free)),
             Node::Pick(c, a, b) => c.even(free) && a.even(false) && b.even(false),
             Node::Set(_, a) => free && a.even(free),
             Node::Step(..) => free,
@@ -118,6 +168,15 @@ impl Node {
                 l.len() <= 8 && l.iter().all(|n| n.even(free))
             }
             _ => false,
+        }
+    }
+
+    fn even_after(&self, op: Op, free: bool) -> bool {
+        match op {
+            // What comes second is left out at times.
+            Op::And | Op::Or => self.even(false),
+            Op::Shl | Op::Shr => false,
+            _ => self.even(free),
         }
     }
 
@@ -134,29 +193,9 @@ impl Node {
                 if let (Op::Pow, Node::Num(2.0)) = (op, &**b) {
                     return a.map(|v| v * v);
                 }
-                let b = b.row(vars);
-                let with = |f: &dyn Fn(f64, f64) -> f64| -> Row { std::array::from_fn(|i| f(a[i], b[i])) };
-                match op {
-                    // Written out, so that they become vector instructions.
-                    Op::Add => std::array::from_fn(|i| a[i] + b[i]),
-                    Op::Sub => std::array::from_fn(|i| a[i] - b[i]),
-                    Op::Mul => std::array::from_fn(|i| a[i] * b[i]),
-                    Op::Div => std::array::from_fn(|i| a[i] / b[i]),
-                    Op::Lt => std::array::from_fn(|i| truth(a[i] < b[i])),
-                    Op::Gt => std::array::from_fn(|i| truth(a[i] > b[i])),
-                    Op::Le => std::array::from_fn(|i| truth(a[i] <= b[i])),
-                    Op::Ge => std::array::from_fn(|i| truth(a[i] >= b[i])),
-                    Op::Rem => with(&|a, b| a % b),
-                    Op::Pow => with(&|a, b| if b == 2.0 { a * a } else { a.powf(b) }),
-                    Op::Eq => with(&|a, b| truth(a == b)),
-                    Op::Ne => with(&|a, b| truth(a != b)),
-                    Op::Near => with(&|a, b| truth((a - b).abs() < 1e-7)),
-                    Op::And => with(&|a, b| truth(!(a <= 0.0) && b > 0.0)),
-                    Op::Or => with(&|a, b| truth(a > 0.0 || b > 0.0)),
-                    Op::Xor => with(&|a, b| truth((a > 0.0) != (b > 0.0))),
-                    Op::Shl | Op::Shr => a,
-                }
+                op.row(&a, &b.row(vars))
             }
+            Node::Chain(a, l) => l.iter().fold(a.row(vars), |a, (op, b)| op.row(&a, &b.row(vars))),
             Node::Pick(c, a, b) => {
                 let (c, a, b) = (c.row(vars), a.row(vars), b.row(vars));
                 std::array::from_fn(|i| if c[i] > 0.0 { a[i] } else { b[i] })
@@ -187,7 +226,71 @@ impl Node {
     }
 }
 
+impl Op {
+    fn one(self, a: f64, b: f64) -> f64 {
+        match self {
+            Op::Add => a + b,
+            Op::Sub => a - b,
+            Op::Mul => a * b,
+            Op::Div => a / b,
+            Op::Rem => a % b,
+            Op::Pow if b == 2.0 => a * a,
+            Op::Pow => a.powf(b),
+            Op::Lt => truth(a < b),
+            Op::Gt => truth(a > b),
+            Op::Le => truth(a <= b),
+            Op::Ge => truth(a >= b),
+            Op::Eq => truth(a == b),
+            Op::Ne => truth(a != b),
+            Op::Near => truth((a - b).abs() < 1e-7),
+            // The first one has been looked at, see `decided`.
+            Op::And | Op::Or => truth(b > 0.0),
+            Op::Xor => truth((a > 0.0) != (b > 0.0)),
+            Op::Shl => (a as i64).wrapping_shl(b as u32) as f64,
+            Op::Shr => (a as i64).wrapping_shr(b as u32) as f64,
+        }
+    }
+
+    /// What comes out whatever the second number is.
+    fn decided(self, a: f64) -> Option<f64> {
+        match self {
+            Op::And if a <= 0.0 => Some(0.0),
+            Op::Or if a > 0.0 => Some(1.0),
+            _ => None,
+        }
+    }
+
+    fn row(self, a: &Row, b: &Row) -> Row {
+        let with = |f: &dyn Fn(f64, f64) -> f64| -> Row { std::array::from_fn(|i| f(a[i], b[i])) };
+        match self {
+            // Written out, so that they become vector instructions.
+            Op::Add => std::array::from_fn(|i| a[i] + b[i]),
+            Op::Sub => std::array::from_fn(|i| a[i] - b[i]),
+            Op::Mul => std::array::from_fn(|i| a[i] * b[i]),
+            Op::Div => std::array::from_fn(|i| a[i] / b[i]),
+            Op::Lt => std::array::from_fn(|i| truth(a[i] < b[i])),
+            Op::Gt => std::array::from_fn(|i| truth(a[i] > b[i])),
+            Op::Le => std::array::from_fn(|i| truth(a[i] <= b[i])),
+            Op::Ge => std::array::from_fn(|i| truth(a[i] >= b[i])),
+            Op::Rem => with(&|a, b| a % b),
+            Op::Pow => with(&|a, b| if b == 2.0 { a * a } else { a.powf(b) }),
+            Op::Eq => with(&|a, b| truth(a == b)),
+            Op::Ne => with(&|a, b| truth(a != b)),
+            Op::Near => with(&|a, b| truth((a - b).abs() < 1e-7)),
+            Op::And => with(&|a, b| truth(!(a <= 0.0) && b > 0.0)),
+            Op::Or => with(&|a, b| truth(a > 0.0 || b > 0.0)),
+            Op::Xor => with(&|a, b| truth((a > 0.0) != (b > 0.0))),
+            Op::Shl | Op::Shr => *a,
+        }
+    }
+}
+
+fn factorial(v: f64) -> f64 {
+    (2..=(v.clamp(0.0, 171.0) as u32)).fold(1.0, |a, v| a * f64::from(v))
+}
+
 struct Run<'a> {
+    clock: &'a Clock,
     vars: &'a mut [f64],
     ask: &'a dyn Ask,
     rng: noise::Rng,
@@ -205,37 +308,36 @@ impl Run<'_> {
             Node::Var(i) => self.vars[*i],
             Node::Two(op, a, b) => {
                 let a = self.eval(a)?;
-                match op {
-                    Op::And if a <= 0.0 => return Ok(0.0),
-                    Op::Or if a > 0.0 => return Ok(1.0),
-                    _ => {}
+                match op.decided(a) {
+                    Some(v) => v,
+                    None => op.one(a, self.eval(b)?),
                 }
-                let b = self.eval(b)?;
-                match op {
-                    Op::Add => a + b,
-                    Op::Sub => a - b,
-                    Op::Mul => a * b,
-                    Op::Div => a / b,
-                    Op::Rem => a % b,
-                    Op::Pow if b == 2.0 => a * a,
-                    Op::Pow => a.powf(b),
-                    Op::Lt => truth(a < b),
-                    Op::Gt => truth(a > b),
-                    Op::Le => truth(a <= b),
-                    Op::Ge => truth(a >= b),
-                    Op::Eq => truth(a == b),
-                    Op::Ne => truth(a != b),
-                    Op::Near => truth((a - b).abs() < 1e-7),
-                    Op::And | Op::Or => truth(b > 0.0),
-                    Op::Xor => truth((a > 0.0) != (b > 0.0)),
-                    Op::Shl => (a as i64).wrapping_shl(b as u32) as f64,
-                    Op::Shr => (a as i64).wrapping_shr(b as u32) as f64,
+            }
+            Node::Chain(a, l) => {
+                let mut a = self.eval(a)?;
+                for (op, b) in l {
+                    a = match op.decided(a) {
+                        Some(v) => v,
+                        None => op.one(a, self.eval(b)?),
+                    };
                 }
+                a
             }
             Node::Neg(a) => -self.eval(a)?,
             Node::Not(a) => truth(self.eval(a)? <= 0.0),
             Node::Bits(a) => !(self.eval(a)? as i64) as f64,
-            Node::Factorial(a) => (2..=(self.eval(a)?.clamp(0.0, 171.0) as u32)).fold(1.0, |a, v| a * f64::from(v)),
+            Node::Factorial(a, times) => {
+                let mut v = self.eval(a)?;
+                for _ in 0..*times {
+                    let next = factorial(v);
+                    // It soon stays the same.
+                    if next == v {
+                        break;
+                    }
+                    v = next;
+                }
+                v
+            }
             Node::One(f, a) => f(self.eval(a)?),
             Node::Pick(c, a, b) => {
                 if self.eval(c)? > 0.0 {
@@ -266,6 +368,11 @@ impl Run<'_> {
                 loop {
                     self.left -= 1;
                     if self.left == 0 {
+                        // One block without an end is enough to know.
+                        self.clock.late.store(true, Ordering::Relaxed);
+                        return Err(Stop::Late);
+                    }
+                    if self.left.is_multiple_of(256) && self.clock.look() {
                         return Err(Stop::Late);
                     }
                     if !go && self.eval(check)? <= 0.0 {
@@ -334,7 +441,7 @@ impl Expression {
             return Err(format!("{:?} does not belong there", p.t[p.i]));
         }
         let even = body.even(true);
-        Ok(Self { body, slots: p.names.len(), seed: 0, even })
+        Ok(Self { body, slots: p.names.len(), seed: 0, clock: Arc::default(), even })
     }
 
     pub fn seeded(mut self, seed: u64) -> Self {
@@ -342,10 +449,19 @@ impl Expression {
         self
     }
 
+    /// Share the time with the other formulas of an edit.
+    pub fn timed(mut self, clock: &Arc<Clock>) -> Self {
+        self.clock = clock.clone();
+        self
+    }
+
     /// Like [`run`](Self::run) for sixteen of each variable. `None` if this formula needs it one by one.
     pub fn row<const N: usize>(&self, first: &mut [Row; N]) -> Option<Row> {
         if !self.even {
             return None;
+        }
+        if self.clock.over(16) {
+            return Some([0.0; 16]);
         }
         thread_local! {
             static VARS: RefCell<Vec<Row>> = const { RefCell::new(Vec::new()) };
@@ -362,6 +478,9 @@ impl Expression {
 
     /// Give the first variables these values and get them back as the formula left them. `None` if it takes too long.
     pub fn run<const N: usize>(&self, first: &mut [f64; N], ask: &dyn Ask) -> Option<f64> {
+        if self.clock.over(1) {
+            return None;
+        }
         thread_local! {
             static VARS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
         }
@@ -372,7 +491,7 @@ impl Expression {
             own.extend_from_slice(first);
             own.resize(self.slots.max(N), 0.0);
             let seed = first.iter().fold(self.seed, |a, v| noise::mix(a ^ v.to_bits()));
-            let mut run = Run { vars: &mut own, ask, rng: noise::Rng::new(seed), left: 100_000 };
+            let mut run = Run { vars: &mut own, ask, rng: noise::Rng::new(seed), left: ROUNDS, clock: &self.clock };
             let v = match run.eval(&self.body) {
                 Ok(v) | Err(Stop::Value(v)) => Some(v),
                 Err(Stop::Late) => None,
@@ -631,12 +750,19 @@ impl Parse {
             &[("*", Op::Mul), ("/", Op::Div), ("%", Op::Rem)],
         ];
         let Some(ops) = LEVELS.get(level) else { return self.one() };
-        let mut a = self.two(level + 1)?;
+        let a = self.two(level + 1)?;
+        let mut l = Vec::new();
         while let Some((_, op)) = ops.iter().find(|(s, _)| self.sign(s)) {
-            let b = self.two(level + 1)?;
-            a = Node::Two(*op, a.into(), b.into());
+            l.push((*op, self.two(level + 1)?));
         }
-        Ok(a)
+        Ok(match l.len() {
+            0 => a,
+            1 => {
+                let (op, b) = l.remove(0);
+                Node::Two(op, a.into(), b.into())
+            }
+            _ => Node::Chain(a.into(), l),
+        })
     }
 
     fn one(&mut self) -> Result<Node, String> {
@@ -654,8 +780,12 @@ impl Parse {
             Node::Bits(self.one()?.into())
         } else {
             let mut a = self.atom()?;
+            let mut times = 0;
             while self.sign("!") {
-                a = Node::Factorial(a.into());
+                times += 1;
+            }
+            if times > 0 {
+                a = Node::Factorial(a.into(), times);
             }
             if self.sign("^") || self.sign("**") { Node::Two(Op::Pow, a.into(), self.one()?.into()) } else { a }
         };
@@ -850,5 +980,41 @@ mod tests {
         }
         assert!(Expression::parse("while(1){}", &[]).unwrap().run(&mut [0.0], &()).is_none());
         assert!(Expression::parse(&"(".repeat(9000), &[]).is_err());
+    }
+
+    #[test]
+    fn long_formulas_are_not_deep() {
+        // As much room as the threads that work edits out have, and a debug build takes more of it than a release.
+        let small = std::thread::Builder::new().stack_size(2 << 20);
+        let work = || {
+            for (text, v) in [
+                (format!("x{}", "+x".repeat(8000)), 24_003.0),
+                (format!("x{}", "*1".repeat(8000)), 3.0),
+                (format!("0{}", "||x".repeat(5000)), 1.0),
+                (format!("x{}", "!".repeat(16_000)), f64::INFINITY),
+                (format!("y-x{}", "-1+1".repeat(4000)), 1.0),
+            ] {
+                let e = Expression::parse(&text, &["x", "y"]).unwrap();
+                assert_eq!(e.clone().run(&mut [3.0, 4.0], &()), Some(v), "{}", &text[..8]);
+                if let Some(row) = e.row(&mut [[3.0; 16], [4.0; 16]]) {
+                    assert_eq!(row, [v; 16], "{}", &text[..8]);
+                }
+            }
+            for text in ["-", "!", "~", "(", "2^", "sin(", "x?", "if(1)", "while(0)", "{", "x=", "if(0)1;else "] {
+                assert!(Expression::parse(&text.repeat(16_000 / text.len()), &["x"]).is_err(), "{text}");
+            }
+        };
+        small.spawn(work).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn late_formulas_stop_all_others_of_the_edit() {
+        let clock = Arc::default();
+        let of = |t: &str| Expression::parse(t, &["x"]).unwrap().timed(&clock);
+        let (endless, fine) = (of("while(1){}"), of("x+1"));
+        assert_eq!(fine.run(&mut [1.0], &()), Some(2.0));
+        assert_eq!(endless.run(&mut [1.0], &()), None);
+        assert!(clock.is_late());
+        assert_eq!(fine.run(&mut [1.0], &()), None);
     }
 }

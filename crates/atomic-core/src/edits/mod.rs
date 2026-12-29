@@ -22,6 +22,7 @@ use atomic_world::{ChunkPos, Dimension};
 use place::{Placing, Step};
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
@@ -33,6 +34,8 @@ const TIME: Duration = Duration::from_millis(12);
 const GRACE: Duration = Duration::from_millis(8);
 /// Edits that look at fewer blocks are worked out within the tick.
 const AT_ONCE: u64 = 40_000;
+/// The answer when the server made a mistake.
+const BROKEN: &str = "Something went wrong within the server";
 /// How many edits of a session can be undone.
 const STEPS: usize = 64;
 /// Memory for the edits of all sessions of an Instance that can be undone.
@@ -46,7 +49,9 @@ pub(crate) fn pool() -> &'static rayon::ThreadPool {
     POOL.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(2, |n| n.get());
         let name = |i| format!("atomic-edit-{i}");
-        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(name).build().expect("edit pool")
+        // Without a handler, the whole server would end. Whoever waits for the answer sees that none comes.
+        let failed = |_| tracing::error!("An edit failed within the server");
+        rayon::ThreadPoolBuilder::new().num_threads(n).thread_name(name).panic_handler(failed).build().expect("edit pool")
     })
 }
 
@@ -182,7 +187,7 @@ impl Task {
             world,
             action: &self.edit.action,
             mask: self.edit.mask.as_deref(),
-            parser: Parser { region: self.region.clone(), clipboard: self.clipboard.clone(), seed: self.seed, numbered: Some(numbered) },
+            parser: Parser { region: self.region.clone(), clipboard: self.clipboard.clone(), seed: self.seed, numbered: Some(numbered), clock: Arc::default() },
             region: self.region.clone(),
             image: &image,
             seed: self.seed,
@@ -201,6 +206,28 @@ impl Task {
         let done = Done { step: (!step.is_empty()).then_some(step), reply, clipboard, found };
         drop_later(input.world);
         Ok(done)
+    }
+}
+
+/// Whether an edit can take long although it looks at few blocks, so that no tick may do it: there is something to
+/// generate, it does the same many times over, or a formula says how long it takes.
+fn takes_long(e: &Edit) -> bool {
+    fn calculates(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::String(s) => atomic_edit::may_calculate(s),
+            serde_json::Value::Array(l) => l.iter().any(calculates),
+            serde_json::Value::Object(o) => o.values().any(calculates),
+            _ => false,
+        }
+    }
+    match &e.action {
+        Action::Regenerate { .. } | Action::Forest { .. } | Action::Plant { .. } | Action::Caves { .. } => true,
+        Action::Generate { .. } | Action::GenerateBiome { .. } | Action::Deform { .. } => true,
+        Action::Line { .. } | Action::Ore { .. } | Action::Smooth { .. } => true,
+        a => {
+            e.mask.as_deref().is_some_and(atomic_edit::may_calculate)
+                || serde_json::to_value(a).map_or(true, |v| calculates(&v))
+        }
     }
 }
 
@@ -307,7 +334,7 @@ impl TenantRuntime {
                         s.now = Some(Now::Working(job, rx));
                         return;
                     }
-                    Err(RecvTimeoutError::Disconnected) => job.back.send(Err(Error::new(ErrorCode::Failed, "Something went wrong within the server"))),
+                    Err(RecvTimeoutError::Disconnected) => job.back.send(Err(Error::new(ErrorCode::Failed, BROKEN))),
                 },
                 Some(Now::Placing(job, mut p, reply, left)) => {
                     if !g.worlds.has(job.dim.world) {
@@ -385,7 +412,7 @@ impl TenantRuntime {
             let mut frozen = Frozen::of(g.world_for_mut(job.dim), area);
             let area = area.meet(frozen.world());
             let (a, b) = area.chunks();
-            let heavy = matches!(job.edit.action, Action::Regenerate { .. } | Action::Forest { .. } | Action::Plant { .. } | Action::Caves { .. });
+            let heavy = takes_long(&job.edit);
             let source = frozen.source.clone();
             small = !heavy
                 && area.volume() <= AT_ONCE
@@ -409,7 +436,8 @@ impl TenantRuntime {
         let root = self.home.as_ref().map(|h| h.layout.root.clone()).unwrap_or_default();
         let task = Task { edit: job.edit.clone(), region, clipboard, world, root, seed: job.edit.seed.unwrap_or_else(rand::random) };
         if small {
-            return self.worked_out(g, name, job, task.run());
+            let done = catch_unwind(AssertUnwindSafe(|| task.run())).unwrap_or_else(|_| Err(BROKEN.into()));
+            return self.worked_out(g, name, job, done);
         }
         let (tx, rx) = channel();
         pool().spawn(move || drop(tx.send(task.run())));

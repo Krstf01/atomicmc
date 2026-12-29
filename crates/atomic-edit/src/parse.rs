@@ -2,7 +2,7 @@
 
 use crate::Result;
 use crate::clip::Clipboard;
-use crate::expr::Expression;
+use crate::expr::{Clock, Expression};
 use crate::mask::{Light, Mask};
 use crate::noise::Kind;
 use crate::pattern::{Pattern, Random, Tone};
@@ -21,6 +21,8 @@ pub struct Parser {
     pub seed: u64,
     /// Blocks by the numbers of 1.12.
     pub numbered: Option<fn(u16, u8) -> u16>,
+    /// For all formulas of the edit.
+    pub clock: Arc<Clock>,
 }
 
 /// Whether a pattern and a mask make sense, as far as that can be told without a region.
@@ -40,10 +42,18 @@ pub fn check(pattern: Option<&str>, mask: Option<&str>, numbered: fn(u16, u8) ->
         clipboard: Some(Arc::new(some)),
         seed: 0,
         numbered: Some(numbered),
+        clock: Arc::default(),
     };
     pattern.map(|t| p.pattern(t)).transpose()?;
     mask.map(|t| p.mask(t)).transpose()?;
     Ok(())
+}
+
+/// Whether there may be a formula in a pattern or a mask, which can take long for every block. Properties of blocks
+/// are none: in `oak_log[axis=x]` something stands before the sign.
+pub fn may_calculate(text: &str) -> bool {
+    let bare = |(i, _): (usize, &str)| !text[..i].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+    text.contains("expression") || text.match_indices('=').any(bare)
 }
 
 /// Split where a character is not in brackets or quotes.
@@ -201,7 +211,11 @@ impl Parser {
                     self.seed ^ 0x51,
                 ));
             }
-            '=' => return Ok(Mask::Formula(Arc::new(Expression::parse(rest, &["x", "y", "z"])?.seeded(self.seed)))),
+            '=' => {
+                return Ok(Mask::Formula(Arc::new(
+                    Expression::parse(rest, &["x", "y", "z"])?.seeded(self.seed).timed(&self.clock),
+                )));
+            }
             '$' => {
                 let one =
                     |n: &str| atomic_world::world_map::biome_by_name(n).ok_or_else(|| format!("There is no biome {n}"));
@@ -439,7 +453,11 @@ impl Parser {
                     (0..atomic_data::state_count() as u16).filter(|s| state_to_block_id(*s) == id).collect(),
                 );
             }
-            '=' => return Ok(Pattern::Formula(Arc::new(Expression::parse(rest, &["x", "y", "z"])?.seeded(self.seed)))),
+            '=' => {
+                return Ok(Pattern::Formula(Arc::new(
+                    Expression::parse(rest, &["x", "y", "z"])?.seeded(self.seed).timed(&self.clock),
+                )));
+            }
             '(' => return self.pattern_in(rest.strip_suffix(')').ok_or("There is a ) missing")?, deep + 1),
             '^' => {
                 if let Some(p) = rest.strip_prefix('[') {
@@ -572,6 +590,16 @@ fn split_nbt(t: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::noise::Rng;
+
+    #[test]
+    fn finds_formulas() {
+        for t in ["=x", " =x", "\n=x", "50%=x,stone", "stone,=x", "#mask[=x][stone][dirt]", "#expression[x]", "!=x"] {
+            assert!(may_calculate(t), "{t:?}");
+        }
+        for t in ["stone", "oak_log[axis=x]", "^[waterlogged=true]", "50%stone,##logs"] {
+            assert!(!may_calculate(t), "{t:?}");
+        }
+    }
 
     #[test]
     fn masks_and_patterns() {
