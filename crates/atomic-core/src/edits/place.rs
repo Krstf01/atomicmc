@@ -364,10 +364,15 @@ impl TenantRuntime {
                 gone.push((v, c));
             }
         }
+        // There can be thousands of these, so all of them go at once. The others keep their order: TNT needs it.
+        let ids: FxHashSet<i32> = gone.iter().map(|(v, _)| v.eid).collect();
+        g.mobs.retain(|e| !ids.contains(&e.entity_id));
+        g.primed_tnts.retain(|e| !ids.contains(&e.entity_id));
+        g.dropped_items.retain(|e| !ids.contains(&e.entity_id));
+        g.xp_orbs.retain(|e| !ids.contains(&e.entity_id));
         for (v, _) in &gone {
-            match v.kind {
-                EntityKind::Mob => g.mobs.retain(|m| m.entity_id != v.eid),
-                _ => self.discard_entity_locked(g, v),
+            if !matches!(v.kind, EntityKind::Mob | EntityKind::Tnt | EntityKind::Item | EntityKind::XpOrb) {
+                self.discard_entity_locked(g, v);
             }
         }
         for e in std::mem::take(&mut s.spawn) {

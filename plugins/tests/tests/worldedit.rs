@@ -254,6 +254,27 @@ fn bad_formulas_only_fail() {
     is(&server, at(0, 150, 0), "air");
 }
 
+/// Thousands may be there, and what is left explodes in the order it was lit.
+#[test]
+fn lit_tnt_goes_and_comes_back() {
+    let server = start();
+    let alice = alice(&server);
+    let there = |what: &str| server.run(HERE, &format!("execute if entity @e[type=tnt,{what}]"));
+    for i in 0..1000 {
+        let place = format!("{} 200 {}", i % 10, i / 10 % 10);
+        assert!(
+            server.run(HERE, &format!("summon tnt {place} {{fuse:9000s,NoGravity:1b,explosion_power:{}f}}", 1 + i % 7))
+        );
+    }
+    assert!(server.run(HERE, "summon tnt 60 200 0 {fuse:9000s,NoGravity:1b,Tags:[far]}"));
+    ask(&server, &alice, "remove tnt 30", "1000 entities are gone");
+    assert!(!there("distance=..30,x=0,y=200,z=0") && there("tag=far"));
+    ask(&server, &alice, "//undo", "undone");
+    assert!(there("distance=..30,x=0,y=200,z=0,nbt={explosion_power:7f}"));
+    assert!(!there("nbt={fuse:80s}"), "the fuse is not a new one");
+    ask(&server, &alice, "remove tnt 30", "1000 entities are gone");
+}
+
 #[test]
 fn limits_and_masks_hold() {
     let config = json!({ "limit": 1000, "max_radius": 20 });
