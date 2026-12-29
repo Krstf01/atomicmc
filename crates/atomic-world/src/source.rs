@@ -871,11 +871,16 @@ impl WorldSource {
 
     /// Generate those of many chunks that are neither in memory nor on disk, and wait for them.
     pub fn make(&self, chunks: impl IntoIterator<Item = (i32, i32)>) {
-        /// Side of the areas made in one go. Their chunks share most of the work, which has to fit the caches.
+        /// Side of the areas made in one go. Small, because others who ask for a chunk wait for one.
         const AREA: i32 = 8;
-        let mut areas = BTreeMap::<(i32, i32), Vec<ChunkPos>>::new();
+        /// Areas are made in blocks of this many chunks. A chunk looks at the terrain up to 7 chunks
+        /// away, which is made only once while a whole block fits the caches, see [`Generator::roomy`].
+        const BLOCK: i32 = 32;
+        let _roomy = self.generator().map(|g| g.roomy());
+        let mut areas = BTreeMap::<[i32; 4], Vec<ChunkPos>>::new();
         for (x, z) in chunks {
-            areas.entry((x.div_euclid(AREA), z.div_euclid(AREA))).or_default().push(ChunkPos::new(x, z));
+            let at = [x.div_euclid(BLOCK), z.div_euclid(BLOCK), x.div_euclid(AREA), z.div_euclid(AREA)];
+            areas.entry(at).or_default().push(ChunkPos::new(x, z));
         }
         for area in areas.values() {
             self.chunks(area);
