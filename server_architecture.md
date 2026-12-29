@@ -52,7 +52,7 @@ friends/
 ├── scripts/
 │   └── welcome.sk
 ├── state/                       # Ranks, player data, and durable plugin data
-└── logs/
+└── logs/                        # `latest.log`, and those of before
 ```
 
 ### Network server
@@ -122,7 +122,10 @@ my-network/
 │   └── bedwars/
 │       └── arena-1042/              # Disposable Instance created from lighthouse
 └── logs/
-    └── atomic-server.log
+    ├── latest.log                  # Everything
+    ├── 2026-12-29-1.log.gz         # From before
+    └── instances/                  # Once more, for one Instance each
+        └── survival/main/latest.log
 ```
 
 `service.toml` chooses how the Service directs players to its Instances. Built-in policies can select a fixed Instance, pick randomly, or choose the Instance with the fewest players. A config can also name a routing handler registered by a plugin. `instance.toml` holds the settings and extension enablement for an individual gameplay runtime. AtomicMC owns the on-disk World and Dimension format beneath `worlds/`.
@@ -143,7 +146,7 @@ Type `op YourMinecraftName` into the console to become an admin of the whole Net
 
 Set `spawn_protection` under `[gameplay]` to keep players from changing blocks within that many blocks of the Overworld spawn, unless they have the [permission](docs/permissions.md) `minecraft.gamemaster`. The default is `0`, which turns it off. The [spawn-protection plugin](docs/plugins.md) also guards against explosions and has a permission of its own.
 
-Every command that players run and everything they say in the chat goes into the console and `logs/atomic-server.log`, with the name of the player and the Instance. This includes private messages such as `/msg`. Set `log_commands = false` or `log_chat = false` under `[gameplay]` to leave them out.
+Every command that players run and everything they say in the chat goes into the console and the [log](docs/logs.md), with the name of the player and the Instance. This includes private messages such as `/msg`. Set `log_commands = false` or `log_chat = false` under `[gameplay]` to leave them out.
 
 Stop the server before upgrading. Use `atomic-server upgrade --preview` to see the migration target and `atomic-server upgrade` to apply it. The upgrade creates `survival/main`, moves the existing worlds and extension folders, and saves the original settings in `state/standalone-server.toml`. Ranks and permissions stay as they are. If the upgrade is interrupted, run the same command again. The stable `storage_id` identifies the Instance's player and world records. The server writes one into every `instance.toml` that has none. Keep it when renaming a Service or Instance, and remove the line from a copied `instance.toml` so that the copy gets its own. Back up `state/` and the Instance's `worlds/` together.
 

@@ -88,7 +88,7 @@ fn work(queue: &Weak<Queue>) {
             None => Err(gone("The plugin is gone")),
         };
         if let Err(e) = &result {
-            tracing::error!("[{}] job {} for {}: {e}", task.plugin, task.name, task.place.address());
+            tracing::error!(instance = task.place.address(), "[{}] job {}: {e}", task.plugin, task.name);
         }
         task.back.send(result);
     }

@@ -133,12 +133,12 @@ Permissions: `tpsbar.use`, and `tpsbar.others` for the bar of somebody else. The
 
 ## When something goes wrong
 
-Messages of plugins are in the log (`logs/atomic-server.log`) with the name of the plugin and the Instance.
+Messages of plugins are in the [log](logs.md) with the name of the plugin and the Instance.
 
 | The log says | What to do |
 | --- | --- |
 | `crashed during ...` | A mistake in the plugin. It starts again by itself. Send the lines below the message to its author. |
-| `is off in ...` | It crashed three times within a minute. It stays off there until `plugins reload`. **What it protected is not protected meanwhile.** |
+| `is off` | It crashed three times within a minute. It stays off in that Instance until `plugins reload`. **What it protected is not protected meanwhile.** |
 | `took ... ms` | The game stood still that long because of this plugin. Tell its author. |
 | `may not touch money` | Add the plugin to `wallets` of `economy`. |
 

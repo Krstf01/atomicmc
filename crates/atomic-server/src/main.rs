@@ -1,6 +1,7 @@
 mod api;
 mod console;
 mod layout;
+mod log;
 mod migrate;
 mod plugin;
 mod test_host;
@@ -165,8 +166,6 @@ fn main() {
 }
 
 fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
-    use tracing_subscriber::fmt::writer::MakeWriterExt;
-
     let has_layout = args.root.join("server.toml").try_exists()?
         || args.root.join("network.toml").try_exists()?
         || args.root.join("state/upgrade-in-progress").try_exists()?;
@@ -234,23 +233,21 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     // Instances of a Network have limits of their own, which can change while the server runs.
     let max_view_distance = if managed.is_some() { 32 } else { args.view_distance.unwrap_or(4) };
 
-    let logging = tracing_subscriber::fmt().with_env_filter(
-        tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| "atomic_server=info,atomic_core=info".into()),
-    );
-    if !legacy {
-        let file =
-            std::fs::OpenOptions::new().create(true).append(true).open(args.root.join("logs/atomic-server.log"))?;
-        logging.with_ansi(false).with_writer(std::io::stdout.and(std::sync::Mutex::new(file))).init();
-    } else {
-        logging.init();
-    }
+    let _log = match &managed {
+        Some(loaded) => Some(log::start(&args.root.join("logs"), loaded.logs, loaded.network)?),
+        None => {
+            let lines = log::Lines { time: true };
+            tracing_subscriber::fmt().with_env_filter(log::filter()).event_format(lines).init();
+            None
+        }
+    };
     let topology = managed
         .map(|mut loaded| {
             adjust(&mut loaded);
             loaded.open(&args.root, adjust)
         })
-        .transpose()?;
+        .transpose()
+        .inspect_err(|e| log::only_in_file(tracing::Level::ERROR, "atomic_server", &format!("Could not start: {e}")))?;
 
     let boot_t0 = Instant::now();
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -361,9 +358,14 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
                 let stdin = std::io::stdin();
                 for line in stdin.lock().lines() {
                     let Ok(line) = line else { break };
-                    let said = console::run(&hv_console, line.trim());
-                    said.lines.iter().for_each(|line| println!("{line}"));
+                    let line = line.trim();
+                    if !line.is_empty() {
+                        log::only_in_file(tracing::Level::INFO, "console", &format!("> {line}"));
+                    }
+                    let said = console::run(&hv_console, line);
+                    said.lines.iter().for_each(|line| log::answer(line));
                     if said.stop {
+                        log::flush();
                         std::process::exit(0);
                     }
                 }

@@ -70,7 +70,7 @@ fn worlds(hv: &Hypervisor, line: &str) -> Vec<String> {
     let Some(place) = place else { return vec![format!("There is no Instance {}", address.unwrap_or_default())] };
     // It may have to wake up for this, and falls asleep again by itself.
     let Some((tenant, _awake)) = hv.wake_for_join(&place.id) else { return vec![format!("{} cannot be opened", place.address())] };
-    tenant.console_world(line, std::sync::Arc::new(|said: &str| println!("{said}")))
+    tenant.console_world(line, std::sync::Arc::new(|said: &str| crate::log::answer(said)))
 }
 
 fn list(hv: &Hypervisor) -> Vec<String> {
@@ -110,11 +110,11 @@ pub fn run(hv: &Hypervisor, line: &str) -> Said {
         ["network", ..] => vec!["Usage: network reload [--preview]".into()],
         ["list"] => list(hv),
         ["save-all", ..] => {
-            println!("Saving the game (this may take a moment!)");
+            crate::log::answer("Saving the game (this may take a moment!)");
             vec![format!("Saved the game ({} region files)", hv.save_all_vanilla())]
         }
         ["stop"] => {
-            println!("Stopping the server");
+            crate::log::answer("Stopping the server");
             // The region files of `save-all` are for other programs, and can take minutes in a large world.
             hv.stop();
             stop = true;
