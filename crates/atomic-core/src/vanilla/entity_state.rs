@@ -441,7 +441,11 @@ impl TenantInner {
                 c.put("Item", Tag::Compound(item_nbt(&i.item)));
             }
             EntityKind::Tnt => {
-                let Some(t) = self.primed_tnts.iter().find(|t| t.entity_id == e.eid) else { return };
+                // Lit TNT is nearly always in the order of its ids. There can be hundreds of thousands, and
+                // saving asks for each of them.
+                let l = &self.primed_tnts;
+                let at = l.binary_search_by_key(&e.eid, |t| t.entity_id).ok().or_else(|| l.iter().position(|t| t.entity_id == e.eid));
+                let Some(t) = at.map(|i| &l[i]) else { return };
                 moving(c, [t.vx, t.vy, t.vz], t.on_ground);
                 c.put("fall_distance", Tag::Double(t.fall_distance));
                 c.put("fuse", Tag::Short(t.fuse_ticks as i16));

@@ -207,6 +207,43 @@ class WorldsTest(layout.ServerTest):
         said = self.console("network reload", "Nothing changed")
         self.assertIn("world.toml", said)
 
+    def test_things_come_back_and_all_go_with_kill(self):
+        admin = self.begin()
+        here = {
+            "tnt": [f"summon tnt {x} -60 20 {{fuse:{5000 + 1000 * x},NoGravity:1b}}" for x in range(5)],
+            "pig": ["summon oak_boat 8 -60 20 {Passengers:[{id:pig,NoAI:1b}]}"],
+            "oak_boat": [],
+            "item": ['summon item 10 -60 20 {Item:{id:"minecraft:apple",count:3}}'],
+            "arrow": ["summon arrow 12 -60 20"],
+            "falling_block": ["summon falling_block 14 -50 20 {NoGravity:1b,Time:1}"],
+            "armor_stand": ["summon armor_stand 16 -60 20"],
+        }
+        self.command(admin, "gamemode creative", "gamemode.success")
+        for line in itertools.chain(*here.values()):
+            self.command(admin, line, "commands.summon.success")
+        counts = {f"minecraft:{kind}": max(1, len(lines)) for kind, lines in here.items()}
+
+        def shown(c):
+            kinds = [e["type"] for e in c.entities.values()]
+            return {k: kinds.count(k) for k in counts}
+
+        self.wait(admin, lambda c: shown(c) == counts, "Everything is there")
+        self.stop()
+        self.start()
+        admin = self.connect()
+        self.wait(admin, lambda c: shown(c) == counts, "Everything is there again")
+        for x in range(5):
+            # Each has its own fuse and not that of another one.
+            admin.clear_capture()
+            admin.send_command(f"execute positioned {x + .5} -60 20.5 run data get entity @e[type=tnt,sort=nearest,limit=1] fuse")
+            self.wait(admin, lambda c: any("commands.data.entity.query" in m for m in c.chat_log), "Fuse")
+            fuse = int("".join(ch for ch in admin.chat_log[-1].rsplit(" ", 1)[-1] if ch.isdigit()))
+            self.assertTrue(4000 + 1000 * x < fuse < 5000 + 1000 * x, admin.chat_log)
+        self.command(admin, "execute as @e[type=pig] on vehicle if entity @s[type=oak_boat]", "commands.execute.conditional.pass")
+        self.command(admin, "kill @e[type=!player]", "commands.kill.success.multiple")
+        self.wait(admin, lambda c: not any(shown(c)[k] for k in counts if k != "minecraft:item"), "Everything is gone")
+        self.command(admin, "execute if entity @e[type=!player,type=!item]", "commands.execute.conditional.fail")
+
     def test_damage_rules_are_those_of_the_world(self):
         admin = self.begin()
         self.make("world create farms flat", "farms")
