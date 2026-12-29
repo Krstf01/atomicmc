@@ -36,6 +36,23 @@ def _sc_persist_player_vitals_xp_effects(ctx: ScenarioContext) -> None:
     ctx.record_check("speed_effect_persisted", "minecraft:speed" in ctx.bot.active_effects, kind="exact")
 
 
+def _sc_persist_flying(ctx: ScenarioContext) -> None:
+    """Who flies in creative still does after a restart; survival takes it away."""
+    name = ctx.bot.username
+    query = f"data get entity {name} abilities.flying"
+    flying = {}
+    for mode in ("creative", "survival"):
+        ctx.cmd("gamemode creative " + name)
+        ctx.bot.send_abilities(flying=True)
+        ctx.step_ticks(4)
+        ctx.cmd(f"gamemode {mode} {name}")
+        ctx.step_ticks(2)
+        ctx.restart_and_reconnect()
+        ctx.step_ticks(2)
+        flying[mode] = {"client": ctx.bot.abilities & 2 != 0, "server": ctx.cmd(query)}
+    ctx.record_check("flying_after_restart", flying, kind="exact")
+
+
 def _sc_persist_placed_blocks_and_states(ctx: ScenarioContext) -> None:
     """Placed directional blocks (stairs, slab, redstone repeater, waterlogged slab) survive restart."""
     ctx.setblock(2, 0, 0, "oak_stairs[facing=east,half=top,shape=straight]")
@@ -127,6 +144,7 @@ def get_scenarios() -> list[Scenario]:
     return [
         Scenario(id="persist_player_inventory", category="persistence", description="Player inventory & item components survive restart", run_fn=_sc_persist_player_inventory_and_components, needs_fresh_server=True),
         Scenario(id="persist_player_vitals_xp_effects", category="persistence", description="Player HP, XP, and active effects survive restart", run_fn=_sc_persist_player_vitals_xp_effects, needs_fresh_server=True),
+        Scenario(id="persist_flying", category="persistence", description="Flying in creative survives restart", run_fn=_sc_persist_flying, needs_fresh_server=True),
         Scenario(id="persist_placed_blocks", category="persistence", description="Placed block states survive restart", run_fn=_sc_persist_placed_blocks_and_states, needs_fresh_server=True),
         Scenario(id="persist_block_entities", category="persistence", description="Chest, furnace, and sign block entities survive restart", run_fn=_sc_persist_block_entities_chest_furnace_sign, needs_fresh_server=True),
         Scenario(id="persist_entities_nbt", category="persistence", description="Summoned mob health & custom name survive restart", run_fn=_sc_persist_entities_nbt_and_health, needs_fresh_server=True),

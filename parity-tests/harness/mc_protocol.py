@@ -58,6 +58,7 @@ CB_CONTAINER_SET_DATA = 0x13
 CB_CONTAINER_SET_SLOT = 0x14
 CB_DAMAGE_EVENT = 0x19
 CB_DISGUISED_CHAT = 0x1D
+CB_PLAYER_ABILITIES = 0x39
 CB_PLAYER_CHAT = 0x3A
 CB_ENTITY_EVENT = 0x1E
 CB_ENTITY_POSITION_SYNC = 0x1F
@@ -125,6 +126,7 @@ SB_MOVE_PLAYER_POS_ROT = 0x1E
 SB_MOVE_PLAYER_ROT = 0x1F
 SB_MOVE_PLAYER_STATUS_ONLY = 0x20
 SB_MOVE_VEHICLE = 0x21
+SB_PLAYER_ABILITIES = 0x27
 SB_PLAYER_ACTION = 0x28
 SB_PLAYER_COMMAND = 0x29
 SB_PLAYER_INPUT = 0x2A
@@ -728,6 +730,7 @@ class ProtocolClient:
         # Counters as the server last told them, `type:name`.
         self.stats: dict[str, int] = {}
         self.held_slot = 0
+        self.abilities = 0
         self.touched_rules: set[str] = set()
         self._seq: int = 1
         self._closed: bool = False
@@ -1119,6 +1122,8 @@ class ProtocolClient:
             elif pid == CB_SET_HELD_SLOT:
                 self.held_slot = PacketReader(payload).read_varint()
                 self._emit("held_slot", slot=self.held_slot)
+            elif pid == CB_PLAYER_ABILITIES:
+                self.abilities = payload[0]
             elif pid == CB_SET_HEALTH:
                 r = PacketReader(payload)
                 self.health = r.read_f32()
@@ -1685,6 +1690,9 @@ class ProtocolClient:
     def send_player_command(self, action: int, jump_boost: int = 0) -> None:
         body = pack_varint(self.entity_id) + pack_varint(action) + pack_varint(jump_boost)
         self._send_packet(SB_PLAYER_COMMAND, body)
+
+    def send_abilities(self, flying: bool) -> None:
+        self._send_packet(SB_PLAYER_ABILITIES, b"\x02" if flying else b"\x00")
 
     def send_player_input(self, flags: int) -> None:
         self._send_packet(SB_PLAYER_INPUT, struct.pack(">B", flags))

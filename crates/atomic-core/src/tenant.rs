@@ -655,7 +655,7 @@ impl TenantInner {
         let offline = self.offline_survival.iter().filter(|(uuid, _)| !online.contains(*uuid)).map(|(_, p)| Arc::clone(p));
         let players = offline
             .chain(self.players.values().map(|p| {
-                Arc::new(build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned, p.shoulders.as_deref()))
+                Arc::new(build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned, p.shoulders.as_deref(), p.flying))
             }))
             .collect();
         let old = |w: Option<&TenantWorld>| crate::worlds::save::deltas(w).into_iter().map(|(p, st)| (p.x, p.y, p.z, st)).collect();
@@ -1007,6 +1007,7 @@ impl TenantRuntime {
         let mut restored_respawn = None;
         let mut warned = crate::vanilla::sculk::Warned::default();
         let mut shoulders = None;
+        let mut flew = false;
         let mut restored_tags = Vec::new();
         let mut adv = crate::vanilla::advancements::Progress::default();
 
@@ -1036,6 +1037,7 @@ impl TenantRuntime {
             restored_tags = sv.tags.clone();
             adv = crate::vanilla::advancements::Progress::load(&sv.advancements, &sv.recipes);
             adv.seen_credits = sv.seen_credits;
+            flew = sv.flying;
             warned = sv.warned;
             shoulders = crate::vanilla::shoulders::Shoulders::load(&sv.shoulders);
             adv.stats = crate::vanilla::stats::Stats::load(&sv.stats);
@@ -1129,7 +1131,8 @@ impl TenantRuntime {
                 prev_gamemode: -1,
                 camera: None,
                 locator: None,
-                flying: gamemode == 3,
+                // GameType.updatePlayerAbilities: only creative leaves it as it was.
+                flying: gamemode == 3 || gamemode == 1 && flew,
                 client,
                 properties,
                 sent: Default::default(),
@@ -1323,6 +1326,7 @@ impl TenantRuntime {
                 &removed.adv,
                 removed.warned,
                 removed.shoulders.as_deref(),
+                removed.flying,
             )),
         );
 
