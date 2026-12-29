@@ -93,6 +93,9 @@ struct Gameplay {
     tab_format_bottom: String,
     /// Everybody who joins comes in at the spawn, not only new players.
     always_spawn_on_join: bool,
+    /// What players run and say goes into the log.
+    log_commands: bool,
+    log_chat: bool,
     /// Where new players come in. `/setspawn` writes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     spawn: Option<SpawnTable>,
@@ -122,6 +125,8 @@ impl Default for Gameplay {
             tab_format_top: String::new(),
             tab_format_bottom: String::new(),
             always_spawn_on_join: false,
+            log_commands: true,
+            log_chat: true,
             spawn: None,
             operators: None,
         }
@@ -151,6 +156,8 @@ impl Gameplay {
             tab_top: Format::tab("tab_format_top", &self.tab_format_top)?,
             tab_bottom: Format::tab("tab_format_bottom", &self.tab_format_bottom)?,
             always_spawn_on_join: self.always_spawn_on_join,
+            log_commands: self.log_commands,
+            log_chat: self.log_chat,
             worlds,
             config,
             motd: self.motd,

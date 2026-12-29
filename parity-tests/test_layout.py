@@ -446,6 +446,42 @@ class LayoutTest(ServerTest):
         self.console("network reload", "spawn_protection 16 → 3")
         self.assertEqual([digs(guest, x) for x in (3, 4)], [False, True])
 
+    def test_the_log_has_what_players_run_and_say(self):
+        self.install_network(survival="", lobby="log_commands = false\nlog_chat = false\n")
+        self.start()
+        log = self.root / "logs/atomic-server.log"
+
+        def logged(line):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if any(l.endswith(line) for l in log.read_text(encoding="utf-8").splitlines()):
+                    return
+                time.sleep(0.02)
+            self.fail(f"{line!r} is not in the log")
+
+        player = self.connect("Player")
+        player.send_chat("Hello there")
+        logged("[survival/main] <Player> Hello there")
+        # Whether it works or not, and never as more than one line.
+        player.send_command("gamemode creative")
+        logged("[survival/main] Player issued server command: /gamemode creative")
+        player.send_command("msg Player one\ntwo")
+        logged("[survival/main] Player issued server command: /msg Player one\\ntwo")
+
+        self.switch(player, "instance lobby", "lobby/main")
+        player.send_command("seed quiet")
+        player.send_chat("Quiet words")
+        self.wait(player, lambda c: any("Quiet words" in m for m in c.chat_log), "The chat in the lobby")
+        config = self.root / "services/lobby/instances/main/instance.toml"
+        config.write_text(config.read_text(encoding="utf-8").replace("log_commands = false", "log_commands = true"), encoding="utf-8")
+        self.console("network reload", "log_commands off → on")
+        player.send_chat("Quiet again")
+        player.send_command("seed loud")
+        logged("[lobby/main] Player issued server command: /seed loud")
+        text = log.read_text(encoding="utf-8")
+        for quiet in ("seed quiet", "Quiet words", "Quiet again"):
+            self.assertNotIn(quiet, text)
+
     def test_the_network_has_a_message_of_its_own(self):
         self.install_network(survival='motd = "Entry"\n', lobby="")
         self.start()

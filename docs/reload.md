@@ -27,7 +27,7 @@ If you only work on a plugin, `plugins reload` is enough. See [Running plugins](
 | Change | While the server runs? |
 | --- | --- |
 | `motd`, `max_players`, `difficulty`, `whitelist`, `pvp`, `spawn_monsters`, `spawn_animals`, `allow_nether`, `spawn_protection`, `view_distance`, `gamemode` | Yes, at once. `gamemode` is for players who join for the first time |
-| `chat_format`, `tab_format_top`, `tab_format_bottom`, `spawn`, `always_spawn_on_join` | Yes, at once |
+| `chat_format`, `tab_format_top`, `tab_format_bottom`, `spawn`, `always_spawn_on_join`, `log_commands`, `log_chat` | Yes, at once |
 | [Worlds](worlds.md) and their `world.toml` | Yes. A folder that is new opens, and one that is gone closes. After another `type` or `seed`, players leave the World and new chunks are different |
 | `hardcore` | Yes. Players see the other hearts when they join again |
 | `entry_service`, `routing`, `private` | Yes, for the next time somebody joins or goes somewhere |
