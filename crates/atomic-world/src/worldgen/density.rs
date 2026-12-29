@@ -6,7 +6,7 @@
 //! positions. Results are bit-identical.
 
 use super::data::{self, f32_of, f64_of, i32_of, strip};
-use super::noise::{BlendedNoise, NormalNoise, SimplexNoise, clamped_map, lerp};
+use super::noise::{clamped_map, lerp, BlendedNoise, NormalNoise, SimplexNoise};
 use super::random::{LegacyRandom, PositionalRandom, RandomSource, Rng};
 use rustc_hash::FxHashMap;
 use serde_json::Value;
@@ -54,74 +54,26 @@ fn map_value(k: MapKind, v: f64) -> f64 {
 #[derive(Debug, Clone)]
 pub enum Node {
     Const(f64),
-    Noise {
-        noise: usize,
-        xz: f64,
-        y: f64,
-    },
+    Noise { noise: usize, xz: f64, y: f64 },
     /// `shift_a` / `shift_b` / `shift`.
-    Shift {
-        noise: usize,
-        kind: u8,
-    },
-    Shifted {
-        sx: NodeId,
-        sy: NodeId,
-        sz: NodeId,
-        xz: f64,
-        y: f64,
-        noise: usize,
-    },
-    Weird {
-        input: NodeId,
-        noise: usize,
-        three_d: bool,
-    },
-    RangeChoice {
-        input: NodeId,
-        min: f64,
-        max: f64,
-        inside: NodeId,
-        outside: NodeId,
-    },
-    Clamp {
-        input: NodeId,
-        min: f64,
-        max: f64,
-    },
-    Map {
-        kind: MapKind,
-        input: NodeId,
-    },
-    AddConst {
-        input: NodeId,
-        c: f64,
-    },
-    MulConst {
-        input: NodeId,
-        c: f64,
-    },
+    Shift { noise: usize, kind: u8 },
+    Shifted { sx: NodeId, sy: NodeId, sz: NodeId, xz: f64, y: f64, noise: usize },
+    Weird { input: NodeId, noise: usize, three_d: bool },
+    RangeChoice { input: NodeId, min: f64, max: f64, inside: NodeId, outside: NodeId },
+    Clamp { input: NodeId, min: f64, max: f64 },
+    Map { kind: MapKind, input: NodeId },
+    AddConst { input: NodeId, c: f64 },
+    MulConst { input: NodeId, c: f64 },
     Add(NodeId, NodeId),
     Mul(NodeId, NodeId),
     Min(NodeId, NodeId),
     Max(NodeId, NodeId),
     Spline(usize),
-    YGradient {
-        from: i32,
-        to: i32,
-        a: f64,
-        b: f64,
-    },
+    YGradient { from: i32, to: i32, a: f64, b: f64 },
     Blended(usize),
     EndIslands,
-    FlatCache {
-        input: NodeId,
-        slot: usize,
-    },
-    Interpolated {
-        input: NodeId,
-        slot: usize,
-    },
+    FlatCache { input: NodeId, slot: usize },
+    Interpolated { input: NodeId, slot: usize },
 }
 
 #[derive(Debug, Clone)]
@@ -173,7 +125,11 @@ impl Spline {
 }
 
 fn linear_extend(c: f32, loc: &[f32], v: f32, der: &[f32], i: usize) -> f32 {
-    if der[i] == 0.0 { v } else { v + der[i] * (c - loc[i]) }
+    if der[i] == 0.0 {
+        v
+    } else {
+        v + der[i] * (c - loc[i])
+    }
 }
 
 /// `EndIslandDensityFunction`.
@@ -348,8 +304,7 @@ impl Builder {
             Node::Map { kind, input } => {
                 let (lo, hi) = r(*input);
                 let (a, b) = (map_value(*kind, lo), map_value(*kind, hi));
-                let range =
-                    if matches!(kind, MapKind::Abs | MapKind::Square) { (lo.max(0.0), a.max(b)) } else { (a, b) };
+                let range = if matches!(kind, MapKind::Abs | MapKind::Square) { (lo.max(0.0), a.max(b)) } else { (a, b) };
                 (range, fl(*input))
             }
             Node::AddConst { input, c } => ((r(*input).0 + c, r(*input).1 + c), fl(*input)),
@@ -425,9 +380,7 @@ impl Builder {
         let ty = strip(v["type"].as_str().expect("density function type"));
         let node = match ty {
             "constant" => Node::Const(f64_of(&v["argument"])),
-            "noise" => {
-                Node::Noise { noise: self.noise(&v["noise"]), xz: f64_of(&v["xz_scale"]), y: f64_of(&v["y_scale"]) }
-            }
+            "noise" => Node::Noise { noise: self.noise(&v["noise"]), xz: f64_of(&v["xz_scale"]), y: f64_of(&v["y_scale"]) },
             "shift_a" => Node::Shift { noise: self.noise(&v["argument"]), kind: 0 },
             "shift_b" => Node::Shift { noise: self.noise(&v["argument"]), kind: 1 },
             "shift" => Node::Shift { noise: self.noise(&v["argument"]), kind: 2 },
@@ -444,13 +397,7 @@ impl Builder {
                 let input = self.build(&v["input"]);
                 let inside = self.build(&v["when_in_range"]);
                 let outside = self.build(&v["when_out_of_range"]);
-                Node::RangeChoice {
-                    input,
-                    min: f64_of(&v["min_inclusive"]),
-                    max: f64_of(&v["max_exclusive"]),
-                    inside,
-                    outside,
-                }
+                Node::RangeChoice { input, min: f64_of(&v["min_inclusive"]), max: f64_of(&v["max_exclusive"]), inside, outside }
             }
             "clamp" => Node::Clamp { input: self.build(&v["input"]), min: f64_of(&v["min"]), max: f64_of(&v["max"]) },
             "abs" => Node::Map { kind: MapKind::Abs, input: self.build(&v["argument"]) },
@@ -862,7 +809,9 @@ impl Graph {
     pub fn point(&self, node: NodeId, x: i32, y: i32, z: i32, flat: &mut FlatCaches) -> f64 {
         match &self.nodes[node as usize] {
             Node::Const(c) => *c,
-            Node::Noise { noise, xz, y: ys } => self.noises[*noise].get(x as f64 * xz, y as f64 * ys, z as f64 * xz),
+            Node::Noise { noise, xz, y: ys } => {
+                self.noises[*noise].get(x as f64 * xz, y as f64 * ys, z as f64 * xz)
+            }
             Node::Shift { noise, kind } => shift(&self.noises[*noise], *kind, x, y, z),
             Node::Shifted { sx, sy, sz, xz, y: ys, noise } => {
                 let a = x as f64 * xz + self.point(*sx, x, y, z, flat);

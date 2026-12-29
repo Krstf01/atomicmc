@@ -108,8 +108,8 @@ pub fn encode_chunk(v: &ChunkView, compression: Option<usize>) -> Bytes {
         w.write_u8(((p.x & 15) << 4 | (p.z & 15)) as u8);
         w.write_i16(p.y as i16);
         w.write_varint(ty as i32);
-        let done =
-            ty == spawner && v.base.and_then(|b| b.block_entity(p)).is_some_and(|b| write_spawner_tag(&mut w, &b.nbt));
+        let done = ty == spawner
+            && v.base.and_then(|b| b.block_entity(p)).is_some_and(|b| write_spawner_tag(&mut w, &b.nbt));
         if !done {
             w.write_u8(0); // no tag
         }

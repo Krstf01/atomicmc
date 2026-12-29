@@ -1,5 +1,5 @@
 //! Feature ordering must match `FeatureSorter.buildFeaturesPerStep` of the reference server.
-use atomic_world::worldgen::biome::{BiomeSource, ParameterList, biome_name};
+use atomic_world::worldgen::biome::{biome_name, BiomeSource, ParameterList};
 use atomic_world::worldgen::feature::features_per_step;
 
 #[test]

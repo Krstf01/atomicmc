@@ -1,6 +1,6 @@
 //! Print reference vs generated blocks of columns. Usage: column <dump> x,z,y0,y1 ...
-use atomic_world::DimensionKind;
 use atomic_world::worldgen::pipeline::Generator;
+use atomic_world::DimensionKind;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -41,14 +41,7 @@ fn main() {
                         }
                     }
                     let got = c.blocks[k];
-                    println!(
-                        "{} {y:4} {} | {} | {} | {}",
-                        if want == got { ' ' } else { '*' },
-                        n(want),
-                        n(got),
-                        n(t.column.get(k)),
-                        by.join(" ")
-                    );
+                    println!("{} {y:4} {} | {} | {} | {}", if want == got { ' ' } else { '*' }, n(want), n(got), n(t.column.get(k)), by.join(" "));
                 }
             }
             at += vol * 2;

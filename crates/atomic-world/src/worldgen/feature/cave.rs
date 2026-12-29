@@ -2,16 +2,16 @@
 //! and monster rooms.
 
 use super::super::data::{block_state, f32_of, f64_of, i32_of, strip};
-use super::super::level::{HeightmapKind, PosSet, Rand, WorldGenLevel, between, empty, off, shuffle, up};
-use super::super::noise::{NormalNoise, clamped_map, floor};
+use super::super::level::{between, empty, off, shuffle, up, HeightmapKind, PosSet, Rand, WorldGenLevel};
+use super::super::noise::{clamped_map, floor, NormalNoise};
 use super::super::providers::{FloatP, IntP};
 use super::super::random::WorldgenRandom;
 use super::config::{BlockSet, Predicate, StateP};
-use super::{Placed, is_water, solid, st};
+use super::{is_water, solid, st, Placed};
 use crate::behavior::{self, can_survive};
 use crate::blocks;
 use crate::placement::{mth_cos, mth_sin};
-use crate::vredstone::{Dir, bname, face_sturdy, flag, prop, rel, set, setb};
+use crate::vredstone::{bname, face_sturdy, flag, prop, rel, set, setb, Dir};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use serde_json::Value;
@@ -450,18 +450,7 @@ impl DripstoneCluster {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn column(
-        &self,
-        l: &mut dyn WorldGenLevel,
-        r: Rand,
-        p: BlockPos,
-        x: i32,
-        z: i32,
-        wet: f32,
-        chance: f64,
-        h: i32,
-        density: f32,
-    ) {
+    fn column(&self, l: &mut dyn WorldGenLevel, r: Rand, p: BlockPos, x: i32, z: i32, wet: f32, chance: f64, h: i32, density: f32) {
         let Some((mut fl, ceil)) = scan(l, p, self.range, open_or_water, |s| !open_or_water(s)) else { return };
         if fl.is_none() && ceil.is_none() {
             return;

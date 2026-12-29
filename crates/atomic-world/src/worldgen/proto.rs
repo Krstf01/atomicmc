@@ -246,11 +246,7 @@ pub struct Column {
 impl Column {
     fn new(p: &Proto) -> Self {
         let section = |b: &[u16]| {
-            if b.iter().all(|s| *s == 0) {
-                no_blocks().clone()
-            } else {
-                Arc::new(<[u16; SECTION_VOLUME]>::try_from(b).unwrap())
-            }
+            if b.iter().all(|s| *s == 0) { no_blocks().clone() } else { Arc::new(<[u16; SECTION_VOLUME]>::try_from(b).unwrap()) }
         };
         Column { sections: p.blocks.chunks_exact(SECTION_VOLUME).map(section).collect(), heights: p.heights }
     }
@@ -303,15 +299,7 @@ pub struct Carved {
 impl Carved {
     pub fn new(p: Proto) -> Self {
         let column = Column::new(&p);
-        Carved {
-            cx: p.cx,
-            cz: p.cz,
-            min_y: p.min_y,
-            column,
-            post_process: p.post_process,
-            fluid_ticks: p.fluid_ticks,
-            block_ticks: p.block_ticks,
-        }
+        Carved { cx: p.cx, cz: p.cz, min_y: p.min_y, column, post_process: p.post_process, fluid_ticks: p.fluid_ticks, block_ticks: p.block_ticks }
     }
 
     /// First free y (`getHeight(kind, x, z) + 1`).

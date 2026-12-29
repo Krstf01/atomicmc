@@ -4,15 +4,15 @@
 use crate::overlay::TenantWorld;
 use crate::source::WorldSource;
 use crate::view::{BlockView, ShapeLevel};
-use crate::vredstone::{self as eng, Cx, UPDATE_LIMIT, bid, tagged};
-use crate::worldgen::biome;
+use crate::vredstone::{self as eng, bid, tagged, Cx, UPDATE_LIMIT};
 use crate::worldgen::feature::Registry;
-use crate::worldgen::level::{HeightmapKind, Rand, WorldGenLevel, between, off};
+use crate::worldgen::level::{between, off, HeightmapKind, Rand, WorldGenLevel};
 use crate::worldgen::proto::{ProtoBlockEntity, ProtoEntity};
 use crate::worldgen::random::{LegacyRandom, RandomSource, Rng};
 use crate::worldgen::structure::{self, Placing};
 use crate::worldgen::template::{self, BoundingBox, Mirror, Rotation, Settings};
-use crate::{ChunkPos, DimensionKind, blocks};
+use crate::worldgen::biome;
+use crate::{blocks, ChunkPos, DimensionKind};
 use atomic_protocol::types::BlockPos;
 use std::sync::Arc;
 
@@ -217,9 +217,7 @@ pub fn grow(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) -> (bool, 
         }
         return (ok, extra);
     }
-    let Some((chance, [mega, mega2, tree, tree2, flower, flower2])) = grower(name) else {
-        return (false, Extra::default());
-    };
+    let Some((chance, [mega, mega2, tree, tree2, flower, flower2])) = grower(name) else { return (false, Extra::default()) };
     let mega = if !mega2.is_empty() && w.rand_f32() < chance { mega2 } else { mega };
     if !mega.is_empty() {
         for i in [0, -1] {
@@ -280,32 +278,14 @@ pub fn place_structure(w: &mut TenantWorld, cx: &mut Cx, name: &str, pos: BlockP
     for z in lo.z >> 4..=hi.z >> 4 {
         for x in lo.x >> 4..=hi.x >> 4 {
             let area = BoundingBox::new(x * 16, y0, z * 16, x * 16 + 15, y1, z * 16 + 15);
-            s.place(&mut Placing {
-                l: &mut l,
-                r: &mut r,
-                area,
-                cx: x,
-                cz: z,
-                pivot: pos,
-                source: g,
-                def,
-                start: (c.x, c.z),
-            });
+            s.place(&mut Placing { l: &mut l, r: &mut r, area, cx: x, cz: z, pivot: pos, source: g, def, start: (c.x, c.z) });
         }
     }
     Some(l.extra)
 }
 
 /// `/place template`
-pub fn place_template(
-    w: &mut TenantWorld,
-    cx: &mut Cx,
-    name: &str,
-    pos: BlockPos,
-    rotation: Rotation,
-    mirror: Mirror,
-    seed: i64,
-) -> Option<Extra> {
+pub fn place_template(w: &mut TenantWorld, cx: &mut Cx, name: &str, pos: BlockPos, rotation: Rotation, mirror: Mirror, seed: i64) -> Option<Extra> {
     let t = template::find(name)?;
     let s = Settings::new(rotation, mirror);
     let mut r = LegacyRandom::new(if seed == 0 { w.rand_u64() as i64 } else { seed });

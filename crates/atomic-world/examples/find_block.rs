@@ -1,7 +1,7 @@
 //! List positions of a block in a reference dump and in generated chunks.
 //! Usage: find_block <dump> <block name> [max]
-use atomic_world::DimensionKind;
 use atomic_world::worldgen::pipeline::Generator;
+use atomic_world::DimensionKind;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();

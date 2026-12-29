@@ -8,12 +8,12 @@
 
 use crate::blocks;
 use crate::lighting::ChunkLight;
-use crate::section::{ChunkSection, SectionBiomes, SectionInterner, SectionStorage};
 use crate::world_map::WorldMap;
+use crate::section::{ChunkSection, SectionBiomes, SectionInterner, SectionStorage};
 use crate::worldgen::level::HeightmapKind;
 use crate::worldgen::pipeline::Generator;
-use crate::worldgen::proto::{Blocks, Column, ProtoBlockEntity, ProtoEntity, is_opaque, no_blocks};
-use crate::{ChunkPos, DimensionKind, SECTION_VOLUME, chunk_store};
+use crate::worldgen::proto::{is_opaque, no_blocks, Blocks, Column, ProtoBlockEntity, ProtoEntity};
+use crate::{chunk_store, ChunkPos, DimensionKind, SECTION_VOLUME};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use dashmap::DashMap;
@@ -155,10 +155,7 @@ pub struct BaseChunk {
 /// Light of chunks that are not finished.
 fn no_light() -> Arc<ChunkLight> {
     static L: OnceLock<Arc<ChunkLight>> = OnceLock::new();
-    L.get_or_init(|| {
-        Arc::new(ChunkLight { sky: Box::default(), block: Box::default(), lowest: Box::new([0; 256]), stored: 0 })
-    })
-    .clone()
+    L.get_or_init(|| Arc::new(ChunkLight { sky: Box::default(), block: Box::default(), lowest: Box::new([0; 256]), stored: 0 })).clone()
 }
 
 impl BaseChunk {
@@ -222,12 +219,7 @@ impl BaseChunk {
     }
 
     /// The chunk with some blocks changed.
-    pub(crate) fn with_changes(
-        self: &Arc<Self>,
-        min_y: i32,
-        changes: impl Iterator<Item = (BlockPos, u16)>,
-        light: Arc<ChunkLight>,
-    ) -> Arc<Self> {
+    pub(crate) fn with_changes(self: &Arc<Self>, min_y: i32, changes: impl Iterator<Item = (BlockPos, u16)>, light: Arc<ChunkLight>) -> Arc<Self> {
         let mut sections: Option<Vec<Arc<ChunkSection>>> = None;
         let mut touched = 0u32;
         let mut columns = [false; 256];
@@ -263,12 +255,8 @@ impl BaseChunk {
         let h = &mut *heights;
         let height = sections.len() as i32 * 16;
         for c in (0..256).filter(|c| columns[*c]) {
-            let maps = [
-                (1, &mut h.world_surface),
-                (3, &mut h.ocean_floor),
-                (4, &mut h.motion_blocking),
-                (5, &mut h.motion_blocking_no_leaves),
-            ];
+            let maps =
+                [(1, &mut h.world_surface), (3, &mut h.ocean_floor), (4, &mut h.motion_blocking), (5, &mut h.motion_blocking_no_leaves)];
             for (kind, map) in maps {
                 // Changes above the old surface are rare, but fluids and leaves can add blocks.
                 let top = (0..height)
@@ -322,8 +310,7 @@ impl BaseChunk {
             for (x, z) in (-2i32..=2).flat_map(|x| (-2i32..=2).map(move |z| (x, z))) {
                 if ChunkPos::from_block(x, z) == c {
                     let y = (PLATFORM_Y & 15) as usize;
-                    dense[y << 8 | ((z & 15) << 4 | (x & 15)) as usize] =
-                        atomic_data::default_state_by_name("stone").unwrap();
+                    dense[y << 8 | ((z & 15) << 4 | (x & 15)) as usize] = atomic_data::default_state_by_name("stone").unwrap();
                 }
             }
             interner.intern(ChunkSection::from_dense(&dense, crate::world_map::void()))
@@ -334,8 +321,7 @@ impl BaseChunk {
             all[((PLATFORM_Y - dim.min_y()) >> 4) as usize] = section(c);
             all
         };
-        let near: Vec<_> =
-            (-1..=1).flat_map(|x| (-1..=1).map(move |z| chunk(ChunkPos::new(at.x + x, at.z + z)))).collect();
+        let near: Vec<_> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| chunk(ChunkPos::new(at.x + x, at.z + z)))).collect();
         let sections = near[4].clone();
         BaseChunk {
             heights: Box::new(Heightmaps::compute(&sections, dim.min_y())),
@@ -469,10 +455,7 @@ fn nothing(dim: DimensionKind) -> Arc<BaseChunk> {
     static N: OnceLock<Vec<Arc<BaseChunk>>> = OnceLock::new();
     let make = |dim: DimensionKind| {
         let bottom = [dim.min_y() as i16; 256];
-        let empty = vec![
-            SectionInterner::global().intern(ChunkSection::new_empty(SectionBiomes::Uniform(0)));
-            dim.num_sections()
-        ];
+        let empty = vec![SectionInterner::global().intern(ChunkSection::new_empty(SectionBiomes::Uniform(0))); dim.num_sections()];
         Arc::new(BaseChunk {
             light: Arc::new(ChunkLight::compute_alone(dim, &empty)),
             sections: empty.clone().into(),
@@ -486,9 +469,7 @@ fn nothing(dim: DimensionKind) -> Arc<BaseChunk> {
             entities: Box::default(),
         })
     };
-    N.get_or_init(|| [DimensionKind::Overworld, DimensionKind::TheNether, DimensionKind::TheEnd].map(make).into())
-        [dim as usize]
-        .clone()
+    N.get_or_init(|| [DimensionKind::Overworld, DimensionKind::TheNether, DimensionKind::TheEnd].map(make).into())[dim as usize].clone()
 }
 
 /// Generators keep a lot of working data while they run. Only so many worlds have some at a time;
@@ -745,9 +726,7 @@ impl WorldSource {
                 last_used_ms: AtomicU64::new(0),
             })
         };
-        let all = S.get_or_init(|| {
-            vec![make(DimensionKind::Overworld), make(DimensionKind::TheNether), make(DimensionKind::TheEnd)]
-        });
+        let all = S.get_or_init(|| vec![make(DimensionKind::Overworld), make(DimensionKind::TheNether), make(DimensionKind::TheEnd)]);
         all.iter().find(|s| s.dim == dim).unwrap().clone()
     }
 
@@ -764,20 +743,12 @@ impl WorldSource {
         let interner = SectionInterner::global();
         let empty = self.level == LevelType::Empty && !self.solid;
         if empty && self.map.is_none() && (-1..=0).contains(&p.x) && (-1..=0).contains(&p.z) {
-            let corner = |i: usize| {
-                Arc::new(BaseChunk::empty(self.dim, ChunkPos::new((i >> 1) as i32 - 1, (i & 1) as i32 - 1), interner))
-            };
+            let corner = |i: usize| Arc::new(BaseChunk::empty(self.dim, ChunkPos::new((i >> 1) as i32 - 1, (i & 1) as i32 - 1), interner));
             let all = self.platform.get_or_init(|| std::array::from_fn(corner));
             return Some(all[((p.x + 1) << 1 | (p.z + 1)) as usize].clone());
         }
         // Far from the platform.
-        let make = || {
-            if empty {
-                BaseChunk::empty(self.dim, ChunkPos::new(9, 9), interner)
-            } else {
-                BaseChunk::flat(self.dim, interner)
-            }
-        };
+        let make = || if empty { BaseChunk::empty(self.dim, ChunkPos::new(9, 9), interner) } else { BaseChunk::flat(self.dim, interner) };
         Some(self.flat.get_or_init(|| Arc::new(make())).clone())
     }
 
@@ -911,7 +882,11 @@ impl WorldSource {
         if p.y < min_y || p.y > self.dim.max_y() {
             return blocks::AIR;
         }
-        self.chunk(ChunkPos::from_block(p.x, p.z)).get((p.x & 15) as usize, (p.y - min_y) as usize, (p.z & 15) as usize)
+        self.chunk(ChunkPos::from_block(p.x, p.z)).get(
+            (p.x & 15) as usize,
+            (p.y - min_y) as usize,
+            (p.z & 15) as usize,
+        )
     }
 
     /// `getHeight(kind, x, z)`: first free y in the generated terrain.
@@ -941,32 +916,32 @@ impl WorldSource {
     }
 
     fn find_spawn(&self) -> BlockPos {
-        if self.level == LevelType::Empty && self.is_flat() && self.map.is_none() {
-            return BlockPos::new(0, PLATFORM_Y + 1, 0);
-        }
-        let centre = match self.generator() {
-            Some(g) if self.dim == DimensionKind::Overworld => {
-                let (x, z) = g.noise.find_spawn_position();
-                ChunkPos::from_block(x, z)
+            if self.level == LevelType::Empty && self.is_flat() && self.map.is_none() {
+                return BlockPos::new(0, PLATFORM_Y + 1, 0);
             }
-            _ => ChunkPos::new(0, 0),
-        };
-        let (mut i, mut k, mut di, mut dk) = (0, 0, 0, -1);
-        for _ in 0..11 * 11 {
-            if (-5..=5).contains(&i) && (-5..=5).contains(&k) {
-                let c = ChunkPos::new(centre.x + i, centre.z + k);
-                if let Some(p) = self.spawn_in_chunk(c) {
-                    return p;
+            let centre = match self.generator() {
+                Some(g) if self.dim == DimensionKind::Overworld => {
+                    let (x, z) = g.noise.find_spawn_position();
+                    ChunkPos::from_block(x, z)
                 }
+                _ => ChunkPos::new(0, 0),
+            };
+            let (mut i, mut k, mut di, mut dk) = (0, 0, 0, -1);
+            for _ in 0..11 * 11 {
+                if (-5..=5).contains(&i) && (-5..=5).contains(&k) {
+                    let c = ChunkPos::new(centre.x + i, centre.z + k);
+                    if let Some(p) = self.spawn_in_chunk(c) {
+                        return p;
+                    }
+                }
+                if i == k || (i < 0 && i == -k) || (i > 0 && i == 1 - k) {
+                    (di, dk) = (-dk, di);
+                }
+                i += di;
+                k += dk;
             }
-            if i == k || (i < 0 && i == -k) || (i > 0 && i == 1 - k) {
-                (di, dk) = (-dk, di);
-            }
-            i += di;
-            k += dk;
-        }
-        let (x, z) = (centre.x * 16 + 8, centre.z * 16 + 8);
-        BlockPos::new(x, self.height(HeightmapKind::WorldSurface, x, z), z)
+            let (x, z) = (centre.x * 16 + 8, centre.z * 16 + 8);
+            BlockPos::new(x, self.height(HeightmapKind::WorldSurface, x, z), z)
     }
 
     /// `PlayerRespawnLogic.getSpawnPosInChunk`.
@@ -974,8 +949,10 @@ impl WorldSource {
         let base = self.chunks(&[c]).swap_remove(0);
         (0..16).find_map(|x| {
             (0..16).find_map(|z| {
-                surface_spawn(&base.heights, self.dim, x, z, |y| base.get(x, (y - self.dim.min_y()) as usize, z))
-                    .map(|y| BlockPos::new(c.x * 16 + x as i32, y, c.z * 16 + z as i32))
+                surface_spawn(&base.heights, self.dim, x, z, |y| {
+                    base.get(x, (y - self.dim.min_y()) as usize, z)
+                })
+                .map(|y| BlockPos::new(c.x * 16 + x as i32, y, c.z * 16 + z as i32))
             })
         })
     }

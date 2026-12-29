@@ -39,13 +39,7 @@ pub fn lowest_in_5x5(c: &mut Ctx, r: Rotation) -> BlockPos {
 }
 
 /// `TemplateStructurePiece.postProcess`; returns the data markers inside the chunk.
-pub fn place_template(
-    p: &mut Placing,
-    name: &str,
-    at: BlockPos,
-    s: &Settings,
-    area: BoundingBox,
-) -> Vec<(BlockPos, String)> {
+pub fn place_template(p: &mut Placing, name: &str, at: BlockPos, s: &Settings, area: BoundingBox) -> Vec<(BlockPos, String)> {
     let t = template(name);
     let mut s = s.clone();
     s.bounds = Some(area);

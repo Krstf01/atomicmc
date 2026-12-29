@@ -1,14 +1,14 @@
 //! Ocean and ice features.
 
 use super::super::data;
-use super::super::level::{HeightmapKind, Rand, WorldGenLevel, between, manhattan, off, shuffle, up};
+use super::super::level::{between, manhattan, off, shuffle, up, HeightmapKind, Rand, WorldGenLevel};
 use super::super::providers::IntP;
 use super::ground::floor_f;
 use super::tree::{is_dirt, random_horizontal};
 use super::{is_water, st};
 use crate::behavior::can_survive;
 use crate::blocks;
-use crate::vredstone::{Dir, bname, prop, rel, set, seti};
+use crate::vredstone::{bname, prop, rel, set, seti, Dir};
 use atomic_protocol::types::BlockPos;
 use std::f64::consts::PI;
 
@@ -423,7 +423,11 @@ pub fn iceberg(l: &mut dyn WorldGenLevel, r: Rand, p: BlockPos, state: u16) -> b
             let thick = !elliptical || r.next_f64() > 0.05;
             let i = if elliptical { 3 } else { 2 };
             let left = h - y;
-            if snow && !is_water(s) && left as f64 <= r.next_int((h / i).max(1)) as f64 + h as f64 * 0.6 && thick {
+            if snow
+                && !is_water(s)
+                && left as f64 <= r.next_int((h / i).max(1)) as f64 + h as f64 * 0.6
+                && thick
+            {
                 l.set_block(q, st("snow_block"), 3);
             } else {
                 l.set_block(q, state, 3);
@@ -464,17 +468,7 @@ pub fn iceberg(l: &mut dyn WorldGenLevel, r: Rand, p: BlockPos, state: u16) -> b
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cut_out(
-    l: &mut dyn WorldGenLevel,
-    r: Rand,
-    major: i32,
-    h: i32,
-    p: BlockPos,
-    elliptical: bool,
-    er: i32,
-    angle: f64,
-    minor: i32,
-) {
+fn cut_out(l: &mut dyn WorldGenLevel, r: Rand, major: i32, h: i32, p: BlockPos, elliptical: bool, er: i32, angle: f64, minor: i32) {
     let sx = if r.next_bool() { -1 } else { 1 };
     let sz = if r.next_bool() { -1 } else { 1 };
     let side = |r: Rand| {
@@ -505,17 +499,7 @@ fn cut_out(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn carve(
-    l: &mut dyn WorldGenLevel,
-    rad: i32,
-    y: i32,
-    p: BlockPos,
-    water: bool,
-    d: f64,
-    c: (i32, i32),
-    major: i32,
-    minor: i32,
-) {
+fn carve(l: &mut dyn WorldGenLevel, rad: i32, y: i32, p: BlockPos, water: bool, d: f64, c: (i32, i32), major: i32, minor: i32) {
     let i = rad + 1 + major / 3;
     let i1 = (rad - 3).min(3) + minor / 2 - 1;
     for x in -i..i {
@@ -549,7 +533,8 @@ fn smooth(l: &mut dyn WorldGenLevel, p: BlockPos, major: i32, h: i32, elliptical
                         l.set_block(q, 0, 3);
                         l.set_block(up(q, 1), 0, 3);
                     } else if iceberg_state(s) {
-                        let open = Dir::HORIZONTAL.iter().filter(|d| !iceberg_state(l.get_block(rel(q, **d)))).count();
+                        let open =
+                            Dir::HORIZONTAL.iter().filter(|d| !iceberg_state(l.get_block(rel(q, **d)))).count();
                         if open >= 3 {
                             l.set_block(q, 0, 3);
                         }

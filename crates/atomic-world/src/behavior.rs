@@ -3,21 +3,20 @@
 //! callbacks and scheduled ticks. Dispatched from the block-update engine for every class
 //! the redstone part does not handle itself.
 
-use atomic_data::{BlockClass as C, block_class, is_instance, state_bits};
+use atomic_data::{block_class, is_instance, state_bits, BlockClass as C};
 use atomic_protocol::types::BlockPos;
 
-use crate::DimensionKind;
+use crate::sculk::{game_event, Event};
 use crate::blocks;
 use crate::fluids::{self, Fluid};
 use crate::overlay::TenantWorld;
-use crate::sculk::{Event, game_event};
-use crate::shapes;
 use crate::view::{BlockView, ShapeLevel};
+use crate::shapes;
 use crate::vredstone::{
-    Cx, Dir, UPDATE_ALL, UPDATE_CLIENTS, UPDATE_LIMIT, bid, bname, destroy_block, face_sturdy, facing, flag,
-    has_neighbor_signal, has_scheduled, int, prio, prop, rel, remove_block, schedule_tick, set, set_block, setb, seti,
-    tagged, update_neighbors_at,
+    bid, bname, destroy_block, face_sturdy, facing, flag, has_neighbor_signal, has_scheduled, int, prop, remove_block, rel,
+    schedule_tick, set, set_block, setb, seti, tagged, update_neighbors_at, Cx, Dir, prio, UPDATE_ALL, UPDATE_CLIENTS, UPDATE_LIMIT,
 };
+use crate::DimensionKind;
 
 const AIR: u16 = blocks::AIR;
 
@@ -79,9 +78,7 @@ fn may_place_on(w: &dyn BlockView, st: u16, below: u16, below_pos: BlockPos) -> 
         C::AttachedStemBlock | C::StemBlock | C::PitcherCropBlock => is(below, "farmland"),
         C::AzaleaBlock => is(below, "clay") || base(below),
         C::CactusFlowerBlock => is(below, "cactus") || is(below, "farmland") || center(below, Dir::Up),
-        C::DryVegetationBlock | C::ShortDryGrassBlock | C::TallDryGrassBlock => {
-            tagged(below, "dry_vegetation_may_place_on")
-        }
+        C::DryVegetationBlock | C::ShortDryGrassBlock | C::TallDryGrassBlock => tagged(below, "dry_vegetation_may_place_on"),
         C::FungusBlock => tagged(below, "nylium") || is(below, "mycelium") || is(below, "soul_soil") || base(below),
         C::MangrovePropaguleBlock => base(below) || is(below, "clay"),
         C::MushroomBlock => state_bits::solid_render(below),
@@ -130,7 +127,11 @@ fn bell_connected(st: u16) -> Dir {
 
 fn hanging_dir(st: u16) -> Dir {
     // LanternBlock.getConnectedDirection
-    if flag(st, "hanging") { Dir::Down } else { Dir::Up }
+    if flag(st, "hanging") {
+        Dir::Down
+    } else {
+        Dir::Up
+    }
 }
 
 fn tip_dir(st: u16) -> Dir {
@@ -163,9 +164,7 @@ pub fn can_survive(w: &dyn BlockView, pos: BlockPos, st: u16) -> bool {
         | C::WallTorchBlock
         | C::RedstoneWallTorchBlock => behind_sturdy(),
         C::BambooSaplingBlock | C::BambooStalkBlock => tagged(w.get_block(below_pos), "bamboo_plantable_on"),
-        C::BannerBlock | C::CakeBlock | C::CandleCakeBlock | C::StandingSignBlock => {
-            state_bits::legacy_solid(w.get_block(below_pos))
-        }
+        C::BannerBlock | C::CakeBlock | C::CandleCakeBlock | C::StandingSignBlock => state_bits::legacy_solid(w.get_block(below_pos)),
         C::BaseCoralPlantBlock
         | C::BaseCoralPlantTypeBlock
         | C::BaseCoralFanBlock
@@ -193,8 +192,7 @@ pub fn can_survive(w: &dyn BlockView, pos: BlockPos, st: u16) -> bool {
         C::BigDripleafStemBlock => {
             let b = w.get_block(below_pos);
             let a = w.get_block(rel(pos, Dir::Up));
-            (is(b, "big_dripleaf_stem") || tagged(b, "big_dripleaf_placeable"))
-                && (is(a, "big_dripleaf_stem") || is(a, "big_dripleaf"))
+            (is(b, "big_dripleaf_stem") || tagged(b, "big_dripleaf_placeable")) && (is(a, "big_dripleaf_stem") || is(a, "big_dripleaf"))
         }
         C::BubbleColumnBlock => matches!(bname(w.get_block(below_pos)), "bubble_column" | "magma_block" | "soul_sand"),
         C::CactusBlock => {
@@ -210,7 +208,11 @@ pub fn can_survive(w: &dyn BlockView, pos: BlockPos, st: u16) -> bool {
         C::CarpetBlock | C::WoolCarpetBlock => !blocks::is_air(w.get_block(below_pos)),
         C::MossyCarpetBlock => {
             let b = w.get_block(below_pos);
-            if flag(st, "bottom") { !blocks::is_air(b) } else { is(b, "pale_moss_carpet") && flag(b, "bottom") }
+            if flag(st, "bottom") {
+                !blocks::is_air(b)
+            } else {
+                is(b, "pale_moss_carpet") && flag(b, "bottom")
+            }
         }
         C::CeilingHangingSignBlock => center(w.get_block(rel(pos, Dir::Up)), Dir::Down),
         C::ChorusFlowerBlock => {
@@ -264,7 +266,11 @@ pub fn can_survive(w: &dyn BlockView, pos: BlockPos, st: u16) -> bool {
         }
         C::DoorBlock | C::WeatheringCopperDoorBlock => {
             let b = w.get_block(below_pos);
-            if prop(st, "half") == Some("lower") { face_sturdy(b, Dir::Up) } else { bid(b) == bid(st) }
+            if prop(st, "half") == Some("lower") {
+                face_sturdy(b, Dir::Up)
+            } else {
+                bid(b) == bid(st)
+            }
         }
         C::DoublePlantBlock | C::TallFlowerBlock => {
             if prop(st, "half") == Some("upper") {
@@ -371,9 +377,7 @@ pub fn can_survive(w: &dyn BlockView, pos: BlockPos, st: u16) -> bool {
                     || shapes::collision_face_full(b, Dir::Up)
                     || (is(b, "snow") && int(b, "layers") == 8))
         }
-        C::SporeBlossomBlock => {
-            center(w.get_block(rel(pos, Dir::Up)), Dir::Down) && Fluid::of(w.get_block(pos)).kind != fluids::WATER
-        }
+        C::SporeBlossomBlock => center(w.get_block(rel(pos, Dir::Up)), Dir::Down) && Fluid::of(w.get_block(pos)).kind != fluids::WATER,
         C::SugarCaneBlock => {
             let b = w.get_block(below_pos);
             if is(b, "sugar_cane") {
@@ -391,9 +395,7 @@ pub fn can_survive(w: &dyn BlockView, pos: BlockPos, st: u16) -> bool {
         }
         C::VineBlock => vine_has_faces(vine_updated_state(w, pos, st)),
         C::WallBannerBlock | C::WallSignBlock => state_bits::legacy_solid(w.get_block(rel(pos, facing(st).opposite()))),
-        _ if is_instance(st, C::CropBlock) => {
-            raw_brightness(w, pos) >= 8 && may_place_on(w, st, w.get_block(below_pos), below_pos)
-        }
+        _ if is_instance(st, C::CropBlock) => raw_brightness(w, pos) >= 8 && may_place_on(w, st, w.get_block(below_pos), below_pos),
         _ if is_instance(st, C::VegetationBlock) => may_place_on(w, st, w.get_block(below_pos), below_pos),
         _ => true,
     }
@@ -468,8 +470,7 @@ fn wall_state(st: u16, above: u16, conn: [bool; 4]) -> u16 {
                 true
             } else {
                 let tall = (n == "tall" && so == "tall") || (e == "tall" && we == "tall");
-                !tall
-                    && (tagged(above, "wall_post_override") || shapes::covers(&rects, [u(7.0), u(7.0), u(9.0), u(9.0)]))
+                !tall && (tagged(above, "wall_post_override") || shapes::covers(&rects, [u(7.0), u(7.0), u(9.0), u(9.0)]))
             }
         }
     };
@@ -547,7 +548,11 @@ pub fn moss_carpet_updated(w: &dyn BlockView, pos: BlockPos, st: u16, tip: bool)
     for d in Dir::HORIZONTAL {
         let n = d.name();
         let mut side = if multiface_can_attach(w, pos, d) {
-            if tip { "low" } else { prop(s, n).unwrap_or("none") }
+            if tip {
+                "low"
+            } else {
+                prop(s, n).unwrap_or("none")
+            }
         } else {
             "none"
         };
@@ -578,7 +583,11 @@ pub fn moss_carpet_topper(w: &dyn BlockView, pos: BlockPos, mut keep: impl FnMut
             s = set(s, d.name(), "none");
         }
     }
-    if moss_carpet_has_faces(s) && s != a { s } else { AIR }
+    if moss_carpet_has_faces(s) && s != a {
+        s
+    } else {
+        AIR
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -608,18 +617,10 @@ pub fn dripstone_thickness(w: &dyn BlockView, pos: BlockPos, d: Dir, merge: bool
 }
 
 fn dripstone_tip(st: u16, merge: bool) -> bool {
-    is(st, "pointed_dripstone") && matches!(prop(st, "thickness"), Some("tip"))
-        || merge && prop(st, "thickness") == Some("tip_merge")
+    is(st, "pointed_dripstone") && matches!(prop(st, "thickness"), Some("tip")) || merge && prop(st, "thickness") == Some("tip_merge")
 }
 
-fn find_vertical(
-    w: &TenantWorld,
-    pos: BlockPos,
-    d: Dir,
-    max: i32,
-    pass: impl Fn(u16) -> bool,
-    hit: impl Fn(u16) -> bool,
-) -> Option<BlockPos> {
+fn find_vertical(w: &TenantWorld, pos: BlockPos, d: Dir, max: i32, pass: impl Fn(u16) -> bool, hit: impl Fn(u16) -> bool) -> Option<BlockPos> {
     let mut p = pos;
     for _ in 1..max {
         p = rel(p, d);
@@ -643,10 +644,7 @@ fn dripstone_find_tip(w: &TenantWorld, pos: BlockPos, st: u16, max: i32, merge: 
 }
 
 fn can_drip_through(st: u16) -> bool {
-    blocks::is_air(st)
-        || (!state_bits::solid_render(st)
-            && Fluid::of(st).is_empty()
-            && !shapes::column_blocked(st, 6.0 / 16.0, 10.0 / 16.0))
+    blocks::is_air(st) || (!state_bits::solid_render(st) && Fluid::of(st).is_empty() && !shapes::column_blocked(st, 6.0 / 16.0, 10.0 / 16.0))
 }
 
 /// `getFluidAboveStalactite`: (position, fluid kind, state) above the root block.
@@ -657,11 +655,7 @@ fn dripstone_fluid_above(w: &TenantWorld, pos: BlockPos, st: u16) -> Option<(Blo
     let root = find_vertical(w, pos, Dir::Up, 11, |s| is_dripstone(s, Dir::Down), |s| !is(s, "pointed_dripstone"))?;
     let p = rel(root, Dir::Up);
     let s = w.get_block(p);
-    let f = if is(s, "mud") && !w.dimension.is_ultrawarm() {
-        Fluid { kind: fluids::WATER, amount: 8, source: true, falling: false }
-    } else {
-        Fluid::of(s)
-    };
+    let f = if is(s, "mud") && !w.dimension.is_ultrawarm() { Fluid { kind: fluids::WATER, amount: 8, source: true, falling: false } } else { Fluid::of(s) };
     Some((p, f, s))
 }
 
@@ -707,9 +701,7 @@ pub fn dripstone_random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st
                         cx.out.level_events.push((1504, tip, 0));
                     } else {
                         let water = f.kind == fluids::WATER;
-                        let hit = move |s: u16| {
-                            is(s, "cauldron") || (water && is(s, "water_cauldron") && int(s, "level") < 3)
-                        };
+                        let hit = move |s: u16| is(s, "cauldron") || (water && is(s, "water_cauldron") && int(s, "level") < 3);
                         if let Some(c) = find_vertical(w, tip, Dir::Down, 11, can_drip_through, hit) {
                             cx.out.level_events.push((1504, tip, 0));
                             let b = bid(w.get_block(c));
@@ -725,11 +717,7 @@ pub fn dripstone_random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st
         if is(a, "dripstone_block") && is(a2, "water") && Fluid::of(a2).source {
             if let Some(tip) = dripstone_find_tip(w, pos, st, 7, false) {
                 let ts = w.get_block(tip);
-                if is_dripstone(ts, Dir::Down)
-                    && prop(ts, "thickness") == Some("tip")
-                    && !flag(ts, "waterlogged")
-                    && dripstone_can_grow_tip(w, tip, ts)
-                {
+                if is_dripstone(ts, Dir::Down) && prop(ts, "thickness") == Some("tip") && !flag(ts, "waterlogged") && dripstone_can_grow_tip(w, tip, ts) {
                     if w.rand_int(2) == 0 {
                         dripstone_grow(w, cx, tip, Dir::Down);
                     } else {
@@ -818,13 +806,16 @@ pub fn fire_state(w: &dyn BlockView, pos: BlockPos) -> u16 {
 
 fn fire_state_with_age(w: &dyn BlockView, pos: BlockPos, age: u8) -> u16 {
     let s = fire_state(w, pos);
-    if is(s, "fire") { seti(s, "age", age) } else { s }
+    if is(s, "fire") {
+        seti(s, "age", age)
+    } else {
+        s
+    }
 }
 
 fn near_rain(w: &TenantWorld, pos: BlockPos) -> bool {
     w.env.raining
-        && (raining_at(w, pos)
-            || [Dir::West, Dir::East, Dir::North, Dir::South].iter().any(|&d| raining_at(w, rel(pos, d))))
+        && (raining_at(w, pos) || [Dir::West, Dir::East, Dir::North, Dir::South].iter().any(|&d| raining_at(w, rel(pos, d))))
 }
 
 fn schedule_fire(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, block: u16) {
@@ -889,9 +880,7 @@ fn fire_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
             return;
         }
     }
-    for (d, c) in
-        [(Dir::East, 300), (Dir::West, 300), (Dir::Down, 250), (Dir::Up, 250), (Dir::North, 300), (Dir::South, 300)]
-    {
+    for (d, c) in [(Dir::East, 300), (Dir::West, 300), (Dir::Down, 250), (Dir::Up, 250), (Dir::North, 300), (Dir::South, 300)] {
         check_burn_out(w, cx, rel(pos, d), c, age);
     }
     for dx in -1..=1 {
@@ -960,8 +949,7 @@ fn portal_edge(w: &dyn BlockView, pos: BlockPos, d: Dir) -> i32 {
 
 /// `BaseFireBlock.isPortal`: fire here would light a portal.
 pub fn portal_fits(w: &mut TenantWorld, pos: BlockPos, d: Dir) -> bool {
-    if w.dimension.kind == DimensionKind::TheEnd || !Dir::ALL.iter().any(|o| is(w.get_block(rel(pos, *o)), "obsidian"))
-    {
+    if w.dimension.kind == DimensionKind::TheEnd || !Dir::ALL.iter().any(|o| is(w.get_block(rel(pos, *o)), "obsidian")) {
         return false;
     }
     let axis_x = match d.axis() {
@@ -995,9 +983,7 @@ impl PortalShape {
         let mut height = 21;
         'rows: for y in 0..21 {
             let row = shift(bl, Dir::Up, y);
-            if !is(w.get_block(shift(row, right, -1)), "obsidian")
-                || !is(w.get_block(shift(row, right, width)), "obsidian")
-            {
+            if !is(w.get_block(shift(row, right, -1)), "obsidian") || !is(w.get_block(shift(row, right, width)), "obsidian") {
                 height = y;
                 break;
             }
@@ -1048,11 +1034,19 @@ impl PortalShape {
 
 /// `ChestBlock.getConnectedDirection`.
 pub fn chest_connected_dir(st: u16) -> Dir {
-    if prop(st, "type") == Some("left") { facing(st).cw() } else { facing(st).ccw() }
+    if prop(st, "type") == Some("left") {
+        facing(st).cw()
+    } else {
+        facing(st).ccw()
+    }
 }
 
 fn leaf_distance(st: u16) -> i32 {
-    if tagged(st, "logs") { 0 } else { prop(st, "distance").and_then(|v| v.parse().ok()).unwrap_or(7) }
+    if tagged(st, "logs") {
+        0
+    } else {
+        prop(st, "distance").and_then(|v| v.parse().ok()).unwrap_or(7)
+    }
 }
 
 pub(crate) fn leaves_distance_state(w: &dyn BlockView, pos: BlockPos, st: u16) -> u16 {
@@ -1097,7 +1091,11 @@ pub fn concrete_of(st: u16) -> u16 {
 }
 
 fn trip_wire_connects(ns: u16, d: Dir) -> bool {
-    if is(ns, "tripwire_hook") { facing(ns) == d.opposite() } else { is(ns, "tripwire") }
+    if is(ns, "tripwire_hook") {
+        facing(ns) == d.opposite()
+    } else {
+        is(ns, "tripwire")
+    }
 }
 
 /// `BlockState.updateShape` (the generic waterlogged tick already ran).
@@ -1106,12 +1104,7 @@ pub fn update_shape(w: &mut dyn ShapeLevel, pos: BlockPos, st: u16, dir: Dir, np
     let horizontal = dir.axis() != 1;
     match class {
         C::Block | C::AirBlock => st,
-        C::AmethystClusterBlock
-        | C::LadderBlock
-        | C::WallBannerBlock
-        | C::WallSignBlock
-        | C::TripWireHookBlock
-        | C::BaseCoralWallFanBlock => {
+        C::AmethystClusterBlock | C::LadderBlock | C::WallBannerBlock | C::WallSignBlock | C::TripWireHookBlock | C::BaseCoralWallFanBlock => {
             if dir == facing(st).opposite() && !can_survive(w, pos, st) {
                 AIR
             } else {
@@ -1192,11 +1185,13 @@ pub fn update_shape(w: &mut dyn ShapeLevel, pos: BlockPos, st: u16, dir: Dir, np
                 st
             }
         }
-        C::CarpetBlock | C::WoolCarpetBlock | C::FrogspawnBlock | C::SnowLayerBlock | C::SeaPickleBlock => {
-            survive_or_air(w, pos, st)
-        }
+        C::CarpetBlock | C::WoolCarpetBlock | C::FrogspawnBlock | C::SnowLayerBlock | C::SeaPickleBlock => survive_or_air(w, pos, st),
         C::CeilingHangingSignBlock | C::HangingRootsBlock | C::SporeBlossomBlock => {
-            if dir == Dir::Up && !can_survive(w, pos, st) { AIR } else { st }
+            if dir == Dir::Up && !can_survive(w, pos, st) {
+                AIR
+            } else {
+                st
+            }
         }
         C::ChestBlock | C::TrappedChestBlock => {
             if bid(ns) == bid(st) && horizontal {
@@ -1323,7 +1318,11 @@ pub fn update_shape(w: &mut dyn ShapeLevel, pos: BlockPos, st: u16, dir: Dir, np
                 return AIR;
             }
             let s = moss_carpet_updated(w, pos, st, false);
-            if moss_carpet_has_faces(s) { s } else { AIR }
+            if moss_carpet_has_faces(s) {
+                s
+            } else {
+                AIR
+            }
         }
         C::MultifaceBlock | C::GlowLichenBlock | C::SculkVeinBlock | C::MultifaceSpreadeableBlock => {
             if !Dir::ALL.iter().any(|d| flag(st, d.name())) {
@@ -1331,7 +1330,11 @@ pub fn update_shape(w: &mut dyn ShapeLevel, pos: BlockPos, st: u16, dir: Dir, np
             }
             if flag(st, dir.name()) && !multiface_attachable(ns, dir) {
                 let s = setb(st, dir.name(), false);
-                if Dir::ALL.iter().any(|d| flag(s, d.name())) { s } else { AIR }
+                if Dir::ALL.iter().any(|d| flag(s, d.name())) {
+                    s
+                } else {
+                    AIR
+                }
             } else {
                 st
             }
@@ -1381,7 +1384,11 @@ pub fn update_shape(w: &mut dyn ShapeLevel, pos: BlockPos, st: u16, dir: Dir, np
                 return st;
             }
             let s = vine_updated_state(w, pos, st);
-            if vine_has_faces(s) { s } else { AIR }
+            if vine_has_faces(s) {
+                s
+            } else {
+                AIR
+            }
         }
         C::WallHangingSignBlock => st,
         C::LiquidBlock => {
@@ -1424,11 +1431,19 @@ pub fn update_shape(w: &mut dyn ShapeLevel, pos: BlockPos, st: u16, dir: Dir, np
 }
 
 fn survive_or_air(w: &dyn BlockView, pos: BlockPos, st: u16) -> u16 {
-    if can_survive(w, pos, st) { st } else { AIR }
+    if can_survive(w, pos, st) {
+        st
+    } else {
+        AIR
+    }
 }
 
 fn down_survive(w: &dyn BlockView, pos: BlockPos, st: u16, dir: Dir) -> u16 {
-    if dir == Dir::Down && !can_survive(w, pos, st) { AIR } else { st }
+    if dir == Dir::Down && !can_survive(w, pos, st) {
+        AIR
+    } else {
+        st
+    }
 }
 
 /// `DoublePlantBlock.updateShape` followed by `VegetationBlock.updateShape`.
@@ -1442,7 +1457,11 @@ fn double_plant_shape(w: &dyn BlockView, pos: BlockPos, st: u16, dir: Dir, ns: u
 }
 
 fn falling_delay(st: u16) -> u64 {
-    if is(st, "dragon_egg") { 5 } else { 2 }
+    if is(st, "dragon_egg") {
+        5
+    } else {
+        2
+    }
 }
 
 /// `FallingBlock.isFree`.
@@ -1491,9 +1510,7 @@ pub fn on_place(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16, old: u
                 schedule_tick(w, cx, pos, bid(st), 20, prio::NORMAL);
             }
         }
-        C::CoralFanBlock | C::CoralPlantBlock | C::CoralWallFanBlock => {
-            coral_alive_schedule(&mut crate::view::Live { w: &mut *w, cx: &*cx }, pos, st)
-        }
+        C::CoralFanBlock | C::CoralPlantBlock | C::CoralWallFanBlock => coral_alive_schedule(&mut crate::view::Live { w: &mut *w, cx: &*cx }, pos, st),
         C::FrogspawnBlock => {
             let t = 3600 + w.rand_int(8400) as u64;
             schedule_tick(w, cx, pos, bid(st), t, prio::NORMAL);
@@ -1555,13 +1572,7 @@ pub fn neighbor_changed(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16
     match block_class(st) {
         C::Block | C::AirBlock => {}
         C::LiquidBlock => fluids::liquid_block_changed(w, cx, pos, st),
-        C::SkullBlock
-        | C::PlayerHeadBlock
-        | C::WitherSkullBlock
-        | C::PiglinWallSkullBlock
-        | C::WallSkullBlock
-        | C::PlayerWallHeadBlock
-        | C::WitherWallSkullBlock => {
+        C::SkullBlock | C::PlayerHeadBlock | C::WitherSkullBlock | C::PiglinWallSkullBlock | C::WallSkullBlock | C::PlayerWallHeadBlock | C::WitherWallSkullBlock => {
             let p = has_neighbor_signal(w, cx, pos);
             if p != flag(st, "powered") {
                 set_block(w, cx, pos, setb(st, "powered", p), UPDATE_CLIENTS, UPDATE_LIMIT);
@@ -1588,14 +1599,7 @@ pub fn neighbor_changed(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16
                 schedule_tick(w, cx, pos, bid(st), 4, prio::NORMAL);
                 set_block(w, cx, pos, setb(st, "triggered", true), UPDATE_CLIENTS, UPDATE_LIMIT);
             } else if !p && t {
-                set_block(
-                    w,
-                    cx,
-                    pos,
-                    setb(setb(st, "triggered", false), "crafting", false),
-                    UPDATE_CLIENTS,
-                    UPDATE_LIMIT,
-                );
+                set_block(w, cx, pos, setb(setb(st, "triggered", false), "crafting", false), UPDATE_CLIENTS, UPDATE_LIMIT);
             }
         }
         C::CommandBlock => cx.out.command_blocks.push((pos, false)),
@@ -1693,15 +1697,7 @@ fn tripwire_notify(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, d: Dir, bloc
     update_neighbors_at(w, cx, rel(pos, d.opposite()), block);
 }
 
-fn tripwire_sound(
-    w: &TenantWorld,
-    cx: &mut Cx,
-    pos: BlockPos,
-    attached: bool,
-    powered: bool,
-    was_attached: bool,
-    was_powered: bool,
-) {
+fn tripwire_sound(w: &TenantWorld, cx: &mut Cx, pos: BlockPos, attached: bool, powered: bool, was_attached: bool, was_powered: bool) {
     if powered && !was_powered {
         cx.out.sound("block.tripwire.click_on", pos, 0.4, 0.6);
         game_event(w, cx, Event::BlockActivate, pos, -1, 0);

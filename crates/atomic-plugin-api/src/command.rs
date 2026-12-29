@@ -55,13 +55,9 @@ pub enum ArgKind {
     /// Everything up to the end of the line. Has to come last.
     Text,
     /// One of a fixed list of words.
-    Choice {
-        values: Vec<String>,
-    },
+    Choice { values: Vec<String> },
     /// One word the plugin proposes and checks itself.
-    Dynamic {
-        provider: u32,
-    },
+    Dynamic { provider: u32 },
     /// Somebody who is in this Instance.
     Player,
     /// Anybody who has been on the Network, whether online or not.

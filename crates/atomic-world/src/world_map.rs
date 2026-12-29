@@ -8,10 +8,10 @@ use crate::chunk_store::{pack, unpack};
 use crate::lighting::ChunkLight;
 use crate::section::{ChunkSection, SectionBiomes, SectionInterner};
 use crate::source::{BaseChunk, Heightmaps};
-use crate::view::{BlockView, ShapeLevel};
-use crate::vredstone::{Dir, rel};
 use crate::worldgen::biome;
 use crate::worldgen::proto::{ProtoBlockEntity, ProtoEntity};
+use crate::view::{BlockView, ShapeLevel};
+use crate::vredstone::{Dir, rel};
 use crate::{ChunkPos, DimensionKind};
 use atomic_protocol::types::BlockPos;
 use parking_lot::RwLock;
@@ -79,12 +79,7 @@ impl WorldMap {
         if !index.is_sorted_by_key(|e| order(e.chunk)) {
             return Err(broken(path));
         }
-        Ok(Arc::new(Self {
-            id: IDS.fetch_add(1, Ordering::Relaxed),
-            path: RwLock::new(path.to_owned()),
-            index: index.into(),
-            told: AtomicBool::new(false),
-        }))
+        Ok(Arc::new(Self { id: IDS.fetch_add(1, Ordering::Relaxed), path: RwLock::new(path.to_owned()), index: index.into(), told: AtomicBool::new(false) }))
     }
 
     fn find(&self, c: ChunkPos) -> Option<&Entry> {
@@ -154,12 +149,7 @@ impl MapWriter {
     pub fn finish(mut self) -> Result<()> {
         self.index.sort_unstable_by_key(|e| order(e.chunk));
         for e in &self.index {
-            let numbers = [
-                e.chunk.x.to_le_bytes(),
-                e.chunk.z.to_le_bytes(),
-                (e.at as u32).to_le_bytes(),
-                ((e.at >> 32) as u32).to_le_bytes(),
-            ];
+            let numbers = [e.chunk.x.to_le_bytes(), e.chunk.z.to_le_bytes(), (e.at as u32).to_le_bytes(), ((e.at >> 32) as u32).to_le_bytes()];
             self.file.write_all(numbers.as_flattened())?;
             self.file.write_all(&e.len.to_le_bytes())?;
         }
@@ -243,17 +233,8 @@ impl ShapeLevel for Seen<'_> {
 pub fn connects(state: u16) -> bool {
     use atomic_data::BlockClass as C;
     let any = [
-        C::FenceBlock,
-        C::IronBarsBlock,
-        C::WallBlock,
-        C::StairBlock,
-        C::FenceGateBlock,
-        C::RedStoneWireBlock,
-        C::TripWireBlock,
-        C::ChorusPlantBlock,
-        C::GrassBlock,
-        C::MyceliumBlock,
-        C::SnowyDirtBlock,
+        C::FenceBlock, C::IronBarsBlock, C::WallBlock, C::StairBlock, C::FenceGateBlock, C::RedStoneWireBlock, C::TripWireBlock,
+        C::ChorusPlantBlock, C::GrassBlock, C::MyceliumBlock, C::SnowyDirtBlock,
     ];
     any.into_iter().any(|c| atomic_data::is_instance(state, c))
 }
@@ -348,10 +329,7 @@ mod tests {
         let stone = atomic_data::default_state_by_name("stone").unwrap();
         let at = s.spawn();
         assert_eq!(at, BlockPos::new(0, 64, 0));
-        let count = (-20..20)
-            .flat_map(|x| (-20..20).map(move |z| (x, z)))
-            .filter(|(x, z)| s.block(BlockPos::new(*x, 63, *z)) == stone)
-            .count();
+        let count = (-20..20).flat_map(|x| (-20..20).map(move |z| (x, z))).filter(|(x, z)| s.block(BlockPos::new(*x, 63, *z)) == stone).count();
         assert_eq!(count, 25);
         assert_eq!((s.block(BlockPos::new(-2, 63, 2)), s.block(BlockPos::new(3, 63, 0)), s.block(at)), (stone, 0, 0));
         assert!(s.generator().is_none());

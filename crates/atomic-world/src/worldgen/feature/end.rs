@@ -1,11 +1,11 @@
 //! End features and the void start platform.
 
-use super::super::level::{Rand, WorldGenLevel, between, empty, off, shuffle, up};
+use super::super::level::{between, empty, off, shuffle, up, Rand, WorldGenLevel};
 use super::super::noise::floor;
 use super::super::random::{LegacyRandom, RandomSource};
 use super::st;
 use super::tree::random_horizontal;
-use crate::vredstone::{Dir, bname, rel, setb, seti};
+use crate::vredstone::{bname, rel, setb, seti, Dir};
 use atomic_protocol::types::BlockPos;
 use std::f64::consts::PI;
 

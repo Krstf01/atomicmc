@@ -1,12 +1,12 @@
 //! `TreeDecorator`s.
 
 use super::super::data::{f32_of, i32_of, strip};
-use super::super::level::{HeightmapKind, PosSet, Rand, WorldGenLevel, between, off, shuffle, up};
+use super::super::level::{between, off, shuffle, up, HeightmapKind, PosSet, Rand, WorldGenLevel};
 use super::config::StateP;
 use super::tree::{is_dirt, is_log};
-use super::{Registry, st};
+use super::{st, Registry};
 use crate::blocks;
-use crate::vredstone::{Dir, bname, rel, set, setb, seti};
+use crate::vredstone::{bname, rel, set, setb, seti, Dir};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashSet;

@@ -14,10 +14,10 @@ pub mod tree;
 use self::config::{Predicate, StateP};
 use super::biome;
 use super::data::{self, f32_of, f64_of, i32_of, strip};
-use super::level::{HeightmapKind, Rand, WorldGenLevel, off};
+use super::level::{off, HeightmapKind, Rand, WorldGenLevel};
 use super::providers::{HeightP, IntP};
-use crate::vredstone::{Dir, rel};
-use crate::{DimensionKind, blocks};
+use crate::vredstone::{rel, Dir};
+use crate::{blocks, DimensionKind};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use parking_lot::RwLock;
@@ -171,16 +171,10 @@ impl Registry {
         match strip(c["type"].as_str().unwrap_or("")) {
             "flower" => out.push(self.placed_ref(&config["feature"])),
             "random_selector" => {
-                config["features"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .for_each(|f| self.collect_flowers(&f["feature"], out));
+                config["features"].as_array().into_iter().flatten().for_each(|f| self.collect_flowers(&f["feature"], out));
                 self.collect_flowers(&config["default"], out);
             }
-            "simple_random_selector" => {
-                config["features"].as_array().into_iter().flatten().for_each(|f| self.collect_flowers(f, out))
-            }
+            "simple_random_selector" => config["features"].as_array().into_iter().flatten().for_each(|f| self.collect_flowers(f, out)),
             _ => {}
         }
     }
@@ -312,7 +306,9 @@ impl Registry {
                 radius: i32_of(&c["placement_radius_around_floor"]),
                 chance: f32_of(&c["placement_probability_per_valid_position"]),
             },
-            "root_system" => Feature::RootSystem(Box::new(cave::RootSystem::parse(c, self.placed_ref(&c["feature"])))),
+            "root_system" => {
+                Feature::RootSystem(Box::new(cave::RootSystem::parse(c, self.placed_ref(&c["feature"]))))
+            }
             "glowstone_blob" => Feature::Glowstone,
             "basalt_columns" => {
                 Feature::BasaltColumns { reach: IntP::parse(&c["reach"]), height: IntP::parse(&c["height"]) }
@@ -589,9 +585,7 @@ impl Feature {
             Feature::SeaPickle(c) => ocean::sea_pickle(l, r, p, c),
             Feature::Coral(k) => ocean::coral(l, r, p, *k),
             Feature::Vines => ground::vines(l, p),
-            Feature::UnderwaterMagma { range, radius, chance } => {
-                ocean::underwater_magma(l, r, p, *range, *radius, *chance)
-            }
+            Feature::UnderwaterMagma { range, radius, chance } => ocean::underwater_magma(l, r, p, *range, *radius, *chance),
             Feature::RootSystem(s) => s.place(l, r, p),
             Feature::Glowstone => nether::glowstone(l, r, p),
             Feature::BasaltColumns { reach, height } => nether::basalt_columns(l, r, p, reach, height),

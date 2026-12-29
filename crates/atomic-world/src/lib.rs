@@ -2,7 +2,6 @@ pub mod behavior;
 pub mod blocks;
 pub mod bonemeal;
 pub mod bulk;
-pub mod chunk_store;
 mod dimension;
 pub mod explosion;
 pub mod fluids;
@@ -12,17 +11,18 @@ pub mod loot;
 pub mod mca;
 pub mod multiface;
 pub mod overlay;
+pub mod poi;
 pub mod physics;
 pub mod placement;
-pub mod poi;
 pub mod rails;
 pub mod random_tick;
 pub mod sculk;
 pub mod section;
 pub mod shapes;
+pub mod chunk_store;
 pub mod source;
-pub mod vdata;
 pub mod view;
+pub mod vdata;
 pub mod vredstone;
 pub mod wire;
 pub mod world_map;
@@ -131,6 +131,9 @@ impl ChunkPos {
 
     #[inline]
     pub const fn from_block(bx: i32, bz: i32) -> Self {
-        Self { x: bx.div_euclid(16), z: bz.div_euclid(16) }
+        Self {
+            x: bx.div_euclid(16),
+            z: bz.div_euclid(16),
+        }
     }
 }

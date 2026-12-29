@@ -3,6 +3,7 @@ use atomic_world::source::{LevelType, WorldSource};
 use atomic_world::{ChunkPos, DimensionKind};
 use std::time::Instant;
 
+
 fn main() {
     let num = |i: usize, d: u64| std::env::args().nth(i).map_or(d, |v| v.parse().unwrap());
     let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
@@ -21,15 +22,11 @@ fn main() {
         let p = s.spawn();
         let spawn = ms(t);
         let c = ChunkPos::from_block(p.x, p.z);
-        let core: Vec<ChunkPos> =
-            (-1..=1).flat_map(|a| (-1..=1).map(move |b| ChunkPos::new(c.x + a, c.z + b))).collect();
+        let core: Vec<ChunkPos> = (-1..=1).flat_map(|a| (-1..=1).map(move |b| ChunkPos::new(c.x + a, c.z + b))).collect();
         let t = Instant::now();
         s.chunks(&core);
         let chunks = ms(t);
-        println!(
-            "{seed}: setup {setup:.1}  search {search:.1} ({x},{z})  spawn {spawn:.1}  core {chunks:.1}  = {:.1} ms",
-            setup + search + spawn + chunks
-        );
+        println!("{seed}: setup {setup:.1}  search {search:.1} ({x},{z})  spawn {spawn:.1}  core {chunks:.1}  = {:.1} ms", setup + search + spawn + chunks);
         all.push(setup + search + spawn + chunks);
     }
     all.sort_by(f64::total_cmp);

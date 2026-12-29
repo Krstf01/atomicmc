@@ -16,13 +16,7 @@ fn main() {
         for k in -1..=1 {
             for (p, s, f) in g.trace(cx + i, cz + k) {
                 if (p.x - x).abs() <= r && (p.y - y).abs() <= r && (p.z - z).abs() <= r {
-                    println!(
-                        "chunk {},{} {f}: {:?} {}",
-                        cx + i,
-                        cz + k,
-                        p,
-                        atomic_data::block_state::state_to_string(s)
-                    );
+                    println!("chunk {},{} {f}: {:?} {}", cx + i, cz + k, p, atomic_data::block_state::state_to_string(s));
                 }
             }
         }

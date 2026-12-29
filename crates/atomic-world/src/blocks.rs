@@ -3,7 +3,8 @@
 //! Verified against official MC 1.21.8 extracted block registry.
 
 use atomic_data::{
-    block_def, block_def_for_state, block_flags, default_state_by_name, item_def, state_flags, state_to_block_id,
+    block_def, block_def_for_state, block_flags, default_state_by_name, item_def,
+    state_flags, state_to_block_id,
 };
 use atomic_protocol::items::ItemStack;
 
@@ -85,7 +86,7 @@ pub const WHITE_WOOL: u16 = 2093;
 pub const HAY_BLOCK: u16 = 11615;
 pub const MAGMA_BLOCK: u16 = 13566;
 pub const BUBBLE_COLUMN_DOWN: u16 = 14015; // drag=true (Magma Block)
-pub const BUBBLE_COLUMN_UP: u16 = 14016; // drag=false (Soul Sand)
+pub const BUBBLE_COLUMN_UP: u16 = 14016;   // drag=false (Soul Sand)
 pub const ICE: u16 = 5958;
 pub const FIRE: u16 = 2437;
 pub const CACTUS: u16 = 5960;
@@ -143,7 +144,11 @@ pub const fn is_water(state: u16) -> bool {
 
 #[inline]
 pub const fn water_level(state: u16) -> Option<u8> {
-    if is_water(state) { Some((state - WATER) as u8) } else { None }
+    if is_water(state) {
+        Some((state - WATER) as u8)
+    } else {
+        None
+    }
 }
 
 #[inline]
@@ -158,7 +163,11 @@ pub const fn is_lava(state: u16) -> bool {
 
 #[inline]
 pub const fn lava_level(state: u16) -> Option<u8> {
-    if is_lava(state) { Some((state - LAVA) as u8) } else { None }
+    if is_lava(state) {
+        Some((state - LAVA) as u8)
+    } else {
+        None
+    }
 }
 
 #[inline]
@@ -226,7 +235,11 @@ pub fn is_bed(state: u16) -> bool {
 #[inline]
 pub fn block_xp_reward(state: u16) -> i32 {
     let b = block_def_for_state(state);
-    if b.xp_max == 0 { 0 } else { ((b.xp_min as i32) + (b.xp_max as i32)) / 2 }
+    if b.xp_max == 0 {
+        0
+    } else {
+        ((b.xp_min as i32) + (b.xp_max as i32)) / 2
+    }
 }
 
 /// `FallingBlock.isFree`: air, fire, liquid or replaceable.
@@ -254,7 +267,10 @@ pub fn is_replaceable_by_fluid(state: u16) -> bool {
 
 #[inline]
 pub fn is_breakable(state: u16) -> bool {
-    state != AIR && !is_fluid(state) && !is_portal(state) && block_def_for_state(state).hardness >= 0.0
+    state != AIR
+        && !is_fluid(state)
+        && !is_portal(state)
+        && block_def_for_state(state).hardness >= 0.0
 }
 
 #[inline]
@@ -295,7 +311,10 @@ pub fn is_enchanting_table(state: u16) -> bool {
 
 #[inline]
 pub fn is_anvil(state: u16) -> bool {
-    matches!(block_def_for_state(state).name, "anvil" | "chipped_anvil" | "damaged_anvil")
+    matches!(
+        block_def_for_state(state).name,
+        "anvil" | "chipped_anvil" | "damaged_anvil"
+    )
 }
 
 #[inline]
@@ -310,7 +329,10 @@ pub fn is_smithing_table(state: u16) -> bool {
 
 #[inline]
 pub fn is_chest(state: u16) -> bool {
-    matches!(block_def_for_state(state).name, "chest" | "trapped_chest" | "barrel")
+    matches!(
+        block_def_for_state(state).name,
+        "chest" | "trapped_chest" | "barrel"
+    )
 }
 
 #[inline]
@@ -378,7 +400,11 @@ pub const fn toggle_lever(state: u16) -> u16 {
     if !is_lever(state) {
         return state;
     }
-    if lever_powered(state) { state + 1 } else { state - 1 }
+    if lever_powered(state) {
+        state + 1
+    } else {
+        state - 1
+    }
 }
 
 #[inline]
@@ -397,7 +423,11 @@ pub const fn set_button_powered(state: u16, powered: bool) -> u16 {
         return state;
     }
     let base = state - ((state - STONE_BUTTON_MIN) % 2);
-    if powered { base } else { base + 1 }
+    if powered {
+        base
+    } else {
+        base + 1
+    }
 }
 
 #[inline]
@@ -421,13 +451,7 @@ pub const fn repeater_decode(state: u16) -> Option<(u8, u8, bool, bool)> {
 
 #[inline]
 pub const fn repeater_encode(delay: u8, facing: u8, locked: bool, powered: bool) -> u16 {
-    let d = (if delay < 1 {
-        1
-    } else if delay > 4 {
-        4
-    } else {
-        delay
-    } - 1) as u16;
+    let d = (if delay < 1 { 1 } else if delay > 4 { 4 } else { delay } - 1) as u16;
     let f = (facing % 4) as u16;
     let l = if locked { 0u16 } else { 1u16 };
     let p = if powered { 0u16 } else { 1u16 };
@@ -542,7 +566,10 @@ pub const fn comparator_decode(state: u16) -> Option<(u8, bool, bool)> {
 
 #[inline]
 pub const fn comparator_encode(facing: u8, subtract: bool, powered: bool) -> u16 {
-    COMPARATOR_MIN + ((facing % 4) as u16) * 4 + if subtract { 2 } else { 0 } + if powered { 0 } else { 1 }
+    COMPARATOR_MIN
+        + ((facing % 4) as u16) * 4
+        + if subtract { 2 } else { 0 }
+        + if powered { 0 } else { 1 }
 }
 
 // Dispenser (566..=577) & Dropper (10153..=10164): 6 facings (N,E,S,W,U,D) x triggered (0=true, 1=false)
@@ -774,7 +801,11 @@ pub fn item_to_placed_block(item_id: i32) -> Option<u16> {
         return None;
     }
     let bid = item_def(item_id as u16).placed_block;
-    if bid == u16::MAX { None } else { Some(block_def(bid).default_state) }
+    if bid == u16::MAX {
+        None
+    } else {
+        Some(block_def(bid).default_state)
+    }
 }
 
 pub fn block_from_hotbar_slot(slot: u8) -> u16 {

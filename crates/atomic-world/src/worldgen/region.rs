@@ -5,9 +5,9 @@ use super::level::{HeightmapKind, Rand, WorldGenLevel};
 use super::pipeline::Generator;
 use super::proto::{Carved, Column, ProtoBlockEntity, ProtoEntity};
 use super::random::Rng;
-use crate::DimensionKind;
 use crate::view::{BlockView, ShapeLevel};
 use crate::vredstone::bname;
+use crate::DimensionKind;
 use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -209,9 +209,7 @@ impl WorldGenLevel for Region<'_> {
     #[inline]
     fn height(&self, kind: HeightmapKind, x: i32, z: i32) -> i32 {
         match self.column(x, z) {
-            Some(c) => {
-                self.columns[c].heights[kind as usize][(((z & 15) << 4) | (x & 15)) as usize] as i32 + self.min_y
-            }
+            Some(c) => self.columns[c].heights[kind as usize][(((z & 15) << 4) | (x & 15)) as usize] as i32 + self.min_y,
             None => self.min_y,
         }
     }

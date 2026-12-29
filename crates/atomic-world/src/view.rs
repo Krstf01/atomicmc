@@ -1,9 +1,9 @@
 //! Block access traits shared by live worlds and chunk generation, so `canSurvive` and
 //! `updateShape` rules are written once.
 
-use crate::DimensionKind;
 use crate::overlay::TenantWorld;
 use crate::vredstone::{self as eng, Cx};
+use crate::DimensionKind;
 use atomic_protocol::types::BlockPos;
 
 /// `LevelReader`.

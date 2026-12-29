@@ -89,7 +89,11 @@ struct Shard {
 
 impl Shard {
     fn open(path: &Path) -> StorageResult<Self> {
-        let mut file = OpenOptions::new().create(true).read(true).write(true).open(path)?;
+        let mut file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .open(path)?;
         let file_len = file.metadata()?.len();
         let mut meta_offsets: FxHashMap<u64, u64> = FxHashMap::default();
         let mut history: FxHashMap<u64, TenantHistory> = FxHashMap::default();
@@ -136,7 +140,11 @@ impl Shard {
                         history.entry(tenant_hash).or_default().delta_offsets.push(pos);
                     }
                     KIND_PLAYER_STATE => {
-                        history.entry(tenant_hash).or_default().player_offsets.push(pos);
+                        history
+                            .entry(tenant_hash)
+                            .or_default()
+                            .player_offsets
+                            .push(pos);
                     }
                     KIND_TENANT_DELETE => {
                         meta_offsets.remove(&tenant_hash);
@@ -153,7 +161,12 @@ impl Shard {
         }
         file.seek(SeekFrom::Start(pos))?;
 
-        Ok(Self { file, write_pos: pos, meta_offsets, history })
+        Ok(Self {
+            file,
+            write_pos: pos,
+            meta_offsets,
+            history,
+        })
     }
 
     fn build_header(kind: u8, tenant_hash: u64, payload: &[u8]) -> [u8; 21] {
@@ -188,7 +201,11 @@ impl Shard {
                 self.history.entry(tenant_hash).or_default().delta_offsets.push(offset);
             }
             KIND_PLAYER_STATE => {
-                self.history.entry(tenant_hash).or_default().player_offsets.push(offset);
+                self.history
+                    .entry(tenant_hash)
+                    .or_default()
+                    .player_offsets
+                    .push(offset);
             }
             KIND_TENANT_DELETE => {
                 self.meta_offsets.remove(&tenant_hash);
@@ -255,7 +272,8 @@ impl AtomicStore {
 
     /// High-throughput buffered bulk provisioning for 100k–1M+ dormant persistent worlds!
     pub fn bulk_provision_tenants(&self, tenants: &[(u64, PersistedTenantMeta)]) -> StorageResult<()> {
-        let mut per_shard: Vec<Vec<(u64, Vec<u8>)>> = (0..self.shards.len()).map(|_| Vec::new()).collect();
+        let mut per_shard: Vec<Vec<(u64, Vec<u8>)>> =
+            (0..self.shards.len()).map(|_| Vec::new()).collect();
         for (h, meta) in tenants {
             let mut buf = Vec::with_capacity(48 + meta.host.len() + meta.motd.len());
             encode_meta(&mut buf, meta);
@@ -266,7 +284,12 @@ impl AtomicStore {
                 continue;
             }
             let mut shard = self.shards[idx].lock();
-            let Shard { ref mut file, ref mut write_pos, ref mut meta_offsets, .. } = *shard;
+            let Shard {
+                ref mut file,
+                ref mut write_pos,
+                ref mut meta_offsets,
+                ..
+            } = *shard;
             meta_offsets.reserve(batch.len());
             let mut offset = *write_pos;
             file.seek(SeekFrom::Start(offset))?;
@@ -286,7 +309,11 @@ impl AtomicStore {
         Ok(())
     }
 
-    pub fn append_block_deltas(&self, tenant_hash: u64, deltas: &[(BlockPos, u16)]) -> StorageResult<()> {
+    pub fn append_block_deltas(
+        &self,
+        tenant_hash: u64,
+        deltas: &[(BlockPos, u16)],
+    ) -> StorageResult<()> {
         if deltas.is_empty() {
             return Ok(());
         }
@@ -382,12 +409,16 @@ impl AtomicStore {
     }
 
     pub fn tenant_exists(&self, tenant_hash: u64) -> bool {
-        self.shard_for(tenant_hash).lock().meta_offsets.contains_key(&tenant_hash)
+        self.shard_for(tenant_hash)
+            .lock()
+            .meta_offsets
+            .contains_key(&tenant_hash)
     }
 
     pub fn delete_tenant(&self, tenant_hash: u64) -> StorageResult<bool> {
         let mut shard = self.shard_for(tenant_hash).lock();
-        let existed = shard.meta_offsets.contains_key(&tenant_hash) || shard.history.contains_key(&tenant_hash);
+        let existed = shard.meta_offsets.contains_key(&tenant_hash)
+            || shard.history.contains_key(&tenant_hash);
         if existed {
             shard.append_record(KIND_TENANT_DELETE, tenant_hash, &[])?;
             shard.file.flush()?;
@@ -398,7 +429,12 @@ impl AtomicStore {
     /// Paginated listing of persisted tenant metadata.
     /// Fast even at 1,000,000 worlds: O(limit) when `search` is empty; O(1) exact-host fast path
     /// plus bounded scan when searching.
-    pub fn list_tenant_metas(&self, search: &str, offset: usize, limit: usize) -> Vec<(u64, PersistedTenantMeta)> {
+    pub fn list_tenant_metas(
+        &self,
+        search: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Vec<(u64, PersistedTenantMeta)> {
         let limit = limit.clamp(1, 200);
         let q = search.trim().to_ascii_lowercase();
         let mut out = Vec::with_capacity(limit);
@@ -588,7 +624,16 @@ fn decode_player(data: &[u8]) -> Option<PersistedPlayerState> {
     let pitch = f32::from_le_bytes(data[44..48].try_into().ok()?);
     let held_slot = data[48];
     let gamemode = data[49];
-    Some(PersistedPlayerState { uuid, x, y, z, yaw, pitch, held_slot, gamemode })
+    Some(PersistedPlayerState {
+        uuid,
+        x,
+        y,
+        z,
+        yaw,
+        pitch,
+        held_slot,
+        gamemode,
+    })
 }
 
 #[cfg(test)]
@@ -616,7 +661,9 @@ mod tests {
                     },
                 )
                 .unwrap();
-            store.append_block_deltas(h, &[(BlockPos::new(10, 70, -5), 4340)]).unwrap();
+            store
+                .append_block_deltas(h, &[(BlockPos::new(10, 70, -5), 4340)])
+                .unwrap();
             store
                 .save_player_state(
                     h,

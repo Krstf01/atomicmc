@@ -1,17 +1,17 @@
 //! Random ticks (`BlockState.randomTick`), per implementing class, and the chunk sampling loop
 //! of `ServerLevel.tickChunk`.
 
-use atomic_data::{BlockClass as C, block_class, is_instance, state_bits};
+use atomic_data::{block_class, is_instance, state_bits, BlockClass as C};
 use atomic_protocol::types::BlockPos;
 
-use crate::behavior::{self, block_light, can_survive, is, local_brightness, raining_at, raw_brightness};
+use crate::sculk::{game_event, Event};
+use crate::behavior::{self, block_light, can_survive, is, local_brightness, raw_brightness, raining_at};
 use crate::blocks;
 use crate::fluids::{self, Fluid};
 use crate::overlay::TenantWorld;
-use crate::sculk::{Event, game_event};
 use crate::vredstone::{
-    Cx, Dir, UPDATE_ALL, UPDATE_CLIENTS, UPDATE_LIMIT, bid, bname, face_sturdy, flag, has_scheduled, int,
-    neighbor_changed, prio, prop, rel, remove_block, schedule_tick, set, set_block, setb, seti, tagged,
+    bid, bname, face_sturdy, flag, has_scheduled, int, neighbor_changed, prop, rel, remove_block, schedule_tick, set, set_block,
+    setb, seti, tagged, Cx, Dir, prio, UPDATE_ALL, UPDATE_CLIENTS, UPDATE_LIMIT,
 };
 use crate::{ChunkPos, DimensionKind};
 
@@ -60,9 +60,7 @@ fn growth_roll(w: &mut TenantWorld, pos: BlockPos, block: u16) -> bool {
 
 /// Maximum `age` value of the block (0 when it has none).
 pub fn max_age(st: u16) -> u8 {
-    atomic_data::block_state::block_properties(bid(st))
-        .find(|p| p.name == "age")
-        .map_or(0, |p| (p.values.len() - 1) as u8)
+    atomic_data::block_state::block_properties(bid(st)).find(|p| p.name == "age").map_or(0, |p| (p.values.len() - 1) as u8)
 }
 
 fn set_age(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16, age: u8) {
@@ -83,7 +81,11 @@ fn crop_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
 
 /// `CropBlock.getStateForAge` (the torchflower crop turns into the flower).
 pub fn crop_state_for_age(st: u16, age: u8) -> u16 {
-    if is(st, "torchflower_crop") && age >= 2 { dflt("torchflower") } else { seti(st, "age", age) }
+    if is(st, "torchflower_crop") && age >= 2 {
+        dflt("torchflower")
+    } else {
+        seti(st, "age", age)
+    }
 }
 
 /// `SpreadingSnowyDirtBlock.canBeGrass`.
@@ -154,11 +156,7 @@ pub fn chorus_plant_state(w: &TenantWorld, pos: BlockPos) -> u16 {
     let mut s = dflt("chorus_plant");
     for d in Dir::ALL {
         let n = w.get_block(rel(pos, d));
-        s = setb(
-            s,
-            d.name(),
-            is(n, "chorus_plant") || is(n, "chorus_flower") || (d == Dir::Down && is(n, "end_stone")),
-        );
+        s = setb(s, d.name(), is(n, "chorus_plant") || is(n, "chorus_flower") || (d == Dir::Down && is(n, "end_stone")));
     }
     s
 }
@@ -441,7 +439,11 @@ fn lava_random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos) {
 
 /// `StemBlock` fruit and attached stem names.
 fn stem_parts(st: u16) -> (&'static str, &'static str) {
-    if is(st, "melon_stem") { ("melon", "attached_melon_stem") } else { ("pumpkin", "attached_pumpkin_stem") }
+    if is(st, "melon_stem") {
+        ("melon", "attached_melon_stem")
+    } else {
+        ("pumpkin", "attached_pumpkin_stem")
+    }
 }
 
 /// `PitcherCropBlock.grow`.
@@ -449,8 +451,7 @@ pub fn pitcher_grow(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16, in
     let age = (int(st, "age") + inc).min(4);
     let above = rel(pos, Dir::Up);
     let a = w.get_block(above);
-    if int(st, "age") >= 4 || raw_brightness(w, pos) < 8 || (age >= 3 && !(blocks::is_air(a) || is(a, "pitcher_crop")))
-    {
+    if int(st, "age") >= 4 || raw_brightness(w, pos) < 8 || (age >= 3 && !(blocks::is_air(a) || is(a, "pitcher_crop"))) {
         return;
     }
     let ns = seti(st, "age", age);
@@ -472,7 +473,11 @@ pub fn growing_head(st: u16) -> Option<(Dir, f64)> {
 }
 
 pub fn growing_can_grow_into(head: u16, st: u16) -> bool {
-    if is(head, "kelp") { is(st, "water") } else { blocks::is_air(st) }
+    if is(head, "kelp") {
+        is(st, "water")
+    } else {
+        blocks::is_air(st)
+    }
 }
 
 /// `getGrowIntoState`: the next head state.
@@ -496,8 +501,7 @@ pub fn random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
             }
         }
         C::BambooStalkBlock => {
-            if int(st, "stage") == 0 && w.rand_f32() < 1.0 / 3.0 && is_air_at(w, above) && raw_brightness(w, above) >= 9
-            {
+            if int(st, "stage") == 0 && w.rand_f32() < 1.0 / 3.0 && is_air_at(w, above) && raw_brightness(w, above) >= 9 {
                 let h = bamboo_height_below(w, pos) + 1;
                 if h < 16 {
                     grow_bamboo(w, cx, pos, st, h);
@@ -573,25 +577,14 @@ pub fn random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
         C::EyeblossomBlock => behavior::eyeblossom_change(w, cx, pos, st, true),
         C::FlowerPotBlock => {
             let open = is(st, "potted_open_eyeblossom");
-            if (open || is(st, "potted_closed_eyeblossom"))
-                && w.dimension.kind == DimensionKind::Overworld
-                && open != w.env.natural_night
-            {
-                set_block(
-                    w,
-                    cx,
-                    pos,
-                    dflt(if open { "potted_closed_eyeblossom" } else { "potted_open_eyeblossom" }),
-                    UPDATE_ALL,
-                    UPDATE_LIMIT,
-                );
+            if (open || is(st, "potted_closed_eyeblossom")) && w.dimension.kind == DimensionKind::Overworld && open != w.env.natural_night {
+                set_block(w, cx, pos, dflt(if open { "potted_closed_eyeblossom" } else { "potted_open_eyeblossom" }), UPDATE_ALL, UPDATE_LIMIT);
             }
         }
         C::FarmBlock => {
             let m = int(st, "moisture");
             let near = (-4..=4).any(|dx| {
-                (-4..=4)
-                    .any(|dz| (0..=1).any(|dy| Fluid::of(w.get_block(offset(pos, dx, dy, dz))).kind == fluids::WATER))
+                (-4..=4).any(|dz| (0..=1).any(|dy| Fluid::of(w.get_block(offset(pos, dx, dy, dz))).kind == fluids::WATER))
             });
             if !near && !raining_at(w, above) {
                 if m > 0 {
@@ -663,12 +656,7 @@ pub fn random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
             }
             let mut from = pos;
             let step = |w: &mut TenantWorld, p: BlockPos| {
-                offset(
-                    p,
-                    w.rand_int(3) as i32 - 1,
-                    w.rand_int(2) as i32 - w.rand_int(2) as i32,
-                    w.rand_int(3) as i32 - 1,
-                )
+                offset(p, w.rand_int(3) as i32 - 1, w.rand_int(2) as i32 - w.rand_int(2) as i32, w.rand_int(3) as i32 - 1)
             };
             let mut p = step(w, from);
             for _ in 0..4 {
@@ -682,10 +670,7 @@ pub fn random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
             }
         }
         C::NetherPortalBlock => {
-            if w.dimension.kind == DimensionKind::Overworld
-                && w.env.do_mob_spawning
-                && w.rand_int(2000) < w.env.difficulty as u32
-            {
+            if w.dimension.kind == DimensionKind::Overworld && w.env.do_mob_spawning && w.rand_int(2000) < w.env.difficulty as u32 {
                 let mut p = pos;
                 while is(w.get_block(p), "nether_portal") {
                     p = rel(p, Dir::Down);

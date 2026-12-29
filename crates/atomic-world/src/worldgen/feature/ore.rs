@@ -1,12 +1,12 @@
 //! `OreFeature` and `ScatteredOreFeature`.
 
 use super::super::data::{block_state, f32_of, i32_of};
-use super::super::level::{HeightmapKind, Rand, WorldGenLevel, off};
+use super::super::level::{off, HeightmapKind, Rand, WorldGenLevel};
 use super::super::noise::{floor, lerp};
 use super::config::RuleTest;
 use crate::blocks;
 use crate::placement::mth_sin;
-use crate::vredstone::{Dir, rel};
+use crate::vredstone::{rel, Dir};
 use atomic_protocol::types::BlockPos;
 use serde_json::Value;
 

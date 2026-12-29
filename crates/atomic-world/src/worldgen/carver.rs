@@ -13,12 +13,7 @@ use atomic_protocol::types::BlockPos;
 use std::f32::consts::PI;
 
 enum Kind {
-    Cave {
-        horizontal: FloatP,
-        vertical: FloatP,
-        floor_level: FloatP,
-        nether: bool,
-    },
+    Cave { horizontal: FloatP, vertical: FloatP, floor_level: FloatP, nether: bool },
     Canyon {
         rotation: FloatP,
         distance: FloatP,
@@ -339,7 +334,9 @@ impl Skip {
     fn skip(&self, dx: f64, dy: f64, dz: f64, y: i32) -> bool {
         match self {
             Skip::Floor(f) => dy <= *f || dx * dx + dy * dy + dz * dz >= 1.0,
-            Skip::Canyon(w, min_y) => (dx * dx + dz * dz) * w[(y - min_y - 1) as usize] as f64 + dy * dy / 6.0 >= 1.0,
+            Skip::Canyon(w, min_y) => {
+                (dx * dx + dz * dz) * w[(y - min_y - 1) as usize] as f64 + dy * dy / 6.0 >= 1.0
+            }
         }
     }
 }

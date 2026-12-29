@@ -2,12 +2,12 @@
 
 use super::data::{self, f32_of, i32_of, strip};
 use super::feature::config::{BlockSet, RuleTest};
-use super::feature::tree::{Shape, update_shape_at_edge};
-use super::level::{HeightmapKind, Rand, WorldGenLevel, manhattan, off, shuffle};
+use super::feature::tree::{update_shape_at_edge, Shape};
+use super::level::{manhattan, off, shuffle, HeightmapKind, Rand, WorldGenLevel};
 use super::providers::IntP;
-use super::random::{LegacyRandom, RandomSource, position_seed};
+use super::random::{position_seed, LegacyRandom, RandomSource};
 use crate::blocks;
-use crate::vredstone::{Dir, bid, bname, prop, rel, set, setb, tagged};
+use crate::vredstone::{bid, bname, prop, rel, set, setb, tagged, Dir};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use parking_lot::RwLock;
@@ -117,8 +117,9 @@ impl Mirror {
 /// Table lookup: 0 rotate clockwise, 1 mirror left/right, 2 mirror front/back.
 fn transform_state(kind: usize, s: u16) -> u16 {
     static T: OnceLock<Vec<i16>> = OnceLock::new();
-    let t =
-        T.get_or_init(|| data::inflate(TRANSFORMS).chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect());
+    let t = T.get_or_init(|| {
+        data::inflate(TRANSFORMS).chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect()
+    });
     let n = t.len() / 3;
     s.wrapping_add_signed(t[kind * n + s as usize])
 }
@@ -362,15 +363,7 @@ pub fn nbt_put(body: &str, field: &str) -> String {
 fn randomizable(id: &str) -> bool {
     matches!(
         strip(id),
-        "chest"
-            | "trapped_chest"
-            | "barrel"
-            | "dispenser"
-            | "dropper"
-            | "hopper"
-            | "shulker_box"
-            | "crafter"
-            | "decorated_pot"
+        "chest" | "trapped_chest" | "barrel" | "dispenser" | "dropper" | "hopper" | "shulker_box" | "crafter" | "decorated_pot"
     )
 }
 
@@ -440,7 +433,8 @@ impl Template {
         let mut r = Reader(raw);
         let size = [r.u16() as i32, r.u16() as i32, r.u16() as i32];
         let (np, ns) = (r.u16() as usize, r.u16() as usize);
-        let palettes: Vec<Vec<u16>> = (0..np).map(|_| (0..ns).map(|_| state_from_str(&r.str())).collect()).collect();
+        let palettes: Vec<Vec<u16>> =
+            (0..np).map(|_| (0..ns).map(|_| state_from_str(&r.str())).collect()).collect();
         let n = r.u32() as usize;
         let (xs, ys, zs) = (r.take(n), r.take(n), r.take(n));
         let states: Vec<usize> = (0..n).map(|_| r.u16() as usize).collect();
@@ -497,8 +491,7 @@ impl Template {
 
     fn palette(&self, s: &Settings, p: BlockPos, r: Rand) -> &[BlockInfo] {
         let n = self.palettes.len() as i32;
-        let i =
-            if s.shared_random { r.next_int(n) } else { LegacyRandom::new(position_seed(p.x, p.y, p.z)).next_int(n) };
+        let i = if s.shared_random { r.next_int(n) } else { LegacyRandom::new(position_seed(p.x, p.y, p.z)).next_int(n) };
         &self.palettes[i as usize]
     }
 
@@ -581,15 +574,7 @@ impl Template {
     }
 
     /// `processBlockInfos`.
-    fn process(
-        &self,
-        l: &dyn WorldGenLevel,
-        at: BlockPos,
-        pivot: BlockPos,
-        s: &Settings,
-        list: &[BlockInfo],
-        r: Rand,
-    ) -> Vec<BlockInfo> {
+    fn process(&self, l: &dyn WorldGenLevel, at: BlockPos, pivot: BlockPos, s: &Settings, list: &[BlockInfo], r: Rand) -> Vec<BlockInfo> {
         let mut out = Vec::with_capacity(list.len());
         let mut original = Vec::new();
         let capped = s.processors.iter().any(|p| matches!(**p, Processor::Capped { .. }));
@@ -637,15 +622,7 @@ impl Template {
     }
 
     /// `placeInWorld(level, offset, pos, settings, random, flags)`.
-    pub fn place(
-        &self,
-        l: &mut dyn WorldGenLevel,
-        at: BlockPos,
-        pivot: BlockPos,
-        s: &Settings,
-        r: Rand,
-        flags: u32,
-    ) -> bool {
+    pub fn place(&self, l: &mut dyn WorldGenLevel, at: BlockPos, pivot: BlockPos, s: &Settings, r: Rand, flags: u32) -> bool {
         if self.palettes.is_empty() {
             return false;
         }
@@ -779,14 +756,12 @@ fn has_block_entity(s: u16) -> bool {
 /// `BlockState.hasDynamicShape`.
 fn dynamic_shape(s: u16) -> bool {
     let n = bname(s);
-    matches!(n, "moving_piston" | "bamboo" | "scaffolding" | "powder_snow" | "pointed_dripstone")
-        || n.ends_with("shulker_box")
+    matches!(n, "moving_piston" | "bamboo" | "scaffolding" | "powder_snow" | "pointed_dripstone") || n.ends_with("shulker_box")
 }
 
 /// `LiquidBlockContainer.placeLiquid` with the fluid that was there before.
 fn place_liquid(l: &mut dyn WorldGenLevel, p: BlockPos, s: u16, fluid: u16) {
-    if state_bits::fluid_kind(fluid) == 1 && state_bits::fluid_source(fluid) && prop(s, "waterlogged") == Some("false")
-    {
+    if state_bits::fluid_kind(fluid) == 1 && state_bits::fluid_source(fluid) && prop(s, "waterlogged") == Some("false") {
         let mut n = setb(s, "waterlogged", true);
         if prop(n, "lit").is_some() && (bname(n).contains("campfire") || bname(n).contains("candle")) {
             n = setb(n, "lit", false);
@@ -924,9 +899,7 @@ impl Processor {
                     })
                     .collect(),
             ),
-            "protected_blocks" => {
-                Processor::Protected(BlockSet::tag(v["value"].as_str().unwrap().trim_start_matches('#')))
-            }
+            "protected_blocks" => Processor::Protected(BlockSet::tag(v["value"].as_str().unwrap().trim_start_matches('#'))),
             "capped" => Processor::Capped {
                 delegate: Box::new(Processor::parse(&v["delegate"])),
                 limit: IntP::parse(&v["limit"]),
@@ -943,15 +916,7 @@ impl Processor {
         }
     }
 
-    fn process(
-        &self,
-        l: &dyn WorldGenLevel,
-        pivot: BlockPos,
-        orig: &BlockInfo,
-        b: BlockInfo,
-        s: &Settings,
-        r: Rand,
-    ) -> Option<BlockInfo> {
+    fn process(&self, l: &dyn WorldGenLevel, pivot: BlockPos, orig: &BlockInfo, b: BlockInfo, s: &Settings, r: Rand) -> Option<BlockInfo> {
         let p = b.pos;
         match self {
             Processor::IgnoreBlocks(set) => (!set.has(b.state)).then_some(b),
@@ -975,9 +940,7 @@ impl Processor {
                     }
                     let ok = match rule.position {
                         PosTest::True => true,
-                        PosTest::Linear { min, max, near, far } => {
-                            chance(&mut rr, manhattan(p, pivot), min, max, near, far)
-                        }
+                        PosTest::Linear { min, max, near, far } => chance(&mut rr, manhattan(p, pivot), min, max, near, far),
                         PosTest::Axis { min, max, near, far, axis } => {
                             let d = [p.x - pivot.x, p.y - pivot.y, p.z - pivot.z][axis as usize].abs();
                             chance(&mut rr, d, min, max, near, far)
@@ -986,13 +949,10 @@ impl Processor {
                     if ok {
                         let nbt = match &rule.modifier {
                             Modifier::Keep => b.nbt,
-                            Modifier::Clear => {
-                                Some(Arc::new(BlockNbt { id: block_entity_id(rule.output), body: "{}".into() }))
-                            }
+                            Modifier::Clear => Some(Arc::new(BlockNbt { id: block_entity_id(rule.output), body: "{}".into() })),
                             Modifier::AppendLoot(t) => {
                                 let body = b.nbt.as_ref().map_or("{}", |n| n.body.as_str());
-                                let body =
-                                    nbt_put(body, &format!("LootTable:\"{t}\",LootTableSeed:{}L", rr.next_i64()));
+                                let body = nbt_put(body, &format!("LootTable:\"{t}\",LootTableSeed:{}L", rr.next_i64()));
                                 Some(Arc::new(BlockNbt { id: block_entity_id(rule.output), body }))
                             }
                         };

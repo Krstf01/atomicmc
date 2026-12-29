@@ -53,8 +53,7 @@ pub fn report(l: &[usize], depth: usize) {
             let name = s.name().map_or("?".into(), |n| format!("{n:#}"));
             let short = name.split("::").collect::<Vec<_>>();
             let short = short[short.len().saturating_sub(2)..].join("::");
-            let file =
-                s.filename().and_then(|f| f.file_name()).map_or(String::new(), |f| f.to_string_lossy().into_owned());
+            let file = s.filename().and_then(|f| f.file_name()).map_or(String::new(), |f| f.to_string_lossy().into_owned());
             stack.push((short, format!("{file}:{}", s.lineno().unwrap_or(0))));
         });
         if let Some(f) = stack.last() {

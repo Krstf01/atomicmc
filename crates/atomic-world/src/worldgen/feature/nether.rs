@@ -1,13 +1,13 @@
 //! Nether features.
 
 use super::super::data::block_state;
-use super::super::level::{Rand, WorldGenLevel, empty, manhattan, off, up, within_manhattan};
-use super::super::providers::{IntP, next_int_inclusive};
+use super::super::level::{empty, manhattan, off, up, within_manhattan, Rand, WorldGenLevel};
+use super::super::providers::{next_int_inclusive, IntP};
 use super::config::{Predicate, StateP};
 use super::st;
 use crate::behavior::can_survive;
 use crate::blocks;
-use crate::vredstone::{Dir, bid, bname, rel, seti, tagged};
+use crate::vredstone::{bid, bname, rel, seti, tagged, Dir};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use serde_json::Value;
@@ -185,15 +185,7 @@ pub fn basalt_pillar(l: &mut dyn WorldGenLevel, r: Rand, p: BlockPos) -> bool {
 }
 
 /// `DeltaFeature`.
-pub fn delta(
-    l: &mut dyn WorldGenLevel,
-    r: Rand,
-    p: BlockPos,
-    contents: u16,
-    rim: u16,
-    size: &IntP,
-    rim_size: &IntP,
-) -> bool {
+pub fn delta(l: &mut dyn WorldGenLevel, r: Rand, p: BlockPos, contents: u16, rim: u16, size: &IntP, rim_size: &IntP) -> bool {
     let has_rim = r.next_f64() < 0.9;
     let a = if has_rim { rim_size.sample(r) } else { 0 };
     let b = if has_rim { rim_size.sample(r) } else { 0 };
@@ -205,13 +197,7 @@ pub fn delta(
         if bid(s) == bid(contents)
             || matches!(
                 bname(s),
-                "bedrock"
-                    | "nether_bricks"
-                    | "nether_brick_fence"
-                    | "nether_brick_stairs"
-                    | "nether_wart"
-                    | "chest"
-                    | "spawner"
+                "bedrock" | "nether_bricks" | "nether_brick_fence" | "nether_brick_stairs" | "nether_wart" | "chest" | "spawner"
             )
         {
             return false;

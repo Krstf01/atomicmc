@@ -2,9 +2,9 @@
 //! Usage: chunk_check [--n CHUNKS] [--at x,y,z] <dump files dim_seed_cx_cz_sN.bin>
 
 use atomic_data::state_bits;
-use atomic_world::DimensionKind;
 use atomic_world::worldgen::biome::biome_name;
 use atomic_world::worldgen::pipeline::Generator;
+use atomic_world::DimensionKind;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -93,7 +93,7 @@ fn main() {
             spent / n.max(1) as u32
         );
         let mut k: Vec<_> = kinds.into_iter().collect();
-        k.sort_by_key(|e| std::cmp::Reverse(e.1.0));
+        k.sort_by_key(|e| std::cmp::Reverse(e.1 .0));
         for ((w, g), (n, p)) in k.into_iter().take(verbose) {
             println!("    want {w} got {g} x{n} first {p:?}");
         }
@@ -115,8 +115,7 @@ fn trace_features(g: &Generator, dim: DimensionKind, data: &[u8], limit: usize, 
     }
     let mut keys: Vec<_> = world.keys().copied().collect();
     keys.sort();
-    let mut stats: std::collections::BTreeMap<&str, (usize, usize, Option<(i32, i32, i32, u16, u16)>)> =
-        Default::default();
+    let mut stats: std::collections::BTreeMap<&str, (usize, usize, Option<(i32, i32, i32, u16, u16)>)> = Default::default();
     for (cx, cz) in keys.into_iter().take(limit) {
         let mut last: HashMap<(i32, i32, i32), (u16, &str)> = HashMap::new();
         for (p, s, f) in g.trace(cx, cz) {
@@ -127,15 +126,7 @@ fn trace_features(g: &Generator, dim: DimensionKind, data: &[u8], limit: usize, 
                 let k = (((p.y - dim.min_y()) << 8) | ((p.z & 15) << 4) | (p.x & 15)) as usize;
                 let want = u16::from_le_bytes([data[o + k * 2], data[o + k * 2 + 1]]);
                 let n = atomic_data::block_state::state_to_string;
-                println!(
-                    "{} ({},{},{}) {} | {}",
-                    if want == s { " " } else { "*" },
-                    p.x,
-                    p.y,
-                    p.z,
-                    n(s),
-                    if want == s { String::new() } else { n(want) }
-                );
+                println!("{} ({},{},{}) {} | {}", if want == s { " " } else { "*" }, p.x, p.y, p.z, n(s), if want == s { String::new() } else { n(want) });
             }
             last.insert((p.x, p.y, p.z), (s, f));
         }
@@ -158,15 +149,7 @@ fn trace_features(g: &Generator, dim: DimensionKind, data: &[u8], limit: usize, 
         }
     }
     for (f, (n, bad, ex)) in stats {
-        let ex = ex
-            .map(|(x, y, z, w, s)| {
-                format!(
-                    "({x},{y},{z}) want {} got {}",
-                    atomic_data::block_state::state_to_string(w),
-                    atomic_data::block_state::state_to_string(s)
-                )
-            })
-            .unwrap_or_default();
+        let ex = ex.map(|(x, y, z, w, s)| format!("({x},{y},{z}) want {} got {}", atomic_data::block_state::state_to_string(w), atomic_data::block_state::state_to_string(s))).unwrap_or_default();
         println!("  {f:36} {n:7} writes {bad:6} wrong {ex}");
     }
 }

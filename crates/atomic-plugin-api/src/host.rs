@@ -2,7 +2,7 @@
 //! `{"Ok": ...}` or `{"Err": {"code": ..., "message": ...}}`. Requests that take a while answer with the
 //! number of the operation, and its result arrives later as [`Call::Complete`](crate::Call::Complete).
 
-use crate::{Block, BlockPos, Dimension, GameMode, Item, PlayerId, Position, Text, World};
+use crate::{Block, BlockPos, Dimension, World, GameMode, Item, PlayerId, Position, Text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -11,10 +11,7 @@ use serde_json::Value;
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     /// Write to the log of the server.
-    Log {
-        level: Level,
-        message: String,
-    },
+    Log { level: Level, message: String },
     /// Milliseconds since 1970 → number.
     Now,
     /// → [`Stats`](crate::Stats)
@@ -27,215 +24,90 @@ pub enum Request {
     /// Everybody in this Instance → list of [`Player`](crate::Player).
     Players,
     /// → [`PlayerInfo`](crate::PlayerInfo)
-    Player {
-        player: PlayerId,
-    },
+    Player { player: PlayerId },
     /// Find somebody in this Instance by name → [`Player`](crate::Player) or null.
-    FindPlayer {
-        name: String,
-    },
+    FindPlayer { name: String },
     /// A line of chat, to one player or to everybody in this Instance.
-    Tell {
-        player: Option<PlayerId>,
-        text: Text,
-    },
+    Tell { player: Option<PlayerId>, text: Text },
     /// Text above the hotbar.
-    ActionBar {
-        player: PlayerId,
-        text: Text,
-    },
+    ActionBar { player: PlayerId, text: Text },
     /// Large text in the middle of the screen. Times are in ticks.
-    Title {
-        player: PlayerId,
-        title: Text,
-        subtitle: Text,
-        fade_in: i32,
-        stay: i32,
-        fade_out: i32,
-    },
+    Title { player: PlayerId, title: Text, subtitle: Text, fade_in: i32, stay: i32, fade_out: i32 },
     /// Heard by this player only.
-    Sound {
-        player: PlayerId,
-        sound: String,
-        volume: f32,
-        pitch: f32,
-    },
+    Sound { player: PlayerId, sound: String, volume: f32, pitch: f32 },
     /// Within this Instance.
-    Teleport {
-        player: PlayerId,
-        to: Position,
-    },
-    Kick {
-        player: PlayerId,
-        reason: Text,
-    },
-    SetGameMode {
-        player: PlayerId,
-        mode: GameMode,
-    },
+    Teleport { player: PlayerId, to: Position },
+    Kick { player: PlayerId, reason: Text },
+    SetGameMode { player: PlayerId, mode: GameMode },
     /// Half hearts, from 0 up to the player's maximum. 0 kills.
-    SetHealth {
-        player: PlayerId,
-        health: f32,
-    },
+    SetHealth { player: PlayerId, health: f32 },
     /// From 0 to 20.
-    SetFood {
-        player: PlayerId,
-        food: i32,
-    },
+    SetFood { player: PlayerId, food: i32 },
     /// → true or false, by the rules that count in this Instance.
-    HasPermission {
-        player: PlayerId,
-        permission: String,
-    },
+    HasPermission { player: PlayerId, permission: String },
 
     /// The 41 slots: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand → list of
     /// [`Item`](crate::Item) or null.
-    Inventory {
-        player: PlayerId,
-    },
-    SetSlot {
-        player: PlayerId,
-        slot: u8,
-        item: Option<Item>,
-    },
+    Inventory { player: PlayerId },
+    SetSlot { player: PlayerId, slot: u8, item: Option<Item> },
     /// How many of these would fit → number.
-    Fits {
-        player: PlayerId,
-        item: Item,
-    },
+    Fits { player: PlayerId, item: Item },
     /// → how many did not fit.
-    Give {
-        player: PlayerId,
-        item: Item,
-    },
+    Give { player: PlayerId, item: Item },
     /// Take items with this id and data → how many were taken. With `all_or_nothing`, none are taken
     /// unless there are enough.
-    Take {
-        player: PlayerId,
-        item: Item,
-        all_or_nothing: bool,
-    },
+    Take { player: PlayerId, item: Item, all_or_nothing: bool },
 
     /// Send a player to a Service or Instance → operation, done with a [`Moved`] or a [`TransferError`].
-    Transfer {
-        player: PlayerId,
-        destination: String,
-    },
+    Transfer { player: PlayerId, destination: String },
 
     /// Rows of nine slots. Replaces whatever the player has open → number of the menu.
-    OpenMenu {
-        player: PlayerId,
-        title: Text,
-        rows: u8,
-        items: Vec<Option<Item>>,
-    },
+    OpenMenu { player: PlayerId, title: Text, rows: u8, items: Vec<Option<Item>> },
     /// Change slots of an open menu.
-    UpdateMenu {
-        menu: u64,
-        items: Vec<(u16, Option<Item>)>,
-    },
-    CloseMenu {
-        menu: u64,
-    },
+    UpdateMenu { menu: u64, items: Vec<(u16, Option<Item>)> },
+    CloseMenu { menu: u64 },
 
     /// The list at the right edge of the screen, at most 15 lines. No lines take it away.
-    Sidebar {
-        player: PlayerId,
-        title: Text,
-        lines: Vec<Text>,
-    },
+    Sidebar { player: PlayerId, title: Text, lines: Vec<Text> },
 
     /// → [`Block`]
-    Block {
-        #[serde(default, skip_serializing_if = "World::is_first")]
-        world: World,
-        dimension: Dimension,
-        pos: BlockPos,
-    },
+    Block { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, pos: BlockPos },
     /// Fires no events → whether it changed anything.
-    SetBlocks {
-        #[serde(default, skip_serializing_if = "World::is_first")]
-        world: World,
-        dimension: Dimension,
-        blocks: Vec<(BlockPos, Block)>,
-    },
+    SetBlocks { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, blocks: Vec<(BlockPos, Block)> },
     /// A box of up to 32,768 blocks, both corners included → how many changed.
-    Fill {
-        #[serde(default, skip_serializing_if = "World::is_first")]
-        world: World,
-        dimension: Dimension,
-        from: BlockPos,
-        to: BlockPos,
-        block: Block,
-    },
+    Fill { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, from: BlockPos, to: BlockPos, block: Block },
     /// A box of up to 32,768 blocks → [`Area`]
-    ReadArea {
-        #[serde(default, skip_serializing_if = "World::is_first")]
-        world: World,
-        dimension: Dimension,
-        from: BlockPos,
-        to: BlockPos,
-    },
+    ReadArea { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, from: BlockPos, to: BlockPos },
     /// The Worlds of this Instance that are open, the first one first → list of [`WorldInfo`](crate::WorldInfo).
     /// Since 1.1.
     Worlds,
     /// Make a World → operation, done with its [`WorldInfo`](crate::WorldInfo). Since 1.1.
-    MakeWorld {
-        world: World,
-        from: WorldSource,
-    },
+    MakeWorld { world: World, from: WorldSource },
     /// Make a World as it was in the beginning. Who is in it goes to the spawn of the Instance. Since 1.1.
-    ResetWorld {
-        world: World,
-    },
+    ResetWorld { world: World },
     /// Take a World away. Who is in it goes to the spawn of the Instance. Since 1.1.
-    DeleteWorld {
-        world: World,
-    },
+    DeleteWorld { world: World },
     /// Run a vanilla command as a command block at the spawn would → [`CommandResult`]
-    RunCommand {
-        line: String,
-    },
+    RunCommand { line: String },
 
     /// Wait for some ticks of this Instance → operation.
-    Wait {
-        ticks: u32,
-    },
+    Wait { ticks: u32 },
     /// Run a job of this plugin in the background → operation, done with its output.
-    RunJob {
-        name: String,
-        input: Value,
-    },
+    RunJob { name: String, input: Value },
     /// In a job: how the Instance was when the job was handed over → [`Snapshot`](crate::Snapshot)
     Snapshot,
     /// In a job: do nothing for a while.
-    Sleep {
-        ms: u64,
-    },
+    Sleep { ms: u64 },
 
     /// → [`Stored`] for each key
-    StorageGet {
-        keys: Vec<String>,
-    },
+    StorageGet { keys: Vec<String> },
     /// → list of keys that begin with this, in order; at most `limit`, after `after`.
-    StorageList {
-        prefix: String,
-        after: Option<String>,
-        limit: u32,
-    },
+    StorageList { prefix: String, after: Option<String>, limit: u32 },
     /// Write everything or nothing. Fails with `conflict` when a key in `expect` has another version by now.
-    StorageCommit {
-        expect: Vec<(String, u64)>,
-        write: Vec<(String, Option<Value>)>,
-    },
+    StorageCommit { expect: Vec<(String, u64)>, write: Vec<(String, Option<Value>)> },
 
     /// Call what another plugin exports → its answer.
-    CallExport {
-        plugin: String,
-        name: String,
-        input: Value,
-    },
+    CallExport { plugin: String, name: String, input: Value },
 
     /// Network and Service plugins: the Instances within reach → list of [`InstanceInfo`](crate::InstanceInfo).
     Instances,
@@ -243,11 +115,7 @@ pub enum Request {
     NetworkPlayers,
     /// Network and Service plugins: tell the copy of this plugin in another Instance → operation, done
     /// with its answer.
-    SendMessage {
-        instance: String,
-        topic: String,
-        payload: Value,
-    },
+    SendMessage { instance: String, topic: String, payload: Value },
 }
 
 /// What a new World is made of. Since 1.1.

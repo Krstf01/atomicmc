@@ -14,9 +14,9 @@ use crate::overlay::TenantWorld;
 use crate::section::SectionInterner;
 use crate::{ChunkPos, SECTION_VOLUME};
 use atomic_protocol::types::BlockPos;
-use flate2::Compression;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use flate2::write::ZlibEncoder;
+use flate2::Compression;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 
@@ -196,11 +196,17 @@ pub fn export_world_to_mca_region(
         }
     }
     for &cpos in extra_chunks {
-        if cpos.x.div_euclid(32) == region_x && cpos.z.div_euclid(32) == region_z && !target_chunks.contains(&cpos) {
+        if cpos.x.div_euclid(32) == region_x
+            && cpos.z.div_euclid(32) == region_z
+            && !target_chunks.contains(&cpos)
+        {
             target_chunks.push(cpos);
         }
     }
-    let payloads = target_chunks.into_iter().map(|c| (c, encode_chunk_anvil_nbt(world, c))).collect();
+    let payloads = target_chunks
+        .into_iter()
+        .map(|c| (c, encode_chunk_anvil_nbt(world, c)))
+        .collect();
     build_region_file(payloads)
 }
 
@@ -231,7 +237,8 @@ pub fn build_region_file(mut chunks: Vec<(ChunkPos, Vec<u8>)>) -> Vec<u8> {
 
         let loc_entry: u32 = (next_sector << 8) | (sector_count & 0xFF);
         out[slot * 4..slot * 4 + 4].copy_from_slice(&loc_entry.to_be_bytes());
-        out[SECTOR_BYTES + slot * 4..SECTOR_BYTES + slot * 4 + 4].copy_from_slice(&timestamp_sec.to_be_bytes());
+        out[SECTOR_BYTES + slot * 4..SECTOR_BYTES + slot * 4 + 4]
+            .copy_from_slice(&timestamp_sec.to_be_bytes());
 
         out.extend_from_slice(&payload_len.to_be_bytes());
         out.push(2); // Zlib compression
@@ -519,7 +526,11 @@ pub fn import_chunk_anvil_nbt(
         for i in 0..SECTION_VOLUME {
             let li = i / per_long;
             let bit_off = (i % per_long) * bits;
-            let pid = if li < sec.data.len() { (((sec.data[li] as u64) >> bit_off) & mask) as usize } else { 0 };
+            let pid = if li < sec.data.len() {
+                (((sec.data[li] as u64) >> bit_off) & mask) as usize
+            } else {
+                0
+            };
             let st = *sec.palette.get(pid).unwrap_or(&0);
             let ly = (i / 256) as i32;
             let lz = ((i / 16) % 16) as i32;

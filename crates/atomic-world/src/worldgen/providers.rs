@@ -23,9 +23,7 @@ impl<T> Weighted<T> {
     }
 
     pub fn parse(v: &'static Value, mut f: impl FnMut(&'static Value) -> T) -> Self {
-        Self::new(
-            v.as_array().unwrap().iter().map(|e| (f(&e["data"]), e["weight"].as_i64().unwrap_or(1) as i32)).collect(),
-        )
+        Self::new(v.as_array().unwrap().iter().map(|e| (f(&e["data"]), e["weight"].as_i64().unwrap_or(1) as i32)).collect())
     }
 
     pub fn pick<R: RandomSource + ?Sized>(&self, r: &mut R) -> Option<&T> {
@@ -61,9 +59,7 @@ impl IntP {
             "uniform" => IntP::Uniform(lo, hi),
             "biased_to_bottom" => IntP::Biased(lo, hi),
             "clamped" => IntP::Clamped(Box::new(IntP::parse(&v["source"])), lo, hi),
-            "clamped_normal" => {
-                IntP::ClampedNormal { mean: f32_of(&v["mean"]), dev: f32_of(&v["deviation"]), min: lo, max: hi }
-            }
+            "clamped_normal" => IntP::ClampedNormal { mean: f32_of(&v["mean"]), dev: f32_of(&v["deviation"]), min: lo, max: hi },
             "weighted_list" => IntP::Weighted(Weighted::parse(&v["distribution"], IntP::parse)),
             t => panic!("unknown int provider {t}"),
         }
@@ -167,9 +163,7 @@ impl HeightP {
             "biased_to_bottom" => HeightP::Biased { min, max, inner },
             "very_biased_to_bottom" => HeightP::VeryBiased { min, max, inner },
             "trapezoid" => HeightP::Trapezoid { min, max, plateau: v.get("plateau").map_or(0, i32_of) },
-            "weighted_list" => {
-                HeightP::Weighted(Weighted::parse(&v["distribution"], |v| HeightP::parse(v, min_y, height)))
-            }
+            "weighted_list" => HeightP::Weighted(Weighted::parse(&v["distribution"], |v| HeightP::parse(v, min_y, height))),
             t => panic!("unknown height provider {t}"),
         }
     }
@@ -178,11 +172,7 @@ impl HeightP {
         match *self {
             HeightP::Const(c) => c,
             HeightP::Uniform(a, b) => {
-                if a > b {
-                    a
-                } else {
-                    r.next_int(b - a + 1) + a
-                }
+                if a > b { a } else { r.next_int(b - a + 1) + a }
             }
             HeightP::Biased { min, max, inner } => {
                 if max - min - inner + 1 <= 0 {

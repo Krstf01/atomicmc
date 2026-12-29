@@ -3,11 +3,11 @@
 use super::biome::{self, biome_id};
 use super::data::{block_state, f64_of, i32_of, strip};
 use super::density::make_noise;
-use super::noise::{NormalNoise, lerp2, map};
+use super::noise::{lerp2, map, NormalNoise};
 use super::noise_chunk::NoiseChunk;
 use super::proto::Proto;
 use super::random::{PositionalRandom, RandomSource, Rng};
-use crate::{DimensionKind, blocks};
+use crate::{blocks, DimensionKind};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashMap;
@@ -160,13 +160,7 @@ impl Parser<'_> {
 pub type BiomeAt<'a> = dyn FnMut(BlockPos) -> u8 + 'a;
 
 impl SurfaceSystem {
-    pub fn new(
-        random: &PositionalRandom,
-        rule: &Value,
-        default_block: u16,
-        sea_level: i32,
-        dim: DimensionKind,
-    ) -> Self {
+    pub fn new(random: &PositionalRandom, rule: &Value, default_block: u16, sea_level: i32, dim: DimensionKind) -> Self {
         // `WorldGenerationContext`: the level range intersected with the generator range.
         let height = if dim == DimensionKind::Overworld { 384 } else { 128 };
         let mut p = Parser { random, noises: Vec::new(), ids: FxHashMap::default(), min_y: dim.min_y(), height };
@@ -313,14 +307,7 @@ impl SurfaceSystem {
     }
 
     /// `SurfaceSystem.topMaterial` (carvers uncovering dirt).
-    pub fn top_material(
-        &self,
-        nc: &mut NoiseChunk,
-        chunk: &Proto,
-        p: BlockPos,
-        fluid: bool,
-        biomes: &mut BiomeAt,
-    ) -> Option<u16> {
+    pub fn top_material(&self, nc: &mut NoiseChunk, chunk: &Proto, p: BlockPos, fluid: bool, biomes: &mut BiomeAt) -> Option<u16> {
         let mut c = self.ctx(p.x, p.z);
         c.y = p.y;
         c.above = 1;
@@ -399,8 +386,7 @@ impl SurfaceSystem {
 
     fn eroded_badlands_extension(&self, chunk: &mut Proto, x: i32, z: i32, height: i32) {
         let (fx, fz) = (x as f64, z as f64);
-        let min =
-            (self.badlands[0].get(fx, 0.0, fz) * 8.25).abs().min(self.badlands[1].get(fx * 0.2, 0.0, fz * 0.2) * 15.0);
+        let min = (self.badlands[0].get(fx, 0.0, fz) * 8.25).abs().min(self.badlands[1].get(fx * 0.2, 0.0, fz * 0.2) * 15.0);
         if min <= 0.0 {
             return;
         }
@@ -429,8 +415,7 @@ impl SurfaceSystem {
 
     fn frozen_ocean_extension(&self, chunk: &mut Proto, min_level: i32, biome: u8, x: i32, z: i32, height: i32) {
         let (fx, fz) = (x as f64, z as f64);
-        let min =
-            (self.iceberg[0].get(fx, 0.0, fz) * 8.25).abs().min(self.iceberg[1].get(fx * 1.28, 0.0, fz * 1.28) * 15.0);
+        let min = (self.iceberg[0].get(fx, 0.0, fz) * 8.25).abs().min(self.iceberg[1].get(fx * 1.28, 0.0, fz * 1.28) * 15.0);
         if min <= 1.8 {
             return;
         }
