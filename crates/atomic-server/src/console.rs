@@ -1,6 +1,9 @@
 //! The console of the server on stdin.
 
+use atomic_core::layout::Layout;
+use atomic_core::permissions::Place;
 use atomic_core::Hypervisor;
+use std::sync::Arc;
 
 pub struct Said {
     pub lines: Vec<String>,
@@ -8,7 +11,7 @@ pub struct Said {
     pub stop: bool,
 }
 
-const HELP: [&str; 12] = [
+const HELP: [&str; 13] = [
     "op <player>, deop <player> – make somebody an admin of the whole Network, or not any more",
     "rank ... – ranks: list, info, create, delete, grant, revoke, parent, prefix, suffix, weight",
     "perm ... – permissions: rank, user, why, restrict, delegate, history",
@@ -17,6 +20,7 @@ const HELP: [&str; 12] = [
     "network reload – read all configuration files again: settings, Services, Instances and plugins",
     "network reload --preview – only say what that would change",
     "world ... – Worlds: list, info, create, schematic, import, clone, tp, set, gamerule, reset, delete. In a Network, end with --instance survival/main",
+    "whitelist ... – who may join an Instance: on, off, list, add <player>, remove <player>, reload. In a Network, end with --instance survival/main",
     "list – who is online, and where",
     "save-all – save everything now, and write region files for other programs",
     "stop – save everything and stop",
@@ -51,26 +55,48 @@ fn network(hv: &Hypervisor, preview: bool) -> Vec<String> {
     }
 }
 
-/// `world ... --instance survival/main`. A server with one Instance need not name it.
-fn worlds(hv: &Hypervisor, line: &str) -> Vec<String> {
-    let Some(layout) = &hv.layout else { return vec!["This needs server.toml or network.toml".into()] };
+/// `... --instance survival/main`: the line before that, and the Instance. A server with one Instance need not name it.
+fn placed<'a>(layout: &Layout, line: &'a str) -> Result<(&'a str, Arc<Place>), String> {
     let (line, address) = match line.split_once(" --instance ") {
         Some((line, address)) => (line, Some(address.trim())),
         None => (line, None),
     };
-    let places: Vec<_> = layout.permissions.places().collect();
-    let place = match address {
-        Some(address) => places.iter().find(|p| p.address() == address),
-        None if places.len() == 1 => places.first(),
+    let mut places: Vec<_> = layout.permissions.places().collect();
+    let at = match address {
+        Some(address) => places.iter().position(|p| p.address() == address),
+        None if places.len() == 1 => Some(0),
         None => {
             let all: Vec<String> = places.iter().map(|p| p.address()).collect();
-            return vec![format!("Say which Instance, such as `{line} --instance {}`. There are {}", all[0], all.join(", "))];
+            return Err(format!("Say which Instance, such as `{line} --instance {}`. There are {}", all[0], all.join(", ")));
         }
     };
-    let Some(place) = place else { return vec![format!("There is no Instance {}", address.unwrap_or_default())] };
+    at.map(|at| (line, places.swap_remove(at))).ok_or_else(|| format!("There is no Instance {}", address.unwrap_or_default()))
+}
+
+fn worlds(hv: &Hypervisor, line: &str) -> Vec<String> {
+    let Some(layout) = &hv.layout else { return vec!["This needs server.toml or network.toml".into()] };
+    let (line, place) = match placed(layout, line) {
+        Ok(found) => found,
+        Err(why) => return vec![why],
+    };
     // It may have to wake up for this, and falls asleep again by itself.
     let Some((tenant, _awake)) = hv.wake_for_join(&place.id) else { return vec![format!("{} cannot be opened", place.address())] };
     tenant.console_world(line, std::sync::Arc::new(|said: &str| println!("{said}")))
+}
+
+/// Answers start with the Instance where there are several.
+fn whitelist(hv: &Hypervisor, line: &str) -> Vec<String> {
+    let Some(layout) = &hv.layout else { return vec!["This needs server.toml or network.toml".into()] };
+    let (line, place) = match placed(layout, line) {
+        Ok(found) => found,
+        Err(why) => return vec![why],
+    };
+    let args: Vec<&str> = line.split_whitespace().skip(1).collect();
+    let said = hv.console_whitelist(&place.id, &args);
+    if layout.permissions.places().count() == 1 {
+        return said;
+    }
+    said.iter().map(|line| format!("{}: {line}", place.address())).collect()
 }
 
 fn list(hv: &Hypervisor) -> Vec<String> {
@@ -108,6 +134,7 @@ pub fn run(hv: &Hypervisor, line: &str) -> Said {
         ["network", "reload"] => network(hv, false),
         ["network", "reload", "--preview"] => network(hv, true),
         ["network", ..] => vec!["Usage: network reload [--preview]".into()],
+        ["whitelist", ..] => whitelist(hv, line),
         ["list"] => list(hv),
         ["save-all", ..] => {
             println!("Saving the game (this may take a moment!)");
