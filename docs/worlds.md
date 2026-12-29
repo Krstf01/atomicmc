@@ -46,10 +46,10 @@ Copy the folder of a world, the one with `level.dat` in it, into the folder `imp
 /world import museum old-server
 ```
 
-Worlds of single player, vanilla servers, Spigot and Paper work. For Paper, copy `world`, `world_nether` and `world_the_end`, and import `world`: the other two come along. Seed, spawn, time, border and changed game rules are taken over, and new chunks continue the old terrain. Inventories, advancements and maps are not.
+Worlds of single player, vanilla servers, Spigot and Paper work. For Paper, copy `world`, `world_nether` and `world_the_end`, and import `world`: the other two come along. Seed, spawn, time, weather, border, changed game rules and how far the fight with the dragon has come are taken over, and new chunks continue the old terrain. Inventories, advancements, scoreboards, maps, datapacks and `/forceload` are not. The command tells you what this world had of the last four, and its difficulty.
 
 - The world has to be from Minecraft 1.18 or newer in all of its chunks. If it is older, open it once in Minecraft 1.21.8: **Edit World → Optimize World**.
-- Regions packed with LZ4, which has to be turned on in `server.properties`, cannot be read.
+- Regions packed with LZ4, which has to be turned on in `server.properties`, cannot be read. Set `region-file-compression=deflate` there, and start Minecraft 1.21.8 once with `--recreateRegionFiles`.
 - Big worlds take some minutes and about as much space as they had. Nobody has to wait meanwhile.
 - The folder in `imports` stays as it is. You can remove it afterwards.
 

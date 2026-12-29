@@ -1,13 +1,15 @@
 //! Worlds of vanilla and of servers like Paper, from their region files. The folder they are in stays as it is.
 
-use super::config::{Spot, WorldConfig};
+use super::config::{DIFFICULTIES, Spot, WorldConfig};
 use super::legacy::{self, CHUNKS_OF_TODAY, NOW};
 use super::load::MAPS;
 use super::save::WorldSave;
 use super::schematic::{read_nbt, root, unpacked, write_into};
+use crate::mob::fight::Fight;
 use crate::vanilla::gamerules::{GameRules, RULES};
 use crate::vanilla::nbt::{Compound, Tag, to_snbt};
 use crate::vanilla::server_state::Border;
+use crate::vanilla::weather::Weather;
 use atomic_protocol::types::BlockPos;
 use atomic_world::section::SectionBiomes;
 use atomic_world::source::LevelType;
@@ -28,6 +30,7 @@ pub struct Imported {
 }
 
 const OLD: &str = "it has chunks from before 1.18. Open it once in Minecraft 1.21.8 with \"Optimize World\" (Edit World), and import it again";
+const LZ4: &str = "its regions are packed with LZ4. Set region-file-compression=deflate in server.properties, start Minecraft 1.21.8 once with --recreateRegionFiles, and import it again";
 
 /// The folders with `region` and `entities` of each dimension. Paper keeps the Nether and the End in folders of their
 /// own next to the first one.
@@ -69,11 +72,51 @@ pub fn import(folder: &Path, to: &Path) -> Result<Imported, String> {
             out.notes.push("It is from a newer version than 1.21.8, so some things may be missing".into());
         }
     }
+    // Paper keeps the fight in the level.dat beside the End.
+    let beside = found[2].as_deref().and_then(Path::parent).map(|p| p.join("level.dat"));
+    if let Some(nbt) = beside.and_then(|level| read_nbt(&level).ok()) {
+        let fight = nbt.get("Data").and_then(|d| d.as_compound()?.get("DragonFight")?.as_compound());
+        out.save.fight = fight.map(|f| Box::new(Fight::load(f, out.config.seed as i64)));
+    }
+    out.notes.extend(left_out(folder, &found));
     if found[0].is_none() {
         out.config.entry = if found[1].is_some() { DimensionKind::TheNether } else { DimensionKind::TheEnd };
         out.config.spawn = None;
     }
     Ok(out)
+}
+
+/// What a World has no place for.
+fn left_out(folder: &Path, found: &[Option<PathBuf>; 3]) -> Option<String> {
+    let data = |path: &Path| read_nbt(path).ok()?.get("data")?.as_compound().cloned();
+    let some = |c: &Compound, k: &str| match c.get(k) {
+        Some(Tag::List(l)) => !l.is_empty(),
+        Some(Tag::LongArray(l)) => !l.is_empty(),
+        _ => false,
+    };
+    let any = |dir: &str, is: &dyn Fn(&str) -> bool| {
+        std::fs::read_dir(folder.join(dir)).into_iter().flatten().flatten().any(|e| is(&e.file_name().to_string_lossy()))
+    };
+    let mut l = Vec::new();
+    if data(&folder.join("data/scoreboard.dat")).is_some_and(|c| some(&c, "Objectives") || some(&c, "Teams")) {
+        l.push("scoreboard and teams");
+    }
+    if any("data", &|name| name.starts_with("map_")) {
+        l.push("what is drawn on maps");
+    }
+    // Paper makes the one called bukkit by itself.
+    if any("datapacks", &|name| name != "bukkit") {
+        l.push("datapacks");
+    }
+    // Up to 1.21.4 they were a list of numbers.
+    let forced = |c: &Compound| {
+        let ticket = |t: &Tag| t.as_compound().and_then(|t| t.get("type")?.as_str()).is_some_and(|t| t.trim_start_matches("minecraft:") == "forced");
+        some(c, "Forced") || matches!(c.get("tickets"), Some(Tag::List(l)) if l.iter().any(ticket))
+    };
+    if found.iter().flatten().any(|dir| data(&dir.join("data/chunks.dat")).is_some_and(|c| forced(&c))) {
+        l.push("which chunks /forceload keeps");
+    }
+    (!l.is_empty()).then(|| format!("Not taken over: {}", l.join(", ")))
 }
 
 fn from_level(nbt: &Compound) -> Imported {
@@ -105,6 +148,13 @@ fn from_level(nbt: &Compound) -> Imported {
             LevelType::Normal
         }
     };
+    if level == LevelType::Normal && gen_settings.and_then(|w| w.get("generate_features")?.as_f64()) == Some(0.0) {
+        notes.push("It was made without structures, but new chunks will have them".into());
+    }
+    if let Some(name) = number("Difficulty").and_then(|d| DIFFICULTIES.get(d as usize)) {
+        let hardcore = if number("hardcore").is_some_and(|v| v != 0.0) { " and hardcore" } else { "" };
+        notes.push(format!("It was {name}{hardcore}. Now it is as the Instance; `world set` can give it a difficulty of its own"));
+    }
     let mut config = WorldConfig { level, seed, ..WorldConfig::default() };
     if let (Some(x), Some(y), Some(z)) = (number("SpawnX"), number("SpawnY"), number("SpawnZ")) {
         let yaw = number("SpawnAngle").unwrap_or(0.0) as f32;
@@ -136,7 +186,16 @@ fn from_level(nbt: &Compound) -> Imported {
         Some(Tag::Long(t)) => *t,
         _ => 1000,
     };
-    let save = WorldSave { day_time, border: (!same).then_some(border), ..WorldSave::default() };
+    let (ticks, on) = (|k: &str| number(k).unwrap_or(0.0) as i32, |k: &str| number(k).is_some_and(|v| v != 0.0));
+    let weather = Weather {
+        clear_time: ticks("clearWeatherTime"),
+        rain_time: ticks("rainTime"),
+        thunder_time: ticks("thunderTime"),
+        rain: on("raining"),
+        thunder: on("thundering"),
+        ..Weather::default()
+    };
+    let save = WorldSave { day_time, weather, border: (!same).then_some(border), ..WorldSave::default() };
     Imported { config, save, notes, unknown: BTreeMap::new() }
 }
 
@@ -165,6 +224,8 @@ enum Bad {
     Unfinished,
     Broken,
     Old,
+    /// LZ4, which servers can choose.
+    Packed,
 }
 
 #[derive(Default)]
@@ -206,12 +267,14 @@ fn chunk_nbt(region: &[u8], path: &Path, c: ChunkPos) -> Option<Result<Compound,
         } else {
             region.get(from + 5..from + 4 + len)?
         };
-        // LZ4, which servers can choose, is not among them.
         if !matches!(head[4] & 127, 1..=3) {
             return None;
         }
         root(&unpacked(packed).ok()?)
     };
+    if region.get(from + 4).is_some_and(|kind| kind & 127 == 4) {
+        return Some(Err(Bad::Packed));
+    }
     Some(read().ok_or(Bad::Broken))
 }
 
@@ -250,6 +313,9 @@ fn chunk(kind: DimensionKind, nbt: &Compound, found: Option<&Mutex<Found>>) -> R
                 _ => &[],
             };
             let bits = bits_for(palette.len()).max(4);
+            if palette.len() > 1 && data.len() < 4096usize.div_ceil(64 / bits) {
+                return Err(Bad::Broken);
+            }
             for (i, b) in dense.iter_mut().enumerate() {
                 let n = if palette.len() > 1 { packed(data, bits, i) } else { 0 };
                 match palette.get(n) {
@@ -263,7 +329,14 @@ fn chunk(kind: DimensionKind, nbt: &Compound, found: Option<&Mutex<Found>>) -> R
         let mut biomes = SectionBiomes::Uniform(plains);
         if let Some(b) = s.get("biomes").and_then(Tag::as_compound) {
             if let Some(Tag::List(palette)) = b.get("palette") {
-                let palette: Vec<u8> = palette.iter().map(|t| t.as_str().and_then(world_map::biome_by_name).unwrap_or(plains)).collect();
+                let one = |t: &Tag| {
+                    let name = t.as_str().unwrap_or("");
+                    world_map::biome_by_name(name).unwrap_or_else(|| {
+                        *unknown.entry(format!("biome {name}")).or_default() += 1;
+                        plains
+                    })
+                };
+                let palette: Vec<u8> = palette.iter().map(one).collect();
                 biomes = match (b.get("data"), palette.as_slice()) {
                     (Some(Tag::LongArray(l)), [_, _, ..]) => {
                         let bits = bits_for(palette.len());
@@ -349,6 +422,7 @@ fn dimension(kind: DimensionKind, dir: &Path, to: &Path) -> Result<Done, String>
             match result {
                 Ok(raw) => drop(chunks.insert(c, raw)),
                 Err(Bad::Old) => return Err(OLD.into()),
+                Err(Bad::Packed) => return Err(LZ4.into()),
                 Err(Bad::Broken) => found.lock().broken += own(&c) as usize,
                 Err(Bad::Unfinished) => {}
             }
@@ -356,8 +430,10 @@ fn dimension(kind: DimensionKind, dir: &Path, to: &Path) -> Result<Done, String>
         if let Some(path) = with_entities.get(at) {
             let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
             for (c, raw) in chunks.iter_mut().filter(|(c, _)| own(c)) {
-                if let Some(Ok(nbt)) = chunk_nbt(&bytes, path, *c) {
-                    raw.entities = entities(&nbt);
+                match chunk_nbt(&bytes, path, *c) {
+                    Some(Ok(nbt)) => raw.entities = entities(&nbt),
+                    Some(Err(Bad::Packed)) => return Err(LZ4.into()),
+                    _ => {}
                 }
             }
         }
@@ -368,4 +444,73 @@ fn dimension(kind: DimensionKind, dir: &Path, to: &Path) -> Result<Done, String>
     out.finish().map_err(write)?;
     let found = found.into_inner();
     Ok(Done { chunks: count, broken: found.broken, newest: found.newest, unknown: found.unknown })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vanilla::nbt::{encode_root, parse_snbt_compound};
+
+    fn region(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut file = vec![0; 8192];
+        file[..4].copy_from_slice(&[0, 0, 2, 1]);
+        file.extend((body.len() as u32 + 1).to_be_bytes());
+        file.push(kind);
+        file.extend(body);
+        file
+    }
+
+    #[test]
+    fn weather_fight_and_what_is_left_out() {
+        let dir = std::env::temp_dir().join(format!("atomic-import-{}", uuid::Uuid::new_v4()));
+        let (world, end) = (dir.join("world"), dir.join("world_the_end"));
+        let write = |path: PathBuf, snbt: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, encode_root(&parse_snbt_compound(snbt).unwrap())).unwrap();
+        };
+        write(world.join("level.dat"), "{Data:{raining:1b,thundering:1b,rainTime:700,thunderTime:300,Difficulty:3b,hardcore:1b,WorldGenSettings:{seed:5L,generate_features:0b}}}");
+        // As Paper has it
+        write(end.join("level.dat"), "{Data:{DragonFight:{NeedsStateScanning:0b,DragonKilled:1b,PreviouslyKilled:1b,ExitPortalLocation:[I;0,60,0],Gateways:[I;4,2]}}}");
+        write(world.join("data/scoreboard.dat"), "{data:{Objectives:[{Name:\"a\"}]}}");
+        write(world.join("data/map_0.dat"), "{data:{}}");
+        write(world.join("data/chunks.dat"), "{data:{tickets:[{type:\"minecraft:forced\",chunk_pos:[I;0,0]}]}}");
+        std::fs::create_dir_all(world.join("datapacks/bukkit")).unwrap();
+        std::fs::create_dir_all(world.join("region")).unwrap();
+        std::fs::create_dir_all(end.join("DIM1/region")).unwrap();
+        let to = dir.join("to");
+        std::fs::create_dir_all(&to).unwrap();
+
+        let done = import(&world, &to).unwrap_or_else(|e| panic!("{e}"));
+        let w = done.save.weather;
+        assert_eq!((w.rain, w.thunder, w.rain_time, w.thunder_time), (true, true, 700, 300));
+        let fight = serde_json::to_value(done.save.fight).unwrap();
+        assert_eq!((&fight["killed"], &fight["needs_scan"]), (&true.into(), &false.into()));
+        assert_eq!((fight["portal"].to_string(), fight["gateways"].to_string()), ("[0,60,0]".into(), "[4,2]".into()));
+        let notes = done.notes.join("\n");
+        for expected in ["hard and hardcore", "without structures", "scoreboard and teams, what is drawn on maps, which chunks /forceload keeps"] {
+            assert!(notes.contains(expected), "{expected}: {notes}");
+        }
+        assert!(!notes.contains("datapacks"), "{notes}");
+
+        // Nobody should find out later that everything was made anew.
+        std::fs::write(world.join("region/r.0.0.mca"), region(4, b"whatever")).unwrap();
+        assert!(import(&world, &to).err().unwrap().contains("LZ4"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn half_a_chunk_is_broken_and_unknown_biomes_are_named() {
+        let read = |data: &str, biome: &str| {
+            let snbt = format!(
+                "{{DataVersion:4440,Status:\"minecraft:full\",sections:[{{Y:0b,block_states:{{palette:[{{Name:\"minecraft:air\"}},{{Name:\"minecraft:stone\"}}],data:[L;{data}]}},biomes:{{palette:[\"{biome}\"]}}}}]}}"
+            );
+            let found = Mutex::new(Found::default());
+            let ok = chunk(DimensionKind::Overworld, &parse_snbt_compound(&snbt).unwrap(), Some(&found)).is_ok();
+            (ok, found.into_inner().unknown.into_keys().collect::<Vec<_>>())
+        };
+        let whole = vec!["0L"; 256].join(",");
+        assert_eq!(read(&whole, "minecraft:plains"), (true, vec![]));
+        assert_eq!(read(&whole, "somemod:moon"), (true, vec!["biome somemod:moon".to_string()]));
+        assert!(!read("0L,0L", "minecraft:plains").0);
+    }
 }
