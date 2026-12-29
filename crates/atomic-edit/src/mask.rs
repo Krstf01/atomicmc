@@ -2,7 +2,7 @@
 
 use crate::expr::Expression;
 use crate::frozen::{Reader, View};
-use crate::kernel::{Bits, FULL, state_bits};
+use crate::kernel::{Bits, FULL, each_row, state_bits};
 use crate::noise::{Kind, Rng};
 use crate::shape::{Cover, Shape};
 use crate::{SIDES, add};
@@ -243,6 +243,32 @@ impl Mask {
                 }
                 and(&out, among)
             }
+            Self::Noise { kind, scale, min, max, seed } => {
+                let mut out = [0; 64];
+                each_row(among, low, |i, p, bits| {
+                    let fits = kind.row(*seed, p, *scale).map(|v| (*min..=*max).contains(&v));
+                    out[i >> 6] |= u64::from(bits & packed(fits)) << (i & 63);
+                });
+                out
+            }
+            Self::Formula(_) | Self::Where { .. } => {
+                let (formula, zero, unit) = match self {
+                    Self::Where { formula, zero, unit } => (formula, *zero, *unit),
+                    Self::Formula(f) => (f, [0.0; 3], [1.0; 3]),
+                    _ => return [0; 64],
+                };
+                let mut out = [0; 64];
+                each_row(among, low, |i, p, bits| {
+                    let to = |k: usize, v: i32| (f64::from(v) - zero[k]) / unit[k];
+                    let x = std::array::from_fn(|i| to(0, p[0] + i as i32));
+                    let fits = match formula.row(&mut [x, [to(1, p[1]); 16], [to(2, p[2]); 16]]) {
+                        Some(row) => row.map(|v| v > 0.0),
+                        None => std::array::from_fn(|k| bits >> k & 1 == 1 && self.test(r, add(p, [k as i32, 0, 0]))),
+                    };
+                    out[i >> 6] |= u64::from(bits & packed(fits)) << (i & 63);
+                });
+                out
+            }
             _ => {
                 let mut out = [0; 64];
                 each_bit(among, |i| {
@@ -253,6 +279,10 @@ impl Mask {
             }
         }
     }
+}
+
+fn packed(row: [bool; 16]) -> u16 {
+    row.iter().enumerate().fold(0, |a, (i, v)| a | u16::from(*v) << i)
 }
 
 pub fn and(a: &Bits, b: &Bits) -> Bits {

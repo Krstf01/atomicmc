@@ -110,7 +110,7 @@ impl TenantWorld {
             return;
         }
         if !fresh {
-            let now = self.sections(e.chunk)[s].clone();
+            let now = self.section_now(e.chunk, s);
             if !Arc::ptr_eq(&now, &e.old) && *now != *e.old {
                 e.new = blend(&now, &e.new, &e.bits);
                 e.old = now;
@@ -214,10 +214,9 @@ impl TenantWorld {
         }
     }
 
-    /// Light and heights that were worked out elsewhere.
-    pub fn set_light(&mut self, c: ChunkPos, light: ChunkLight, tops: Heightmaps) {
-        let light = Arc::new(light);
-        self.install_light(c, light, Box::new(tops));
+    /// Light and heights that were worked out elsewhere. Without `tops`, they are looked at again when somebody asks.
+    pub fn set_light(&mut self, c: ChunkPos, light: Arc<ChunkLight>, tops: Option<Box<Heightmaps>>) {
+        self.install_light(c, light, tops);
     }
 }
 

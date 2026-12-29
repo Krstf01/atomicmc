@@ -23,15 +23,16 @@ atomic-server plugin new my-plugin
 | --- | --- |
 | [Tutorial](tutorial.md) | From nothing to a tested plugin in twenty minutes. |
 | **[Reference](reference.md)** | Everything, in one file. The best thing to give to a coding agent. |
+| [Large edits](edits.md) | Patterns, masks, formulas and everything else for changing millions of blocks. |
 | [Recipes](recipes.md) | Short answers to common wishes. |
 | [Testing](testing.md) | Play on the real server from `cargo test` or from a script. |
 | [Changelog](changelog.md) | Every version of the SDK, and how its documentation is kept up to date. |
 | [The interface](abi.md) | How plugins and the server talk, for SDKs in other languages. |
 | [Design notes](design.md) | Why it is the way it is, with measurements. |
 
-The [reference plugins](../../plugins) are complete examples: a wallet, a shop, spawn protection, a lobby compass, a scoreboard, a profiler and a TPS bar. The [example Network](../example-network.md) runs all but the last two.
+The [reference plugins](../../plugins) are complete examples: a wallet, a shop, spawn protection, a lobby compass, a scoreboard, a profiler, a TPS bar and a world editor. The [example Network](../example-network.md) runs all but the last three.
 
-This is SDK version **1.2**, which is experimental.
+This is SDK version **1.3**, which is experimental.
 
 ## For coding agents
 

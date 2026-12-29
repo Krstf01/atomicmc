@@ -398,10 +398,23 @@ pub enum Action {
         pattern: String,
     },
 
-    /// How many blocks fit.
+    /// Take entities of these kinds away, all but players without any. Those with a name and those that belong to
+    /// somebody stay unless told otherwise. They leave nothing behind, and undo brings them back.
+    RemoveEntities {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        kinds: Vec<String>,
+        #[serde(default, skip_serializing_if = "no")]
+        named: bool,
+        #[serde(default, skip_serializing_if = "no")]
+        tamed: bool,
+    },
+
+    /// How many blocks fit, and the corners around them.
     Count {
         mask: String,
     },
+    /// The biomes there are, most first.
+    Biomes,
     /// How many there are of each block, or of each state.
     Distribution {
         #[serde(default, skip_serializing_if = "no")]
@@ -443,6 +456,9 @@ pub enum Action {
         only: Option<String>,
         #[serde(default, skip_serializing_if = "no")]
         select: bool,
+        /// More places for the same clipboard, such as along a path. Later ones cover earlier ones.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<BlockPos>,
     },
     /// Turn the clipboard by multiples of 90 degrees.
     Rotate {
@@ -483,6 +499,27 @@ pub enum Action {
     ClearHistory,
 }
 
+impl Action {
+    pub fn set(pattern: impl Into<String>) -> Self {
+        Self::Set { pattern: pattern.into() }
+    }
+
+    /// Everything that fits a mask becomes a pattern.
+    pub fn replace(from: impl Into<String>, to: impl Into<String>) -> Self {
+        Self::Replace { from: Some(from.into()), to: to.into() }
+    }
+
+    /// Copy blocks for somebody who stands at `origin`.
+    pub fn copy(origin: BlockPos) -> Self {
+        Self::Copy { origin, only: None, entities: false, biomes: false }
+    }
+
+    /// Paste for somebody who stands at `at`.
+    pub fn paste(at: BlockPos) -> Self {
+        Self::Paste { at: Some(at), skip_air: false, entities: false, biomes: false, only: None, select: false, also: Vec::new() }
+    }
+}
+
 /// What came of an [`Edit`].
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -499,8 +536,8 @@ pub struct Edited {
     pub to: Option<BlockPos>,
     /// Of [`Action::Distribution`], most first.
     pub blocks: Vec<(Block, u64)>,
-    /// Of [`Action::Files`].
-    pub files: Vec<String>,
+    /// Of [`Action::Files`] and [`Action::Biomes`].
+    pub names: Vec<String>,
 }
 
 /// What a session has.
@@ -512,6 +549,19 @@ pub struct EditSession {
     pub clipboard: Option<[i32; 3]>,
     pub undo: u32,
     pub redo: u32,
+}
+
+/// Something the game has a list of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Registry {
+    Block,
+    Item,
+    Biome,
+    Entity,
+    /// Trees and everything else [`Action::Plant`] and [`Action::Forest`] know.
+    Feature,
 }
 
 /// The block somebody looks at.

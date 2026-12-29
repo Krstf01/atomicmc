@@ -61,6 +61,8 @@ pub struct Output {
     pub found: Option<Shape>,
     pub changed: u64,
     pub blocks: Vec<(u16, u64)>,
+    /// Of [`Action::Biomes`].
+    pub names: Vec<String>,
     pub bounds: Option<Bounds>,
 }
 
@@ -86,9 +88,10 @@ pub fn area(action: &Action, region: Option<&Shape>, clip: Option<&Clipboard>, r
             }
             whole()?.join(whole()?.by(by.map(|v| v.saturating_mul(*times as i32))))
         }
-        A::Paste { at, .. } => {
+        A::Paste { at, also, .. } => {
             let c = clip.ok_or("There is nothing in the clipboard")?;
-            c.bounds().by(at.as_ref().map_or(c.origin, |p| add(xyz(p), c.offset)))
+            let first = c.bounds().by(at.as_ref().map_or(c.origin, |p| add(xyz(p), c.offset)));
+            also.iter().map(|p| c.bounds().by(add(xyz(p), c.offset))).fold(first, Bounds::join)
         }
         A::Line { points, radius, .. } => {
             let mut b = round(points.first().ok_or("A line needs points")?, *radius)?;
@@ -603,7 +606,25 @@ pub fn run(i: &Input) -> Result<Output> {
         A::Surface { at, radius, pattern: p } => sculpt::surface(canvas(), xyz(at), *radius, &pattern(p)?)?,
 
         A::Count { mask: m } => {
-            out.changed = count(w, &*region()?, &mask.and(i.parser.mask(m)?));
+            let mask = mask.and(i.parser.mask(m)?);
+            out.changed = count(w, &*region()?, &mask);
+            out.bounds = if mask.is_all() { out.bounds } else { fitting(w, &*region()?, &mask).map(|s| s.bounds()) };
+            return Ok(out);
+        }
+        A::Biomes => {
+            let shape = region()?;
+            let seen = std::sync::Mutex::new([0u64; 256]);
+            paint(w, shape.bounds(), |_, p, b| {
+                if quart_in(&shape, p) {
+                    seen.lock().unwrap_or_else(|e| e.into_inner())[usize::from(b)] += 1;
+                }
+                None
+            });
+            let seen = seen.into_inner().unwrap_or([0; 256]);
+            let mut all: Vec<usize> = (0..256).filter(|b| seen[*b] > 0).collect();
+            all.sort_by_key(|b| std::cmp::Reverse(seen[*b]));
+            out.names =
+                all.into_iter().map(|b| atomic_world::worldgen::biome::biome_name(b as u8).to_string()).collect();
             return Ok(out);
         }
         A::Distribution { states } => {
@@ -637,10 +658,14 @@ pub fn run(i: &Input) -> Result<Output> {
             }
             set(w, &shape, &only, &leave(l)?, seed)
         }
-        A::Paste { at, skip_air, entities, biomes, only, select } => {
+        A::Paste { at, skip_air, entities, biomes, only, select, also } => {
             let c = i.parser.clipboard.as_deref().ok_or("There is nothing in the clipboard")?;
             let to = at.as_ref().map_or(c.origin, |p| add(xyz(p), c.offset));
-            out.bounds = Some(c.bounds().by(to));
+            if also.len() > 10_000 {
+                return Err("The clipboard can go to 10000 places at once".into());
+            }
+            let all: Vec<[i32; 3]> = std::iter::once(to).chain(also.iter().map(|p| add(xyz(p), c.offset))).collect();
+            out.bounds = all.iter().map(|to| c.bounds().by(*to)).reduce(Bounds::join);
             if *select {
                 return Ok(out);
             }
@@ -654,25 +679,28 @@ pub fn run(i: &Input) -> Result<Output> {
             };
             let how = Paste {
                 id: unique(),
-                pieces: vec![Piece { grid: c, bounds: c.bounds(), to }],
+                pieces: all.iter().map(|to| Piece { grid: c, bounds: c.bounds(), to: *to }).collect(),
                 only: (*skip_air || !source.is_all()).then_some(&taken),
                 shape: None,
             };
             let work = kernel::paste(w, &how, &mask);
-            out.nbt = keep(w, &work, c.nbt.iter().filter_map(|(p, n)| Some((add(*p, to), c.get(*p)?, n.clone()))));
+            let data =
+                all.iter().flat_map(|to| c.nbt.iter().filter_map(|(p, n)| Some((add(*p, *to), c.get(*p)?, n.clone()))));
+            out.nbt = keep(w, &work, data);
             if *entities {
-                out.entities = c
-                    .entities
-                    .iter()
-                    .map(|(p, n)| (std::array::from_fn(|i| p[i] + f64::from(to[i])), n.clone()))
-                    .collect();
+                let there = |to: &[i32; 3]| {
+                    let to = *to;
+                    c.entities.iter().map(move |(p, n)| (std::array::from_fn(|i| p[i] + f64::from(to[i])), n.clone()))
+                };
+                out.entities = all.iter().flat_map(there).collect();
             }
             if *biomes && c.biomes.is_some() {
                 out.biomes = paint(w, c.bounds().by(to), |_, p, _| c.biome(sub(p, to)));
             }
             work
         }
-        A::Rotate { .. }
+        A::RemoveEntities { .. }
+        | A::Rotate { .. }
         | A::Flip { .. }
         | A::ClearClipboard
         | A::Save { .. }
@@ -925,6 +953,7 @@ mod tests {
                     biomes: false,
                     only: None,
                     select: false,
+                    also: vec![],
                 },
                 None,
             );

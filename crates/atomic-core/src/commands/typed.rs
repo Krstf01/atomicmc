@@ -78,7 +78,9 @@ pub struct Spec {
     pub subs: Vec<Spec>,
 }
 
+/// A slash in front is part of the name, as in `//set`.
 pub fn valid_name(name: &str) -> bool {
+    let name = name.strip_prefix('/').unwrap_or(name);
     (1..=32).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
 }
 
@@ -99,7 +101,7 @@ impl Spec {
             }
             for (i, arg) in spec.args.iter().enumerate() {
                 let rest = &spec.args[i + 1..];
-                if matches!(arg.kind, ArgKind::Text) && !rest.is_empty() {
+                if matches!(arg.kind, ArgKind::Text | ArgKind::Line { .. }) && !rest.is_empty() {
                     return bad(&format!("the text {:?} has to be the last argument", arg.name));
                 }
                 if arg.optional && rest.iter().any(|a| !a.optional) {
@@ -315,7 +317,7 @@ impl<W: World> Line<'_, W> {
             // Names of files may have spaces.
             Kind::File(_) => return Ok((text(to_end().trim_matches('"').to_string()), line.len())),
         };
-        if let ArgKind::Text = api {
+        if let ArgKind::Text | ArgKind::Line { .. } = api {
             return Ok((text(to_end()), line.len()));
         }
         if let ArgKind::BlockPos = api {
@@ -380,7 +382,7 @@ impl<W: World> Line<'_, W> {
                 None => return wrong(from, format!("Expected a time such as 90s, 15m, 12h or 7d, not {typed}")),
             },
             // The plugin checks a dynamic one itself.
-            ArgKind::Word | ArgKind::Dynamic { .. } | ArgKind::Text | ArgKind::BlockPos => ArgValue::Text(typed),
+            ArgKind::Word | ArgKind::Dynamic { .. } | ArgKind::Text | ArgKind::Line { .. } | ArgKind::BlockPos => ArgValue::Text(typed),
         };
         Ok((Value::Api(value), end))
     }
@@ -589,6 +591,11 @@ pub fn suggest<W: World>(list: &[Spec], world: &W, line: &str) -> Option<(Range<
     };
     let mut previous = Vec::new();
     for arg in &spec.args {
+        if let (Kind::Api(ArgKind::Line { provider }), Some(Owner::Plugin(plugin, _))) = (&arg.kind, spec.run) {
+            let word = at + line[at..].rfind(' ').map_or(0, |i| i + 1);
+            previous.push(Some(ArgValue::Text(line[at..word].trim_end().to_string())));
+            return Some((word..line.len(), Next::Plugin { plugin, provider: *provider, previous }));
+        }
         // What is still being typed may be wrong; it is only passed over once something comes after it.
         if let Ok((value, end)) = reader.read(&arg.kind, at) {
             if end < line.len() && !matches!(arg.kind, Kind::Options { .. } | Kind::Ranks | Kind::File(_)) {
@@ -707,7 +714,7 @@ fn write_argument(arg: &Arg, last: bool, runs: bool, next: Option<i32>, first: u
         }
         Kind::Api(ArgKind::Boolean) => w.write_varint(0),
         Kind::Api(ArgKind::Word) => [5, phrase].iter().for_each(|v| w.write_varint(*v)),
-        Kind::Api(ArgKind::Text) | Kind::Ranks | Kind::Options { .. } | Kind::File(_) => [5, greedy].iter().for_each(|v| w.write_varint(*v)),
+        Kind::Api(ArgKind::Text | ArgKind::Line { .. }) | Kind::Ranks | Kind::Options { .. } | Kind::File(_) => [5, greedy].iter().for_each(|v| w.write_varint(*v)),
         Kind::Api(ArgKind::Block) => w.write_varint(12),
         Kind::Api(ArgKind::BlockPos) => w.write_varint(8),
         Kind::Api(ArgKind::Dimension) => w.write_varint(41),
@@ -783,6 +790,7 @@ mod tests {
             command("say2", vec![("a", ArgKind::Word, false), ("b", ArgKind::Block, false)]),
             command("mode", vec![("mode", ArgKind::Choice { values: vec!["Easy".into(), "hard".into()] }, false)]),
             command("warp", vec![("x", number(0, 5), false), ("warp", ArgKind::Dynamic { provider: 3 }, false)]),
+            command("replace", vec![("what", ArgKind::Line { provider: 4 }, true)]),
             eco,
         ];
         let mut out: Vec<Spec> = all.iter().flat_map(|c| Spec::of_plugin(0, c).unwrap()).collect();
@@ -858,6 +866,10 @@ mod tests {
             suggest(&commands, &room, "warp 3 ho"),
             Some((7..9, Next::Plugin { plugin: 0, provider: 3, previous: vec![Some(ArgValue::Integer(3))] }))
         );
+        for (line, range, before) in [("replace ", 8..8, ""), ("replace a  b", 11..12, "a")] {
+            let previous = vec![Some(ArgValue::Text(before.into()))];
+            assert_eq!(suggest(&commands, &room, line), Some((range, Next::Plugin { plugin: 0, provider: 4, previous })));
+        }
         assert_eq!(suggest(&commands, &room, "warp x ho").map(|s| s.0), Some(5..9));
     }
 

@@ -79,7 +79,7 @@ pub fn is_world(folder: &Path) -> bool {
 }
 
 /// A file below a folder of the server, and nowhere else.
-fn below(root: &Path, folder: &str, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn below(root: &Path, folder: &str, name: &str) -> Result<PathBuf, String> {
     let path = Path::new(name);
     if name.is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(format!("{name:?} is not in {folder}/"));

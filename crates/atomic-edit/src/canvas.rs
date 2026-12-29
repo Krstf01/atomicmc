@@ -75,6 +75,13 @@ impl<'a> Canvas<'a> {
         if !self.inside.has(p) {
             return false;
         }
+        // Mostly the block next to the last one, without a mask.
+        if self.mask.is_all() {
+            if let Some((s, i)) = self.last.get().filter(|l| l.0 == p.map(|v| v >> 4)) {
+                debug_assert_eq!(self.index.get(&s), Some(&i));
+                return std::mem::replace(&mut self.buffers[i].1[index(p)], st) != st;
+            }
+        }
         let now = self.get(p);
         if now == st || !(self.mask.is_all() || self.mask.test(self, p)) {
             return false;

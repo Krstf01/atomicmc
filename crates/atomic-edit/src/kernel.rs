@@ -331,12 +331,31 @@ fn set_section(
                 dense[i] = plain[p.pick(n)];
             });
         }
+        Pattern::Noise { of, kind, scale, seed } if of.plain.is_some() => {
+            let plain = of.plain.as_deref().unwrap_or(&[]);
+            each_row(where_, low, |i, p, bits| {
+                let row = kind.row(*seed, p, *scale);
+                for k in (0..16).filter(|k| bits >> k & 1 == 1) {
+                    dense[i + k] = plain[of.place(row[k])];
+                }
+            });
+        }
         _ => each_bit(where_, |i| {
             let p = add(low, [(i & 15) as i32, (i >> 8) as i32, (i >> 4 & 15) as i32]);
             dense[i] = pattern.get(r, p, before[i], &mut rng);
         }),
     }
     finish(c, s, old, &before, &dense)
+}
+
+/// Sixteen blocks along x at a time: the number of the first one, where it is, and which of them are meant.
+pub fn each_row(bits: &Bits, low: [i32; 3], mut f: impl FnMut(usize, [i32; 3], u16)) {
+    for i in (0..4096).step_by(16) {
+        let row = (bits[i >> 6] >> (i & 63)) as u16;
+        if row != 0 {
+            f(i, add(low, [0, (i >> 8) as i32, (i >> 4 & 15) as i32]), row);
+        }
+    }
 }
 
 /// The edit that turns a section into these blocks

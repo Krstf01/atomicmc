@@ -135,6 +135,7 @@ name = "atomic-core"
 version = "0.1.0"
 dependencies = [
  "atomic-data",
+ "atomic-edit",
  "atomic-plugin-api",
  "atomic-protocol",
  "atomic-storage",

@@ -203,7 +203,7 @@ impl Client {
     }
 
     pub fn command(&self, line: &str) {
-        self.act(play_sb::CHAT_COMMAND, |w| w.write_str(line.trim_start_matches('/')));
+        self.act(play_sb::CHAT_COMMAND, |w| w.write_str(line.strip_prefix('/').unwrap_or(line)));
     }
 
     pub fn chat(&self, message: &str) {

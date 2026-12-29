@@ -1232,11 +1232,35 @@ impl TenantWorld {
         self.total_mutations += 1;
     }
 
-    pub(crate) fn install_light(&mut self, c: ChunkPos, light: Arc<ChunkLight>, tops: Box<Heightmaps>) {
+    pub(crate) fn install_light(&mut self, c: ChunkPos, light: Arc<ChunkLight>, tops: Option<Box<Heightmaps>>) {
         self.lit.insert(c, light);
         self.settled.insert(c);
-        if self.chunks.contains_key(&c) {
-            self.tops.insert(c, tops);
+        match tops.filter(|_| self.chunks.contains_key(&c)) {
+            Some(t) => drop(self.tops.insert(c, t)),
+            None => drop(self.tops.remove(&c)),
+        }
+    }
+
+    /// One section as it is now.
+    pub(crate) fn section_now(&self, c: ChunkPos, s: usize) -> Arc<ChunkSection> {
+        let base = || self.source.chunk(c).sections[s].clone();
+        match self.chunks.get(&c) {
+            None => base(),
+            Some(ChunkOverlay::Dense(l)) => match l.get(s) {
+                Some(Some(p)) if p.changed.is_none() => p.data.clone(),
+                Some(Some(p)) => p.over(&base()),
+                _ => base(),
+            },
+            Some(ChunkOverlay::Sparse(m)) => {
+                let mut own = m.iter().filter(|(k, _)| (**k >> 12) as usize == s).peekable();
+                let base = base();
+                if own.peek().is_none() {
+                    return base;
+                }
+                let mut dense = base.to_dense();
+                own.for_each(|(k, st)| dense[(k & 0xFFF) as usize] = *st);
+                Arc::new(ChunkSection::from_dense(&dense, base.biomes.clone()))
+            }
         }
     }
 

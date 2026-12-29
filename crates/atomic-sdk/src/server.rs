@@ -1,7 +1,7 @@
 //! The Instance this copy of the plugin runs in.
 
 use crate::rt::{ask, tell};
-use crate::{BlockPos, CommandResult, Level, Player, Result, Snapshot, Stats, Text, Timings};
+use crate::{BlockPos, CommandResult, Level, Player, Registry, Result, Snapshot, Stats, Text, Timings};
 use atomic_plugin_api::Request;
 
 /// Everybody in this Instance.
@@ -63,6 +63,20 @@ pub fn snapshot() -> Result<Snapshot> {
 /// Only in a [`job`](crate::App::job): do nothing for a while.
 pub fn sleep_ms(ms: u64) {
     tell(&Request::Sleep { ms });
+}
+
+/// Everything of a kind the game knows, in order, without `minecraft:`. Since 1.3.
+///
+/// ```
+/// # use atomic_sdk::prelude::*;
+/// use atomic_sdk::Registry;
+///
+/// # fn f(name: &str) -> bool {
+/// server::names(Registry::Biome).iter().any(|biome| biome == name)
+/// # }
+/// ```
+pub fn names(of: Registry) -> Vec<String> {
+    ask(&Request::Names { of }).unwrap_or_default()
 }
 
 /// Write to the log of the server. The macros [`info!`](crate::info) and its siblings are shorter.

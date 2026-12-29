@@ -2,7 +2,7 @@
 //! `{"Ok": ...}` or `{"Err": {"code": ..., "message": ...}}`. Requests that take a while answer with the
 //! number of the operation, and its result arrives later as [`Call::Complete`](crate::Call::Complete).
 
-use crate::{Block, BlockPos, Dimension, World, GameMode, Item, PlayerId, Position, Text};
+use crate::{Block, BlockPos, Dimension, Edit, World, GameMode, Item, PlayerId, Position, Registry, Text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -87,6 +87,18 @@ pub enum Request {
     ResetWorld { world: World },
     /// Take a World away. Who is in it goes to the spawn of the Instance. Since 1.1.
     DeleteWorld { world: World },
+    /// Change many blocks at once, beside the game → operation, done with an [`Edited`](crate::Edited). Edits of one
+    /// session come one after the other. Since 1.3.
+    Edit { edit: Box<Edit> },
+    /// → [`EditSession`](crate::EditSession). Since 1.3.
+    EditSession { session: String },
+    /// Whether a pattern and a mask can be read; an error tells why not. Since 1.3.
+    CheckEdit { pattern: Option<String>, mask: Option<String> },
+    /// Everything of a kind the game knows, without `minecraft:` → list of names. Since 1.3.
+    Names { of: Registry },
+    /// The block somebody looks at, up to `range` blocks away → [`Target`](crate::Target) or null. `fluids` do not let
+    /// the look through. Since 1.3.
+    LookAt { player: PlayerId, range: f64, #[serde(default)] fluids: bool },
     /// Run a vanilla command as a command block at the spawn would → [`CommandResult`]
     RunCommand { line: String },
 

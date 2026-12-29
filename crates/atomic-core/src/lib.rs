@@ -2,6 +2,7 @@ pub mod combat;
 pub mod commands;
 pub mod conn;
 pub mod disk;
+pub mod edits;
 pub mod files;
 pub mod hypervisor;
 pub mod inventory;

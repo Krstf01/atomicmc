@@ -115,7 +115,86 @@ pub fn octaves(
     sum / most
 }
 
+/// [`perlin`] at sixteen places along x. The corners around them are only looked at once.
+fn perlin_row(seed: u64, x: &[f64; 16], y: f64, z: f64) -> [f64; 16] {
+    let smooth = |t: f64| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    let ([cy, cz], mut cell) = ([y, z].map(|v| v.floor()), f64::NAN);
+    let (dy, dz) = (y - cy, z - cz);
+    let (fy, fz) = (smooth(dy), smooth(dz));
+    // On both sides along x: how high it is there, and how steep.
+    let mut sides = [[0.0; 2]; 2];
+    std::array::from_fn(|i| {
+        let c = x[i].floor();
+        if c != cell {
+            cell = c;
+            for (n, side) in sides.iter_mut().enumerate() {
+                *side = [0.0; 2];
+                for (j, k) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let at =
+                        [(c as i32).wrapping_add(n as i32), (cy as i32).wrapping_add(j), (cz as i32).wrapping_add(k)];
+                    let part = (if j == 0 { 1.0 - fy } else { fy }) * (if k == 0 { 1.0 - fz } else { fz });
+                    let d = [0.0, dy - f64::from(j), dz - f64::from(k)];
+                    let flat = corner(seed, at, d);
+                    side[0] += flat * part;
+                    side[1] += (corner(seed, at, [1.0, d[1], d[2]]) - flat) * part;
+                }
+            }
+        }
+        let d = x[i] - c;
+        let (a, b) = (sides[0][0] + sides[0][1] * d, sides[1][0] + sides[1][1] * (d - 1.0));
+        (a + (b - a) * smooth(d)).clamp(-1.0, 1.0)
+    })
+}
+
+/// [`voronoi`] at sixteen places along x.
+fn voronoi_row(seed: u64, x: &[f64; 16], y: f64, z: f64) -> [f64; 16] {
+    let (cy, cz, mut cell) = (y.floor() as i32, z.floor() as i32, f64::NAN);
+    // Where each point is along x, how far it is on the other axes, and its number.
+    let mut points = [(0.0, 0.0, 0u64); 27];
+    std::array::from_fn(|i| {
+        let c = x[i].floor();
+        if c != cell {
+            cell = c;
+            for (i, p) in (0..27).zip(points.iter_mut()) {
+                let q = [c as i32 + i % 3 - 1, cy + i / 3 % 3 - 1, cz + i / 9 - 1];
+                let h = hash(seed, q);
+                let at: [f64; 3] = std::array::from_fn(|a| f64::from(q[a]) + (h >> (a * 16) & 0xFFFF) as f64 / 65536.0);
+                *p = (at[0], (at[1] - y).powi(2) + (at[2] - z).powi(2), h);
+            }
+        }
+        let mut best = (f64::MAX, 0);
+        for (px, rest, h) in &points {
+            let d = (px - x[i]).powi(2) + rest;
+            best = if d < best.0 { (d, *h) } else { best };
+        }
+        (best.1 >> 32) as f64 / f64::from(u32::MAX) * 2.0 - 1.0
+    })
+}
+
 impl Kind {
+    /// The same as [`at`](Self::at) for this block and the fifteen behind it along x, but much faster.
+    pub fn row(self, seed: u64, p: [i32; 3], scale: f64) -> [f64; 16] {
+        let to = |v: i32| (f64::from(v) + 0.37) / scale;
+        let x: [f64; 16] = std::array::from_fn(|i| to(p[0] + i as i32));
+        let (y, z) = (to(p[1]), to(p[2]));
+        let octaves = |change: fn(f64) -> f64| {
+            let (mut sum, mut size, mut wave) = ([0.0; 16], 1.0, 1.0);
+            for i in 0..4 {
+                let row = perlin_row(seed.wrapping_add(i), &x.map(|v| v * wave), y * wave, z * wave);
+                sum.iter_mut().zip(row).for_each(|(s, v)| *s += change(v) * size);
+                (size, wave) = (size * 0.5, wave * 2.0);
+            }
+            sum.map(|v| v / 1.875)
+        };
+        let row = match self {
+            Self::Voronoi => voronoi_row(seed, &x, y, z).map(|v| v * 0.5 + 0.5),
+            Self::Perlin => octaves(|v| v).map(|v| v * 0.8 + 0.5),
+            Self::Simplex => perlin_row(seed, &x, y, z).map(|v| v * 0.7 + 0.5),
+            Self::Ridged => octaves(|v| v.abs() * 2.0).map(|v| 1.0 - v),
+        };
+        row.map(|v| v.clamp(0.0, 0.999_999))
+    }
+
     /// From 0 up to 1.
     pub fn at(self, seed: u64, p: [i32; 3], scale: f64) -> f64 {
         // Whole numbers are always 0.
@@ -127,5 +206,22 @@ impl Kind {
             Self::Ridged => 1.0 - octaves(seed, p, 1.0, 4, 0.5, |s, p| perlin(s, p).abs() * 2.0),
         };
         v.clamp(0.0, 0.999_999)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_the_same_as_single_blocks() {
+        for kind in [Kind::Simplex, Kind::Perlin, Kind::Voronoi, Kind::Ridged] {
+            for (p, scale) in [([-37, 5, 90], 3.0), ([1000, -64, -7], 10.0), ([0, 0, 0], 0.7), ([3, 9, -900], 200.0)] {
+                for (i, v) in kind.row(9, p, scale).into_iter().enumerate() {
+                    let one = kind.at(9, [p[0] + i as i32, p[1], p[2]], scale);
+                    assert!((one - v).abs() < 1e-9, "{kind:?} {p:?}: {one} {v}");
+                }
+            }
+        }
     }
 }

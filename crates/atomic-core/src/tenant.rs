@@ -423,6 +423,7 @@ pub struct TenantInner {
     /// Worlds that are found by hostname have none.
     pub(crate) home: Option<Arc<Home>>,
     pub(crate) plugins: Option<Box<Copies>>,
+    pub(crate) edits: Box<crate::edits::Edits>,
     pub worlds: Worlds,
     pub block_entities: crate::vanilla::block_entities::BlockEntities,
     pub players: FxHashMap<i32, ConnectedPlayer>,
@@ -878,6 +879,7 @@ impl TenantRuntime {
                 access,
                 home,
                 plugins: None,
+                edits: Default::default(),
                 worlds,
                 block_entities,
                 players: FxHashMap::default(),
@@ -2482,6 +2484,7 @@ impl TenantRuntime {
         self.last_active_tick.store(global_tick, Ordering::Relaxed);
         let plugins = profile.then(Instant::now);
         self.tick_plugins(&mut guard);
+        self.tick_edits(&mut guard);
         timings.plugins_ns += profile_elapsed(plugins);
         self.clear_out(&guard);
         {
@@ -2502,7 +2505,7 @@ impl TenantRuntime {
                     timings,
                 };
             }
-            if self.joining.load(Ordering::Relaxed) > 0 {
+            if self.joining.load(Ordering::Relaxed) > 0 || guard.edits.busy() {
                 guard.empty_since_tick = None;
             }
             let since = *guard.empty_since_tick.get_or_insert(global_tick);

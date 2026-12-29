@@ -110,8 +110,13 @@ impl Random {
         if r & 0xFFFF < keep { i } else { other as usize }
     }
 
+    /// Which one belongs to a number from 0 to 1.
+    pub fn place(&self, v: f64) -> usize {
+        self.sums.partition_point(|s| *s <= v).min(self.of.len() - 1)
+    }
+
     fn part(&self, v: f64) -> &Pattern {
-        &self.of[self.sums.partition_point(|s| *s <= v).min(self.of.len() - 1)]
+        &self.of[self.place(v)]
     }
 }
 

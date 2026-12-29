@@ -58,6 +58,9 @@ pub enum ArgKind {
     Choice { values: Vec<String> },
     /// One word the plugin proposes and checks itself.
     Dynamic { provider: u32 },
+    /// Everything up to the end of the line, completed word by word by the plugin. Has to come last. The provider gets
+    /// the word that is being typed as `input`, and the words before it as the last of `previous`. Since 1.3.
+    Line { provider: u32 },
     /// Somebody who is in this Instance.
     Player,
     /// Anybody who has been on the Network, whether online or not.
@@ -82,7 +85,7 @@ pub enum ArgValue {
     Decimal(f64),
     Boolean(bool),
     /// Of [`Word`](ArgKind::Word), [`Text`](ArgKind::Text), [`Choice`](ArgKind::Choice),
-    /// [`Dynamic`](ArgKind::Dynamic), [`Destination`](ArgKind::Destination), [`Item`](ArgKind::Item) and
+    /// [`Dynamic`](ArgKind::Dynamic), [`Line`](ArgKind::Line), [`Destination`](ArgKind::Destination), [`Item`](ArgKind::Item) and
     /// [`Block`](ArgKind::Block).
     Text(String),
     /// Of [`Player`](ArgKind::Player) and [`KnownPlayer`](ArgKind::KnownPlayer).

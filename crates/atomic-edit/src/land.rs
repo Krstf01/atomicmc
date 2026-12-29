@@ -102,14 +102,18 @@ pub fn naturalize(w: &Frozen, shape: &Shape, mask: &Mask, seed: u64) -> Work {
     let Mask::States(natural) = natural else { return Work::default() };
     columns(w, shape, mask, seed, |c, x, z, low, high| {
         let mut deep = 0;
+        let solid = |st: u16| !is_air(st) && blocks_motion(st);
+        let boxed = matches!(shape, Shape::Cuboid(_));
+        let mut covered = solid(c.get([x, high + 1, z]));
         for y in (low..=high).rev() {
             let st = c.get([x, y, z]);
-            if !shape.has([x, y, z]) || is_air(st) || !blocks_motion(st) {
+            let open = !std::mem::replace(&mut covered, solid(st));
+            if !covered || !(boxed || shape.has([x, y, z])) {
                 deep = 0;
                 continue;
             }
             // Only what is open to the sky begins with grass.
-            if deep == 0 && !is_air(c.get([x, y + 1, z])) && blocks_motion(c.get([x, y + 1, z])) {
+            if deep == 0 && !open {
                 deep = 1;
             }
             if natural.has(st) {

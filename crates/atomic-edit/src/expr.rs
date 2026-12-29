@@ -94,6 +94,97 @@ pub struct Expression {
     body: Node,
     slots: usize,
     seed: u64,
+    /// Whether [`Expression::row`] can work it out.
+    even: bool,
+}
+
+/// Sixteen numbers at a time. The processor does several of them at once, and the formula is only walked through once.
+pub type Row = [f64; 16];
+
+impl Node {
+    /// Whether every step of it is the same for all numbers. `free` is whether it may change variables there.
+    fn even(&self, free: bool) -> bool {
+        match self {
+            Node::Num(_) | Node::Var(_) => true,
+            Node::Neg(a) | Node::Not(a) | Node::One(_, a) => a.even(free),
+            // What comes second is left out at times.
+            Node::Two(Op::And | Op::Or, a, b) => a.even(free) && b.even(false),
+            Node::Two(op, a, b) => !matches!(op, Op::Shl | Op::Shr) && a.even(free) && b.even(free),
+            Node::Pick(c, a, b) => c.even(free) && a.even(false) && b.even(false),
+            Node::Set(_, a) => free && a.even(free),
+            Node::Step(..) => free,
+            Node::Seq(l) => l.iter().all(|n| n.even(free)),
+            Node::Call(Func::Min | Func::Max | Func::Atan2 | Func::Pow, l) => {
+                l.len() <= 8 && l.iter().all(|n| n.even(free))
+            }
+            _ => false,
+        }
+    }
+
+    fn row(&self, vars: &mut [Row]) -> Row {
+        let two = |a: Row, b: Row, f: fn(f64, f64) -> f64| -> Row { std::array::from_fn(|i| f(a[i], b[i])) };
+        match self {
+            Node::Num(v) => [*v; 16],
+            Node::Var(i) => vars[*i],
+            Node::Neg(a) => a.row(vars).map(|v| -v),
+            Node::Not(a) => a.row(vars).map(|v| truth(v <= 0.0)),
+            Node::One(f, a) => a.row(vars).map(f),
+            Node::Two(op, a, b) => {
+                let a = a.row(vars);
+                if let (Op::Pow, Node::Num(2.0)) = (op, &**b) {
+                    return a.map(|v| v * v);
+                }
+                let b = b.row(vars);
+                let with = |f: &dyn Fn(f64, f64) -> f64| -> Row { std::array::from_fn(|i| f(a[i], b[i])) };
+                match op {
+                    // Written out, so that they become vector instructions.
+                    Op::Add => std::array::from_fn(|i| a[i] + b[i]),
+                    Op::Sub => std::array::from_fn(|i| a[i] - b[i]),
+                    Op::Mul => std::array::from_fn(|i| a[i] * b[i]),
+                    Op::Div => std::array::from_fn(|i| a[i] / b[i]),
+                    Op::Lt => std::array::from_fn(|i| truth(a[i] < b[i])),
+                    Op::Gt => std::array::from_fn(|i| truth(a[i] > b[i])),
+                    Op::Le => std::array::from_fn(|i| truth(a[i] <= b[i])),
+                    Op::Ge => std::array::from_fn(|i| truth(a[i] >= b[i])),
+                    Op::Rem => with(&|a, b| a % b),
+                    Op::Pow => with(&|a, b| if b == 2.0 { a * a } else { a.powf(b) }),
+                    Op::Eq => with(&|a, b| truth(a == b)),
+                    Op::Ne => with(&|a, b| truth(a != b)),
+                    Op::Near => with(&|a, b| truth((a - b).abs() < 1e-7)),
+                    Op::And => with(&|a, b| truth(!(a <= 0.0) && b > 0.0)),
+                    Op::Or => with(&|a, b| truth(a > 0.0 || b > 0.0)),
+                    Op::Xor => with(&|a, b| truth((a > 0.0) != (b > 0.0))),
+                    Op::Shl | Op::Shr => a,
+                }
+            }
+            Node::Pick(c, a, b) => {
+                let (c, a, b) = (c.row(vars), a.row(vars), b.row(vars));
+                std::array::from_fn(|i| if c[i] > 0.0 { a[i] } else { b[i] })
+            }
+            Node::Set(i, a) => {
+                vars[*i] = a.row(vars);
+                vars[*i]
+            }
+            Node::Step(i, by, new) => {
+                let old = vars[*i];
+                vars[*i] = old.map(|v| v + by);
+                if *new { vars[*i] } else { old }
+            }
+            Node::Seq(l) => l.iter().fold([0.0; 16], |_, n| n.row(vars)),
+            Node::Call(f, l) => {
+                let mut all = l.iter().map(|n| n.row(vars));
+                let first = all.next().unwrap_or([0.0; 16]);
+                match f {
+                    Func::Max => all.fold(first, |a, b| two(a, b, f64::max)),
+                    Func::Atan2 => two(first, all.next().unwrap_or([0.0; 16]), f64::atan2),
+                    Func::Pow => two(first, all.next().unwrap_or([0.0; 16]), f64::powf),
+                    _ => all.fold(first, |a, b| two(a, b, f64::min)),
+                }
+            }
+            // `even` leaves them out.
+            _ => [0.0; 16],
+        }
+    }
 }
 
 struct Run<'a> {
@@ -242,12 +333,31 @@ impl Expression {
         if p.i < p.t.len() {
             return Err(format!("{:?} does not belong there", p.t[p.i]));
         }
-        Ok(Self { body, slots: p.names.len(), seed: 0 })
+        let even = body.even(true);
+        Ok(Self { body, slots: p.names.len(), seed: 0, even })
     }
 
     pub fn seeded(mut self, seed: u64) -> Self {
         self.seed = seed;
         self
+    }
+
+    /// Like [`run`](Self::run) for sixteen of each variable. `None` if this formula needs it one by one.
+    pub fn row<const N: usize>(&self, first: &mut [Row; N]) -> Option<Row> {
+        if !self.even {
+            return None;
+        }
+        thread_local! {
+            static VARS: RefCell<Vec<Row>> = const { RefCell::new(Vec::new()) };
+        }
+        VARS.with_borrow_mut(|vars| {
+            vars.clear();
+            vars.extend_from_slice(first);
+            vars.resize(self.slots.max(N), [0.0; 16]);
+            let v = self.body.row(vars);
+            first.copy_from_slice(&vars[..N]);
+            Some(v)
+        })
     }
 
     /// Give the first variables these values and get them back as the formula left them. `None` if it takes too long.
@@ -685,6 +795,33 @@ mod tests {
 
     fn calc(s: &str) -> f64 {
         Expression::parse(s, &["x", "y"]).unwrap().run(&mut [3.0, 4.0], &()).unwrap()
+    }
+
+    #[test]
+    fn rows_are_the_same_as_single_numbers() {
+        for (text, even) in [
+            ("(x*x+y*y+z*z) < 0.8", true),
+            ("a = x+1; y -= 0.2*sin(a*5); y > z ? min(x, y, 2) : x^3 % 2", true),
+            ("x > 0 && z != 1 || !(y >= 1)", true),
+            ("i = x; atan2(x, y) + pow(x, 2) + i++ + -z + i", true),
+            ("if (x > 0) y = 3; y", false),
+            ("random() < 0.5", false),
+            ("while (x < 3) x += 1", false),
+        ] {
+            let e = Expression::parse(text, &["x", "y", "z"]).unwrap();
+            let at = |i: usize| [i as f64 * 0.3 - 2.0, 1.5, i as f64 - 4.0];
+            let mut rows: [Row; 3] = std::array::from_fn(|k| std::array::from_fn(|i| at(i)[k]));
+            let Some(row) = e.row(&mut rows) else {
+                assert!(!even, "{text}");
+                continue;
+            };
+            assert!(even, "{text}");
+            for i in 0..16 {
+                let mut one = at(i);
+                assert_eq!(e.run(&mut one, &()), Some(row[i]), "{text}");
+                assert_eq!(one, std::array::from_fn(|k| rows[k][i]), "{text}");
+            }
+        }
     }
 
     #[test]

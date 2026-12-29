@@ -874,7 +874,7 @@ impl TenantInner {
     }
 
     /// Painted biomes of the first World are kept with what commands set up.
-    fn keep_painted(&mut self) {
+    pub(crate) fn keep_painted(&mut self) {
         let first = [Some(&self.worlds.first), self.worlds.nether.as_deref(), self.worlds.end.as_deref()];
         self.state.painted = keep_painted(first.into_iter().flatten());
         self.survival_dirty = true;
