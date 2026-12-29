@@ -1,0 +1,192 @@
+{
+  "category": "enchants",
+  "checks": {
+    "0_all": {
+      "kind": "exact",
+      "value": [
+        "dead",
+        "well",
+        "well",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "0_first": {
+      "kind": "exact",
+      "value": [
+        "dead",
+        "well",
+        "well",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "0_nobody": {
+      "kind": "exact",
+      "value": [
+        "hurt",
+        "well",
+        "well",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "0_second": {
+      "kind": "exact",
+      "value": [
+        "hurt",
+        "well",
+        "well",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "1_all": {
+      "kind": "exact",
+      "value": [
+        "dead",
+        "dead",
+        "well",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "1_first": {
+      "kind": "exact",
+      "value": [
+        "dead",
+        "hurt",
+        "well",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "1_nobody": {
+      "kind": "exact",
+      "value": [
+        "hurt",
+        "hurt",
+        "well",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "1_second": {
+      "kind": "exact",
+      "value": [
+        "hurt",
+        "dead",
+        "well",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "2_all": {
+      "kind": "exact",
+      "value": [
+        "dead",
+        "dead",
+        "dead",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "2_first": {
+      "kind": "exact",
+      "value": [
+        "dead",
+        "hurt",
+        "hurt",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "2_nobody": {
+      "kind": "exact",
+      "value": [
+        "hurt",
+        "hurt",
+        "hurt",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "2_second": {
+      "kind": "exact",
+      "value": [
+        "hurt",
+        "dead",
+        "hurt",
+        "well",
+        "well",
+        "well"
+      ]
+    },
+    "4_all": {
+      "kind": "exact",
+      "value": [
+        "dead",
+        "dead",
+        "dead",
+        "dead",
+        "dead",
+        "well"
+      ]
+    },
+    "4_first": {
+      "kind": "exact",
+      "value": [
+        "dead",
+        "hurt",
+        "hurt",
+        "hurt",
+        "hurt",
+        "well"
+      ]
+    },
+    "4_nobody": {
+      "kind": "exact",
+      "value": [
+        "hurt",
+        "hurt",
+        "hurt",
+        "hurt",
+        "hurt",
+        "well"
+      ]
+    },
+    "4_second": {
+      "kind": "exact",
+      "value": [
+        "hurt",
+        "dead",
+        "hurt",
+        "hurt",
+        "hurt",
+        "well"
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "3ddddc8336e257674c327bd5cb1dcbf2a1858dd20b612bf0a9b01916674b65fd",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-28T16:48:54.906340+00:00",
+  "scenario_id": "enchants_pierces",
+  "scenario_sha256": "9fcd6ef827c1ad587f69d5f6d108bab19a7c0190084609a2fdcc8575c699e74b",
+  "schema_version": 1
+}

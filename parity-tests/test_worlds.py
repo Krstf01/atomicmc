@@ -206,6 +206,21 @@ class WorldsTest(layout.ServerTest):
         said = self.console("network reload", "Nothing changed")
         self.assertIn("world.toml", said)
 
+    def test_damage_rules_are_those_of_the_world(self):
+        admin = self.begin()
+        self.make("world create farms flat", "farms")
+        self.command(admin, "world gamerule farms fallDamage false", "fallDamage")
+
+        def hurts():
+            admin.clear_capture()
+            admin.send_command(f"damage {ADMIN} 1 minecraft:fall")
+            self.wait(admin, lambda c: any("commands.damage" in m for m in c.chat_log), "Damage")
+            return any("commands.damage.success" in m for m in admin.chat_log)
+
+        self.assertTrue(hurts())
+        self.go(admin, "farms")
+        self.assertFalse(hurts())
+
     def test_clones_resets_and_goes_away(self):
         admin = self.begin()
         admin.send_command("setblock 2 -60 2 gold_block")

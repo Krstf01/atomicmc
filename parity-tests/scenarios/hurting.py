@@ -375,6 +375,44 @@ def _seen_by_others(ctx: ScenarioContext) -> None:
         ctx.bot.send_dig(0, 0, 0, 5, 0)
 
 
+def _rule(name: str, kinds: list[str], cause: str = ""):
+    def run(ctx: ScenarioContext) -> None:
+        ctx.summon("cow", 4, 0, 4, "{NoAI:1b,Tags:[a]}")
+        for on in ("true", "false"):
+            ctx.ask(f"gamerule {name} {on}")
+            for k in kinds:
+                _well(ctx)
+                ctx.record_check(f"{k}_{on}_says", ctx.ask(f"damage {ME} 0.5 {k}"))
+                _well(ctx)
+                _hit(ctx, f"{k}_{on}", f"3 {k}", random_push=True)
+            ctx.record_check(f"cow_{on}", ctx.ask(f"damage @e[tag=a,limit=1] 1 {kinds[0]}"))
+            if cause:
+                _well(ctx)
+                ctx.record_check(f"{cause}_{on}", _suffers(ctx, cause))
+
+    return run
+
+
+def _suffers(ctx: ScenarioContext, cause: str) -> bool:
+    """Whether the real thing hurts, however often it gets to within the time."""
+    x, y, z = ctx.ox + 0.5, float(ctx.oy), ctx.oz + 0.5
+    if cause == "falls":
+        ctx.ask(f"tp {ME} {x} {y + 10} {z} 0 0")
+        at, speed = y + 10, 0.0
+        while at > y:
+            speed = (speed - 0.08) * 0.98
+            at = max(y, at + speed)
+            ctx.bot.send_move(x, at, z, 0.0, 0.0, at <= y)
+            ctx.bot.drain(0.05)
+        ctx.ticks(5)
+    else:
+        block, ticks = {"burns": ("fire", 30), "freezes": ("powder_snow", 220)}[cause]
+        ctx.setblock(0, 0, 0, block)
+        ctx.ticks(ticks)
+        ctx.setblock(0, 0, 0, "air")
+    return ctx.bot.health < 20.0
+
+
 def get_scenarios() -> list[Scenario]:
     def make(name: str, run, **kw) -> Scenario:
         rules = {"naturalRegeneration": "false", "doMobLoot": "false", "showDeathMessages": "false"}
@@ -396,4 +434,8 @@ def get_scenarios() -> list[Scenario]:
         make("totem", _totem),
         make("strength", _strength),
         make("protection", _protection),
+        make("rule_drowning", _rule("drowningDamage", ["drown", "generic", "in_wall"])),
+        make("rule_fall", _rule("fallDamage", ["fall", "ender_pearl", "stalagmite", "fly_into_wall"], "falls"), meta={"cause": "falls"}),
+        make("rule_fire", _rule("fireDamage", ["in_fire", "on_fire", "lava", "hot_floor", "campfire", "fireball", "lightning_bolt"], "burns"), meta={"cause": "burns"}),
+        make("rule_freeze", _rule("freezeDamage", ["freeze", "magic"], "freezes"), meta={"cause": "freezes"}),
     ]

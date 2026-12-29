@@ -1,0 +1,319 @@
+{
+  "category": "hurting",
+  "checks": {
+    "burns_false": {
+      "kind": "exact",
+      "value": false
+    },
+    "burns_true": {
+      "kind": "exact",
+      "value": true
+    },
+    "campfire_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "campfire_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "campfire_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:campfire",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "campfire_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "cow_false": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(1.0, entity.minecraft.cow)"
+      ]
+    },
+    "cow_true": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(1.0, entity.minecraft.cow)"
+      ]
+    },
+    "fireball_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "fireball_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "fireball_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:fireball",
+          null,
+          null
+        ],
+        [
+          "animation"
+        ],
+        [
+          "motion",
+          "any",
+          0.361,
+          0.4
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "fireball_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "hot_floor_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "hot_floor_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "hot_floor_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:hot_floor",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "hot_floor_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "in_fire_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "in_fire_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "in_fire_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:in_fire",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "in_fire_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "lava_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "lava_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "lava_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:lava",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "lava_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "lightning_bolt_false": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:lightning_bolt",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "lightning_bolt_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "lightning_bolt_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:lightning_bolt",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "lightning_bolt_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "on_fire_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "on_fire_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "on_fire_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:on_fire",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "on_fire_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    }
+  },
+  "content_sha256": "f0fa4ca2b913b18e5e68110087cca699e350be424c807d98aa8a0126381d37f5",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-28T16:26:50.690089+00:00",
+  "scenario_id": "hurt_rule_fire",
+  "scenario_sha256": "7f5a8adffd740a1dbe7a43dfadce6ad746fdba338b592c27c04a792c736c2b9f",
+  "schema_version": 1
+}

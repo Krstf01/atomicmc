@@ -5,7 +5,13 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bees": "<unparsed_component>"
+            },
+            "count": 1,
+            "item": "minecraft:bee_nest"
+          },
           "slots": {
             "36": {
               "components": {
@@ -53,7 +59,13 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bees": "<unparsed_component>"
+            },
+            "count": 1,
+            "item": "minecraft:bee_nest"
+          },
           "slots": {
             "36": {
               "components": {
@@ -88,7 +100,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 36,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "36": {
               "components": {
@@ -130,7 +145,18 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bundle_contents": [
+                {
+                  "count": 32,
+                  "item": "minecraft:stone"
+                }
+              ]
+            },
+            "count": 1,
+            "item": "minecraft:blue_bundle"
+          },
           "slots": {
             "36": {
               "count": 1,
@@ -160,7 +186,22 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bundle_contents": [
+                {
+                  "count": 1,
+                  "item": "minecraft:bundle"
+                },
+                {
+                  "count": 32,
+                  "item": "minecraft:stone"
+                }
+              ]
+            },
+            "count": 1,
+            "item": "minecraft:blue_bundle"
+          },
           "slots": {
             "38": {
               "count": 64,
@@ -188,7 +229,22 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bundle_contents": [
+                {
+                  "count": 60,
+                  "item": "minecraft:stone"
+                },
+                {
+                  "count": 1,
+                  "item": "minecraft:bundle"
+                }
+              ]
+            },
+            "count": 1,
+            "item": "minecraft:blue_bundle"
+          },
           "slots": {
             "36": {
               "components": {
@@ -230,7 +286,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 36,
+            "item": "minecraft:stone"
+          },
           "slots": {
             "36": {
               "components": {
@@ -268,7 +327,22 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bundle_contents": [
+                {
+                  "count": 60,
+                  "item": "minecraft:stone"
+                },
+                {
+                  "count": 1,
+                  "item": "minecraft:bundle"
+                }
+              ]
+            },
+            "count": 1,
+            "item": "minecraft:blue_bundle"
+          },
           "slots": {
             "38": {
               "count": 36,
@@ -300,7 +374,13 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "components": {
+              "bees": "<unparsed_component>"
+            },
+            "count": 1,
+            "item": "minecraft:bee_nest"
+          },
           "slots": {
             "36": {
               "components": {
@@ -334,10 +414,10 @@
       ]
     }
   },
-  "content_sha256": "a46e618c654a0d9582902ffe984209e5bbe370c8af2859063bc06ab92c633d5f",
+  "content_sha256": "c9f7b038e44c06f71544c6a0991cc6b73dfebbffde93ed4c5c94c02bf9e0fec4",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "paper_version": "1.21.8",
-  "recorded_at": "2026-12-27T18:22:04.971048+00:00",
+  "recorded_at": "2026-12-28T18:07:22.474239+00:00",
   "scenario_id": "bundles_nested",
   "scenario_sha256": "eb97eb8d0473b34253f2fcfd8ded89ff6cef13db6992bcc176ee1d5e739d4719",
   "schema_version": 1
