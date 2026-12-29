@@ -35,7 +35,7 @@ If you only work on a plugin, `plugins reload` is enough. See [Running plugins](
 | A new Service or Instance | Yes. It appears in `/instance` and starts when the first player comes |
 | A removed Service or Instance | Yes. Its players go to the entry Service first |
 | A renamed folder | Yes, even with players in it |
-| `bind`, `metrics_bind`, `online_mode` | No. They need a restart, and the command says so |
+| `bind`, `metrics_bind`, `online_mode`, [`logs`](logs.md) | No. They need a restart, and the command says so |
 | `seed`, `level_type` | Only for a world that does not exist yet |
 | `server.toml` into `network.toml` | No. [Stop the server and upgrade it](../server_architecture.md#running-phase-1) |
 

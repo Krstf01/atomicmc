@@ -206,6 +206,7 @@ struct Standalone {
     online_mode: bool,
     plugins: Vec<String>,
     scripts: Vec<String>,
+    logs: crate::log::Settings,
     gameplay: Gameplay,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     plugin: PluginTables,
@@ -219,6 +220,7 @@ impl Default for Standalone {
             online_mode: false,
             plugins: Vec::new(),
             scripts: Vec::new(),
+            logs: Default::default(),
             gameplay: Gameplay::default(),
             plugin: PluginTables::new(),
         }
@@ -243,6 +245,8 @@ struct Network {
     plugins: Vec<String>,
     #[serde(default)]
     scripts: Vec<String>,
+    #[serde(default)]
+    logs: crate::log::Settings,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     plugin: PluginTables,
 }
@@ -294,6 +298,7 @@ pub struct Loaded {
     pub bind: SocketAddrV4,
     pub metrics_bind: SocketAddrV4,
     pub online_mode: bool,
+    pub logs: crate::log::Settings,
     missing: Missing,
 }
 
@@ -326,11 +331,16 @@ pub type Adjust = Box<dyn Fn(&mut Loaded) + Send + Sync>;
 
 impl Loaded {
     /// The settings that only count when the server starts.
-    fn at_start(&self) -> [(&'static str, String); 3] {
-        [("bind", self.bind.to_string()), ("metrics_bind", self.metrics_bind.to_string()), ("online_mode", self.online_mode.to_string())]
+    fn at_start(&self) -> [(&'static str, String); 4] {
+        [
+            ("bind", self.bind.to_string()),
+            ("metrics_bind", self.metrics_bind.to_string()),
+            ("online_mode", self.online_mode.to_string()),
+            ("logs", self.logs.to_string()),
+        ]
     }
 
-    fn configured(self, root: PathBuf, started: &[(&'static str, String); 3]) -> Configured {
+    fn configured(self, root: PathBuf, started: &[(&'static str, String); 4]) -> Configured {
         let now = self.at_start();
         let restart = started.iter().zip(&now).filter(|(old, new)| old != new);
         let restart = restart.map(|((name, old), (_, new))| format!("{name} {old} → {new}")).collect();
@@ -636,6 +646,7 @@ fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
         bind: config.bind,
         metrics_bind: config.metrics_bind,
         online_mode: config.online_mode,
+        logs: config.logs,
         missing: Missing { folders, ..Missing::default() },
     })
 }
@@ -777,6 +788,7 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
         bind: config.bind,
         metrics_bind: config.metrics_bind,
         online_mode: config.online_mode,
+        logs: config.logs,
         missing,
     })
 }
@@ -843,6 +855,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
         operators: Vec::new(),
         plugins: Vec::new(),
         scripts: Vec::new(),
+        logs: config.logs,
         plugin: PluginTables::new(),
     };
     let instance_config = instance.join("instance.toml");

@@ -212,8 +212,9 @@ impl TenantRuntime {
                 if took > SLOW && one.warned.is_none_or(|w| w.elapsed() > Duration::from_secs(60)) {
                     one.warned = Some(Instant::now());
                     tracing::warn!(
-                        "[{}] {} took {} ms in {}. The game stands still meanwhile; move long work into a job",
-                        plugin.config.name, describe(call), took.as_millis(), place.address()
+                        instance = place.address(),
+                        "[{}] {} took {} ms. The game stands still meanwhile; move long work into a job",
+                        plugin.config.name, describe(call), took.as_millis()
                     );
                 }
                 Some(result)
@@ -231,15 +232,15 @@ impl TenantRuntime {
         self.close_menus_of(g, index);
         let Some(one) = g.plugins.as_mut().and_then(|c| c.installed.get_mut(index)) else { return };
         let name = one.plugin.config.name.clone();
-        tracing::error!("[{name}] crashed during {what} in {}: {}", self.host, crash.0);
+        tracing::error!(instance = self.whereabouts(), "[{name}] crashed during {what}: {}", crash.0);
         one.crashes.retain(|t| t.elapsed() < Duration::from_secs(60));
         one.crashes.push(Instant::now());
         let again = one.crashes.len() < CRASHES;
         if !again {
             one.off = true;
-            tracing::error!("[{name}] is off in {} now, because it crashed {CRASHES} times within a minute. `plugins reload` starts it again", self.host);
+            tracing::error!(instance = self.whereabouts(), "[{name}] is off now, because it crashed {CRASHES} times within a minute. `plugins reload` starts it again");
         } else if let Err(e) = self.start_copy(g, index) {
-            tracing::error!("[{name}] is off in {} now: {e}", self.host);
+            tracing::error!(instance = self.whereabouts(), "[{name}] is off now: {e}");
         }
         if let Some(c) = &mut g.plugins {
             c.waits.retain(|w| w.1 != index);
@@ -314,7 +315,7 @@ impl TenantRuntime {
                 }
             }
             if let Some(problem) = problem {
-                tracing::error!("[{}] is off in {}: {problem}", c.installed[index].plugin.config.name, self.host);
+                tracing::error!(instance = self.whereabouts(), "[{}] is off: {problem}", c.installed[index].plugin.config.name);
             }
         }
         if let Some(c) = &mut g.plugins {
@@ -415,7 +416,7 @@ impl TenantRuntime {
 
     fn log_error(&self, g: &TenantInner, index: usize, call: &Call, e: &Error) {
         let name = g.plugins.as_ref().and_then(|c| c.installed.get(index)).map_or("?", |p| p.plugin.config.name.as_str());
-        tracing::error!("[{name}] {} in {}: {e}", describe(call), self.host);
+        tracing::error!(instance = self.whereabouts(), "[{name}] {}: {e}", describe(call));
     }
 
     fn deliver(&self, g: &mut TenantInner, letter: Letter) {

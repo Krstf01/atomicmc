@@ -213,6 +213,7 @@ dependencies = [
  "atomic-world",
  "bytes",
  "clap",
+ "flate2",
  "libc",
  "parking_lot",
  "serde",

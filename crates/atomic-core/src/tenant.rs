@@ -1112,6 +1112,7 @@ impl TenantRuntime {
             }
         }
 
+        tracing::info!(instance = self.whereabouts(), "{username} joined the game");
         guard.push_log(
             "INFO",
             format!("{username} joined {} (entity #{entity_id})", dimension.registry_name()),
@@ -1312,7 +1313,7 @@ impl TenantRuntime {
     }
 
     /// The address, or the hostname without a Network.
-    fn whereabouts(&self) -> String {
+    pub(crate) fn whereabouts(&self) -> String {
         self.address().unwrap_or_else(|| self.host.clone())
     }
 
@@ -1368,6 +1369,7 @@ impl TenantRuntime {
             let _ = other.tx.try_send(leave_msg.clone());
         }
 
+        tracing::info!(instance = self.whereabouts(), "{} left the game", removed.username);
         guard.push_log("INFO", format!("{} left the game", removed.username));
         let count = guard.players.len() as u32;
         self.online_count.store(count, Ordering::Relaxed);
@@ -2438,7 +2440,7 @@ impl TenantRuntime {
         self.chatted(&mut guard, entity_id, msg);
         let guard = &mut *guard;
         if self.home.as_ref().is_none_or(|home| home.instance().log_chat) {
-            tracing::info!("[{}] <{username}> {}", self.whereabouts(), one_line(msg));
+            tracing::info!(instance = self.whereabouts(), "<{username}> {}", one_line(msg));
         }
         guard.push_log("CHAT", format!("<{username}> {msg}"));
         let line = guard.players.get(&entity_id).and_then(|p| self.chat_line(guard, p, msg));
@@ -2472,7 +2474,7 @@ impl TenantRuntime {
         if self.home.as_ref().is_none_or(|home| home.instance().log_commands)
             && let Some(p) = guard.players.get(&entity_id)
         {
-            tracing::info!("[{}] {} issued server command: /{}", self.whereabouts(), p.username, one_line(cmd_line));
+            tracing::info!(instance = self.whereabouts(), "{} issued server command: /{}", p.username, one_line(cmd_line));
         }
         guard.exec_source = None;
         guard.pending_dim_teleports.clear();

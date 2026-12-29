@@ -494,7 +494,7 @@ pub fn run() -> crate::layout::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "atomic_core=info".into()))
         .with_writer(std::io::stderr)
         .with_ansi(false)
-        .without_time()
+        .event_format(crate::log::Lines { time: false })
         .init();
     let mut server = None;
     let mut out = std::io::stdout();

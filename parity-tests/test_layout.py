@@ -1,5 +1,6 @@
 """AtomicMC-specific acceptance test. Does not read or write Paper goldens."""
 
+import gzip
 import itertools
 import json
 import os
@@ -473,7 +474,7 @@ class LayoutTest(ServerTest):
     def test_the_log_has_what_players_run_and_say(self):
         self.install_network(survival="", lobby="log_commands = false\nlog_chat = false\n")
         self.start()
-        log = self.root / "logs/atomic-server.log"
+        log = self.root / "logs/latest.log"
 
         def logged(line):
             deadline = time.monotonic() + 5
@@ -505,6 +506,53 @@ class LayoutTest(ServerTest):
         text = log.read_text(encoding="utf-8")
         for quiet in ("seed quiet", "Quiet words", "Quiet again"):
             self.assertNotIn(quiet, text)
+
+    def test_the_log_is_split_and_complete(self):
+        self.install_network(survival="", lobby="")
+        logs = self.root / "logs"
+        logs.mkdir()
+        (logs / "atomic-server.log").write_text("From before\n", encoding="utf-8")
+
+        def lines(path):
+            return (logs / path).read_text(encoding="utf-8").splitlines()
+
+        self.start()
+        self.console("list", "Nobody is online")
+        self.console("bogus", "Unknown console command: bogus")
+        player = self.connect("Player")
+        self.switch(player, "instance lobby", "lobby/main")
+        self.leave(player)
+        self.wait_until_asleep()
+        self.stop()
+        said = lines("latest.log")
+        # What was typed and answered, and everything up to the end.
+        for line in ("console: > list", "console: Nobody is online", "console: > bogus",
+                     "console: Unknown console command: bogus. Try help", "console: > stop", "console: Saved the game",
+                     "[survival/main] Player joined the game", "[survival/main] Player left the game",
+                     "[lobby/main] Player joined the game", "[lobby/main] Player left the game"):
+            self.assertEqual(sum(l.endswith(line) for l in said), 1, line)
+        console = (self.root / "test-console.log").read_text(encoding="utf-8")
+        self.assertIn("[survival/main] Player joined the game\n", console)
+        self.assertIn("[lobby/main] Player left the game\n", console)
+        for name in ("survival/main", "lobby/main"):
+            self.assertEqual(lines(f"instances/{name}/latest.log"), [l for l in said if f": [{name}] " in l])
+        if os.name != "nt":
+            self.assertEqual((logs / "latest.log").stat().st_mode & 0o777, 0o600)
+
+        # The next start begins new files.
+        self.start()
+        self.console("list", "Nobody is online")
+        deadline = time.monotonic() + 5
+        while len(old := sorted(logs.glob("*-*-*-*.log.gz"))) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        old = [gzip.decompress(path.read_bytes()).decode().splitlines() for path in old]
+        self.assertEqual(old, [["From before"], said])
+        self.stop()
+
+        # Whatever ends the server is in there as well.
+        with socket.create_server((HOST, PORT)):
+            self.run_cli("--bind", f"{HOST}:{PORT}", "--metrics-bind", f"{HOST}:{METRICS}", success=False)
+        self.assertTrue(any("ERROR panic: " in l for l in lines("latest.log")))
 
     def test_the_network_has_a_message_of_its_own(self):
         self.install_network(survival='motd = "Entry"\n', lobby="")
@@ -725,7 +773,7 @@ class LayoutTest(ServerTest):
         self.assertFalse((self.root / "services").exists())
         for folder in ("plugins", "scripts", "worlds/survival", "state", "logs"):
             self.assertTrue((self.root / folder).is_dir())
-        self.assertIn("ready", (self.root / "logs/atomic-server.log").read_text(encoding="utf-8"))
+        self.assertIn("ready", (self.root / "logs/latest.log").read_text(encoding="utf-8"))
         self.assertIn("Stop the server", self.run_cli("upgrade", success=False))
         self.stop()
 

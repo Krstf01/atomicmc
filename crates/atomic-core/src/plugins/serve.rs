@@ -53,10 +53,10 @@ fn left() -> Error {
 pub(super) fn log(plugin: &Plugin, place: &Place, level: Level, message: &str) {
     let (name, place) = (&plugin.config.name, place.address());
     match level {
-        Level::Error => tracing::error!("[{name}] {message} ({place})"),
-        Level::Warn => tracing::warn!("[{name}] {message} ({place})"),
-        Level::Info => tracing::info!("[{name}] {message} ({place})"),
-        Level::Debug => tracing::debug!("[{name}] {message} ({place})"),
+        Level::Error => tracing::error!(instance = place, "[{name}] {message}"),
+        Level::Warn => tracing::warn!(instance = place, "[{name}] {message}"),
+        Level::Info => tracing::info!(instance = place, "[{name}] {message}"),
+        Level::Debug => tracing::debug!(instance = place, "[{name}] {message}"),
     }
 }
 

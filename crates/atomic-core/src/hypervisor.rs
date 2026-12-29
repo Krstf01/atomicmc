@@ -744,7 +744,7 @@ impl Hypervisor {
             let root = panel::tenant_root_dir(&t.data_dir(), &t.host);
             match t.export_anvil(&root) {
                 Ok(n) => files += n,
-                Err(e) => tracing::warn!("anvil export failed for {}: {e}", t.host),
+                Err(e) => tracing::warn!(instance = t.whereabouts(), "anvil export failed: {e}"),
             }
         }
         files
