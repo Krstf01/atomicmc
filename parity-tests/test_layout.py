@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import struct
 import subprocess
@@ -582,6 +583,26 @@ class LayoutTest(ServerTest):
         self.command(self.connect(), "execute if block 1 100 1 diamond_block", "commands.execute.conditional.pass")
         self.console("save-all", "region files)")
         self.assertIn("r.0.0.mca", [f.name for f in self.root.rglob("*.mca")])
+
+    @unittest.skipIf(os.name == "nt", "Windows ends processes without a signal")
+    def test_signals_to_stop_save_like_stop(self):
+        (self.root / "server.toml").write_text('[gameplay]\nlevel_type = "flat"\n', encoding="utf-8")
+        self.start()
+        self.console(f"rank grant {ADMIN} admin", "admin")
+        # `systemctl stop` and `docker stop`, a terminal that closes, and Ctrl+C.
+        for x, sent in enumerate((signal.SIGTERM, signal.SIGHUP, signal.SIGINT)):
+            if x:
+                self.start()
+            player = self.connect()
+            if x:
+                self.command(player, f"execute if block {x - 1} 100 1 diamond_block", "commands.execute.conditional.pass")
+            self.command(player, f"setblock {x} 100 1 diamond_block", "commands.setblock.success")
+            self.server.send_signal(sent)
+            self.assertEqual(self.server.wait(timeout=20), 0, sent)
+            self.assertIn("Shutdown complete", (self.root / "test-console.log").read_text(encoding="utf-8"))
+            self.stop()
+        self.start()
+        self.command(self.connect(), "execute if block 2 100 1 diamond_block", "commands.execute.conditional.pass")
 
     def test_reloads_while_players_hop(self):
         """Instances come, go and get other names while players move between them. Nothing hangs, and nothing is lost."""

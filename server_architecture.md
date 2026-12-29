@@ -142,6 +142,8 @@ Preserve the existing Worlds, player identities, saves, and rank assignments. Mo
 
 Run `atomic-server` from the directory you want to use, or pass `--root <directory>`. The first boot of a fresh directory writes `server.toml` and creates `worlds/survival/`, `schematics/`, `imports/`, `plugins/`, `scripts/`, `state/`, and `logs/`. The server defaults to `127.0.0.1:25565` and local offline mode. Set `online_mode = true` before exposing a listener to untrusted clients. In offline mode, player names are self-asserted.
 
+The server saves everything when you type `stop`, press Ctrl+C, close its terminal, or stop it with `systemctl stop` or `docker stop`. Give it enough time for that, because both kill it if it takes too long: `TimeoutStopSec` in the systemd unit, `docker stop -t`. With `nohup` it keeps running when the terminal closes.
+
 Type `op YourMinecraftName` into the console to become an admin of the whole Network. Everybody can use `/instance` and `/server`; everything else follows [ranks and permissions](docs/permissions.md). Vanilla commands and selectors have Instance scope.
 
 Set `spawn_protection` under `[gameplay]` to keep players from changing blocks within that many blocks of the Overworld spawn, unless they have the [permission](docs/permissions.md) `minecraft.gamemaster`. The default is `0`, which turns it off. The [spawn-protection plugin](docs/plugins.md) also guards against explosions and has a permission of its own.

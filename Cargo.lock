@@ -214,6 +214,7 @@ dependencies = [
  "bytes",
  "clap",
  "flate2",
+ "libc",
  "parking_lot",
  "serde",
  "serde_json",

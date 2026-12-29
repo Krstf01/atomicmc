@@ -4,6 +4,7 @@ mod layout;
 mod log;
 mod migrate;
 mod plugin;
+mod signals;
 mod test_host;
 
 use atomic_core::conn::handle_connection;
@@ -416,8 +417,8 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             }
         });
 
-        let _ = tokio::signal::ctrl_c().await;
-        info!("Shutting down AtomicMC, flushing active tenants...");
+        let why = signals::stop().await;
+        info!("Shutting down AtomicMC ({why}), flushing active tenants...");
         accept_task.abort();
         hv.stop();
         info!("Shutdown complete.");
