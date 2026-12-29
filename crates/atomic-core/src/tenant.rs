@@ -61,6 +61,9 @@ use std::sync::Arc;
 use std::time::Instant;
 use uuid::Uuid;
 
+/// `max-tnt-per-tick` of Spigot, for each dimension. The others wait where they are, with their fuse.
+const MAX_TNT_TICKS: u32 = 100;
+
 #[derive(Debug, Default, Clone, Copy, Serialize)]
 pub struct SubsystemTimings {
     pub fluids_ns: u64,
@@ -1469,6 +1472,40 @@ impl TenantRuntime {
         }
     }
 
+    /// One after the other, as in vanilla: who explodes first pushes the others before they move in this tick.
+    fn tick_primed_tnt(&self, g: &mut TenantInner, interner: &SectionInterner) {
+        let mut ticked = FxHashMap::<Dimension, u32>::default();
+        // TNT lit meanwhile goes to the end and waits for the next tick.
+        let (mut i, mut left) = (0, g.primed_tnts.len());
+        while left > 0 && i < g.primed_tnts.len() {
+            left -= 1;
+            let TenantInner { primed_tnts, worlds, .. } = &mut *g;
+            let t = &mut primed_tnts[i];
+            let Some(w) = worlds.get(t.dimension) else {
+                i += 1;
+                continue;
+            };
+            if w.awake(t.x, t.z) {
+                let n = ticked.entry(t.dimension).or_default();
+                *n += 1;
+                if *n > MAX_TNT_TICKS {
+                    i += 1;
+                    continue;
+                }
+            }
+            if !crate::vanilla::entity_tick::tick_tnt(w, t) {
+                i += 1;
+                continue;
+            }
+            let t = primed_tnts.remove(i);
+            // PrimedTnt.explode(): center at getY(0.0625)
+            let at = (t.x, t.y + 0.0625 * 0.98, t.z);
+            let power = g.extras.get(&t.entity_id).and_then(|x| x.get("explosion_power")).and_then(crate::vanilla::nbt::Tag::as_f64);
+            let power = power.map_or(4.0, |p| (p as f32).clamp(0.0, 128.0));
+            self.explode(g, t.dimension, at, Blast::new(power, Interaction::Tnt), interner);
+        }
+    }
+
     /// `TntBlock.prime`; TNT set off by an explosion makes no sound.
     pub(crate) fn prime_tnt(&self, guard: &mut TenantInner, dim: Dimension, pos: BlockPos) {
         self.spawn_primed_tnt_locked(guard, dim, pos);
@@ -2661,7 +2698,7 @@ impl TenantRuntime {
         }
         timings.env_scheduled_ns += profile_elapsed(timer);
 
-        // 1b. Random ticks (ServerLevel.tickChunk) in modified sections near players
+        // 1b. Random ticks (ServerLevel.tickChunk) near players
         let timer = profile.then(Instant::now);
         for dim in guard.dimensions() {
             let tick_speed = guard.rules(dim).get_int(crate::vanilla::gamerules::rule::RANDOM_TICK_SPEED).max(0) as u32;
@@ -2890,28 +2927,7 @@ impl TenantRuntime {
         // 4. Primed TNT (PrimedTnt.tick: gravity, move, drag, fuse) & explosions
         if !guard.primed_tnts.is_empty() {
             let timer = profile.then(Instant::now);
-            let mut exploded = Vec::new();
-            {
-                let TenantInner { primed_tnts, worlds, .. } = &mut *guard;
-                let mut i = 0;
-                while i < primed_tnts.len() {
-                    let Some(w) = worlds.get(primed_tnts[i].dimension) else {
-                        i += 1;
-                        continue;
-                    };
-                    let t = &mut primed_tnts[i];
-                    if crate::vanilla::entity_tick::tick_tnt(w, t) {
-                        exploded.push(primed_tnts.remove(i));
-                        continue;
-                    }
-                    i += 1;
-                }
-            }
-            for tnt in exploded {
-                // PrimedTnt.explode(): center at getY(0.0625)
-                let cy = tnt.y + 0.0625 * 0.98;
-                self.explode(&mut guard, tnt.dimension, (tnt.x, cy, tnt.z), Blast::new(4.0, Interaction::Tnt), interner);
-            }
+            self.tick_primed_tnt(&mut guard, interner);
             timings.tnt_ns += profile_elapsed(timer);
         }
 

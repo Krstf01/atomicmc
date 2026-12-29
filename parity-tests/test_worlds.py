@@ -2,6 +2,7 @@
 
 import gzip
 import itertools
+import re
 import shutil
 import struct
 import threading
@@ -337,6 +338,54 @@ class WorldsTest(layout.ServerTest):
         self.command(admin, "data get entity @e[tag=vanilla,limit=1] Color", "14b")
         self.command(admin, "time query daytime", "18000")
         self.console("world import again nowhere", "There is no nowhere")
+
+    def test_an_imported_dragon_belongs_to_its_fight(self):
+        admin = self.begin()
+        dragon = "@e[type=ender_dragon]"
+        self.command(admin, "execute in the_end run tp @s 0.5 90 0.5", "commands.teleport.success")
+        self.command(admin, "gamemode creative", "commands.gamemode.success")
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not any("conditional.pass" in m for m in admin.chat_log):
+            admin.clear_capture()
+            admin.send_command(f"execute if entity {dragon}")
+            admin.drain(0.5)
+        admin.clear_capture()
+        admin.send_command(f"data get entity {dragon[:-1]},limit=1] UUID")
+        self.wait(admin, lambda c: any("[I;" in m for m in c.chat_log), "Its UUID")
+        uuid = [int(n) for n in re.search(r"\[I; ?([-0-9, ]+)\]", "".join(admin.chat_log))[1].split(",")]
+        # Only chunks with a change are exported.
+        self.command(admin, "execute in overworld run setblock 1 -60 1 stone", "commands.setblock.success")
+        self.command(admin, "tick freeze", "commands.tick.status.frozen")
+        self.command(admin, f"execute at {dragon} run setblock ~ ~ ~ stone", "commands.setblock.success")
+        self.console("save-all", "Saved the game")
+        self.command(admin, "tick unfreeze", "commands.tick.status.running")
+        exported = self.root / "worlds/survival/tenants/standalone"
+        imports = self.root / "imports"
+        imports.mkdir(exist_ok=True)
+        shutil.copytree(exported / "world", imports / "old")
+        shutil.copytree(exported / "world_the_end", imports / "old_the_end")
+        # As Paper writes it while the dragon lives
+        fight = {"NeedsStateScanning": ("b", 0), "DragonKilled": ("b", 0), "PreviouslyKilled": ("b", 0),
+                 "Dragon": ("ints", uuid), "Gateways": ("ints", list(range(20)))}
+        level = {"Data": {"WorldGenSettings": {"seed": ("l", 1)}}}
+        (imports / "old/level.dat").write_bytes(gzip.compress(nbt(level, "")))
+        (imports / "old_the_end/level.dat").write_bytes(gzip.compress(nbt({"Data": {"DragonFight": fight}}, "")))
+        self.make("world import museum old", "museum")
+        self.command(admin, "execute in atomicmc:museum/the_end run tp @s 0.5 90 0.5", "commands.teleport.success")
+        self.wait(admin, lambda c: c.dimension == "atomicmc:museum/the_end" and len(c.chunks) >= 9, "In its End")
+        near = f"{dragon[:-1]},distance=..500]"
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            admin.clear_capture()
+            admin.send_command(f"kill {near}")
+            admin.drain(0.5)
+            if any("commands.kill.success" in m for m in admin.chat_log):
+                break
+        self.assertTrue(any("commands.kill.success.single" in m for m in admin.chat_log), admin.chat_log)
+        # It takes ten seconds to die. Then the way out opens, and the egg is there.
+        admin.drain(12)
+        self.command(admin, "fill -3 40 -3 3 90 3 air replace dragon_egg", "commands.fill.success")
+        self.command(admin, "fill -3 40 -3 3 90 3 air replace end_portal", "commands.fill.success")
 
     def test_the_spawn_of_the_instance(self):
         admin = self.begin(gameplay='motd = "Hi" # there\n')

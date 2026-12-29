@@ -12,12 +12,12 @@
 
 use crate::overlay::TenantWorld;
 use crate::section::SectionInterner;
-use crate::{ChunkPos, SECTION_VOLUME};
+use crate::{blocks, ChunkPos, SECTION_VOLUME};
 use atomic_protocol::types::BlockPos;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
-use std::collections::HashMap;
+use rayon::prelude::*;
 use std::io::{Read, Write};
 
 /// Minecraft Java Edition 1.21.8 Anvil `DataVersion`.
@@ -74,14 +74,6 @@ fn nbt_write_string(out: &mut Vec<u8>, name: &str, v: &str) {
     nbt_write_str(out, v);
 }
 
-fn nbt_write_long_array(out: &mut Vec<u8>, name: &str, arr: &[i64]) {
-    nbt_write_tag_header(out, TAG_LONG_ARRAY, name);
-    out.extend_from_slice(&(arr.len() as i32).to_be_bytes());
-    for &w in arr {
-        out.extend_from_slice(&w.to_be_bytes());
-    }
-}
-
 /// Encode a single chunk from `world` into uncompressed vanilla Java Edition 1.21.8 Anvil NBT.
 pub fn encode_chunk_anvil_nbt(world: &TenantWorld, cpos: ChunkPos) -> Vec<u8> {
     encode_chunk_anvil_nbt_with_extra(world, cpos, &[])
@@ -94,7 +86,10 @@ pub fn encode_chunk_anvil_nbt_with_extra(world: &TenantWorld, cpos: ChunkPos, ex
     let num_sections = world.dimension.num_sections();
     let min_sec_y = min_y / 16;
 
-    let mut out = Vec::with_capacity(8192);
+    // The chunk is looked up once, not once per block.
+    let sections = world.sections(cpos);
+
+    let mut out = Vec::with_capacity(48 * 1024 + extra_root_fields.len());
     // Root Compound ""
     nbt_write_tag_header(&mut out, TAG_COMPOUND, "");
     nbt_write_int(&mut out, "DataVersion", MC_1_21_8_DATA_VERSION);
@@ -108,33 +103,24 @@ pub fn encode_chunk_anvil_nbt_with_extra(world: &TenantWorld, cpos: ChunkPos, ex
     out.push(TAG_COMPOUND);
     out.extend_from_slice(&(num_sections as i32).to_be_bytes());
 
-    let mut states = [0u16; SECTION_VOLUME];
+    // Palette index of every state of the current section.
+    const NONE: u16 = u16::MAX;
+    let mut index_of = vec![NONE; 1 << 16];
+    let mut palette: Vec<u16> = Vec::with_capacity(64);
+    let mut indices = [0u16; SECTION_VOLUME];
     for si in 0..num_sections {
-        let sec_y = min_sec_y + si as i32;
-        let base_y = min_y + (si as i32) * 16;
-        let mut palette: Vec<u16> = Vec::with_capacity(16);
-        let mut pal_map: HashMap<u16, usize> = HashMap::with_capacity(16);
-
-        for ly in 0..16 {
-            let wy = base_y + ly;
-            for lz in 0..16 {
-                let wz = cpos.z * 16 + lz;
-                for lx in 0..16 {
-                    let wx = cpos.x * 16 + lx;
-                    let st = world.get_block(BlockPos::new(wx, wy, wz));
-                    let idx = (ly as usize) * 256 + (lz as usize) * 16 + (lx as usize);
-                    states[idx] = st;
-                    pal_map.entry(st).or_insert_with(|| {
-                        let pid = palette.len();
-                        palette.push(st);
-                        pid
-                    });
-                }
+        let states = sections.get(si).map_or([blocks::AIR; SECTION_VOLUME], |s| s.to_dense());
+        for (i, &st) in indices.iter_mut().zip(&states) {
+            let known = &mut index_of[st as usize];
+            if *known == NONE {
+                *known = palette.len() as u16;
+                palette.push(st);
             }
+            *i = *known;
         }
 
         // Section compound body
-        nbt_write_byte(&mut out, "Y", sec_y as i8);
+        nbt_write_byte(&mut out, "Y", (min_sec_y + si as i32) as i8);
         nbt_write_tag_header(&mut out, TAG_COMPOUND, "block_states");
 
         // palette: List[Compound { Name: String, AtomicState: Int }]
@@ -161,24 +147,30 @@ pub fn encode_chunk_anvil_nbt_with_extra(world: &TenantWorld, cpos: ChunkPos, ex
         if palette.len() > 1 {
             let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).max(4) as usize;
             let per_long = 64 / bits;
-            let num_longs = SECTION_VOLUME.div_ceil(per_long);
-            let mut longs = vec![0i64; num_longs];
-            for (i, &st) in states.iter().enumerate() {
-                let pid = pal_map[&st] as u64;
-                let li = i / per_long;
-                let bit_off = (i % per_long) * bits;
-                longs[li] |= (pid << bit_off) as i64;
+            nbt_write_tag_header(&mut out, TAG_LONG_ARRAY, "data");
+            out.extend_from_slice(&(SECTION_VOLUME.div_ceil(per_long) as i32).to_be_bytes());
+            for l in indices.chunks(per_long) {
+                let word = l.iter().rev().fold(0u64, |a, &i| a << bits | i as u64);
+                out.extend_from_slice(&word.to_be_bytes());
             }
-            nbt_write_long_array(&mut out, "data", &longs);
         }
 
         out.push(TAG_END); // end block_states
         out.push(TAG_END); // end section compound
+
+        for st in palette.drain(..) {
+            index_of[st as usize] = NONE;
+        }
     }
 
     out.extend_from_slice(extra_root_fields);
     out.push(TAG_END); // end root compound
     out
+}
+
+/// Encode many chunks on all threads, each with its extra root fields.
+pub fn encode_chunks(world: &TenantWorld, chunks: Vec<(ChunkPos, Vec<u8>)>) -> Vec<(ChunkPos, Vec<u8>)> {
+    chunks.into_par_iter().map(|(c, extra)| (c, encode_chunk_anvil_nbt_with_extra(world, c, &extra))).collect()
 }
 
 /// Export all modified chunks (plus any explicitly listed chunks) belonging to region `(rx, rz)`
@@ -211,21 +203,26 @@ pub fn export_world_to_mca_region(
 }
 
 /// Assemble a `.mca` region file from uncompressed per-chunk root NBT payloads (chunk positions
-/// must all lie in the same region). Used for both `region/` and `entities/` files.
+/// must all lie in the same region). Used for both `region/` and `entities/` files. Compresses on
+/// all threads.
 pub fn build_region_file(mut chunks: Vec<(ChunkPos, Vec<u8>)>) -> Vec<u8> {
     chunks.sort_by_key(|(c, _)| (c.z, c.x));
+    let packed: Vec<(ChunkPos, Vec<u8>)> = chunks
+        .into_par_iter()
+        .map(|(cpos, raw_nbt)| {
+            let mut enc = ZlibEncoder::new(Vec::with_capacity(raw_nbt.len() / 2), Compression::fast());
+            let _ = enc.write_all(&raw_nbt);
+            (cpos, enc.finish().unwrap_or_default())
+        })
+        .collect();
     let mut out = vec![0u8; HEADER_BYTES];
     let mut next_sector: u32 = 2; // Sectors 0 and 1 are the 8 KiB header
     let timestamp_sec: u32 = 1_760_000_000;
 
-    for (cpos, raw_nbt) in chunks {
+    for (cpos, compressed) in packed {
         let local_x = cpos.x.rem_euclid(32) as usize;
         let local_z = cpos.z.rem_euclid(32) as usize;
         let slot = local_x + local_z * 32;
-
-        let mut enc = ZlibEncoder::new(Vec::with_capacity(raw_nbt.len() / 2), Compression::fast());
-        let _ = enc.write_all(&raw_nbt);
-        let compressed = enc.finish().unwrap_or_default();
 
         // Payload header: 4-byte length (= 1 + compressed.len()) + 1-byte compression type (2 = Zlib)
         let payload_len = (1 + compressed.len()) as u32;
@@ -607,6 +604,7 @@ pub fn import_mca_region_into_world(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overlay::ChunkOverlay;
     use crate::DimensionKind;
 
     #[test]
@@ -640,5 +638,64 @@ mod tests {
         assert_eq!(dst.get_block(p1), gold);
         assert_eq!(dst.get_block(p2), diamond);
         assert_eq!(dst.get_block(p3), oak_log_x);
+    }
+
+    /// Every block of a chunk as the file says it.
+    fn blocks_of(nbt: &[u8]) -> Vec<u16> {
+        let mut r = NbtReader::new(nbt);
+        assert_eq!(r.read_u8(), Ok(TAG_COMPOUND));
+        let _ = r.read_str();
+        loop {
+            let t = r.read_u8().unwrap();
+            if r.read_str().unwrap() != "sections" {
+                r.skip_payload(t).unwrap();
+                continue;
+            }
+            let _ = r.read_u8();
+            let n = r.read_i32().unwrap();
+            let mut out = Vec::new();
+            for _ in 0..n {
+                let s = decode_section(&mut r).unwrap();
+                let bits = (usize::BITS - (s.palette.len() - 1).leading_zeros()).max(4) as usize;
+                let per_long = 64 / bits;
+                out.extend((0..SECTION_VOLUME).map(|i| match s.palette.len() {
+                    1 => s.palette[0],
+                    _ => s.palette[(s.data[i / per_long] as u64 >> (i % per_long * bits)) as usize & ((1 << bits) - 1)],
+                }));
+            }
+            return out;
+        }
+    }
+
+    /// Untouched, slightly changed and rebuilt chunks, in every dimension.
+    #[test]
+    fn exported_blocks_are_those_of_the_world() {
+        let interner = SectionInterner::new();
+        for kind in [DimensionKind::Overworld, DimensionKind::TheNether, DimensionKind::TheEnd] {
+            let mut w = TenantWorld::new_in_dimension(kind, 42);
+            let (min_y, max_y) = (w.dimension.min_y(), w.dimension.max_y());
+            // The corners, and both sides of a border between sections.
+            for (i, y) in [min_y, 15, 16, max_y].into_iter().enumerate() {
+                w.set_block_raw(BlockPos::new(-16, y, 31), 1 + i as u16, &interner);
+                w.set_block_raw(BlockPos::new(-1, y, 16), 10 + i as u16, &interner);
+            }
+            // More states than fit 8 bits, and enough changes for sections of its own.
+            for i in 0..5000 {
+                w.set_block_raw(BlockPos::new(16 + (i & 15), 32 + (i >> 8), i >> 4 & 15), 1 + (i % 700) as u16, &interner);
+            }
+            assert!(matches!(w.chunks[&ChunkPos::new(-1, 1)], ChunkOverlay::Sparse(_)));
+            assert!(matches!(w.chunks[&ChunkPos::new(1, 0)], ChunkOverlay::Dense(_)));
+
+            let list = [(0, 0), (-1, 1), (1, 0)].map(|(x, z)| (ChunkPos::new(x, z), Vec::new()));
+            for (c, nbt) in encode_chunks(&w, list.to_vec()) {
+                let found = blocks_of(&nbt);
+                assert_eq!(found.len() as i32, (max_y - min_y + 1) * 256);
+                for (i, st) in found.into_iter().enumerate() {
+                    let i = i as i32;
+                    let p = BlockPos::new(c.x * 16 + (i & 15), min_y + (i >> 8), c.z * 16 + (i >> 4 & 15));
+                    assert_eq!(st, w.get_block(p), "{p:?}");
+                }
+            }
+        }
     }
 }
