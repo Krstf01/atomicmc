@@ -36,10 +36,12 @@ pub struct Schematic {
     /// To the east, up, and to the south.
     pub size: [i32; 3],
     /// `(y * length + z) * width + x`
-    states: Vec<u16>,
+    pub(crate) states: Vec<u16>,
     biomes: Biomes,
-    block_entities: Vec<([i32; 3], Compound)>,
-    entities: Vec<([f64; 3], Compound)>,
+    pub(crate) block_entities: Vec<([i32; 3], Compound)>,
+    pub(crate) entities: Vec<([f64; 3], Compound)>,
+    /// The lowest corner, as seen from who copied it.
+    pub(crate) offset: Option<[i32; 3]>,
     /// Blocks this version does not have, and how many of them were left out.
     pub unknown: BTreeMap<String, usize>,
 }
@@ -152,14 +154,35 @@ impl Schematic {
             return Err(format!("{} x {} x {} blocks are too many. {} Million is the limit", size[0], size[1], size[2], MOST_BLOCKS >> 20));
         }
         let states = vec![blocks::AIR; volume as usize];
-        Ok(Self { form, size, states, biomes: Biomes::None, block_entities: Vec::new(), entities: Vec::new(), unknown: BTreeMap::new() })
+        Ok(Self { form, size, states, biomes: Biomes::None, block_entities: Vec::new(), entities: Vec::new(), offset: None, unknown: BTreeMap::new() })
     }
 
     pub fn read(path: &Path) -> Result<Self, String> {
         Self::parse(&read_nbt(path)?)
     }
 
+    /// Where nothing was copied, there is `structure_void`.
+    pub(crate) fn with_gaps(path: &Path) -> Result<Self, String> {
+        Self::parse_all(&read_nbt(path)?)
+    }
+
+    /// The biome of a block, if there are any.
+    pub(crate) fn biome(&self, p: [i32; 3]) -> Option<u8> {
+        match &self.biomes {
+            Biomes::None => None,
+            Biomes::Columns(l) => l.get((p[2] * self.size[0] + p[0]) as usize).copied(),
+            Biomes::Blocks(l) => l.get(self.index(p)?).copied(),
+        }
+    }
+
     pub fn parse(nbt: &Compound) -> Result<Self, String> {
+        let mut s = Self::parse_all(nbt)?;
+        let void = atomic_data::default_state_by_name("structure_void");
+        s.states.iter_mut().filter(|s| Some(**s) == void).for_each(|s| *s = blocks::AIR);
+        Ok(s)
+    }
+
+    fn parse_all(nbt: &Compound) -> Result<Self, String> {
         // Version 3 of Sponge has everything one level deeper.
         let nbt = compound(nbt, "Schematic").unwrap_or(nbt);
         if nbt.get("Regions").is_some() {
@@ -187,9 +210,7 @@ impl Schematic {
 
     /// Every state of a palette, with those there are none of any more as air. `count` is told how many blocks follow.
     fn palette(&mut self, all: impl Iterator<Item = Result<u16, String>>) -> Vec<(u16, Option<String>)> {
-        let void = atomic_data::default_state_by_name("structure_void");
         all.map(|s| match s {
-            Ok(s) if Some(s) == void => (blocks::AIR, None),
             Ok(s) => (s, None),
             Err(name) => (blocks::AIR, Some(name)),
         })
@@ -207,6 +228,8 @@ impl Schematic {
         let side = |k: &str| number(nbt, k).map(|v| v & 0xFFFF).ok_or(format!("{k} is missing"));
         let mut s = Self::empty(".schem", [side("Width")?, side("Height")?, side("Length")?])?;
         let form = number(nbt, "Version").unwrap_or(1);
+        let old = compound(nbt, "Metadata").and_then(|m| Some([number(m, "WEOffsetX")?, number(m, "WEOffsetY")?, number(m, "WEOffsetZ")?]));
+        s.offset = if form >= 3 { ints(nbt.get("Offset")) } else { old };
         // Version 1 had none, and was made for 1.13.
         let version = number(nbt, "DataVersion").unwrap_or(FLATTENED);
         let deep = compound(nbt, "Blocks");
@@ -364,6 +387,7 @@ impl Schematic {
     fn mcedit(nbt: &Compound) -> Result<Self, String> {
         let side = |k: &str| number(nbt, k).map(|v| v & 0xFFFF).ok_or(format!("{k} is missing"));
         let mut s = Self::empty(".schematic", [side("Width")?, side("Height")?, side("Length")?])?;
+        s.offset = number(nbt, "WEOffsetX").and_then(|x| Some([x, number(nbt, "WEOffsetY")?, number(nbt, "WEOffsetZ")?]));
         if nbt.get("Materials").and_then(Tag::as_str).is_some_and(|m| m == "Pocket" || m == "Classic") {
             return Err("it is not from the Java Edition".into());
         }

@@ -9,8 +9,9 @@ use crate::vanilla::nbt::{Compound, Tag, to_snbt};
 use crate::vanilla::server_state::Border;
 use crate::vanilla::weather::Weather;
 use atomic_protocol::types::BlockPos;
-use atomic_world::overlay::ChunkOverlay;
-use atomic_world::{Dimension, DimensionKind, World};
+use atomic_world::bulk::{decode_sections, encode_sections};
+use atomic_world::overlay::Patch;
+use atomic_world::{ChunkPos, Dimension, DimensionKind, World};
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
@@ -26,7 +27,30 @@ const MAGIC: &[u8; 16] = b"ATOMICBLK1.21.8\n";
 /// Biomes painted by commands: kind of the dimension, chunk, section, one name or 64.
 pub type Painted = Vec<(u8, i32, i32, u8, Vec<String>)>;
 /// Changed blocks by the kind of their dimension.
-pub type Blocks = [Vec<(BlockPos, u16)>; 3];
+pub type Blocks = [Changes; 3];
+
+/// The changed blocks of a dimension: single ones, and those of sections with many.
+#[derive(Default)]
+pub struct Changes {
+    pub blocks: Vec<(BlockPos, u16)>,
+    pub sections: Vec<(ChunkPos, u8, Patch)>,
+}
+
+impl Changes {
+    pub fn of(w: Option<&atomic_world::overlay::TenantWorld>) -> Self {
+        let (blocks, sections) = w.map(|w| w.all_changes()).unwrap_or_default();
+        Self { blocks, sections }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.blocks.is_empty() && self.sections.is_empty()
+    }
+
+    pub fn load(self, w: &mut atomic_world::overlay::TenantWorld) {
+        w.load_deltas(&self.blocks);
+        w.load_sections(self.sections);
+    }
+}
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -56,20 +80,6 @@ pub struct WorldSnapshot {
     pub rest: WorldSave,
 }
 
-/// The changed blocks of a dimension.
-pub fn deltas(w: Option<&atomic_world::overlay::TenantWorld>) -> Vec<(BlockPos, u16)> {
-    let mut out = Vec::new();
-    let Some(w) = w else { return out };
-    for (c, overlay) in &w.chunks {
-        let (ChunkOverlay::Sparse(m) | ChunkOverlay::Materialized { deltas: m, .. }) = overlay;
-        out.extend(m.iter().map(|(k, st)| {
-            let (lx, y, lz) = atomic_world::overlay::unpack_local_pos(*k, w.dimension.min_y());
-            (BlockPos::new(c.x * 16 + lx as i32, y, c.z * 16 + lz as i32), *st)
-        }));
-    }
-    out
-}
-
 impl TenantInner {
     /// Copy what has to be saved of all Worlds beside the first. `entities` are those of the whole Instance; the ones of
     /// these Worlds are taken out.
@@ -82,7 +92,7 @@ impl TenantInner {
             let r = &self.worlds.more[i];
             let (world, mutations) = (r.world, r.mutations());
             let new = mutations != r.saved;
-            let blocks = new.then(|| std::array::from_fn(|k| deltas(r.dims[k].as_deref())));
+            let blocks = new.then(|| std::array::from_fn(|k| Changes::of(r.dims[k].as_deref())));
             let own;
             (own, *entities) = std::mem::take(entities).into_iter().partition(|(d, _)| d.world == world);
             let rest = WorldSave {
@@ -141,7 +151,7 @@ fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
 
 fn pack(blocks: &Blocks) -> Result<Vec<u8>> {
     let mut z = DeflateEncoder::new(MAGIC.to_vec(), Compression::fast());
-    for list in blocks {
+    for Changes { blocks: list, .. } in blocks {
         z.write_all(&(list.len() as u32).to_le_bytes())?;
         let mut sorted: Vec<&(BlockPos, u16)> = list.iter().collect();
         // Next to each other they compress well.
@@ -155,6 +165,11 @@ fn pack(blocks: &Blocks) -> Result<Vec<u8>> {
         }
         z.write_all(&raw)?;
     }
+    for l in blocks {
+        let raw = encode_sections(&l.sections);
+        z.write_all(&(raw.len() as u64).to_le_bytes())?;
+        z.write_all(&raw)?;
+    }
     z.finish()
 }
 
@@ -165,7 +180,7 @@ fn unpack(bytes: &[u8]) -> Result<Blocks> {
     DeflateDecoder::new(body).read_to_end(&mut raw)?;
     let mut rest = raw.as_slice();
     let mut out = Blocks::default();
-    for list in &mut out {
+    for Changes { blocks: list, .. } in &mut out {
         let (count, more) = rest.split_first_chunk::<4>().ok_or_else(broken)?;
         let count = u32::from_le_bytes(*count) as usize;
         let (entries, more) = more.split_at_checked(count.checked_mul(12).ok_or_else(broken)?).ok_or_else(broken)?;
@@ -176,6 +191,13 @@ fn unpack(bytes: &[u8]) -> Result<Blocks> {
             let short = |i: usize| u16::from_le_bytes([e[i], e[i + 1]]);
             list.push((BlockPos::new(int(0), i32::from(short(4) as i16), int(6)), short(10)));
         }
+    }
+    // Files from before there were sections end here.
+    for l in out.iter_mut().filter(|_| !rest.is_empty()) {
+        let (len, more) = rest.split_first_chunk::<8>().ok_or_else(broken)?;
+        let (raw, more) = more.split_at_checked(u64::from_le_bytes(*len) as usize).ok_or_else(broken)?;
+        l.sections = decode_sections(raw).ok_or_else(broken)?;
+        rest = more;
     }
     Ok(out)
 }
@@ -204,20 +226,25 @@ mod tests {
 
     #[test]
     fn blocks_come_back() {
-        let blocks: Blocks = [
+        let of = |blocks| Changes { blocks, sections: Vec::new() };
+        let mut blocks: Blocks = [
             (0..5000).map(|i| (BlockPos::new(i - 2500, i % 384 - 64, -i * 7), (i % 9000) as u16)).collect(),
             Vec::new(),
             vec![(BlockPos::new(-29_999_999, 255, 29_999_999), 27_000)],
-        ];
+        ]
+        .map(of);
+        let data = std::sync::Arc::new(atomic_world::section::ChunkSection::new_uniform(9, 0));
+        blocks[1].sections.push((ChunkPos::new(-3, 7), 5, Patch { data, changed: None }));
         let packed = pack(&blocks).unwrap();
         let back = unpack(&packed).unwrap();
         for (a, b) in blocks.iter().zip(&back) {
-            let sorted = |l: &Vec<(BlockPos, u16)>| {
-                let mut l: Vec<_> = l.iter().map(|(p, s)| (p.x, p.y, p.z, *s)).collect();
+            let sorted = |l: &Changes| {
+                let mut l: Vec<_> = l.blocks.iter().map(|(p, s)| (p.x, p.y, p.z, *s)).collect();
                 l.sort_unstable();
                 l
             };
             assert_eq!(sorted(a), sorted(b));
+            assert_eq!(encode_sections(&a.sections), encode_sections(&b.sections));
         }
         assert!(unpack(&packed[..packed.len() - 9]).is_err() && unpack(b"something else entirely").is_err());
     }

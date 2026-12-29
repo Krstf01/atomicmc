@@ -125,7 +125,7 @@ impl TenantRuntime {
             let painted = crate::vanilla::cmd_more::painted(&save.painted, kind);
             if !changed.is_empty() || !painted.is_empty() {
                 let w = g.worlds.get_mut(world.dimension(kind));
-                w.load_deltas(&changed);
+                changed.load(w);
                 w.painted = painted;
             }
         }

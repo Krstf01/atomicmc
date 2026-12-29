@@ -2,7 +2,7 @@
 
 How a plugin and the server talk, below the SDK. You need this to write an SDK for another language, not to write a plugin.
 
-This is **ABI 1**. The exact shape of every message is in [`schema/1.2.json`](schema/1.2.json) as JSON Schema, generated from [`crates/atomic-plugin-api`](../../crates/atomic-plugin-api/src). The changes between versions are in the [changelog](changelog.md).
+This is **ABI 1**. The exact shape of every message is in [`schema/1.3.json`](schema/1.3.json) as JSON Schema, generated from [`crates/atomic-plugin-api`](../../crates/atomic-plugin-api/src). The changes between versions are in the [changelog](changelog.md).
 
 ## The module
 

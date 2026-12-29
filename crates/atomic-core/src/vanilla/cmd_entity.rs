@@ -248,7 +248,7 @@ impl TenantRuntime {
     }
 
     /// Discard a non-living entity (vanilla `Entity.discard()`).
-    fn discard_entity_locked(&self, g: &mut TenantInner, e: &EntityView) {
+    pub(crate) fn discard_entity_locked(&self, g: &mut TenantInner, e: &EntityView) {
         match e.kind {
             EntityKind::Vehicle => g.vehicles.retain(|v| v.entity_id != e.eid),
             EntityKind::Item => g.dropped_items.retain(|v| v.entity_id != e.eid),

@@ -8,10 +8,11 @@ use crate::vanilla::args::Source;
 use crate::worlds::config::{TYPES, WorldConfig};
 use crate::worlds::make::{New, Tell};
 use atomic_plugin_api::{
-    Area, CommandResult, Dimension, Error, ErrorCode, InstanceInfo, Item, Level, Located, PlayerId, PlayerInfo, Request, Scope, Stats,
-    TransferError, WorldSource,
+    Area, CommandResult, Dimension, Error, ErrorCode, InstanceInfo, Item, Level, Located, PlayerId, PlayerInfo, Registry, Request, Scope, Stats,
+    Target, TransferError, WorldSource,
 };
 use atomic_world::World;
+use atomic_world::physics::ClipFluid;
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::encode_system_chat_text;
 use atomic_protocol::types::{BlockPos, build_packet};
@@ -80,6 +81,7 @@ pub(super) fn anywhere(
             log(plugin, place, *level, message);
             ok(())
         }
+        Request::Names { of } => ok(names(*of)),
         Request::Now => ok(crate::vanilla::server_state::now_ms()),
         Request::StorageGet { keys } => ok(plugin.storage.get(keys)),
         Request::StorageList { prefix, after, limit } => {
@@ -451,6 +453,31 @@ impl InWorld<'_> {
                 let palette = palette.into_iter().map(values::block).collect();
                 ok(Area { from: values::api_pos(from), to: values::api_pos(to), palette, blocks })
             }
+            Request::Edit { edit } => {
+                let dim = values::dimension(self.g, edit.world, edit.dimension)?;
+                let (op, back) = self.operation()?;
+                let name = format!("{}\0{}", self.plugin().config.name, edit.session);
+                self.rt.begin_edit(self.g, name, edit, dim, back)?;
+                ok(op)
+            }
+            Request::EditSession { session } => ok(self.g.edits.session(&format!("{}\0{session}", self.plugin().config.name))),
+            Request::CheckEdit { pattern, mask } => crate::edits::check(pattern.as_deref(), mask.as_deref()).and_then(ok),
+            Request::LookAt { player, range, fluids } => {
+                let p = self.player(player)?;
+                let (dim, from) = (p.dimension, [p.x, p.y + if p.pose == 5 { 1.27 } else { 1.62 }, p.z]);
+                let (yaw, pitch) = (f64::from(p.yaw).to_radians(), f64::from(p.pitch).to_radians());
+                let range = if range.is_finite() { range.clamp(0.0, 512.0) } else { 0.0 };
+                let to = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
+                let to = std::array::from_fn(|i| from[i] + to[i] * range);
+                let fluid = if fluids { ClipFluid::Any } else { ClipFluid::None };
+                let w = self.g.world_for_mut(dim);
+                let hit = atomic_world::physics::clip_outline(w, from, to, fluid);
+                ok(hit.map(|h| Target {
+                    pos: values::api_pos(h.pos),
+                    block: values::block(w.get_block(h.pos)),
+                    face: [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][usize::from(h.face % 6)],
+                }))
+            }
             Request::RunCommand { line } => self.run_command(&line),
             Request::Worlds => ok(self.g.world_list().map(|w| values::world_info(self.g, w)).collect::<Vec<_>>()),
             Request::MakeWorld { world, from } => self.make_world(world, from),
@@ -495,7 +522,7 @@ impl InWorld<'_> {
                 ok(op)
             }
             Request::Snapshot | Request::Sleep { .. } => Err(unavailable("Only a background job can do that")),
-            Request::Log { .. } | Request::Now | Request::StorageGet { .. } | Request::StorageList { .. } | Request::Instances | Request::NetworkPlayers => {
+            Request::Log { .. } | Request::Now | Request::Names { .. } | Request::StorageGet { .. } | Request::StorageList { .. } | Request::Instances | Request::NetworkPlayers => {
                 unreachable!("answered by anywhere")
             }
         }
@@ -508,8 +535,21 @@ fn changes_the_game(request: &Request) -> bool {
     matches!(
         request,
         Teleport { .. } | SetGameMode { .. } | SetHealth { .. } | SetSlot { .. } | Give { .. } | Take { .. } | OpenMenu { .. }
-            | CloseMenu { .. } | SetBlocks { .. } | Fill { .. } | RunCommand { .. } | MakeWorld { .. } | ResetWorld { .. } | DeleteWorld { .. }
+            | CloseMenu { .. } | SetBlocks { .. } | Edit { .. } | Fill { .. } | RunCommand { .. } | MakeWorld { .. } | ResetWorld { .. } | DeleteWorld { .. }
     )
+}
+
+fn names(of: Registry) -> Vec<&'static str> {
+    use atomic_data::generated::{blocks::BLOCK_NAMES, entities::ENTITY_NAMES, items::ITEM_NAMES};
+    let mut all: Vec<&str> = match of {
+        Registry::Block => BLOCK_NAMES.iter().map(|n| n.0).collect(),
+        Registry::Item => ITEM_NAMES.iter().map(|n| n.0).collect(),
+        Registry::Entity => ENTITY_NAMES.iter().map(|n| n.0).collect(),
+        Registry::Biome => atomic_world::worldgen::biome_names::BIOME_NAMES.to_vec(),
+        Registry::Feature => atomic_world::worldgen::data::list("worldgen/configured_feature").iter().map(|n| n.0).collect(),
+    };
+    all.sort_unstable();
+    all
 }
 
 fn failed(why: String) -> Error {

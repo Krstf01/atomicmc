@@ -504,6 +504,18 @@ pub fn dir_total_bytes(root: &Path) -> u64 {
 }
 
 /// Clean, zero-dependency RFC 4648 base64 decoder for binary file uploads.
+pub fn encode_base64(input: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for l in input.chunks(3) {
+        let n = l.iter().fold(0u32, |a, b| a << 8 | *b as u32) << (8 * (3 - l.len()));
+        for i in 0..4 {
+            out.push(if i <= l.len() { LETTERS[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
 pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity((input.len() * 3) / 4);
     let mut buf: u32 = 0;

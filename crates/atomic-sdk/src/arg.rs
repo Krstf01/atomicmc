@@ -8,6 +8,7 @@
 //! | [`boolean`] | `bool` | `true` |
 //! | [`word`] | `String` | `home` or `"my home"` |
 //! | [`text`] | `String` | everything up to the end |
+//! | [`line`] | `String` | everything up to the end, completed by the plugin |
 //! | [`choice`] | `String` | one of a list |
 //! | [`choice_by`] | a type of the plugin | the name of one of its things |
 //! | [`custom`] | a type of the plugin | whatever the plugin understands |
@@ -164,6 +165,61 @@ pub fn choice<S: Into<String>>(name: &str, values: impl IntoIterator<Item = S>) 
     }
 }
 
+/// See [`line`].
+pub struct Line {
+    name: String,
+    provider: u32,
+}
+
+impl Arg for Line {
+    type Value = String;
+
+    fn spec(&self) -> ArgSpec {
+        ArgSpec { name: self.name.clone(), kind: ArgKind::Line { provider: self.provider }, optional: false }
+    }
+
+    fn read(&self, value: Option<ArgValue>, _: &Player) -> Result<String> {
+        match value {
+            Some(ArgValue::Text(typed)) => Ok(typed),
+            _ => misfit(),
+        }
+    }
+}
+
+/// Everything up to the end of the line, for a plugin that takes it apart itself. Has to be the last argument.
+/// `suggest` gets the words before the one that is being typed, and completes that one. The server only shows
+/// suggestions that go on from it. Since 1.3.
+///
+/// ```
+/// # use atomic_sdk::prelude::*;
+/// # fn setup(app: &mut App) -> Result<()> {
+/// app.command("paint")
+///     .arg(arg::line("colors", |_, before, _| {
+///         let left = ["red", "green", "blue"].into_iter().filter(|c| !before.contains(c));
+///         Ok(left.map(String::from).collect())
+///     }))
+///     .run(|cx, (colors,)| cx.reply(format!("{} colors", colors.split_whitespace().count())));
+/// # Ok(())
+/// # }
+/// ```
+pub fn line(name: &str, suggest: impl Fn(&Player, &[&str], &str) -> Result<Vec<String>> + 'static) -> Line {
+    let provider: Provider = Rc::new(move |sender, typed, previous| {
+        let before = match previous.last() {
+            Some(Some(ArgValue::Text(t))) => t.split_whitespace().collect(),
+            _ => Vec::new(),
+        };
+        Ok(suggest(sender, &before, typed)?.into_iter().map(Suggestion::from).collect())
+    });
+    Line { name: name.into(), provider: provide(provider) }
+}
+
+fn provide(provider: Provider) -> u32 {
+    handlers(|h| {
+        h.providers.push(provider);
+        h.providers.len() as u32 - 1
+    })
+}
+
 /// See [`choice_by`] and [`custom`].
 pub struct Custom<T> {
     name: String,
@@ -229,9 +285,5 @@ pub fn custom<T: 'static>(
     let provider: Provider = Rc::new(move |sender, typed, _| {
         Ok(suggest(sender, typed)?.into_iter().map(Suggestion::from).collect())
     });
-    let provider = handlers(|h| {
-        h.providers.push(provider);
-        h.providers.len() as u32 - 1
-    });
-    Custom { name: name.into(), provider, resolve: Rc::new(resolve) }
+    Custom { name: name.into(), provider: provide(provider), resolve: Rc::new(resolve) }
 }
