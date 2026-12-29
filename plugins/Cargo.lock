@@ -160,6 +160,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "profiler"
+version = "1.0.0"
+dependencies = [
+ "atomic-sdk",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -327,6 +334,14 @@ name = "toml_write"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d99f8c9a7727884afe522e9bd5edbfc91a3312b36a77b5fb8926e4c31a41801"
+
+[[package]]
+name = "tpsbar"
+version = "1.0.0"
+dependencies = [
+ "atomic-sdk",
+ "serde",
+]
 
 [[package]]
 name = "unicode-ident"

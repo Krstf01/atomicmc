@@ -195,5 +195,5 @@ On Windows PowerShell: `$env:ATOMIC_SERVER = "C:\path\to\atomic-server.exe"; car
 
 - The [reference](reference.md) has everything, in one file.
 - [Recipes](recipes.md) has short answers to common wishes.
-- The [reference plugins](../../plugins) are small, complete and tested: a wallet, a shop, spawn protection, a lobby compass and a scoreboard.
+- The [reference plugins](../../plugins) are small, complete and tested: a wallet, a shop, spawn protection, a lobby compass, a scoreboard, a profiler and a TPS bar.
 - [Testing](testing.md) shows what else tests can do.
