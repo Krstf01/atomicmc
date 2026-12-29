@@ -138,6 +138,8 @@ Without any setting, new players start in `survival` where vanilla puts them. To
 - With `always_spawn_on_join = true`, everybody who joins comes in there, every time.
 - `/unsetspawn` takes it away again.
 
+`spawn_protection` keeps everybody without the permission `minecraft.gamemaster` from building near the spawn of `survival`, which is the one `/setworldspawn` moves, not that of `/setspawn`.
+
 It is saved in `server.toml` or `instance.toml`:
 
 ```toml

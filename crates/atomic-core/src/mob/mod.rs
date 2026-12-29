@@ -756,7 +756,7 @@ impl TenantRuntime {
             let near = |r: f64| g.players.values().any(|p| p.dimension == m.dimension && (p.x - m.x).abs() <= r && (p.z - m.z).abs() <= r);
             // Entities further away than the simulation distance do not tick at all.
             // Whoever fights the dragon keeps its island going.
-            if !near(if flies { 192.0 } else { 10.0 * 16.0 }) || g.world_for(m.dimension).is_some_and(|w| !w.awake(m.x, m.z)) || self.check_despawn(g, i, &players, now) {
+            if !near(if flies { 192.0 } else { 10.0 * 16.0 }) || g.world_for(m.dimension).is_some_and(|w| !w.awake_or_ask(m.x, m.z)) || self.check_despawn(g, i, &players, now) {
                 continue;
             }
             self.tick_mob(g, i, now, interner);

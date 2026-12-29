@@ -85,6 +85,7 @@ struct Gameplay {
     spawn_monsters: bool,
     spawn_animals: bool,
     allow_nether: bool,
+    spawn_protection: u16,
     /// How a line in the chat looks.
     chat_format: String,
     /// Above and below the list of players.
@@ -116,6 +117,7 @@ impl Default for Gameplay {
             spawn_monsters: true,
             spawn_animals: true,
             allow_nether: true,
+            spawn_protection: 0,
             chat_format: DEFAULT_CHAT.into(),
             tab_format_top: String::new(),
             tab_format_bottom: String::new(),
@@ -163,6 +165,7 @@ impl Gameplay {
                 spawn_monsters: self.spawn_monsters,
                 spawn_animals: self.spawn_animals,
                 allow_nether: self.allow_nether,
+                spawn_protection: self.spawn_protection,
                 ..TenantSettings::default()
             },
             commanded: Commanded::new(CommandSettings {

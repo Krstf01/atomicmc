@@ -57,7 +57,16 @@ def main() -> int:
                 if n in members[t]:
                     mask |= 1 << i
             f.write(f'    ("{n}", {SCALING[d.get("scaling", "never")]}, {float(d.get("exhaustion", 0.0))!r}, 0x{mask:016x}),\n')
-        f.write("];\n")
+        f.write("];\n\n")
+        f.write("/// The tags by name, in the order of their bits.\n")
+        f.write(f"static TAGS: [&str; {len(tag_names)}] = [\n")
+        for t in tag_names:
+            f.write(f'    "{t}",\n')
+        f.write("];\n\n")
+        f.write("/// Whether a damage type is in one of the vanilla damage type tags.\n")
+        f.write("pub fn has_tag(kind: i32, name: &str) -> bool {\n")
+        f.write("    let Ok(bit) = TAGS.binary_search(&name) else { return false };\n")
+        f.write("    DAMAGE_SEMANTICS.get(kind as usize).is_some_and(|d| d.3 & 1 << bit != 0)\n}\n")
     print(f"wrote {OUT}: {len(names)} damage types, {len(tag_names)} tags")
     return 0
 

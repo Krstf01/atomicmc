@@ -514,10 +514,7 @@ impl TenantRuntime {
         let t = if g.players.contains_key(&id) {
             HitTarget::Player(id)
         } else {
-            match g.mobs.iter().position(|m| m.entity_id == id) {
-                Some(i) => HitTarget::Mob(i),
-                None => return false,
-            }
+            HitTarget::Mob(id)
         };
         self.hurt_target(g, t, amount, kind, &super::player_hurt::Blame::default())
     }

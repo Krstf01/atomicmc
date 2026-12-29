@@ -25,7 +25,7 @@ use crate::mob_ai::{
 };
 use crate::layout::{Instance, Layout};
 use crate::permissions::{Place, SKIP_WHITELIST};
-use crate::plugins::{Pace, Return, Room, Sidebar, copies::Copies};
+use crate::plugins::{Pace, Return, Room, Sidebar, Watch, copies::Copies};
 use crate::panel::{now_epoch, AccessLists, ConsoleLine, TenantSettings};
 use crate::saver::{SaveJob, Saver};
 use crate::survival_persist::{
@@ -91,6 +91,9 @@ pub struct SubsystemTimings {
     pub env_fight_ns: u64,
     pub env_campfires_ns: u64,
     pub env_effects_ns: u64,
+    pub plugins_ns: u64,
+    pub tracking_ns: u64,
+    pub tnt_ns: u64,
 }
 
 fn profile_elapsed(start: Option<Instant>) -> u64 {
@@ -113,6 +116,7 @@ pub struct Home {
     pub(crate) instance: RwLock<Arc<Instance>>,
     pub room: Arc<Room>,
     pub pace: Pace,
+    pub watch: Watch,
     /// The configuration does not have it any more. Its players go to the entry Service, and then it falls asleep.
     pub(crate) closing: AtomicBool,
 }
@@ -120,7 +124,7 @@ pub struct Home {
 impl Home {
     pub(crate) fn new(layout: Arc<Layout>, instance: Arc<Instance>, place: Arc<Place>) -> Self {
         let (instance, room) = (RwLock::new(instance), Room::new(place));
-        Self { layout, instance, room, pace: Pace::default(), closing: AtomicBool::new(false) }
+        Self { layout, instance, room, pace: Pace::default(), watch: Watch::default(), closing: AtomicBool::new(false) }
     }
 
     pub fn place(&self) -> Arc<Place> {
@@ -514,10 +518,32 @@ pub struct TenantInner {
     pub inhabited: FxHashMap<(Dimension, atomic_world::ChunkPos), u32>,
 }
 
+/// Whether `pos` is at most `radius` blocks from `mid` along both axes, at any height.
+fn in_square(mid: BlockPos, pos: BlockPos, radius: u16) -> bool {
+    mid.x.abs_diff(pos.x).max(mid.z.abs_diff(pos.z)) <= radius as u32
+}
+
 impl TenantInner {
     /// For worlds without ranks: whether somebody is on their list of operators, or there is no list.
     pub fn is_op(&self, name: &str) -> bool {
         self.everybody_is_op() || self.access.ops.iter().any(|o| o.name.eq_ignore_ascii_case(name))
+    }
+
+    /// `ServerLevel.mayInteract`: whether a player may touch the block there, which nobody may beyond
+    /// the world border, and not everybody near the spawn.
+    pub(crate) fn may_interact(&self, eid: i32, dim: Dimension, pos: BlockPos) -> bool {
+        self.in_border(dim, pos) && !self.under_spawn_protection(eid, dim, pos)
+    }
+
+    /// `DedicatedServer.isUnderSpawnProtection`: only the Overworld is, that of the first World. Without ranks, there have to be
+    /// operators as well.
+    fn under_spawn_protection(&self, eid: i32, dim: Dimension, pos: BlockPos) -> bool {
+        let radius = self.settings.spawn_protection;
+        radius > 0
+            && dim == Dimension::OVERWORLD
+            && in_square(self.spawn_point(dim), pos, radius)
+            && self.players.contains_key(&eid)
+            && !self.allows(eid, crate::permissions::GAME_MASTER)
     }
 
     fn take_access(&mut self) -> Option<(TenantSettings, AccessLists, u8)> {
@@ -654,7 +680,7 @@ impl TenantInner {
         let offline = self.offline_survival.iter().filter(|(uuid, _)| !online.contains(*uuid)).map(|(_, p)| Arc::clone(p));
         let players = offline
             .chain(self.players.values().map(|p| {
-                Arc::new(build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned, p.shoulders.as_deref()))
+                Arc::new(build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned, p.shoulders.as_deref(), p.flying))
             }))
             .collect();
         let old = |w: Option<&TenantWorld>| crate::worlds::save::deltas(w).into_iter().map(|(p, st)| (p.x, p.y, p.z, st)).collect();
@@ -1006,6 +1032,7 @@ impl TenantRuntime {
         let mut restored_respawn = None;
         let mut warned = crate::vanilla::sculk::Warned::default();
         let mut shoulders = None;
+        let mut flew = false;
         let mut restored_tags = Vec::new();
         let mut adv = crate::vanilla::advancements::Progress::default();
 
@@ -1035,6 +1062,7 @@ impl TenantRuntime {
             restored_tags = sv.tags.clone();
             adv = crate::vanilla::advancements::Progress::load(&sv.advancements, &sv.recipes);
             adv.seen_credits = sv.seen_credits;
+            flew = sv.flying;
             warned = sv.warned;
             shoulders = crate::vanilla::shoulders::Shoulders::load(&sv.shoulders);
             adv.stats = crate::vanilla::stats::Stats::load(&sv.stats);
@@ -1128,7 +1156,8 @@ impl TenantRuntime {
                 prev_gamemode: -1,
                 camera: None,
                 locator: None,
-                flying: gamemode == 3,
+                // GameType.updatePlayerAbilities: only creative leaves it as it was.
+                flying: gamemode == 3 || gamemode == 1 && flew,
                 client,
                 properties,
                 sent: Default::default(),
@@ -1322,6 +1351,7 @@ impl TenantRuntime {
                 &removed.adv,
                 removed.warned,
                 removed.shoulders.as_deref(),
+                removed.flying,
             )),
         );
 
@@ -1853,6 +1883,7 @@ impl TenantRuntime {
             let held = p.inventory.hotbar_slot(p.held_slot);
             let st = guard.world_for(dim).map_or(blocks::AIR, |w| w.get_block(action.location));
             let may = gamemode < 2 || gamemode == 2 && crate::vanilla::traits::allows(&held, "can_break", st);
+            let may = may && guard.may_interact(entity_id, dim, action.location);
             if far >= range * range || !may && action.status == 0 {
                 if far < range * range {
                     let _ = p.tx.try_send(encode_block_update(action.location, st as i32, comp));
@@ -1958,7 +1989,7 @@ impl TenantRuntime {
             loc: [pos.x as f64 + pkt.cursor_x as f64, pos.y as f64 + pkt.cursor_y as f64, pos.z as f64 + pkt.cursor_z as f64],
             inside: pkt.inside_block,
         };
-        if pos.y <= dim.max_y() {
+        if pos.y <= dim.max_y() && guard.may_interact(entity_id, dim, pos) {
             let mut menu = |g: &mut TenantInner| self.open_block_menu(g, entity_id, pos);
             self.use_item_on(&mut guard, &click, interner, &mut menu);
         }
@@ -2488,7 +2519,9 @@ impl TenantRuntime {
         let mut timings = SubsystemTimings { lock_wait_ns: profile_elapsed(lock_start), ..Default::default() };
         let mut chunk_jobs = Vec::new();
         self.last_active_tick.store(global_tick, Ordering::Relaxed);
+        let plugins = profile.then(Instant::now);
         self.tick_plugins(&mut guard);
+        timings.plugins_ns += profile_elapsed(plugins);
         self.clear_out(&guard);
         {
             let g = &*guard;
@@ -2553,6 +2586,7 @@ impl TenantRuntime {
         for _run in 0..n_runs {
         let runs_normally = guard.tick_rate.begin_run();
         let server_tick = guard.tick_rate.server_ticks;
+        crate::vanilla::block_entities::find_ticking(&mut guard);
         // ServerGamePacketListenerImpl.tick -> PlayerChunkSender.sendNextChunks (every server tick)
         let chunk_prepare = profile.then(Instant::now);
         {
@@ -2859,7 +2893,11 @@ impl TenantRuntime {
 
         if runs_normally {
         // 4. Primed TNT (PrimedTnt.tick: gravity, move, drag, fuse) & explosions
-        self.tick_primed_tnt(&mut guard, interner);
+        if !guard.primed_tnts.is_empty() {
+            let timer = profile.then(Instant::now);
+            self.tick_primed_tnt(&mut guard, interner);
+            timings.tnt_ns += profile_elapsed(timer);
+        }
 
         // LivingEntity.baseTick: invulnerableTime counts down every tick for every mob (NoAI too).
         for m in guard.mobs.iter_mut() {
@@ -3127,7 +3165,9 @@ impl TenantRuntime {
         // Whatever pushed them, players are carried along once everything else has moved.
         self.carry_players(&mut guard);
         self.tick_shoulders(&mut guard);
+        let tracking = profile.then(Instant::now);
         self.track_entities(&mut guard);
+        timings.tracking_ns += profile_elapsed(tracking);
         // ServerPlayer.doTick: health and experience when they changed
         for p in guard.players.values_mut() {
             if p.vitals.dirty_xp {
@@ -3590,4 +3630,17 @@ pub(crate) fn sky_darken_and_angle(g: &TenantInner, dim: Dimension) -> (i32, f64
     let d2 = 0.5 + 2.0 * ((celestial * std::f64::consts::TAU).cos()).clamp(-0.25, 0.25);
     let sky_darken = ((1.0 - d2 * (1.0 - rain * 5.0 / 16.0) * (1.0 - thunder * 5.0 / 16.0)) * 11.0) as i32;
     (sky_darken, celestial)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_protection_is_a_square_of_any_height() {
+        let mid = BlockPos::new(-5, 64, 20);
+        let safe = |x: i32, y: i32, z: i32| in_square(mid, BlockPos::new(x, y, z), 16);
+        assert!(safe(-5, 64, 20) && safe(11, -64, 36) && safe(-21, 319, 4));
+        assert!(!safe(12, 64, 20) && !safe(-22, 64, 20) && !safe(-5, 64, 37) && !safe(-5, 64, 3));
+    }
 }

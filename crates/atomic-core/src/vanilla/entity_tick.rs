@@ -241,12 +241,13 @@ pub struct HitBox {
     pub bb: Aabb,
 }
 
+/// Ids, as what an arrow kills on its way changes where the others are in the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HitTarget {
     Player(i32),
-    Mob(usize),
+    Mob(i32),
     /// A dragon and which part of it
-    Part(usize, u8),
+    Part(i32, u8),
 }
 
 /// What happened to a projectile during one tick.

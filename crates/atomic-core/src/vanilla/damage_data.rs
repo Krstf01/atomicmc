@@ -91,17 +91,45 @@ pub static DAMAGE_SEMANTICS: [(&str, u8, f32, u64); 49] = [
     ("wither_skull", 1, 0.1, 0x0000000021000002),
 ];
 
+/// The tags by name, in the order of their bits.
+static TAGS: [&str; 33] = [
+    "always_hurts_ender_dragons",
+    "always_kills_armor_stands",
+    "always_most_significant_fall",
+    "always_triggers_silverfish",
+    "avoids_guardian_thorns",
+    "burn_from_stepping",
+    "burns_armor_stands",
+    "bypasses_armor",
+    "bypasses_effects",
+    "bypasses_enchantments",
+    "bypasses_invulnerability",
+    "bypasses_resistance",
+    "bypasses_shield",
+    "bypasses_wolf_armor",
+    "can_break_armor_stand",
+    "damages_helmet",
+    "ignites_armor_stands",
+    "is_drowning",
+    "is_explosion",
+    "is_fall",
+    "is_fire",
+    "is_freezing",
+    "is_lightning",
+    "is_player_attack",
+    "is_projectile",
+    "mace_smash",
+    "no_anger",
+    "no_impact",
+    "no_knockback",
+    "panic_causes",
+    "panic_environmental_causes",
+    "witch_resistant_to",
+    "wither_immune_to",
+];
+
 /// Whether a damage type is in one of the vanilla damage type tags.
 pub fn has_tag(kind: i32, name: &str) -> bool {
-    let bit = match name {
-        "panic_causes" => tag::PANIC_CAUSES,
-        "panic_environmental_causes" => tag::PANIC_ENVIRONMENTAL_CAUSES,
-        "no_anger" => tag::NO_ANGER,
-        "always_triggers_silverfish" => tag::ALWAYS_TRIGGERS_SILVERFISH,
-        "is_fire" => tag::IS_FIRE,
-        "is_projectile" => tag::IS_PROJECTILE,
-        "mace_smash" => return DAMAGE_SEMANTICS.get(kind as usize).is_some_and(|d| d.0 == name),
-        _ => return false,
-    };
-    DAMAGE_SEMANTICS.get(kind as usize).is_some_and(|d| d.3 & bit != 0)
+    let Ok(bit) = TAGS.binary_search(&name) else { return false };
+    DAMAGE_SEMANTICS.get(kind as usize).is_some_and(|d| d.3 & 1 << bit != 0)
 }

@@ -162,15 +162,15 @@ impl TenantRuntime {
             };
             out.push(HitBox { target: HitTarget::Player(p.entity_id), bb: Aabb::of_entity(p.x, p.y, p.z, 0.6, h) });
         }
-        for (mi, m) in g.mobs.iter().enumerate() {
+        for m in g.mobs.iter() {
             if m.dimension != a.dimension || m.health <= 0.0 || (m.entity_id == a.shooter_id && !owner_ok) || a.hit_ids.contains(&m.entity_id) {
                 continue;
             }
             if let Some(l) = crate::mob::dragon::parts(m) {
-                out.extend(l.into_iter().enumerate().map(|(k, bb)| HitBox { target: HitTarget::Part(mi, k as u8), bb }));
+                out.extend(l.into_iter().enumerate().map(|(k, bb)| HitBox { target: HitTarget::Part(m.entity_id, k as u8), bb }));
                 continue;
             }
-            out.push(HitBox { target: HitTarget::Mob(mi), bb: super::dispenser::mob_box(m) });
+            out.push(HitBox { target: HitTarget::Mob(m.entity_id), bb: super::dispenser::mob_box(m) });
         }
         if a.dealt {
             out.clear();
@@ -264,23 +264,19 @@ impl TenantRuntime {
         g.game_event(dim, Event::ProjectileLand, [pos.0, pos.1, pos.2], id, 0);
         let mut from = self.blame(g, id, attacker);
         let t = match t {
-            HitTarget::Part(i, k) => {
+            HitTarget::Part(m, k) => {
                 from.part = Some(k);
-                HitTarget::Mob(i)
+                HitTarget::Mob(m)
             }
             t => t,
         };
-        let target_id = match t {
-            HitTarget::Player(p) => p,
+        let (target_id, mob_name) = match t {
+            HitTarget::Player(p) => (p, "player"),
             HitTarget::Part(..) => return false,
-            HitTarget::Mob(mi) => match g.mobs.get(mi) {
-                Some(m) => m.entity_id,
+            HitTarget::Mob(m) => match g.mobs.iter().find(|o| o.entity_id == m) {
+                Some(o) => (m, o.def().name),
                 None => return false,
             },
-        };
-        let mob_name = match t {
-            HitTarget::Mob(mi) => g.mobs[mi].def().name,
-            _ => "player",
         };
         // Entity.deflection: breezes blow away what is not wind.
         if mob_name == "breeze" && !matches!(kind, ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge) {
@@ -693,11 +689,17 @@ impl TenantRuntime {
 
     /// `BlockBehaviour.onProjectileHit`.
     #[allow(clippy::too_many_arguments)]
-    fn block_projectile_hit(&self, g: &mut TenantInner, dim: Dimension, h: &BlockHit, st: u16, kind: ProjectileKind, fire: bool, _owner: i32, interner: &SectionInterner) {
+    fn block_projectile_hit(&self, g: &mut TenantInner, dim: Dimension, h: &BlockHit, st: u16, kind: ProjectileKind, fire: bool, owner: i32, interner: &SectionInterner) {
         let pos = h.pos;
         let prop = |n: &str| atomic_data::block_state::get_property(st, n);
         let with = |n: &str, v: &str| atomic_data::block_state::with_property(st, n, v).unwrap_or(st);
         let face = Dir::ALL[h.face as usize % 6];
+        // Projectile.mayInteract
+        let may = if g.players.contains_key(&owner) {
+            g.may_interact(owner, dim, pos)
+        } else {
+            !g.mobs.iter().any(|m| m.entity_id == owner) || g.rules(dim).get_bool(super::gamerules::rule::MOB_GRIEFING)
+        };
         match block_class(st) {
             C::TargetBlock => {
                 // TargetBlock.getRedstoneStrength
@@ -718,11 +720,11 @@ impl TenantRuntime {
                     }
                 });
             }
-            C::TntBlock if fire => {
+            C::TntBlock if fire && may => {
                 self.prime_tnt(g, dim, pos);
                 self.set_state(g, dim, interner, pos, blocks::AIR, 3);
             }
-            C::CampfireBlock if fire && prop("lit") == Some("false") && prop("waterlogged") == Some("false") => {
+            C::CampfireBlock if fire && may && prop("lit") == Some("false") && prop("waterlogged") == Some("false") => {
                 self.set_state(g, dim, interner, pos, with("lit", "true"), 11);
             }
             C::CandleBlock | C::CandleCakeBlock if fire && prop("lit") == Some("false") && prop("waterlogged") != Some("true") => {
@@ -731,18 +733,18 @@ impl TenantRuntime {
             C::BellBlock => {
                 let proper = face.axis() != 1 && h.loc[1] - pos.y as f64 <= 0.8124;
                 if proper {
-                    self.world_act(g, dim, interner, |w, cx| behavior::ring_bell(w, cx, pos, st, face, _owner));
+                    self.world_act(g, dim, interner, |w, cx| behavior::ring_bell(w, cx, pos, st, face, owner));
                 }
             }
             C::BigDripleafBlock => {
                 self.world_act(g, dim, interner, |w, cx| behavior::dripleaf_tilt(w, cx, pos, st, "full"));
             }
             C::ChorusFlowerBlock | C::DecoratedPotBlock => {
-                if g.rules(dim).get_bool(super::gamerules::rule::PROJECTILES_CAN_BREAK_BLOCKS) {
+                if may && g.rules(dim).get_bool(super::gamerules::rule::PROJECTILES_CAN_BREAK_BLOCKS) {
                     self.world_act(g, dim, interner, |w, cx| eng::destroy_block(w, cx, pos, true, UPDATE_LIMIT));
                 }
             }
-            C::PointedDripstoneBlock if matches!(kind, ProjectileKind::Trident { .. }) => {
+            C::PointedDripstoneBlock if may && matches!(kind, ProjectileKind::Trident { .. }) => {
                 self.world_act(g, dim, interner, |w, cx| eng::destroy_block(w, cx, pos, true, UPDATE_LIMIT));
             }
             C::AmethystBlock | C::AmethystClusterBlock | C::BuddingAmethystBlock => {
@@ -865,20 +867,20 @@ impl TenantRuntime {
             let bb = Aabb::of_entity(hit[0], hit[1], hit[2], 0.25, 0.25);
             let area = Aabb { min: [bb.min[0] - 4.0, bb.min[1] - 2.0, bb.min[2] - 4.0], max: [bb.max[0] + 4.0, bb.max[1] + 2.0, bb.max[2] + 4.0] };
             let dist2 = |o: &Aabb| (0..3).map(|i| (o.min[i] - bb.max[i]).max(bb.min[i] - o.max[i]).max(0.0).powi(2)).sum::<f64>();
-            let mut victims: Vec<(HitTarget, i32, f64)> = Vec::new();
+            let mut victims: Vec<(i32, f64)> = Vec::new();
             for p in g.players.values().filter(|p| p.dimension == dim && !p.vitals.is_dead && p.gamemode != 3) {
                 let b = Aabb::of_entity(p.x, p.y, p.z, 0.6, 1.8);
                 if b.intersects(&area) && dist2(&b) < 16.0 {
-                    victims.push((HitTarget::Player(p.entity_id), p.entity_id, 1.0 - dist2(&b).sqrt() / 4.0));
+                    victims.push((p.entity_id, 1.0 - dist2(&b).sqrt() / 4.0));
                 }
             }
-            for (i, m) in g.mobs.iter().enumerate().filter(|(_, m)| m.dimension == dim && m.health > 0.0) {
+            for m in g.mobs.iter().filter(|m| m.dimension == dim && m.health > 0.0) {
                 let b = Aabb::of_entity(m.x, m.y, m.z, m.def().width as f64, m.def().height as f64);
                 if b.intersects(&area) && dist2(&b) < 16.0 {
-                    victims.push((HitTarget::Mob(i), m.entity_id, 1.0 - dist2(&b).sqrt() / 4.0));
+                    victims.push((m.entity_id, 1.0 - dist2(&b).sqrt() / 4.0));
                 }
             }
-            for (_, eid, scale) in victims {
+            for (eid, scale) in victims {
                 for e in &effects {
                     if super::clouds::at_once(e.effect_id) {
                         self.instant_effect(g, eid, e.effect_id, e.amplifier, scale, attacker);
@@ -933,10 +935,7 @@ impl TenantRuntime {
             }
         } else {
             let n = (scale * (6i32 << amp.min(30)) as f64 + 0.5) as i32 as f32;
-            let t = match g.mobs.iter().position(|m| m.entity_id == eid) {
-                Some(i) => HitTarget::Mob(i),
-                None => HitTarget::Player(eid),
-            };
+            let t = if g.mobs.iter().any(|m| m.entity_id == eid) { HitTarget::Mob(eid) } else { HitTarget::Player(eid) };
             self.hurt_target(g, t, n, if attacker.is_some() { "indirect_magic" } else { "magic" }, &Blame::of(g, attacker));
         }
     }
@@ -996,10 +995,10 @@ impl TenantRuntime {
                 match id {
                     E::REGENERATION if !undead => g.mobs[i].health = (g.mobs[i].health + 1.0).min(max),
                     E::POISON if !undead && g.mobs[i].health > 1.0 => {
-                        self.hurt_target(g, HitTarget::Mob(i), 1.0, "magic", &Blame::default());
+                        self.hurt_target(g, HitTarget::Mob(eid), 1.0, "magic", &Blame::default());
                     }
                     E::WITHER => {
-                        self.hurt_target(g, HitTarget::Mob(i), 1.0, "wither", &Blame::default());
+                        self.hurt_target(g, HitTarget::Mob(eid), 1.0, "wither", &Blame::default());
                     }
                     E::INSTANT_HEALTH | E::INSTANT_DAMAGE => self.instant_effect(g, eid, id, amp, 1.0, None),
                     _ => {}
@@ -1022,10 +1021,7 @@ impl TenantRuntime {
     }
 
     fn ignite(&self, g: &mut TenantInner, t: HitTarget, ticks: u16) {
-        let id = match t {
-            HitTarget::Player(p) => p,
-            HitTarget::Mob(i) | HitTarget::Part(i, _) => g.mobs.get(i).map_or(-1, |m| m.entity_id),
-        };
+        let (HitTarget::Player(id) | HitTarget::Mob(id) | HitTarget::Part(id, _)) = t;
         self.set_alight(g, id, ticks as i32);
     }
 
@@ -1052,9 +1048,8 @@ impl TenantRuntime {
     pub(crate) fn hurt_target(&self, g: &mut TenantInner, t: HitTarget, amount: f32, dtype: &str, from: &Blame) -> bool {
         match t {
             HitTarget::Player(p) => self.hurt_player_by(g, p, amount, damage_id(dtype), from),
-            HitTarget::Mob(i) | HitTarget::Part(i, _) => {
-                let Some(m) = g.mobs.get(i) else { return false };
-                let eid = m.entity_id;
+            HitTarget::Mob(eid) | HitTarget::Part(eid, _) => {
+                let Some(i) = g.mobs.iter().position(|m| m.entity_id == eid) else { return false };
                 let r = self.hurt_mob_at(g, i, amount, damage_id(dtype), from);
                 if r.died {
                     let seed = g.meta.world_age as u64 ^ (eid as u64).wrapping_mul(0x2545_F491);

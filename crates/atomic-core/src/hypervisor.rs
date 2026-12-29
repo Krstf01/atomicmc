@@ -477,6 +477,7 @@ impl Hypervisor {
             settings.spawn_monsters = instance.settings.spawn_monsters;
             settings.spawn_animals = instance.settings.spawn_animals;
             settings.allow_nether = instance.settings.allow_nether;
+            settings.spawn_protection = instance.settings.spawn_protection;
             settings.online_mode = self.config.online_mode;
             layout.command_settings(instance).apply(&mut settings, &mut meta.gamemode);
             // Ranks took their place.
@@ -583,9 +584,14 @@ impl Hypervisor {
         let run_tenant = |(index, t): (usize, &Arc<TenantRuntime>)| {
             let start = profile_start.map(|_| Instant::now());
             let pace = t.home.as_ref().map(|home| (home, Instant::now()));
-            let result = t.tick(tick, grace, interner, &self.wire_cache, start.is_some());
+            let watched = pace.as_ref().is_some_and(|(home, _)| home.watch.goes_on());
+            let result = t.tick(tick, grace, interner, &self.wire_cache, start.is_some() || watched);
             if let Some((home, begun)) = pace {
-                home.pace.add(begun.elapsed());
+                let took = begun.elapsed();
+                home.pace.add(took);
+                if watched {
+                    home.watch.put(tick, took, &result.timings);
+                }
             }
             let wall_ns = start.map_or(0, |s| s.elapsed().as_nanos() as u64);
             (index, result, wall_ns)

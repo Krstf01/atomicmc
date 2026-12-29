@@ -306,9 +306,9 @@ impl TenantInner {
         }
     }
 
-    /// `WorldBorder.isWithinBounds`
+    /// `WorldBorder.isWithinBounds`: the corner of a block with the lowest coordinates counts.
     pub fn in_border(&self, dim: Dimension, p: BlockPos) -> bool {
-        self.border(dim).is_none_or(|b| b.distance(p.x as f64 + 0.5, p.z as f64 + 0.5) > 0.0)
+        self.border(dim).is_none_or(|b| b.holds(p.x as f64, p.z as f64))
     }
 
     pub fn box_in_border(&self, dim: Dimension, b: &Aabb) -> bool {

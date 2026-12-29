@@ -321,7 +321,7 @@ impl TenantRuntime {
                 }
             }
             C::LayeredCauldronBlock => {
-                if b.burning && griefs && liquid_in_cauldron(pos, st).intersects(&bb) {
+                if b.burning && griefs && g.may_interact(id, dim, pos) && liquid_in_cauldron(pos, st).intersects(&bb) {
                     let wet = if atomic_data::block_def_for_state(st).name == "powder_snow_cauldron" {
                         let level = prop(st, "level").unwrap_or("1");
                         eng::set(atomic_data::default_state_by_name("water_cauldron").unwrap_or(st), "level", level)
@@ -333,7 +333,7 @@ impl TenantRuntime {
                 }
             }
             C::PowderSnowBlock => {
-                if b.burning && griefs {
+                if b.burning && griefs && g.may_interact(id, dim, pos) {
                     self.destroy_block(g, dim, pos, false, &interner);
                 }
             }

@@ -49,7 +49,7 @@ To change other settings, Services or Instances at the same time, use [`network 
 
 ## The reference plugins
 
-They come with the [example Network](example-network.md) in every release, and their source is in [`plugins/`](../plugins).
+Their source is in [`plugins/`](../plugins). All but `profiler` and `tpsbar` come with the [example Network](example-network.md) in every release; [build](../plugins/README.md#build-and-test) those two yourself.
 
 ### economy
 
@@ -109,6 +109,27 @@ A sidebar with a layout for each Service or Instance. Install it on the Network.
 | `layouts.<place>` | | `title`, `color` and `lines`, at most 15. The place is a Service or, in quotes, an Instance such as `"survival/main"`. |
 
 Lines can have `{player}`, `{rank}`, `{balance}`, `{online}`, `{max}`, `{network}`, `{tps}`, `{mspt}`, `{instance}` and `{ping}`.
+
+### profiler
+
+Tells how the server keeps up, and what its time goes into. It needs a server with SDK 1.2.
+
+- `/tps`: ticks per second over the last 1, 5 and 15 minutes. 20 is full speed.
+- `/mspt`: average, shortest and longest tick of the last 5 seconds, 10 seconds and minute. 50 ms is the limit.
+- `/profiler [seconds]`: the parts of a tick by time, the slowest tick, and which entities there are. It looks back 60 seconds, or up to 300.
+
+Permissions: `profiler.tps` for the first two, `profiler.use` for the last. The rank `admin` has both.
+
+### tpsbar
+
+`/tpsbar [player]` shows a boss bar with TPS, MSPT and ping, or hides it. It comes back when the player does.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `interval` | `20` | Ticks between two updates, from 1 to 1200. |
+| `fill` | `"mspt"` | What the length and color of the bar show: `"mspt"` or `"tps"`. |
+
+Permissions: `tpsbar.use`, and `tpsbar.others` for the bar of somebody else. The rank `admin` has both.
 
 ## When something goes wrong
 

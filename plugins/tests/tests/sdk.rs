@@ -184,6 +184,21 @@ fn fights_and_deaths() {
 }
 
 #[test]
+fn operators_do_not_hear_the_commands_of_plugins() {
+    let server = TestServer::new().instance("survival/main").start();
+    let alice = server.join("Alice");
+    server.console("rank grant Alice admin");
+    server.tick(2);
+    alice.messages();
+    assert!(server.run("survival/main", "bossbar add test:bar \"Test\""));
+    assert!(server.run("survival/main", "time set 5"));
+    assert!(server.run("survival/main", "execute as Alice run time set 6"));
+    server.tick(2);
+    let heard: Vec<String> = alice.messages().into_iter().map(|m| m.text).collect();
+    assert!(!heard.iter().any(|m| m.contains("admin") || m.contains("Test")), "{heard:?}");
+}
+
+#[test]
 fn players_items_blocks_and_vanilla_commands() {
     let server = network().plugin(probe()).start();
     let alice = server.join("Alice");

@@ -1,0 +1,202 @@
+{
+  "category": "hurting",
+  "checks": {
+    "cow_false": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(1.0, entity.minecraft.cow)"
+      ]
+    },
+    "cow_true": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(1.0, entity.minecraft.cow)"
+      ]
+    },
+    "ender_pearl_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "ender_pearl_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "ender_pearl_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:ender_pearl",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "ender_pearl_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "fall_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "fall_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "fall_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:fall",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "fall_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "falls_false": {
+      "kind": "exact",
+      "value": false
+    },
+    "falls_true": {
+      "kind": "exact",
+      "value": true
+    },
+    "fly_into_wall_false": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:fly_into_wall",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "fly_into_wall_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "fly_into_wall_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:fly_into_wall",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "fly_into_wall_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "stalagmite_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "stalagmite_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "stalagmite_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:stalagmite",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "stalagmite_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    }
+  },
+  "content_sha256": "e17cbd35d53fab55d19f626089dae70dcbe9febd809cc61e29aa3ef15d89f251",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-28T16:26:50.689825+00:00",
+  "scenario_id": "hurt_rule_fall",
+  "scenario_sha256": "c92fcb3483076ab06726b844330a2123574554ee61d77b762d17e76ff7dd7a31",
+  "schema_version": 1
+}

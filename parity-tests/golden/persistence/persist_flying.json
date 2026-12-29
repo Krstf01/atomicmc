@@ -1,0 +1,33 @@
+{
+  "category": "persistence",
+  "checks": {
+    "flying_after_restart": {
+      "kind": "exact",
+      "value": {
+        "creative": {
+          "client": true,
+          "server": [
+            "commands.data.entity.query(OracleA, 1b)"
+          ]
+        },
+        "survival": {
+          "client": false,
+          "server": [
+            "commands.data.entity.query(OracleA, 0b)"
+          ]
+        }
+      }
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "b720458e6ac154c2a4958b3daffc3c1cd2dc1bd201ea4544e7d3ac3e358f07d8",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-28T21:49:27.659879+00:00",
+  "scenario_id": "persist_flying",
+  "scenario_sha256": "29a4f1025e92772aa4241f90fc334356b7e3de85d952f5ede84725e8251078c3",
+  "schema_version": 1
+}

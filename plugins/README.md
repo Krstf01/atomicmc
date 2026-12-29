@@ -10,8 +10,10 @@ Small, complete plugins that only use the public [SDK](../docs/sdk/README.md). R
 | [spawn-protection](spawn-protection/src/lib.rs) | Denying events, permissions |
 | [lobby-compass](lobby-compass/src/lib.rs) | An item that does something, transfers to other Instances |
 | [scoreboard](scoreboard/src/lib.rs) | Background jobs, the sidebar, a configuration for each Instance |
+| [profiler](profiler/src/lib.rs) | Timings of the server, a command that goes on over several ticks |
+| [tpsbar](tpsbar/src/lib.rs) | A boss bar through vanilla commands, remembering what a player chose |
 
-[Running plugins](../docs/plugins.md) explains their settings, and the [example Network](../docs/example-network.md) uses all of them.
+[Running plugins](../docs/plugins.md) explains their settings, and the [example Network](../docs/example-network.md) uses all of them but `profiler` and `tpsbar`.
 
 ## Build and test
 
@@ -30,4 +32,5 @@ ATOMIC_SERVER=../target/release/atomic-server cargo test
 - `tests/tests/network.rs` plays through the example Network.
 - `tests/tests/permissions.rs` checks ranks and permissions the way players meet them.
 - `tests/tests/sdk.rs` tries every part of the SDK with the plugin in `tests/probe`.
+- `tests/tests/profiler.rs` and `tests/tests/tpsbar.rs` try these two plugins.
 - `tests/tests/docs.rs` compiles every example of the documentation, and looks whether the reference has everything.

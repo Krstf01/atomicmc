@@ -4,6 +4,7 @@
 use atomic_world::sculk::Event;
 use super::advancements::Blow;
 use super::damage_data::{tag, DAMAGE_SEMANTICS};
+use super::gamerules::rule;
 use super::living::{damage_tags, hurt_player, player_attribute, HurtCtx};
 use crate::combat::armor_enchant_mitigation;
 use crate::tenant::{TenantInner, TenantRuntime};
@@ -74,6 +75,19 @@ pub fn pushed(v: [f64; 3], on_ground: bool, strength: f64, d: [f64; 2], mut any:
     let len = (x * x + z * z).sqrt();
     let y = if on_ground { (v[1] / 2.0 + strength).min(0.4) } else { v[1] };
     [v[0] / 2.0 - x / len * strength, y, v[2] / 2.0 - z / len * strength]
+}
+
+/// `Player.isInvulnerableTo`: kinds of damage the game rules spare players, the first that fits counts.
+fn spared(on: impl Fn(usize) -> bool, tags: u64) -> bool {
+    [
+        (tag::IS_DROWNING, rule::DROWNING_DAMAGE),
+        (tag::IS_FALL, rule::FALL_DAMAGE),
+        (tag::IS_FIRE, rule::FIRE_DAMAGE),
+        (tag::IS_FREEZING, rule::FREEZE_DAMAGE),
+    ]
+    .into_iter()
+    .find(|(kind, _)| tags & kind != 0)
+    .is_some_and(|(_, rule)| !on(rule))
 }
 
 /// `getSecondsToDisableBlocking`
@@ -155,7 +169,7 @@ impl TenantRuntime {
         let now = g.meta.world_age.max(0) as u64;
         let Some(p) = g.players.get(&eid) else { return false };
         // ServerPlayer.isInvulnerableTo: nothing hurts a player whose client is still loading.
-        if p.client_wait > 0 || !self.can_harm(g, from.by, eid) || super::enchants::immune(&p.inventory.slots[8], tags) {
+        if p.client_wait > 0 || spared(|rule| g.rules(p.dimension).get_bool(rule), tags) || !self.can_harm(g, from.by, eid) || super::enchants::immune(&p.inventory.slots[8], tags) {
             return false;
         }
         let kind = DAMAGE_SEMANTICS.get(dtype as usize).map_or("", |d| d.0);
@@ -474,5 +488,33 @@ impl TenantRuntime {
     /// The end of a player, by nobody's hand (`/kill`).
     pub(crate) fn kill_player(&self, g: &mut TenantInner, eid: i32) {
         self.damage_player_locked(g, eid, f32::MAX, super::cmd_entity::GENERIC_KILL, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::living::damage_id;
+    use super::*;
+    use crate::vanilla::gamerules::GameRules;
+
+    #[test]
+    fn game_rules_spare_players_their_kind_of_damage() {
+        let hurts = [
+            ("drowningDamage", &["drown"][..]),
+            ("fallDamage", &["fall", "ender_pearl", "stalagmite"]),
+            ("fireDamage", &["in_fire", "on_fire", "lava", "hot_floor", "campfire", "fireball"]),
+            ("freezeDamage", &["freeze"]),
+        ];
+        let others = ["generic", "generic_kill", "out_of_world", "mob_attack", "lightning_bolt", "dry_out"];
+        let kinds: Vec<&str> = hurts.iter().flat_map(|h| h.1).chain(&others).copied().collect();
+        let is_spared = |rules: &GameRules, kind: &str| spared(|rule| rules.get_bool(rule), damage_tags(damage_id(kind)));
+        assert!(kinds.iter().all(|k| !is_spared(&GameRules::default(), k)));
+        for (name, own) in hurts {
+            let mut rules = GameRules::default();
+            rules.set(GameRules::index_of(name).unwrap(), 0);
+            for kind in &kinds {
+                assert_eq!(is_spared(&rules, kind), own.contains(kind), "{name} and {kind}");
+            }
+        }
     }
 }

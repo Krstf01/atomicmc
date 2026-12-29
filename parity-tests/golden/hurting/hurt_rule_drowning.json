@@ -1,0 +1,168 @@
+{
+  "category": "hurting",
+  "checks": {
+    "cow_false": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(1.0, entity.minecraft.cow)"
+      ]
+    },
+    "cow_true": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(1.0, entity.minecraft.cow)"
+      ]
+    },
+    "drown_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "drown_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "drown_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:drown",
+          null,
+          null
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "drown_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "generic_false": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:generic",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "generic_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "generic_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:generic",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "generic_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "in_wall_false": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:in_wall",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "in_wall_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "in_wall_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:in_wall",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "in_wall_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    }
+  },
+  "content_sha256": "68e373d62ace8a737e19e0d98aff4d7bc978620053c66b9e617ff05fd19eca5f",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-28T16:26:50.689516+00:00",
+  "scenario_id": "hurt_rule_drowning",
+  "scenario_sha256": "b95aaad5e4a6b6624088c1ebe5abc4e9402ae0c47b5443cbdb9d03c0bef9f11b",
+  "schema_version": 1
+}

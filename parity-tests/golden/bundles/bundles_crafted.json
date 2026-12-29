@@ -63,8 +63,8 @@
             "components": {
               "bundle_contents": [
                 {
-                  "count": 8,
-                  "item": "minecraft:oak_planks"
+                  "count": 62,
+                  "item": "minecraft:stone"
                 }
               ]
             },
@@ -101,7 +101,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 3,
+            "item": "minecraft:oak_log"
+          },
           "slots": {
             "0": {
               "count": 4,
@@ -136,7 +139,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 1,
+            "item": "minecraft:bundle"
+          },
           "slots": {
             "0": {
               "count": 4,
@@ -167,7 +173,10 @@
       "kind": "exact",
       "value": [
         {
-          "cursor": null,
+          "cursor": {
+            "count": 3,
+            "item": "minecraft:oak_log"
+          },
           "slots": {
             "36": {
               "count": 1,
@@ -369,10 +378,10 @@
       "value": true
     }
   },
-  "content_sha256": "63ccdf02c3d0db59afde1cbfc4965ea1ffa5e5d6ae4796510a95cb7c65f7173e",
+  "content_sha256": "4942a49dc4829fea602cbf060e07c0a0e6efe5678fc85ff94df1131a55b84dc2",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
   "paper_version": "1.21.8",
-  "recorded_at": "2026-12-27T18:22:04.972049+00:00",
+  "recorded_at": "2026-12-28T18:07:22.474787+00:00",
   "scenario_id": "bundles_crafted",
   "scenario_sha256": "7b7406edf1b8b2b38b10ea5acb5bb2dd6fd684c06e19c334c5775b1d97c99a31",
   "schema_version": 1

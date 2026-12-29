@@ -25,7 +25,7 @@ pub(crate) use serve::refused;
 use crate::disk::Disk;
 use crate::layout::{Layout, Structure};
 use crate::permissions::{Place, in_order};
-use atomic_plugin_api::{Error, ErrorCode, PlayerInfo, Scope, Stats};
+use atomic_plugin_api::{Error, ErrorCode, PlayerInfo, Scope, Stats, Timings};
 use background::Pool;
 use parking_lot::{Mutex, RwLock};
 use serde_json::Value;
@@ -189,6 +189,57 @@ impl Pace {
 
     pub fn mspt(&self) -> f64 {
         (self.average.load(Ordering::Relaxed) as f64 / 10.0).round() / 100.0
+    }
+}
+
+/// Where the time of the latest tick of an Instance went. Only measured while a plugin asks for it.
+#[derive(Default)]
+pub struct Watch {
+    /// Ticks until nobody seems to be interested any more.
+    left: AtomicU64,
+    latest: Mutex<Option<Timings>>,
+}
+
+impl Watch {
+    /// Whether to measure the tick that begins.
+    pub fn goes_on(&self) -> bool {
+        let left = self.left.load(Ordering::Relaxed);
+        if left == 1 {
+            *self.latest.lock() = None;
+        }
+        self.left.store(left.saturating_sub(1), Ordering::Relaxed);
+        left > 0
+    }
+
+    pub fn put(&self, tick: u64, took: std::time::Duration, t: &crate::tenant::SubsystemTimings) {
+        let parts = [
+            ("plugins", t.plugins_ns),
+            ("players", t.vitals_ns),
+            ("mobs", t.mob_ai_ns),
+            ("tracking", t.tracking_ns),
+            ("items", t.items_ns),
+            ("tnt", t.tnt_ns),
+            ("block_entities", t.furnaces_ns),
+            ("fluids", t.fluids_ns),
+            ("redstone", t.redstone_ns),
+            ("block_updates", t.env_scheduled_ns.saturating_sub(t.fluids_ns + t.redstone_ns)),
+            ("random_ticks", t.env_random_ns),
+            ("spawning", t.env_spawning_ns),
+            ("environment", t.environment_ns.saturating_sub(t.env_scheduled_ns + t.env_random_ns + t.env_spawning_ns)),
+            ("chunks", t.chunk_prepare_ns + t.chunk_snapshot_ns + t.chunk_encode_ns + t.chunk_enqueue_ns),
+            ("saving", t.save_snapshot_ns),
+        ];
+        let total = took.as_nanos() as u64;
+        let other = total.saturating_sub(parts.iter().map(|p| p.1).sum());
+        let ms = |ns: u64| (ns as f64 / 1_000.0).round() / 1_000.0;
+        let parts = parts.into_iter().chain([("other", other)]).map(|(name, ns)| (name.to_string(), ms(ns))).collect();
+        *self.latest.lock() = Some(Timings { tick, total: ms(total), parts });
+    }
+
+    /// Asking keeps it going for two more seconds.
+    pub fn latest(&self) -> Option<Timings> {
+        self.left.store(40, Ordering::Relaxed);
+        self.latest.lock().clone()
     }
 }
 
