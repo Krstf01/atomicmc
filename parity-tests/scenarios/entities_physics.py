@@ -186,11 +186,59 @@ def _sc_cobweb_slowdown(ctx: ScenarioContext) -> None:
     ctx.record_check("pig_in_cobweb_15t", pos, kind="tolerance", eps=0.15)
 
 
+def _sc_tnt_limit(ctx: ScenarioContext) -> None:
+    """Only 100 lit TNT tick at a time (`max-tnt-per-tick`), oldest first; the others keep their fuse."""
+    for i in range(130):
+        x, z = ctx.ox + i % 13 + 0.5, ctx.oz + i // 13 + 0.5
+        ctx.bot.send_command(f"summon tnt {x} {ctx.oy + 20} {z} {{fuse:10,NoGravity:1b,explosion_power:0f,Tags:[n{i}]}}")
+    ctx.ask("time query gametime")
+    left = []
+    for _ in range(6):
+        ctx.step_ticks(4)
+        fuses = [re.findall(r"(-?\d+)s", str(ctx.ask(f"data get entity @e[type=tnt,tag=n{i},limit=1] fuse"))) for i in (0, 99, 100, 129)]
+        left.append([ctx.ask("execute if entity @e[type=tnt]"), fuses])
+    ctx.record_check("lit_tnt_and_fuses", left, kind="exact")
+
+
+def _watched_tnt(ctx: ScenarioContext, tnt: list[tuple[str, float, float, str]], steps: int = 1) -> list:
+    """Lit TNT in the air, summoned in order as (tag, x, height, nbt); where `seen` is and how fast after some ticks."""
+    for tag, x, y, nbt in tnt:
+        ctx.bot.send_command(f"summon tnt {ctx.ox + x} {ctx.oy + 20 + y} {ctx.oz + 0.5} {{{nbt},Tags:[{tag}]}}")
+    ctx.ask("time query gametime")
+    ctx.step_ticks(steps)
+    get = lambda what: _parse_pos_list(str(ctx.ask(f"data get entity @e[type=tnt,tag=seen,limit=1] {what}")))
+    out = [_rel_pos(ctx, get("Pos")), get("Motion")]
+    ctx.ask("kill @e[type=tnt]")
+    return out
+
+
+def _sc_tnt_order(ctx: ScenarioContext) -> None:
+    """TNT moves and explodes one after the other: who explodes first pushes the others before they move in that tick."""
+    lit, seen = "fuse:1", ("seen", 3.5, 0.5, "fuse:200")
+    a, b, c = ("a", 0.5, 0.0, lit), ("b", 1.5, 0.0, lit), ("c", 0.5, 1.0, lit)
+    cases = {
+        "seen_last": [a, b, seen], "seen_first": [seen, a, b], "seen_between": [a, seen, b], "other_way": [b, a, seen],
+        "three": [a, b, c, seen], "stacked": [a] * 5 + [seen],
+    }
+    for name, tnt in cases.items():
+        ctx.record_check(name, _watched_tnt(ctx, tnt), kind="tolerance", eps=0.001)
+
+
+def _sc_tnt_power(ctx: ScenarioContext) -> None:
+    """`explosion_power` of lit TNT decides how far it reaches."""
+    for power in ("0f", "1f", "2.5f", "4f", "6f", "9f", "-3f"):
+        got = _watched_tnt(ctx, [("a", 0.5, 0.0, f"fuse:1,explosion_power:{power}"), ("seen", 3.5, 0.5, "fuse:200")])
+        ctx.record_check(f"power_{power}", got, kind="tolerance", eps=0.001)
+
+
 def get_scenarios() -> list[Scenario]:
     return [
         Scenario(id="phys_item_gravity_drag", category="entities_physics", description="Item gravity (0.04) and drag (0.98) per-tick trajectory", run_fn=_sc_item_gravity_and_drag_per_tick),
         Scenario(id="phys_falling_sand", category="entities_physics", description="Falling sand entity trajectory and landing", run_fn=_sc_falling_block_gravity_per_tick),
         Scenario(id="phys_tnt_80t_explosion", category="entities_physics", description="TNT 80-tick fuse timing and block destruction", run_fn=_sc_tnt_80t_fuse_and_explosion),
+        Scenario(id="phys_tnt_limit", category="entities_physics", description="At most 100 lit TNT tick at a time", run_fn=_sc_tnt_limit),
+        Scenario(id="phys_tnt_order", category="entities_physics", description="TNT of one tick explodes one after the other", run_fn=_sc_tnt_order),
+        Scenario(id="phys_tnt_power", category="entities_physics", description="Lit TNT explodes with its explosion_power", run_fn=_sc_tnt_power),
         Scenario(id="phys_arrow_trajectory", category="entities_physics", description="Arrow ballistic gravity (0.05) and air drag (0.99)", run_fn=_sc_arrow_ballistic_trajectory),
         Scenario(id="phys_ender_pearl_tp_damage", category="entities_physics", description="Ender pearl throw teleports player and deals 5 damage", run_fn=_sc_ender_pearl_teleport_and_damage),
         Scenario(id="phys_projectiles_motion", category="entities_physics", description="Snowball and trident projectile physics", run_fn=_sc_snowball_egg_trident_spawn),

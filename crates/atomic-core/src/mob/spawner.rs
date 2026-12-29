@@ -723,8 +723,14 @@ impl TenantRuntime {
             }
             let mut nbt = crate::vanilla::nbt::parse_snbt_compound(&e.nbt).unwrap_or_default();
             if from_map {
-                nbt.remove("UUID");
-                self.load_entity_quietly(g, data::strip(&e.id), Uuid::new_v4(), dim, e.pos, &nbt);
+                // The same file can be in several Worlds.
+                let (old, new) = (nbt.remove("UUID"), Uuid::new_v4());
+                self.load_entity_quietly(g, data::strip(&e.id), new, dim, e.pos, &nbt);
+                if let (true, Some(old)) = (dim.is_end(), old.as_ref().and_then(super::fight::uuid)) {
+                    if let Some(f) = g.fight_mut(dim).as_mut().filter(|f| f.dragon == Some(old)) {
+                        f.dragon = Some(new);
+                    }
+                }
                 continue;
             }
             for k in ["UUID", "Pos", "block_pos", "TileX", "TileY", "TileZ"] {

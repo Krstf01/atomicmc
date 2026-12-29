@@ -19,7 +19,24 @@ use crate::DimensionKind;
 use atomic_protocol::types::BlockPos;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+
+/// While this exists, the caches of a generator hold [`ROOM`] times as much.
+pub struct Roomy<'a>(&'a Generator);
+
+/// Enough for the surroundings of 32x32 chunks. Takes about 1 GB in the overworld.
+const ROOM: usize = 4;
+
+impl Drop for Roomy<'_> {
+    fn drop(&mut self) {
+        let mut n = self.0.roomy.lock();
+        *n -= 1;
+        if *n == 0 {
+            self.0.set_room(1);
+        }
+    }
+}
 
 /// Immutable generator of one (dimension, seed), shared by every tenant using that seed.
 pub struct Generator {
@@ -38,6 +55,8 @@ pub struct Generator {
     raw_cache: Shared<Arc<Raw>>,
     settle_cache: Shared<Arc<[(BlockPos, u16)]>>,
     spawn_chunk: OnceLock<(i32, i32)>,
+    /// How many [`Roomy`] there are.
+    roomy: Mutex<usize>,
     /// Placed features per step in global index order.
     pub steps: Vec<Vec<&'static str>>,
     /// `worldgen_region_random`
@@ -117,6 +136,8 @@ const EXACT_RADIUS: i32 = 8;
 struct Shared<T> {
     map: Mutex<SharedMap<T>>,
     max: usize,
+    /// How many times `max` it may hold for now.
+    room: AtomicUsize,
 }
 
 struct SharedMap<T> {
@@ -124,9 +145,23 @@ struct SharedMap<T> {
     clock: u32,
 }
 
+impl<T> SharedMap<T> {
+    /// Drop all but the `n` most recently used.
+    fn keep(&mut self, n: usize) {
+        if self.cells.len() <= n {
+            return;
+        }
+        let now = self.clock;
+        let mut ages: Vec<u32> = self.cells.values().map(|c| now.wrapping_sub(c.0)).collect();
+        let (_, limit, _) = ages.select_nth_unstable(n);
+        let limit = *limit;
+        self.cells.retain(|_, c| now.wrapping_sub(c.0) < limit);
+    }
+}
+
 impl<T: Clone> Shared<T> {
     fn new(max: usize) -> Self {
-        Shared { map: Mutex::new(SharedMap { cells: FxHashMap::default(), clock: 0 }), max }
+        Shared { map: Mutex::new(SharedMap { cells: FxHashMap::default(), clock: 0 }), max, room: AtomicUsize::new(1) }
     }
 
     fn get(&self, key: (i32, i32), make: impl FnOnce() -> T) -> T {
@@ -135,12 +170,10 @@ impl<T: Clone> Shared<T> {
             let m = &mut *m;
             m.clock = m.clock.wrapping_add(1);
             let now = m.clock;
-            if m.cells.len() >= self.max && !m.cells.contains_key(&key) {
+            let max = self.max * self.room.load(Ordering::Relaxed);
+            if m.cells.len() >= max && !m.cells.contains_key(&key) {
                 // Drop the least recently used quarter.
-                let mut ages: Vec<u32> = m.cells.values().map(|c| now.wrapping_sub(c.0)).collect();
-                let (_, limit, _) = ages.select_nth_unstable(self.max * 3 / 4);
-                let limit = *limit;
-                m.cells.retain(|_, c| now.wrapping_sub(c.0) < limit);
+                m.keep(max * 3 / 4);
             }
             let e = m.cells.entry(key).or_default();
             e.0 = now;
@@ -151,6 +184,12 @@ impl<T: Clone> Shared<T> {
 
     fn clear(&self) {
         self.map.lock().cells.clear();
+    }
+
+    /// Hold up to `room` times as much from now on.
+    fn set_room(&self, room: usize) {
+        self.room.store(room, Ordering::Relaxed);
+        self.map.lock().keep(self.max * room);
     }
 }
 
@@ -182,6 +221,7 @@ impl Generator {
             raw_cache: Shared::new(TERRAIN_CACHE),
             settle_cache: Shared::new(DECORATION_CACHE),
             spawn_chunk: OnceLock::new(),
+            roomy: Mutex::new(0),
             steps,
             region_random,
             structures,
@@ -192,6 +232,24 @@ impl Generator {
     pub fn biomes(&self, cx: i32, cz: i32) -> Arc<[u8]> {
         self.biome_cache
             .get((cx, cz), || with_lanes(&self.noise.graph, |l| self.noise.fill_biomes(l, cx, cz)).into())
+    }
+
+    /// Room for the surroundings of many chunks at once, until the result is dropped.
+    pub fn roomy(&self) -> Roomy<'_> {
+        let mut n = self.roomy.lock();
+        *n += 1;
+        self.set_room(ROOM);
+        Roomy(self)
+    }
+
+    fn set_room(&self, room: usize) {
+        self.biome_cache.set_room(room);
+        self.terrain_cache.set_room(room);
+        self.reference_cache.set_room(room);
+        self.first_cache.set_room(room);
+        self.decoration_cache.set_room(room);
+        self.raw_cache.set_room(room);
+        self.settle_cache.set_room(room);
     }
 
     /// Drop all working caches.
@@ -582,4 +640,36 @@ pub enum Stage {
 
 fn with_lanes<R>(g: &Graph, f: impl FnOnce(&mut Lanes) -> R) -> R {
     f(&mut Lanes::new(g))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn room_is_given_back() {
+        let s: Shared<i32> = Shared::new(8);
+        let fill = |n: i32| (0..n).for_each(|i| assert_eq!(s.get((i, 0), || i), i));
+        let held = || s.map.lock().cells.len();
+        fill(20);
+        assert!(held() <= 8);
+        s.set_room(4);
+        fill(20);
+        assert_eq!(held(), 20);
+        s.set_room(1);
+        assert_eq!(held(), 8);
+        // The most recent ones stay.
+        assert_eq!(s.get((19, 0), || panic!("made again")), 19);
+    }
+
+    #[test]
+    fn roomy_ends_with_the_last_one() {
+        let g = Generator::new(DimensionKind::TheEnd, 1);
+        let room = || g.terrain_cache.room.load(Ordering::Relaxed);
+        let (a, b) = (g.roomy(), g.roomy());
+        drop(a);
+        assert_eq!(room(), ROOM);
+        drop(b);
+        assert_eq!(room(), 1);
+    }
 }

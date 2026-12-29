@@ -7,7 +7,7 @@ use super::raids::Bar;
 use crate::mob_ai::WorldMob;
 use crate::tenant::{TenantInner, TenantRuntime};
 use crate::vanilla::blast::{Blast, Interaction};
-use crate::vanilla::nbt::Tag;
+use crate::vanilla::nbt::{Compound, Tag};
 use atomic_protocol::text::Text;
 use atomic_protocol::types::BlockPos;
 use atomic_world::live::{dragon_work, DragonWork};
@@ -59,6 +59,14 @@ pub struct Fight {
     end: Dimension,
 }
 
+/// `UUIDUtil.CODEC`
+pub fn uuid(t: &Tag) -> Option<Uuid> {
+    match t {
+        Tag::IntArray(l) if l.len() == 4 => Some(Uuid::from_u128(l.iter().fold(0, |u, v| u << 32 | *v as u32 as u128))),
+        _ => None,
+    }
+}
+
 fn the_end() -> Dimension {
     Dimension::THE_END
 }
@@ -68,6 +76,28 @@ fn bar() -> Bar {
 }
 
 impl Fight {
+    /// `EndDragonFight.Data` of a vanilla world. What it does not say is found out when somebody comes.
+    pub fn load(c: &Compound, seed: i64) -> Self {
+        let on = |k: &str| c.get(k).and_then(Tag::as_f64).map(|v| v != 0.0);
+        let ints = |k: &str| if let Some(Tag::IntArray(l)) = c.get(k) { l.as_slice() } else { &[] };
+        let mut f = Fight::new(seed, the_end());
+        f.needs_scan = on("NeedsStateScanning").unwrap_or(true);
+        f.killed = on("DragonKilled").unwrap_or(false);
+        f.previously_killed = on("PreviouslyKilled").unwrap_or(false);
+        f.dragon = c.get("Dragon").and_then(uuid);
+        if let [x, y, z] = *ints("ExitPortalLocation") {
+            f.portal = Some((x, y, z));
+        }
+        let gateways = match c.get("Gateways") {
+            Some(Tag::List(l)) => Some(l.clone()),
+            other => other.and_then(Tag::array),
+        };
+        if let Some(l) = gateways {
+            f.gateways = l.iter().filter_map(Tag::as_f64).map(|v| v as i32).collect();
+        }
+        f
+    }
+
     fn new(seed: i64, end: Dimension) -> Self {
         let mut gateways: Vec<i32> = (0..20).collect();
         shuffle(&mut gateways, &mut LegacyRandom::new(seed));
