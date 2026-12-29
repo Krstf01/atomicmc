@@ -364,6 +364,11 @@ impl Server {
             }
             Do::Leave { player } => {
                 drop(self.clients.remove(&player).ok_or_else(|| format!("{player} has not joined"))?);
+                // The connection ends on a thread of its own, which may be slower than any number of ticks.
+                let until = Instant::now() + Duration::from_secs(5);
+                while self.find(&player).is_some() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 self.tick(1);
                 Ok(Value::Null)
             }
