@@ -17,6 +17,8 @@ use atomic_protocol::packets::*;
 use atomic_protocol::types::{build_packet, BlockPos, PacketWriter};
 use atomic_world::{ChunkPos, Dimension};
 use bytes::Bytes;
+use rustc_hash::FxHashMap;
+use std::cell::OnceCell;
 use std::sync::OnceLock;
 use uuid::Uuid;
 
@@ -390,12 +392,15 @@ impl TenantRuntime {
             g.tracked = tracked;
         }
         let ids: Vec<i32> = g.players.keys().copied().collect();
+        // Whoever joins can see hundreds of thousands at once, so nothing is searched for each of them.
+        let known = OnceCell::new();
+        let find = |id: i32| known.get_or_init(|| seen.iter().map(|e| (e.id, e)).collect::<FxHashMap<i32, &Seen>>()).get(&id).copied();
         for eid in ids {
-            self.update_tracked(g, eid, &seen);
+            self.update_tracked(g, eid, &seen, &find);
         }
     }
 
-    fn update_tracked(&self, g: &mut TenantInner, eid: i32, seen: &[Seen]) {
+    fn update_tracked<'a>(&self, g: &mut TenantInner, eid: i32, seen: &'a [Seen], find: &impl Fn(i32) -> Option<&'a Seen>) {
         let comp = self.compression();
         let p = &g.players[&eid];
         let dim = p.dimension;
@@ -427,7 +432,7 @@ impl TenantRuntime {
         let p = &g.players[&eid];
         let new: Vec<i32> = now.iter().filter(|id| !p.tracks(**id)).copied().collect();
         for id in new {
-            self.pair(g, eid, id, seen);
+            self.pair(g, eid, id, find(id));
         }
         if let Some(p) = g.players.get_mut(&eid) {
             p.tracked = now;
@@ -457,7 +462,7 @@ impl TenantRuntime {
                     let _ = p.tx.try_send(crate::mob::meta::encode_equipment(id, &l, self.compression()));
                 }
             }
-            self.pair(g, eid, id, &seen);
+            self.pair(g, eid, id, seen.first());
             if let Some(p) = g.players.get_mut(&eid) {
                 let k = p.tracked.partition_point(|x| *x < id);
                 p.tracked.insert(k, id);
@@ -487,14 +492,18 @@ impl TenantRuntime {
     }
 
     /// `ServerEntity.addPairing`: everything a client needs to show an entity.
-    fn pair(&self, g: &mut TenantInner, eid: i32, id: i32, seen: &[Seen]) {
-        self.show_bar(g, eid, id);
+    fn pair(&self, g: &mut TenantInner, eid: i32, id: i32, seen: Option<&Seen>) {
+        // Only mobs have a bar or ride, and asking goes through all of them.
+        let thing = seen.is_some();
+        if !thing {
+            self.show_bar(g, eid, id);
+        }
         let comp = self.compression();
         let Some(p) = g.players.get(&eid) else { return };
         let send = |b: Bytes| {
             let _ = p.tx.try_send(b);
         };
-        if let Some(e) = seen.iter().find(|e| e.id == id) {
+        if let Some(e) = seen {
             let t = &g.tracked[&id];
             let (a, v) = (t.sent.pos, t.sent.vel);
             send(encode_spawn_entity_with_data(
@@ -512,7 +521,7 @@ impl TenantRuntime {
             send(self.link_packet(id, h));
         }
         // sendPairingData: who sits on it and what it sits on
-        for v in [Some(id), g.vehicle_of(id)].into_iter().flatten() {
+        for v in [Some(id), if thing { None } else { g.vehicle_of(id) }].into_iter().flatten() {
             let l = g.riding.passengers(v);
             if !l.is_empty() {
                 send(encode_set_passengers(v, l, comp));
