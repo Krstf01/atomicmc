@@ -1,0 +1,128 @@
+{
+  "category": "entities_physics",
+  "checks": {
+    "power_-3f": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          3.5,
+          20.46,
+          0.5
+        ],
+        [
+          0.0,
+          -0.0392,
+          0.0
+        ]
+      ]
+    },
+    "power_0f": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          3.5,
+          20.46,
+          0.5
+        ],
+        [
+          0.0,
+          -0.0392,
+          0.0
+        ]
+      ]
+    },
+    "power_1f": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          3.5,
+          20.46,
+          0.5
+        ],
+        [
+          0.0,
+          -0.0392,
+          0.0
+        ]
+      ]
+    },
+    "power_2.5f": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          3.8875,
+          20.5218,
+          0.5
+        ],
+        [
+          0.3798,
+          0.0214,
+          0.0
+        ]
+      ]
+    },
+    "power_4f": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          4.1125,
+          20.5577,
+          0.5
+        ],
+        [
+          0.6003,
+          0.0566,
+          0.0
+        ]
+      ]
+    },
+    "power_6f": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          4.2375,
+          20.5777,
+          0.5
+        ],
+        [
+          0.7228,
+          0.0761,
+          0.0
+        ]
+      ]
+    },
+    "power_9f": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          4.3208,
+          20.591,
+          0.5
+        ],
+        [
+          0.8044,
+          0.0892,
+          0.0
+        ]
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "a9fe3c78155ea3af9776eba4439c2fabffc48160d36a7c59b0bda6a6512a4fcc",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-29T00:37:11.582102+00:00",
+  "scenario_id": "phys_tnt_power",
+  "scenario_sha256": "47a68a947eb5e35fcac08642beee4a30a0e945c03379233fdaf3c231d247e973",
+  "schema_version": 1
+}
