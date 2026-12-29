@@ -1311,6 +1311,11 @@ impl TenantRuntime {
         self.home.as_ref().map(|home| home.place().address())
     }
 
+    /// The address, or the hostname without a Network.
+    fn whereabouts(&self) -> String {
+        self.address().unwrap_or_else(|| self.host.clone())
+    }
+
     pub fn remove_player(&self, entity_id: i32, current_tick: u64) -> Option<PersistedPlayerState> {
         let mut guard = self.inner.lock();
         let interner = self.interner.clone();
@@ -2432,6 +2437,9 @@ impl TenantRuntime {
         let msg = msg.as_str();
         self.chatted(&mut guard, entity_id, msg);
         let guard = &mut *guard;
+        if self.home.as_ref().is_none_or(|home| home.instance().log_chat) {
+            tracing::info!("[{}] <{username}> {}", self.whereabouts(), one_line(msg));
+        }
         guard.push_log("CHAT", format!("<{username}> {msg}"));
         let line = guard.players.get(&entity_id).and_then(|p| self.chat_line(guard, p, msg));
         if let Some(line) = line {
@@ -2460,6 +2468,12 @@ impl TenantRuntime {
         }
         let _wait = atomic_world::source::Live::pause();
         let guard = &mut *self.inner.lock();
+        // Before it runs, so that a command that brings the server down is in the log as well.
+        if self.home.as_ref().is_none_or(|home| home.instance().log_commands)
+            && let Some(p) = guard.players.get(&entity_id)
+        {
+            tracing::info!("[{}] {} issued server command: /{}", self.whereabouts(), p.username, one_line(cmd_line));
+        }
         guard.exec_source = None;
         guard.pending_dim_teleports.clear();
         guard.pending_dim_looks.clear();
@@ -3619,6 +3633,26 @@ pub(crate) fn player_destroy_progress(g: &TenantInner, p: &ConnectedPlayer, stat
     f / hardness / if harvest { 30.0 } else { 100.0 }
 }
 
+/// What a player typed, for the log. Nobody can start a line of their own there or color the terminal, and what is
+/// very long is cut off.
+fn one_line(text: &str) -> String {
+    const MOST: usize = 1000;
+    let mut line = String::with_capacity(text.len().min(MOST));
+    for (i, c) in text.chars().enumerate() {
+        if i == MOST {
+            line.push('…');
+            break;
+        }
+        // The last two break lines, too, but are no control characters.
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            line.extend(c.escape_default());
+        } else {
+            line.push(c);
+        }
+    }
+    line
+}
+
 /// `Level.updateSkyBrightness` skyDarken and `getTimeOfDay(1.0)` (celestial angle, 0..1).
 pub(crate) fn sky_darken_and_angle(g: &TenantInner, dim: Dimension) -> (i32, f64) {
     let day = g.day_time(dim).rem_euclid(24_000) as f64;
@@ -3635,6 +3669,14 @@ pub(crate) fn sky_darken_and_angle(g: &TenantInner, dim: Dimension) -> (i32, f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_players_type_stays_on_one_line_of_the_log() {
+        assert_eq!(one_line("tell Notch Grüße \u{a7}a!"), "tell Notch Grüße \u{a7}a!");
+        assert_eq!(one_line("say hi\n\u{1b}[31mfake\u{2028}"), "say hi\\n\\u{1b}[31mfake\\u{2028}");
+        assert_eq!(one_line(&"ä".repeat(1000)), "ä".repeat(1000));
+        assert_eq!(one_line(&"ä".repeat(1001)), "ä".repeat(1000) + "…");
+    }
 
     #[test]
     fn spawn_protection_is_a_square_of_any_height() {
