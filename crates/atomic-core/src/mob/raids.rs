@@ -127,7 +127,7 @@ impl Bar {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Raid {
     pub id: i32,
-    dim: u8,
+    dim: Dimension,
     center: (i32, i32, i32),
     started: bool,
     active: bool,
@@ -206,7 +206,7 @@ impl Raid {
     }
 
     pub fn dim(&self) -> Dimension {
-        [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd].into_iter().find(|d| *d as u8 == self.dim).unwrap_or(Dimension::Overworld)
+        self.dim
     }
 
     pub fn over(&self) -> bool {
@@ -248,7 +248,7 @@ impl Raid {
 impl TenantInner {
     /// `ServerLevel.getRaidAt`
     pub fn raid_at(&self, dim: Dimension, p: BlockPos) -> Option<&Raid> {
-        let l = self.state.raids.iter().filter(|r| r.active && r.dim == dim as u8 && dist2(r.center(), p) < 9216.0);
+        let l = self.state.raids.iter().filter(|r| r.active && r.dim == dim && dist2(r.center(), p) < 9216.0);
         l.min_by(|a, b| dist2(a.center(), p).total_cmp(&dist2(b.center(), p)))
     }
 
@@ -291,7 +291,7 @@ impl TenantRuntime {
             let (dim, at) = (p.dimension, BlockPos::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32));
             let find = |id: u8| p.vitals.effects.list.iter().find(|e| e.effect_id == id).copied();
             let (bad, due) = (find(effect_id::BAD_OMEN), find(effect_id::RAID_OMEN).filter(|e| e.duration_ticks == 1));
-            if let Some(e) = bad.filter(|_| g.settings.difficulty > 0) {
+            if let Some(e) = bad.filter(|_| g.difficulty(dim) > 0) {
                 if self.is_village(g, dim, at) && g.raid_at(dim, at).is_none_or(|r| r.omen < 5) {
                     if let Some(p) = g.players.get_mut(&eid) {
                         p.vitals.effects.add(effect_id::RAID_OMEN, e.amplifier, 600);
@@ -311,7 +311,7 @@ impl TenantRuntime {
     /// `Raids.createOrExtendRaid`
     fn begin_raid(&self, g: &mut TenantInner, eid: i32, pos: BlockPos, amplifier: u8) {
         let dim = g.players[&eid].dimension;
-        if g.gamerules.get_bool(rule::DISABLE_RAIDS) || dim == Dimension::TheNether {
+        if g.rules(dim).get_bool(rule::DISABLE_RAIDS) || dim.is_nether() {
             return;
         }
         self.know_pois(g, dim, pos, 64);
@@ -326,7 +326,7 @@ impl TenantRuntime {
             Some(i) => g.state.raids.remove(i),
             None => Raid {
                 id: 0,
-                dim: dim as u8,
+                dim,
                 center: (center.x, center.y, center.z),
                 started: false,
                 active: true,
@@ -336,7 +336,7 @@ impl TenantRuntime {
                 cooldown: 300,
                 after: 0,
                 total_health: 0.0,
-                waves: waves(g.settings.difficulty),
+                waves: waves(g.difficulty(dim)),
                 status: Status::Ongoing,
                 heroes: Vec::new(),
                 leaders: Vec::new(),
@@ -375,7 +375,7 @@ impl TenantRuntime {
             let Some(i) = g.state.raids.iter().position(|r| r.id == id) else { continue };
             // Out of the list while it is at it; whoever asks meanwhile asks about others.
             let mut raid = g.state.raids[i].clone();
-            if g.gamerules.get_bool(rule::DISABLE_RAIDS) {
+            if g.rules(raid.dim).get_bool(rule::DISABLE_RAIDS) {
                 raid.stop(g, comp);
             }
             if raid.status != Status::Stopped {
@@ -416,8 +416,8 @@ impl TenantRuntime {
             return;
         }
         let was = raid.active;
-        raid.active = close(g, dim, raid.center(), g.settings.view_distance.clamp(2, 32) + 1);
-        if g.settings.difficulty == 0 {
+        raid.active = close(g, dim, raid.center(), g.view_distance(dim).clamp(2, 32) + 1);
+        if g.difficulty(dim) == 0 {
             return raid.stop(g, comp);
         }
         if was != raid.active {
@@ -455,7 +455,7 @@ impl TenantRuntime {
                     return;
                 }
             } else {
-                let lost = raid.spawn_at.is_some_and(|p| !close(g, dim, p, g.settings.view_distance.clamp(2, 10)));
+                let lost = raid.spawn_at.is_some_and(|p| !close(g, dim, p, g.view_distance(dim).clamp(2, 10)));
                 if raid.spawn_at.is_none() && raid.cooldown % 5 == 0 || lost {
                     raid.spawn_at = self.raid_spawn(g, raid, 8, &mut r);
                 }
@@ -603,7 +603,7 @@ impl TenantRuntime {
             let known = [-10, 10].iter().all(|dx| [-10, 10].iter().all(|dz| w.is_ready(ChunkPos::from_block(x + dx, z + dz))));
             let below = atomic_data::block_def_for_state(w.get_block(rel(p, Dir::Down))).name;
             let fits = placement_ok(w, ravager, p) || below == "snow" && blocks::is_air(w.get_block(p));
-            if known && fits && close(g, dim, p, g.settings.view_distance.clamp(2, 10)) {
+            if known && fits && close(g, dim, p, g.view_distance(dim).clamp(2, 10)) {
                 return Some(p);
             }
         }
@@ -614,7 +614,7 @@ impl TenantRuntime {
     fn raid_group(&self, g: &mut TenantInner, raid: &mut Raid, p: BlockPos, bonus: bool, r: &mut Rng, interner: &SectionInterner) {
         let wave = raid.groups + 1;
         raid.total_health = 0.0;
-        let dif = g.settings.difficulty;
+        let dif = g.difficulty(raid.dim);
         let mut led = false;
         for (kind, counts) in RAIDERS {
             let more = match kind {

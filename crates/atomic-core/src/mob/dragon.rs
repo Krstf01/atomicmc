@@ -16,7 +16,7 @@ use atomic_world::physics::Aabb;
 use atomic_world::sculk::Event;
 use atomic_world::vredstone::tagged;
 use atomic_world::worldgen::level::HeightmapKind;
-use atomic_world::{blocks, Dimension};
+use atomic_world::blocks;
 
 pub const HOLDING: u8 = 0;
 const STRAFE: u8 = 1;
@@ -191,7 +191,7 @@ fn enter(c: &mut Cx, phase: u8) {
 
 /// How many crystals the fight it belongs to still has; nothing without a fight.
 fn crystals(c: &Cx) -> Option<i32> {
-    c.g.state.fight.as_ref().filter(|f| c.dim == Dimension::TheEnd && f.dragon == Some(c.m().uuid)).map(|f| f.crystals_alive)
+    c.g.fight(c.dim).filter(|f| c.dim.is_end() && f.dragon == Some(c.m().uuid)).map(|f| f.crystals_alive)
 }
 
 /// Without crystals it keeps to the inner places.
@@ -873,7 +873,7 @@ fn dies(c: &mut Cx) {
     }
     if time == 1 && !c.m().ext.as_ref().is_some_and(|e| e.silent) {
         // Everybody hears it, from its side of the world.
-        let far = (c.g.settings.view_distance as f64) * 16.0;
+        let far = (c.g.view_distance(c.dim) as f64) * 16.0;
         for q in c.g.players.values() {
             let (dx, dz) = (p[0] - q.x, p[2] - q.z);
             let l = dx * dx + dz * dz;
@@ -976,8 +976,8 @@ impl TenantRuntime {
         }
         g.entity_event(Event::EntityDie, id, id);
         g.to_watchers(id, atomic_protocol::packets::encode_entity_event(id, 3, self.compression()));
-        let first = g.state.fight.as_ref().is_some_and(|f| f.dragon == Some(g.mobs[i].uuid) && !f.previously_killed);
-        let loot = g.gamerules.get_bool(crate::vanilla::gamerules::rule::DO_MOB_LOOT);
+        let first = g.fight(g.mobs[i].dimension).is_some_and(|f| f.dragon == Some(g.mobs[i].uuid) && !f.previously_killed);
+        let loot = g.rules(g.mobs[i].dimension).get_bool(crate::vanilla::gamerules::rule::DO_MOB_LOOT);
         if let Some(s) = state_mut(&mut g.mobs[i]) {
             s.killer = by.or(Some(-1));
             s.xp = if !loot { 0 } else if first { 12000 } else { 500 };

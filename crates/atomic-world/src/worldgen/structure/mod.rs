@@ -793,12 +793,12 @@ fn long_set_order(keys: &[i64]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Dimension::{self, Overworld, TheEnd, TheNether};
+    use crate::DimensionKind::{self, Overworld, TheEnd, TheNether};
 
     /// Where Paper 1.21.8 sends `/locate structure` from (8, 8), as recorded in the worldgen goldens.
     #[test]
     fn locate_takes_the_first_of_a_ring() {
-        let found: [(i64, Dimension, &str, (i32, i32)); 9] = [
+        let found: [(i64, DimensionKind, &str, (i32, i32)); 9] = [
             (1, Overworld, "mineshaft", (-64, 0)),
             (42, Overworld, "ruined_portal", (-304, -608)),
             (42, TheNether, "bastion_remnant", (-336, 752)),

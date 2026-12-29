@@ -253,7 +253,7 @@ pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<V
         let place = Place { id: "test.main".into(), service: "test".into(), instance: "main".into() };
         let permissions = Permissions::open(&folder, vec![place.clone()], false, disk.clone())?;
         let plugins = PluginHost::new(&folder, disk.clone());
-        let layout = Layout::new(true, Default::default(), |_, _, _| Ok(()), permissions, plugins, None);
+        let layout = Layout::new(true, Default::default(), Default::default(), |_, _, _| Ok(()), permissions, plugins, None);
         let config = PluginConfig {
             name: name.into(),
             scope: atomic_plugin_api::Scope::Network,

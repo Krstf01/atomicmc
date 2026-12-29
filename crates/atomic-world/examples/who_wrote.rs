@@ -1,11 +1,11 @@
 //! Which feature of which chunk writes a block: who_wrote <dim> <seed> <x> <y> <z> [radius]
-use atomic_world::Dimension;
+use atomic_world::DimensionKind;
 use atomic_world::worldgen::pipeline::Generator;
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let g = Generator::with_structures(
-        Dimension::from_name(&a[0]).unwrap(),
+        DimensionKind::from_name(&a[0]).unwrap(),
         a[1].parse().unwrap(),
         std::env::var("NOSTRUCT").is_err(),
     );

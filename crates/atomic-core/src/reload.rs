@@ -8,10 +8,14 @@ use crate::panel::tenant_root_dir;
 use crate::permissions::{At, Place};
 use crate::plugins::{Map, Plugin, Set};
 use crate::tenant::{TenantInner, TenantRuntime, TransferRequest};
-use atomic_protocol::packets::{
-    encode_change_difficulty, encode_server_data, encode_set_simulation_distance, encode_system_chat,
-};
+use crate::worlds::config::{SETTINGS, WorldConfig};
+use crate::worlds::load::{Found, MAPS};
+use crate::worlds::save::{BLOCKS, STATE};
+use crate::worlds::places::SpawnPlace;
+use atomic_protocol::packets::{encode_server_data, encode_system_chat};
 use atomic_protocol::text::Text;
+use atomic_world::World;
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -27,6 +31,7 @@ struct Edits {
     difficulty: Option<u8>,
     whitelist: Option<bool>,
     gamemode: Option<u8>,
+    spawn: Option<Option<SpawnPlace>>,
 }
 
 impl Edits {
@@ -38,6 +43,7 @@ impl Edits {
             difficulty: edit(known.difficulty, file.difficulty),
             whitelist: edit(known.whitelist, file.whitelist),
             gamemode: edit(known.gamemode, file.gamemode).filter(|_| !fixed_gamemode),
+            spawn: edit(known.spawn, file.spawn),
         }
     }
 
@@ -45,6 +51,7 @@ impl Edits {
         to.difficulty = self.difficulty.unwrap_or(to.difficulty);
         to.whitelist = self.whitelist.unwrap_or(to.whitelist);
         to.gamemode = self.gamemode.unwrap_or(to.gamemode);
+        to.spawn = self.spawn.unwrap_or(to.spawn);
     }
 }
 
@@ -68,6 +75,7 @@ fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edit
     let quoted = |s: &str| format!("{s:?}");
     let named = |names: [&str; 4], i: u8| names[usize::from(i).min(3)].to_string();
     let seed = |s: Option<u64>| s.map_or("random".into(), |s| (s as i64).to_string());
+    let spawn = |s: Option<SpawnPlace>| s.map_or("none".into(), |s| s.to_string());
     let level = |i: &Instance| format!("{:?}", i.level_type).to_lowercase();
     let settings = [
         ("motd", quoted(&old.motd), quoted(&new.motd)),
@@ -82,6 +90,11 @@ fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edit
         ("spawn_animals", on(a.spawn_animals), on(b.spawn_animals)),
         ("allow_nether", on(a.allow_nether), on(b.allow_nether)),
         ("private", on(old.private), on(new.private)),
+        ("chat_format", quoted(old.chat_format.source()), quoted(new.chat_format.source())),
+        ("tab_format_top", quoted(old.tab_top.source()), quoted(new.tab_top.source())),
+        ("tab_format_bottom", quoted(old.tab_bottom.source()), quoted(new.tab_bottom.source())),
+        ("spawn", spawn(now.spawn), spawn(then.spawn)),
+        ("always_spawn_on_join", on(old.always_spawn_on_join), on(new.always_spawn_on_join)),
         ("seed", seed(old.seed), seed(new.seed)),
         ("level_type", level(old), level(new)),
     ];
@@ -96,6 +109,41 @@ fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edit
             format!("{name} {old} → {new}{note}")
         })
         .collect()
+}
+
+/// What is different about the Worlds beside the first one.
+fn world_differences(new: &Instance) -> Vec<String> {
+    let mut lines = Vec::new();
+    let known = new.known_worlds.lock();
+    for (name, config) in &new.world_configs {
+        let open = |c: &WorldConfig| if c.loaded { "" } else { ", which is not loaded" };
+        let Some(was) = known.get(name) else {
+            lines.push(format!("New World {name}{}", open(config)));
+            continue;
+        };
+        if was == config {
+            continue;
+        }
+        if was.loaded != config.loaded {
+            lines.push(format!("World {name} {}", if config.loaded { "opens" } else { "closes" }));
+        }
+        if (was.level, was.entry, was.seed) != (config.level, config.entry, config.seed) {
+            lines.push(format!("World {name}: another type or seed. New chunks are made with it"));
+        }
+        let shown = |c: &WorldConfig, k: &str| c.own.get(k).unwrap_or("that of the Instance".into());
+        for key in SETTINGS.into_iter().filter(|k| was.own.get(k) != config.own.get(k)) {
+            lines.push(format!("World {name}: {key} {} → {}", shown(was, key), shown(config, key)));
+        }
+        if was.own.gamerules != config.own.gamerules {
+            lines.push(format!("World {name}: other game rules"));
+        }
+        if was.spawn != config.spawn {
+            lines.push(format!("World {name}: another spawn"));
+        }
+    }
+    let gone = known.keys().filter(|name| !new.world_configs.contains_key(*name));
+    lines.extend(gone.map(|name| format!("Removed World {name}")));
+    lines
 }
 
 /// What is different about the plugins, and whether anything is.
@@ -125,6 +173,9 @@ fn plugin_differences(old: &Set, new: &Set) -> Vec<String> {
     lines
 }
 
+/// Held while saves are moved.
+static MOVING: Mutex<()> = Mutex::new(());
+
 /// Move the saves of an Instance to another folder. Those that are there already are older: they are from before the
 /// Instance got that folder.
 pub(crate) fn bring_saves(id: &str, from: &Path, to: &Path) -> std::io::Result<()> {
@@ -141,6 +192,8 @@ pub(crate) fn bring_saves(id: &str, from: &Path, to: &Path) -> std::io::Result<(
         }
         std::fs::remove_dir(from)
     }
+    // Two players may wake the same Instance at once. The second one finds everything done.
+    let _one = MOVING.lock();
     let (old, new) = (tenant_root_dir(from, id), tenant_root_dir(to, id));
     if from == to || !old.is_dir() {
         return Ok(());
@@ -149,6 +202,36 @@ pub(crate) fn bring_saves(id: &str, from: &Path, to: &Path) -> std::io::Result<(
     // tenants, survival, worlds, the Instance, instances and the Service, as far as nothing else is in them.
     let _ = old.ancestors().skip(1).take(6).try_for_each(std::fs::remove_dir);
     Ok(())
+}
+
+/// Where the Worlds of an Instance are whose folder was taken away.
+pub(crate) fn removed_worlds(removed: &Path, id: &str) -> PathBuf {
+    removed.join("open").join(id)
+}
+
+/// Move what was saved of Worlds after their folder was taken away to where the Instance is now.
+pub(crate) fn bring_worlds(from: &Path, to: &Path) {
+    if from == to {
+        return;
+    }
+    let _one = MOVING.lock();
+    for entry in std::fs::read_dir(from).into_iter().flatten().flatten() {
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        // Only into Worlds that are there. A folder with the terrain stays where it is.
+        if !to.join(crate::worlds::config::FILE).is_file() || MAPS.iter().any(|m| from.join(m).exists()) {
+            continue;
+        }
+        for file in [STATE, BLOCKS] {
+            if from.join(file).is_file() {
+                if let Err(e) = std::fs::rename(from.join(file), to.join(file)) {
+                    tracing::error!("What was saved last of the World {} is still in {}: {e}", entry.file_name().to_string_lossy(), from.display());
+                }
+            }
+        }
+        let _ = std::fs::remove_file(from.join(crate::worlds::config::FILE));
+        let _ = std::fs::remove_dir(from);
+    }
+    let _ = std::fs::remove_dir(from);
 }
 
 fn bring_or_say(id: &str, from: &Path, to: &Path) {
@@ -224,6 +307,7 @@ impl Layout {
             };
             edits.insert(new.storage_id.clone(), Edits::between(known[new.storage_id.as_str()], file, fixed));
             new.commanded = old.commanded.clone();
+            new.known_worlds = old.known_worlds.clone();
         }
         let map = Map::of(Arc::new(found.structure));
         let new = map.structure.clone();
@@ -260,7 +344,8 @@ impl Layout {
                 }
             }
             let now = was.commanded.lock().current;
-            lines.extend(differences(was, instance, now, edits[*id]).into_iter().map(|d| format!("{address}: {d}")));
+            let different = differences(was, instance, now, edits[*id]).into_iter().chain(world_differences(instance));
+            lines.extend(different.map(|d| format!("{address}: {d}")));
         }
         for (id, (_, place)) in before.iter().filter(|(id, _)| !after.contains_key(*id)) {
             let players = self.plugins.room(id).map_or(0, |r| r.players.lock().len());
@@ -311,6 +396,7 @@ impl Layout {
                 e.apply(&mut current);
                 e.apply(&mut written);
                 (c.current, c.written) = (current, written);
+                instance.known_worlds.lock().clone_from(&instance.world_configs);
             }
             self.permissions.set_places(map.places.clone());
             self.put(new.clone());
@@ -339,6 +425,8 @@ impl Layout {
                     };
                     server.saver.settle(atomic_storage::AtomicStore::tenant_hash(id));
                     bring_or_say(id, &was.worlds, &to);
+                    // Nothing was written into the folders of the Worlds since it fell asleep, so they are complete where
+                    // they are.
                 }
             }
         }
@@ -377,6 +465,12 @@ impl TenantRuntime {
         if old.worlds != new.worlds {
             self.saver.0.settle(self.tenant_hash);
             bring_or_say(&self.host, &old.worlds, &new.worlds);
+            bring_worlds(&old.more_worlds, &new.more_worlds);
+            // The files are somewhere else, so everything goes there once.
+            for r in &mut g.worlds.more {
+                r.saved = u64::MAX;
+                r.moved(&new.more_worlds.join(r.world.name()));
+            }
             self.queue_save(g);
         }
 
@@ -394,12 +488,7 @@ impl TenantRuntime {
         now.allow_nether = set.allow_nether;
         if now.view_distance != set.view_distance {
             now.view_distance = set.view_distance;
-            let packet = encode_set_simulation_distance(set.view_distance.clamp(2, 10), comp);
-            let ids: Vec<i32> = g.players.keys().copied().collect();
-            for eid in ids {
-                self.fit_view(g, eid);
-                let _ = g.players[&eid].tx.try_send(packet.clone());
-            }
+            self.sync_view(g);
         }
 
         if let Some(whitelist) = edits.whitelist {
@@ -410,10 +499,38 @@ impl TenantRuntime {
         }
         if let Some(difficulty) = edits.difficulty {
             g.settings.difficulty = difficulty;
-            let packet = encode_change_difficulty(difficulty, false, comp);
-            tell(g, &packet);
+            self.sync_difficulty(g);
         }
-        g.access_dirty |= edits.whitelist.is_some() || edits.gamemode.is_some() || edits.difficulty.is_some();
+        if let Some(spawn) = edits.spawn {
+            g.settings.spawn = spawn;
+        }
+        g.access_dirty |= edits.whitelist.is_some() || edits.gamemode.is_some() || edits.difficulty.is_some() || edits.spawn.is_some();
+        self.follow_worlds(g, new);
+        self.sync_tab(g);
+    }
+
+    /// Open, close and change the Worlds beside the first one as their files say.
+    fn follow_worlds(&self, g: &mut TenantInner, new: &Instance) {
+        let open: Vec<World> = g.worlds.more.iter().map(|r| r.world).collect();
+        for world in open {
+            let Some(old) = g.worlds.realm(world).map(|r| r.config.clone()) else { continue };
+            match new.world_configs.get(world.name()).filter(|c| c.loaded) {
+                Some(c) if (c.level, c.entry, c.seed) == (old.level, old.entry, old.seed) => self.apply_config(g, world, c.clone()),
+                _ => self.close_world(g, world),
+            }
+        }
+        for (name, _) in new.world_configs.iter().filter(|(_, c)| c.loaded) {
+            let world = World::named(name);
+            if g.worlds.has(world) {
+                continue;
+            }
+            let folder = new.more_worlds.join(name);
+            self.saver.0.forget(&folder);
+            match Found::read(&folder, name) {
+                Ok(found) => self.add_world(g, found),
+                Err(why) => tracing::error!("The World {name} stays closed. {why}"),
+            }
+        }
     }
 
     /// The configuration has this Instance no more. If its folder is gone, what is left to save goes to `removed` until
@@ -427,10 +544,24 @@ impl TenantRuntime {
         tell(g, &encode_system_chat(&format!("{} was closed", home.place().address()), false, self.compression()));
         let was = home.instance();
         if let Some(worlds) = removed.filter(|_| was.was_taken()) {
-            *home.instance.write() = Arc::new(Instance { worlds: worlds.clone(), ..(*was).clone() });
+            let more_worlds = removed_worlds(&worlds, &self.host);
+            *home.instance.write() = Arc::new(Instance { worlds: worlds.clone(), more_worlds: more_worlds.clone(), ..(*was).clone() });
             self.saver.0.settle(self.tenant_hash);
             bring_or_say(&self.host, &was.worlds, &worlds);
+            self.move_worlds(g, &more_worlds);
             self.queue_save(g);
+        }
+    }
+
+    /// The folder of the Instance is gone, but its Worlds are still played in: they get folders for what is left to save.
+    fn move_worlds(&self, g: &mut TenantInner, to: &Path) {
+        for r in &mut g.worlds.more {
+            let folder = to.join(r.world.name());
+            let made = std::fs::create_dir_all(&folder).map_err(|e| e.to_string());
+            if let Err(why) = made.and_then(|()| r.config.store(&folder.join(crate::worlds::config::FILE))) {
+                tracing::error!("What is left of the World {} cannot be saved: {why}", r.world.name());
+            }
+            r.saved = u64::MAX;
         }
     }
 
@@ -451,7 +582,7 @@ mod tests {
 
     #[test]
     fn edits_win_and_commands_stay_otherwise() {
-        let s = |difficulty, whitelist, gamemode| CommandSettings { difficulty, whitelist, gamemode };
+        let s = |difficulty, whitelist, gamemode| CommandSettings { difficulty, whitelist, gamemode, spawn: None };
         // The file had 1, off and 0. A command made it hard, which the file has as well by now.
         let mut current = s(3, false, 0);
         let e = Edits::between(s(3, false, 0), s(3, true, 0), false);

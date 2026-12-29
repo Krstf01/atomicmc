@@ -4,6 +4,9 @@ use crate::hypervisor::Hypervisor;
 use crate::panel::TenantSettings;
 use crate::permissions::{Permissions, Place, of_destination};
 use crate::plugins::{PluginConfig, PluginHost};
+use crate::looks::Format;
+use crate::worlds::config::WorldConfig;
+use crate::worlds::places::SpawnPlace;
 use atomic_world::source::LevelType;
 use parking_lot::{Mutex, RwLock};
 use std::collections::BTreeMap;
@@ -17,16 +20,18 @@ pub struct CommandSettings {
     pub difficulty: u8,
     pub whitelist: bool,
     pub gamemode: u8,
+    pub spawn: Option<SpawnPlace>,
 }
 
 impl CommandSettings {
     pub(crate) fn of(settings: &TenantSettings, gamemode: u8) -> Self {
-        Self { difficulty: settings.difficulty, whitelist: settings.whitelist_enabled, gamemode }
+        Self { difficulty: settings.difficulty, whitelist: settings.whitelist_enabled, gamemode, spawn: settings.spawn }
     }
 
     pub(crate) fn apply(self, settings: &mut TenantSettings, gamemode: &mut u8) {
         settings.difficulty = self.difficulty;
         settings.whitelist_enabled = self.whitelist;
+        settings.spawn = self.spawn;
         *gamemode = self.gamemode;
     }
 }
@@ -58,7 +63,14 @@ pub type StoreSettings = fn(&Path, &CommandSettings, &CommandSettings) -> Result
 #[derive(Clone)]
 pub struct Instance {
     pub storage_id: String,
+    /// Where the first World and what belongs to the whole Instance is saved.
     pub worlds: PathBuf,
+    /// Where the other Worlds have their folders.
+    pub more_worlds: PathBuf,
+    /// Those Worlds, as they were when the configuration was read.
+    pub world_configs: BTreeMap<String, WorldConfig>,
+    /// What the server knows about them by now. Stays the same when the configuration is read again.
+    pub known_worlds: Arc<Mutex<BTreeMap<String, WorldConfig>>>,
     pub config: PathBuf,
     pub motd: String,
     pub max_players: u16,
@@ -66,6 +78,13 @@ pub struct Instance {
     pub seed: Option<u64>,
     /// Only for those who have the permission to join it.
     pub private: bool,
+    /// How a line in the chat looks.
+    pub chat_format: Format,
+    /// What stands above and below the list of players.
+    pub tab_top: Format,
+    pub tab_bottom: Format,
+    /// Everybody who joins comes in at the spawn of the Instance, not only new players.
+    pub always_spawn_on_join: bool,
     pub settings: TenantSettings,
     /// Stays the same when the configuration is read again.
     pub commanded: Arc<Mutex<Commanded>>,
@@ -110,6 +129,8 @@ pub type Source = Box<dyn Fn() -> Result<Configured, String> + Send + Sync>;
 
 pub struct Layout {
     pub network: bool,
+    /// The folder of the server.
+    pub root: PathBuf,
     structure: RwLock<Arc<Structure>>,
     pub store_settings: StoreSettings,
     pub permissions: Permissions,
@@ -134,11 +155,11 @@ impl Structure {
 
 impl Layout {
     pub fn new(
-        network: bool, structure: Structure, store_settings: StoreSettings, permissions: Permissions, plugins: PluginHost,
+        network: bool, root: PathBuf, structure: Structure, store_settings: StoreSettings, permissions: Permissions, plugins: PluginHost,
         source: Option<Source>,
     ) -> Self {
         let structure = RwLock::new(Arc::new(structure));
-        Self { network, structure, store_settings, permissions, plugins, source, gate: RwLock::new(()), server: OnceLock::new() }
+        Self { network, root, structure, store_settings, permissions, plugins, source, gate: RwLock::new(()), server: OnceLock::new() }
     }
 
     /// The Services and Instances as they are at this moment.

@@ -263,7 +263,7 @@ impl TenantRuntime {
             return;
         }
         let mut s = self.hand_item(g, eid, hand);
-        let seed = g.world_for_mut(Dimension::Overworld).rand_u64();
+        let seed = g.world_for_mut(Dimension::OVERWORLD).rand_u64();
         let broke = s.apply_durability_damage(amount, seed);
         let worn = self.hand_item(g, eid, hand);
         self.criterion_wear(g, eid, &worn, if broke { amount as i32 } else { s.damage as i32 - worn.damage as i32 });
@@ -577,7 +577,7 @@ impl TenantRuntime {
                 if !matches!(iname, "flint_and_steel" | "fire_charge") {
                     return Use::TryEmpty;
                 }
-                if !g.gamerules.get_bool(super::gamerules::rule::TNT_EXPLODES) {
+                if !g.rules(dim).get_bool(super::gamerules::rule::TNT_EXPLODES) {
                     return Use::Pass;
                 }
                 self.prime_tnt(g, dim, pos);
@@ -645,7 +645,7 @@ impl TenantRuntime {
             }
             C::DaylightDetectorBlock => {
                 let ns = setb(st, "inverted", !flag(st, "inverted"));
-                let (darken, celestial) = crate::tenant::sky_darken_and_angle(g);
+                let (darken, celestial) = crate::tenant::sky_darken_and_angle(g, dim);
                 let angle = (celestial * std::f64::consts::TAU) as f32;
                 self.world_act(g, dim, interner, |w, cx| {
                     eng::set_block(w, cx, pos, ns, 2, UPDATE_LIMIT);
@@ -1424,7 +1424,7 @@ impl TenantRuntime {
                         return Use::Fail;
                     }
                     let fire = behavior::fire_state(w, relative);
-                    let portal = dim != Dimension::TheEnd
+                    let portal = !dim.is_end()
                         && Dir::ALL.iter().any(|&n| name_of(w.get_block(rel(relative, n))) == "obsidian")
                         && behavior::PortalShape::find_empty(w, relative, d.ccw().axis() == 0).is_some();
                     if !behavior::can_survive(w, relative, fire) && !portal {
@@ -1583,7 +1583,7 @@ impl TenantRuntime {
                             self.set_state(g, dim, interner, BlockPos::new(corner.x + x, corner.y, corner.z + z), dflt("end_portal"), 2);
                         }
                     }
-                    for d in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+                    for d in g.dimensions() {
                         g.level_event(d, 1038, BlockPos::new(corner.x + 1, corner.y, corner.z + 1), 0, true, self.compression);
                     }
                 }
@@ -1899,7 +1899,7 @@ impl TenantRuntime {
                 return Use::Fail;
             }
             self.placed(g, eid, p, hand);
-            if dim == Dimension::TheNether && water {
+            if dim.is_nether() && water {
                 self.block_sound(g, dim, p, "block.fire.extinguish", 0.5, 2.6, Some(eid));
             } else if container && water {
                 self.world_act(g, dim, interner, |w, cx| {
@@ -1919,7 +1919,7 @@ impl TenantRuntime {
                 }
                 self.block_sound(g, dim, p, if water { "item.bucket.empty" } else { "item.bucket.empty_lava" }, 1.0, 1.0, Some(eid));
             }
-            if dim != Dimension::TheNether || !water {
+            if !dim.is_nether() || !water {
                 g.block_event(dim, Event::FluidPlace, p, eid);
             }
             done = Some(p);

@@ -3,13 +3,13 @@
 
 use crate::overlay::TenantWorld;
 use crate::vredstone::{self as eng, Cx};
-use crate::Dimension;
+use crate::DimensionKind;
 use atomic_protocol::types::BlockPos;
 
 /// `LevelReader`.
 pub trait BlockView {
     fn get_block(&self, pos: BlockPos) -> u16;
-    fn dimension(&self) -> Dimension;
+    fn dimension(&self) -> DimensionKind;
     /// `getRawBrightness(pos, 0)`.
     fn raw_brightness(&self, pos: BlockPos) -> u8;
 }
@@ -28,8 +28,8 @@ impl BlockView for TenantWorld {
     fn get_block(&self, pos: BlockPos) -> u16 {
         TenantWorld::get_block(self, pos)
     }
-    fn dimension(&self) -> Dimension {
-        self.dimension
+    fn dimension(&self) -> DimensionKind {
+        self.dimension.kind
     }
     fn raw_brightness(&self, pos: BlockPos) -> u8 {
         let (sky, block) = self.light_at(pos);
@@ -48,8 +48,8 @@ impl BlockView for Live<'_, '_> {
     fn get_block(&self, pos: BlockPos) -> u16 {
         self.w.get_block(pos)
     }
-    fn dimension(&self) -> Dimension {
-        self.w.dimension
+    fn dimension(&self) -> DimensionKind {
+        self.w.dimension.kind
     }
     fn raw_brightness(&self, pos: BlockPos) -> u8 {
         BlockView::raw_brightness(&*self.w, pos)

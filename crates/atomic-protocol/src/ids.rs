@@ -186,6 +186,7 @@ pub mod play_cb {
     pub const SOUND: i32 = 0x6E;
     pub const START_CONFIGURATION: i32 = 0x6F;
     pub const SYSTEM_CHAT: i32 = 0x72;
+    pub const TAB_LIST: i32 = 0x73;
     pub const SET_CURSOR_ITEM: i32 = 0x59;
     pub const SET_PLAYER_INVENTORY: i32 = 0x65;
     pub const DISGUISED_CHAT: i32 = 0x1D;

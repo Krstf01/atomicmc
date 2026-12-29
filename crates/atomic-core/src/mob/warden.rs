@@ -223,7 +223,7 @@ fn cool_down(c: &mut Cx) {
 /// `Warden.canTargetEntity`
 fn can_target(c: &Cx, e: &Ent) -> bool {
     let kind = atomic_data::entity_def(e.kind).map_or("", |d| d.name);
-    e.vulnerable_player() && !matches!(kind, "armor_stand" | "warden") && !e.invulnerable && e.alive && c.g.state.box_in_border(&e.bb())
+    e.vulnerable_player() && !matches!(kind, "armor_stand" | "warden") && !e.invulnerable && e.alive && c.g.box_in_border(c.dim, &e.bb())
 }
 
 /// `getEntityAngryAt`
@@ -284,7 +284,7 @@ fn suspect(c: &mut Cx, id: i32, by: i32, heard: bool) {
 
 /// `WardenAi.setDisturbanceLocation`
 fn disturbed(c: &mut Cx, p: BlockPos) {
-    if angry_at(c).is_some() || c.br().has(Mem::Target) || !c.g.state.in_border(p) {
+    if angry_at(c).is_some() || c.br().has(Mem::Target) || !c.g.in_border(c.dim, p) {
         return;
     }
     stay(c);
@@ -353,7 +353,7 @@ pub fn hear(g: &mut TenantInner, dim: Dimension, h: Heard, source: Option<Uuid>,
             continue;
         }
         let (Some(b), Some(s)) = (brain(m), state(m)) else { continue };
-        if b.has(Mem::VibrationCooldown) || s.ears.coming.is_some() || !g.state.in_border(from) {
+        if b.has(Mem::VibrationCooldown) || s.ears.coming.is_some() || !g.in_border(dim, from) {
             continue;
         }
         let blameless = g.players.get(&h.by).is_some_and(|p| matches!(p.gamemode, 1 | 3) || p.vitals.is_dead)
@@ -672,7 +672,7 @@ pub fn emerge(rt: &TenantRuntime, g: &mut TenantInner, dim: Dimension, pos: Bloc
     let Some(kind) = atomic_data::entity_id_by_name("warden") else { return false };
     for _ in 0..20 {
         let (x, z) = (pos.x + r.int(11) - 5, pos.z + r.int(11) - 5);
-        if !g.state.in_border(BlockPos::new(x, pos.y + 6, z)) {
+        if !g.in_border(dim, BlockPos::new(x, pos.y + 6, z)) {
             continue;
         }
         let w = g.world_for_mut(dim);

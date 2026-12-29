@@ -1226,7 +1226,7 @@ fn push_entities(c: &mut Cx) {
     if near.is_empty() {
         return;
     }
-    let cram = c.g.gamerules.get_int(crate::vanilla::gamerules::rule::MAX_ENTITY_CRAMMING);
+    let cram = c.g.rules(c.dim).get_int(crate::vanilla::gamerules::rule::MAX_ENTITY_CRAMMING);
     if cram > 0 && near.len() as i32 > cram - 1 && c.rng().int(4) == 0 && !c.hurt_me(6.0, "cramming") {
         return;
     }
@@ -1345,7 +1345,7 @@ impl Cx<'_> {
 
     /// `isInRain`: raining on the feet or the head.
     pub fn in_rain(&self) -> bool {
-        self.g.raining && self.dim == atomic_world::Dimension::Overworld && {
+        self.g.raining(self.dim) && self.dim.is_overworld() && {
             let b = self.block();
             self.sky(b) || self.sky(BlockPos::new(b.x, (self.m().y + self.dims().1).floor() as i32, b.z))
         }

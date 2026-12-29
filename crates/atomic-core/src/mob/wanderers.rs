@@ -58,37 +58,35 @@ fn known_around(g: &TenantInner, dim: Dimension, p: BlockPos, r: i32) -> bool {
 
 impl TenantRuntime {
     /// `ServerLevel.tickCustomSpawners` of the overworld.
-    pub(crate) fn tick_visitors(&self, g: &mut TenantInner) {
-        let dim = Dimension::Overworld;
+    pub(crate) fn tick_visitors(&self, g: &mut TenantInner, dim: Dimension) {
         let block = |p: &crate::tenant::ConnectedPlayer| BlockPos::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
         let players: Vec<Seen> = g.players.values().filter(|p| p.dimension == dim).map(|p| (p.entity_id, p.gamemode == 3, block(p))).collect();
-        if players.is_empty() || !g.gamerules.get_bool(rule::DO_MOB_SPAWNING) {
+        if players.is_empty() || !g.rules(dim).get_bool(rule::DO_MOB_SPAWNING) {
             return;
         }
         let mut r = Rng(g.world_for_mut(dim).rand_u64());
-        let mut v = std::mem::take(&mut g.visits);
-        let enemies = g.settings.spawn_monsters && g.settings.difficulty > 0;
-        let dark = crate::tenant::sky_darken_and_angle(g).0;
+        let mut v = std::mem::take(g.visits_mut(dim));
+        let enemies = g.monsters_spawn(dim) && g.difficulty(dim) > 0;
+        let dark = crate::tenant::sky_darken_and_angle(g, dim).0;
         if enemies {
-            self.phantoms(g, &mut v, &players, dark, &mut r);
-            self.patrol(g, &mut v, &players, dark, &mut r);
+            self.phantoms(g, dim, &mut v, &players, dark, &mut r);
+            self.patrol(g, dim, &mut v, &players, dark, &mut r);
         }
-        if g.settings.spawn_animals {
-            self.cat(g, &mut v, &players, &mut r);
+        if g.animals_spawn(dim) {
+            self.cat(g, dim, &mut v, &players, &mut r);
         }
         if dark >= 4 && enemies {
-            self.siege(g, &mut v, &players, &mut r);
+            self.siege(g, dim, &mut v, &players, &mut r);
         } else {
             v.siege = false;
             v.siege_at = None;
         }
-        self.trader(g, &mut v, &players, &mut r);
-        g.visits = v;
+        self.trader(g, dim, &mut v, &players, &mut r);
+        *g.visits_mut(dim) = v;
     }
 
     /// One of a kind, born and in the world.
-    fn arrives(&self, g: &mut TenantInner, kind: &str, at: [f64; 3], yaw: f32, why: Reason, group: &mut Group, r: &mut Rng, f: impl FnOnce(&mut WorldMob)) -> Option<i32> {
-        let dim = Dimension::Overworld;
+    fn arrives(&self, g: &mut TenantInner, dim: Dimension, kind: &str, at: [f64; 3], yaw: f32, why: Reason, group: &mut Group, r: &mut Rng, f: impl FnOnce(&mut WorldMob)) -> Option<i32> {
         let t = atomic_data::entity_id_by_name(kind)?;
         let mut m = WorldMob::new(self.alloc_entity_id(), Uuid::new_v4(), t, dim, at[0], at[1], at[2]);
         m.yaw = yaw;
@@ -99,8 +97,8 @@ impl TenantRuntime {
     }
 
     /// `PhantomSpawner`
-    fn phantoms(&self, g: &mut TenantInner, v: &mut Visits, players: &[Seen], dark: i32, r: &mut Rng) {
-        if !g.gamerules.get_bool(rule::DO_INSOMNIA) {
+    fn phantoms(&self, g: &mut TenantInner, dim: Dimension, v: &mut Visits, players: &[Seen], dark: i32, r: &mut Rng) {
+        if !g.rules(dim).get_bool(rule::DO_INSOMNIA) {
             return;
         }
         v.phantoms -= 1;
@@ -115,11 +113,11 @@ impl TenantRuntime {
         let Some(kind) = atomic_data::entity_id_by_name("phantom") else { return };
         for (eid, spectator, at) in players {
             let creative = g.players.get(eid).is_some_and(|p| p.gamemode == 1);
-            let sky = g.world_for(Dimension::Overworld).is_some_and(|w| w.light_at(*at).0 >= 15);
+            let sky = g.world_for(dim).is_some_and(|w| w.light_at(*at).0 >= 15);
             if *spectator || creative || at.y < 63 || !sky {
                 continue;
             }
-            let b = g.birth_at(Dimension::Overworld, [at.x as f64, at.y as f64, at.z as f64], Reason::Natural);
+            let b = g.birth_at(dim, [at.x as f64, at.y as f64, at.z as f64], Reason::Natural);
             if b.effective <= r.f32() * 3.0 {
                 continue;
             }
@@ -128,18 +126,18 @@ impl TenantRuntime {
                 continue;
             }
             let p = BlockPos::new(at.x - 10 + r.int(21), at.y + 20 + r.int(15), at.z - 10 + r.int(21));
-            if empty(g, Dimension::Overworld, p, kind) {
+            if empty(g, dim, p, kind) {
                 let mut group = Group::default();
-                for _ in 0..1 + r.int(g.settings.difficulty as i32 + 1) {
-                    self.arrives(g, "phantom", [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5], 0.0, Reason::Natural, &mut group, r, |_| {});
+                for _ in 0..1 + r.int(g.difficulty(dim) as i32 + 1) {
+                    self.arrives(g, dim, "phantom", [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5], 0.0, Reason::Natural, &mut group, r, |_| {});
                 }
             }
         }
     }
 
     /// `PatrolSpawner`
-    fn patrol(&self, g: &mut TenantInner, v: &mut Visits, players: &[Seen], dark: i32, r: &mut Rng) {
-        if !g.gamerules.get_bool(rule::DO_PATROL_SPAWNING) {
+    fn patrol(&self, g: &mut TenantInner, dim: Dimension, v: &mut Visits, players: &[Seen], dark: i32, r: &mut Rng) {
+        if !g.rules(dim).get_bool(rule::DO_PATROL_SPAWNING) {
             return;
         }
         let (_, spectator, at) = players[r.int(players.len() as i32) as usize];
@@ -151,8 +149,7 @@ impl TenantRuntime {
             return;
         }
         v.patrol += 12000 + r.int(1200);
-        let dim = Dimension::Overworld;
-        if g.meta.time_of_day / 24000 < 5 || dark >= 4 || r.f64() >= 0.2 || self.near_village(g, dim, at, 2) {
+        if g.day_time(dim) / 24000 < 5 || dark >= 4 || r.f64() >= 0.2 || self.near_village(g, dim, at, 2) {
             return;
         }
         let far = |r: &mut Rng| (24 + r.int(24)) * if r.bool() { -1 } else { 1 };
@@ -166,7 +163,7 @@ impl TenantRuntime {
                 break;
             }
             p.y = g.world_for(dim).map_or(0, |w| w.height(HeightmapKind::MotionBlockingNoLeaves, p.x, p.z));
-            if !self.patrol_member(g, p, k == 0, r) && k == 0 {
+            if !self.patrol_member(g, dim, p, k == 0, r) && k == 0 {
                 break;
             }
             p.x += r.int(5) - r.int(5);
@@ -174,8 +171,7 @@ impl TenantRuntime {
         }
     }
 
-    fn patrol_member(&self, g: &mut TenantInner, p: BlockPos, leads: bool, r: &mut Rng) -> bool {
-        let dim = Dimension::Overworld;
+    fn patrol_member(&self, g: &mut TenantInner, dim: Dimension, p: BlockPos, leads: bool, r: &mut Rng) -> bool {
         let Some(kind) = atomic_data::entity_id_by_name("pillager") else { return false };
         // checkPatrollingMonsterSpawnRules
         let fits = g.world_for(dim).is_some_and(|w| w.light_at(p).1 <= 8 && valid_floor(w.get_block(rel(p, Dir::Down)), kind));
@@ -183,7 +179,7 @@ impl TenantRuntime {
             return false;
         }
         let at = [p.x as f64, p.y as f64, p.z as f64];
-        let born = self.arrives(g, "pillager", at, 0.0, Reason::Patrol, &mut Group::default(), r, |m| {
+        let born = self.arrives(g, dim, "pillager", at, 0.0, Reason::Patrol, &mut Group::default(), r, |m| {
             if leads {
                 super::raids::set_note(m, "PatrolLeader", Tag::Byte(1));
                 wear_banner(m);
@@ -199,13 +195,12 @@ impl TenantRuntime {
     }
 
     /// `CatSpawner`
-    fn cat(&self, g: &mut TenantInner, v: &mut Visits, players: &[Seen], r: &mut Rng) {
+    fn cat(&self, g: &mut TenantInner, dim: Dimension, v: &mut Visits, players: &[Seen], r: &mut Rng) {
         v.cat -= 1;
         if v.cat > 0 {
             return;
         }
         v.cat = 1200;
-        let dim = Dimension::Overworld;
         let at = players[r.int(players.len() as i32) as usize].2;
         let far = |r: &mut Rng| (8 + r.int(24)) * if r.bool() { -1 } else { 1 };
         let p = BlockPos::new(at.x + far(r), at.y, at.z + far(r));
@@ -243,7 +238,7 @@ impl TenantRuntime {
             true
         };
         let at = [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5];
-        self.arrives(g, "cat", at, 0.0, Reason::Natural, &mut Group::default(), r, |m| {
+        self.arrives(g, dim, "cat", at, 0.0, Reason::Natural, &mut Group::default(), r, |m| {
             if hut {
                 m.ext_mut().persistence_required = true;
             }
@@ -251,14 +246,13 @@ impl TenantRuntime {
     }
 
     /// `VillageSiege`
-    fn siege(&self, g: &mut TenantInner, v: &mut Visits, players: &[Seen], r: &mut Rng) {
-        if g.meta.time_of_day.rem_euclid(24000) == 18000 {
+    fn siege(&self, g: &mut TenantInner, dim: Dimension, v: &mut Visits, players: &[Seen], r: &mut Rng) {
+        if g.day_time(dim).rem_euclid(24000) == 18000 {
             v.siege = r.int(10) == 0;
         }
         if !v.siege {
             return;
         }
-        let dim = Dimension::Overworld;
         if v.siege_at.is_none() {
             let Some(at) = players.iter().filter(|p| !p.1).map(|p| p.2).find(|p| {
                 self.is_village(g, dim, *p) && !g.world_for(dim).is_some_and(|w| biome_in(w.biome(*p), "without_zombie_sieges"))
@@ -269,7 +263,7 @@ impl TenantRuntime {
             for _ in 0..10 {
                 let a = r.f32() * std::f32::consts::TAU;
                 let q = BlockPos::new(at.x + (super::cos(a) * 32.0).floor() as i32, at.y, at.z + (super::sin(a) * 32.0).floor() as i32);
-                if self.siege_place(g, q, r).is_some() {
+                if self.siege_place(g, dim, q, r).is_some() {
                     v.siege_at = Some(q);
                     (v.next_zombie, v.zombies) = (0, 20);
                     break;
@@ -286,14 +280,13 @@ impl TenantRuntime {
             return;
         }
         v.zombies -= 1;
-        if let Some(p) = v.siege_at.and_then(|q| self.siege_place(g, q, r)) {
+        if let Some(p) = v.siege_at.and_then(|q| self.siege_place(g, dim, q, r)) {
             let yaw = r.f32() * 360.0;
-            self.arrives(g, "zombie", [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5], yaw, Reason::Event, &mut Group::default(), r, |_| {});
+            self.arrives(g, dim, "zombie", [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5], yaw, Reason::Event, &mut Group::default(), r, |_| {});
         }
     }
 
-    fn siege_place(&self, g: &mut TenantInner, at: BlockPos, r: &mut Rng) -> Option<BlockPos> {
-        let dim = Dimension::Overworld;
+    fn siege_place(&self, g: &mut TenantInner, dim: Dimension, at: BlockPos, r: &mut Rng) -> Option<BlockPos> {
         let kind = atomic_data::entity_id_by_name("zombie")?;
         for _ in 0..10 {
             let (x, z) = (at.x + r.int(16) - 8, at.z + r.int(16) - 8);
@@ -301,7 +294,7 @@ impl TenantRuntime {
                 continue;
             }
             let p = BlockPos::new(x, g.world_for(dim)?.height(HeightmapKind::WorldSurface, x, z), z);
-            let light = self.light(g);
+            let light = self.light(g, dim);
             if self.is_village(g, dim, p) && rules(g.world_for(dim)?, kind, p, &light, true, r) {
                 return Some(p);
             }
@@ -310,8 +303,8 @@ impl TenantRuntime {
     }
 
     /// `WanderingTraderSpawner`
-    fn trader(&self, g: &mut TenantInner, v: &mut Visits, players: &[Seen], r: &mut Rng) {
-        if !g.gamerules.get_bool(rule::DO_TRADER_SPAWNING) {
+    fn trader(&self, g: &mut TenantInner, dim: Dimension, v: &mut Visits, players: &[Seen], r: &mut Rng) {
+        if !g.rules(dim).get_bool(rule::DO_TRADER_SPAWNING) {
             return;
         }
         let t = &mut v.trader;
@@ -327,21 +320,20 @@ impl TenantRuntime {
         t.1 = 24000;
         let chance = t.2;
         t.2 = (t.2 + 25).clamp(25, 75);
-        if r.int(100) <= chance && self.bring_trader(g, players, r) {
+        if r.int(100) <= chance && self.bring_trader(g, dim, players, r) {
             v.trader.2 = 25;
         }
     }
 
-    fn bring_trader(&self, g: &mut TenantInner, players: &[Seen], r: &mut Rng) -> bool {
+    fn bring_trader(&self, g: &mut TenantInner, dim: Dimension, players: &[Seen], r: &mut Rng) -> bool {
         let at = players[r.int(players.len() as i32) as usize].2;
         if r.int(10) != 0 {
             return false;
         }
-        let dim = Dimension::Overworld;
         self.know_pois(g, dim, at, 48);
         let bell = g.world_for(dim).and_then(|w| w.pois_near(at, 48, Occupancy::Any, |k| k == MEETING).first().map(|p| p.pos));
         let to = bell.unwrap_or(at);
-        let Some(p) = self.trader_place(g, to, 48, r) else { return false };
+        let Some(p) = self.trader_place(g, dim, to, 48, r) else { return false };
         let room = (0..=1).all(|x| (0..=2).all(|y| (0..=1).all(|z| {
             let q = BlockPos::new(p.x + x, p.y + y, p.z + z);
             g.world_for(dim).is_some_and(|w| atomic_data::collision_boxes(w.get_block(q)).is_empty())
@@ -351,7 +343,7 @@ impl TenantRuntime {
         }
         let place = |p: BlockPos| [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5];
         let yaw = r.f32() * 360.0;
-        let Some(id) = self.arrives(g, "wandering_trader", place(p), yaw, Reason::Event, &mut Group::default(), r, |m| {
+        let Some(id) = self.arrives(g, dim, "wandering_trader", place(p), yaw, Reason::Event, &mut Group::default(), r, |m| {
             m.keep_mut().life = 48000;
             super::raids::set_note(m, "wander_target", Tag::IntArray(vec![to.x, to.y, to.z]));
             m.home = Some((to, 16));
@@ -359,9 +351,9 @@ impl TenantRuntime {
             return false;
         };
         for _ in 0..2 {
-            let Some(q) = self.trader_place(g, p, 4, r) else { continue };
+            let Some(q) = self.trader_place(g, dim, p, 4, r) else { continue };
             let yaw = r.f32() * 360.0;
-            let llama = self.arrives(g, "trader_llama", place(q), yaw, Reason::Event, &mut Group::default(), r, |m| {
+            let llama = self.arrives(g, dim, "trader_llama", place(q), yaw, Reason::Event, &mut Group::default(), r, |m| {
                 m.keep_mut().life = 47999;
                 m.age = 0;
                 m.is_baby = false;
@@ -375,9 +367,9 @@ impl TenantRuntime {
     }
 
     /// `findSpawnPositionNear`
-    fn trader_place(&self, g: &TenantInner, at: BlockPos, d: i32, r: &mut Rng) -> Option<BlockPos> {
+    fn trader_place(&self, g: &TenantInner, dim: Dimension, at: BlockPos, d: i32, r: &mut Rng) -> Option<BlockPos> {
         let kind = atomic_data::entity_id_by_name("wandering_trader")?;
-        let w = g.world_for(Dimension::Overworld)?;
+        let w = g.world_for(dim)?;
         (0..10).find_map(|_| {
             let (x, z) = (at.x + r.int(d * 2) - d, at.z + r.int(d * 2) - d);
             if !w.is_ready(ChunkPos::from_block(x, z)) {
@@ -439,7 +431,7 @@ fn led_by_attacked(c: &Cx) -> Option<(i32, u64)> {
 
 pub fn can_use(c: &mut Cx, g: &mut Trading) -> bool {
     match g {
-        Trading::Drink { milk: false } => c.dim == Dimension::Overworld && !c.bright_outside() && !invisible(c),
+        Trading::Drink { milk: false } => c.dim.is_overworld() && !c.bright_outside() && !invisible(c),
         Trading::Drink { milk: true } => c.bright_outside() && invisible(c),
         Trading::Stay => c.ai().on_ground && super::villagers::customer(c).is_some(),
         Trading::Look { .. } => villager(c.m()).is_some_and(|v| v.customer.is_some()),

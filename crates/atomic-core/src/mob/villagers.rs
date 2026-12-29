@@ -467,7 +467,7 @@ pub fn shot(c: &mut Cx, b: &mut B) -> Option<bool> {
         B::CalmDown => {
             let close = someone(c, Mem::HurtByEntity).is_some_and(|e| c.dist2_to(&e) <= 36.0);
             if !(c.br().has(Mem::HurtBy) || c.br().has(Mem::Hostile) || close) {
-                let day = c.g.meta.time_of_day;
+                let day = c.g.day_time(c.dim);
                 let b = c.brm();
                 b.erase(Mem::HurtBy);
                 b.erase(Mem::HurtByEntity);

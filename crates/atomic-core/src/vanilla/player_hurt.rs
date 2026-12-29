@@ -4,7 +4,7 @@
 use atomic_world::sculk::Event;
 use super::advancements::Blow;
 use super::damage_data::{tag, DAMAGE_SEMANTICS};
-use super::gamerules::{rule, GameRules};
+use super::gamerules::rule;
 use super::living::{damage_tags, hurt_player, player_attribute, HurtCtx};
 use crate::combat::armor_enchant_mitigation;
 use crate::tenant::{TenantInner, TenantRuntime};
@@ -78,7 +78,7 @@ pub fn pushed(v: [f64; 3], on_ground: bool, strength: f64, d: [f64; 2], mut any:
 }
 
 /// `Player.isInvulnerableTo`: kinds of damage the game rules spare players, the first that fits counts.
-fn spared(rules: &GameRules, tags: u64) -> bool {
+fn spared(on: impl Fn(usize) -> bool, tags: u64) -> bool {
     [
         (tag::IS_DROWNING, rule::DROWNING_DAMAGE),
         (tag::IS_FALL, rule::FALL_DAMAGE),
@@ -87,7 +87,7 @@ fn spared(rules: &GameRules, tags: u64) -> bool {
     ]
     .into_iter()
     .find(|(kind, _)| tags & kind != 0)
-    .is_some_and(|(_, rule)| !rules.get_bool(rule))
+    .is_some_and(|(_, rule)| !on(rule))
 }
 
 /// `getSecondsToDisableBlocking`
@@ -169,7 +169,7 @@ impl TenantRuntime {
         let now = g.meta.world_age.max(0) as u64;
         let Some(p) = g.players.get(&eid) else { return false };
         // ServerPlayer.isInvulnerableTo: nothing hurts a player whose client is still loading.
-        if p.client_wait > 0 || spared(&g.gamerules, tags) || !self.can_harm(g, from.by, eid) || super::enchants::immune(&p.inventory.slots[8], tags) {
+        if p.client_wait > 0 || spared(|rule| g.rules(p.dimension).get_bool(rule), tags) || !self.can_harm(g, from.by, eid) || super::enchants::immune(&p.inventory.slots[8], tags) {
             return false;
         }
         let kind = DAMAGE_SEMANTICS.get(dtype as usize).map_or("", |d| d.0);
@@ -200,7 +200,7 @@ impl TenantRuntime {
             breach: super::enchants::breach(&super::enchants::weapon_of(g, from)),
             enchant_protection: ((1.0 - kept) * 25.0).clamp(0.0, 20.0),
             creative: matches!(p.gamemode, 1 | 3),
-            difficulty: g.settings.difficulty,
+            difficulty: g.difficulty(dim),
             by_living_non_player: from.by.is_some_and(|a| g.mobs.iter().any(|m| m.entity_id == a)),
             has_attacker: from.by.is_some(),
             guard: parts,
@@ -329,7 +329,7 @@ impl TenantRuntime {
     fn can_harm(&self, g: &TenantInner, by: Option<i32>, eid: i32) -> bool {
         let Some(a) = by.and_then(|a| g.players.get(&a)) else { return true };
         let team = |id: i32| g.players.get(&id).and_then(|p| g.state.team_of(&p.username));
-        g.settings.pvp && team(a.entity_id).is_none_or(|t| t.friendly_fire || team(eid).is_none_or(|o| o.name != t.name))
+        g.pvp(a.dimension) && team(a.entity_id).is_none_or(|t| t.friendly_fire || team(eid).is_none_or(|o| o.name != t.name))
     }
 
     /// Player.playSound: its own client plays it by itself.
@@ -349,7 +349,7 @@ impl TenantRuntime {
         let fire = damage_tags(dtype) & tag::IS_FIRE != 0;
         let explosion = damage_tags(dtype) & tag::IS_EXPLOSION != 0;
         for &i in slots {
-            let seed = g.world_for_mut(atomic_world::Dimension::Overworld).rand_u64();
+            let seed = g.world_for_mut(atomic_world::Dimension::OVERWORLD).rand_u64();
             let Some(p) = g.players.get_mut(&eid) else { return };
             let s = &mut p.inventory.slots[i];
             let worn = *s;
@@ -450,12 +450,13 @@ impl TenantRuntime {
         if let Some(killer) = by.filter(|a| *a != eid).and_then(|a| g.subject(a)) {
             self.criterion_blow_by(g, eid, &killer, dtype);
         }
-        let keeps = g.gamerules.get_bool(super::gamerules::rule::KEEP_INVENTORY);
+        let Some(dim) = g.players.get(&eid).map(|p| p.dimension) else { return };
+        let keeps = g.rules(dim).get_bool(super::gamerules::rule::KEEP_INVENTORY);
         let mut drops = Vec::new();
         let mut xp = 0;
         let Some(p) = g.players.get_mut(&eid) else { return };
         let (dim, feet) = (p.dimension, (p.x, p.y, p.z));
-        let drops_loot = g.gamerules.get_bool(super::gamerules::rule::DO_MOB_LOOT);
+        let drops_loot = g.rules(dim).get_bool(super::gamerules::rule::DO_MOB_LOOT);
         if let Some(w) = g.world_for(dim).filter(|_| drops_loot) {
             // Their loot table is empty but has a random sequence.
             w.loot.with("entities/player", |_| ());
@@ -494,6 +495,7 @@ impl TenantRuntime {
 mod tests {
     use super::super::living::damage_id;
     use super::*;
+    use crate::vanilla::gamerules::GameRules;
 
     #[test]
     fn game_rules_spare_players_their_kind_of_damage() {
@@ -505,11 +507,11 @@ mod tests {
         ];
         let others = ["generic", "generic_kill", "out_of_world", "mob_attack", "lightning_bolt", "dry_out"];
         let kinds: Vec<&str> = hurts.iter().flat_map(|h| h.1).chain(&others).copied().collect();
-        let is_spared = |rules: &GameRules, kind: &str| spared(rules, damage_tags(damage_id(kind)));
+        let is_spared = |rules: &GameRules, kind: &str| spared(|rule| rules.get_bool(rule), damage_tags(damage_id(kind)));
         assert!(kinds.iter().all(|k| !is_spared(&GameRules::default(), k)));
         for (name, own) in hurts {
             let mut rules = GameRules::default();
-            rules.set_from_str(GameRules::index_of(name).unwrap(), "false").unwrap();
+            rules.set(GameRules::index_of(name).unwrap(), 0);
             for kind in &kinds {
                 assert_eq!(is_spared(&rules, kind), own.contains(kind), "{name} and {kind}");
             }

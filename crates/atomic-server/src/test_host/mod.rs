@@ -10,7 +10,7 @@ use atomic_core::layout::Layout;
 use atomic_core::plugins::values;
 use atomic_core::tenant::TenantRuntime;
 use atomic_core::{Hypervisor, HypervisorConfig};
-use atomic_plugin_api::{BlockPos, Dimension};
+use atomic_plugin_api::{BlockPos, Dimension, World};
 use client::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -105,7 +105,7 @@ enum Do {
     Console { line: String },
     /// Run a vanilla command in an Instance as a command block would.
     Run { instance: String, line: String },
-    Block { instance: String, #[serde(default)] dimension: Dimension, pos: [i32; 3] },
+    Block { instance: String, #[serde(default)] world: World, #[serde(default)] dimension: Dimension, pos: [i32; 3] },
     Entities { instance: String },
     /// Every message to a plugin since the last time.
     Trace,
@@ -276,7 +276,7 @@ impl Server {
             let g = t.inner.lock();
             t.has_letters() || g.players.values().any(|p| p.control.as_ref().is_some_and(|c| c.busy.load(std::sync::atomic::Ordering::Acquire)))
         });
-        here || self.clients.iter().any(|(name, c)| c.travels() || !c.seen().closed && self.find(name).is_none())
+        here || atomic_core::worlds::make::busy() || self.clients.iter().any(|(name, c)| c.travels() || !c.seen().closed && self.find(name).is_none())
     }
 
     fn settle(&self) -> Answer {
@@ -410,10 +410,11 @@ impl Server {
                 self.clients.values().for_each(Client::sync);
                 Ok(json!({ "success": result.0, "result": result.1 }))
             }
-            Do::Block { instance, dimension, pos: [x, y, z] } => {
+            Do::Block { instance, world, dimension, pos: [x, y, z] } => {
                 let tenant = self.instance(&instance)?;
                 let mut g = tenant.inner.lock();
-                let world = g.world_for_mut(values::dimension(dimension));
+                let dim = values::dimension(&g, world, dimension).map_err(|e| e.message)?;
+                let world = g.world_for_mut(dim);
                 Ok(json!(values::block(world.get_block(atomic_protocol::types::BlockPos::new(x, y, z)))))
             }
             Do::Entities { instance } => {

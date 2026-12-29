@@ -1,6 +1,6 @@
 # Plugin SDK reference
 
-Everything the SDK can do, in one file. It describes **SDK version 1.0** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
+Everything the SDK can do, in one file. It describes **SDK version 1.1** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
 
 People may prefer to start with the [tutorial](tutorial.md). Coding agents can work from this file alone.
 
@@ -340,9 +340,9 @@ app.before::<PlayerDamage>(|e| {
 
 | Event | Phases | When | Fields |
 | --- | --- | --- | --- |
-| `BlockBreak` | before, after | A player breaks a block, or takes a liquid with a bucket. | `player`, `dimension`, `pos`, `block` |
-| `BlockPlace` | before, after | A player places a block or empties a bucket. A door or bed is one event for its first half. | `player`, `dimension`, `pos`, `block` (the new one), `hand` |
-| `BlockUse` | before, after | A player clicks a block with the use button: a chest, a door, or any block with something in the hand. Denying it also keeps the item from being used on the block. After only if it did something. | `player`, `dimension`, `pos`, `block`, `hand`, `item: Option<Item>` |
+| `BlockBreak` | before, after | A player breaks a block, or takes a liquid with a bucket. | `player`, `world`, `dimension`, `pos`, `block` |
+| `BlockPlace` | before, after | A player places a block or empties a bucket. A door or bed is one event for its first half. | `player`, `world`, `dimension`, `pos`, `block` (the new one), `hand` |
+| `BlockUse` | before, after | A player clicks a block with the use button: a chest, a door, or any block with something in the hand. Denying it also keeps the item from being used on the block. After only if it did something. | `player`, `world`, `dimension`, `pos`, `block`, `hand`, `item: Option<Item>` |
 | `ItemUse` | before, after | A player presses the use button with an item, and no block or entity took the click. | `player`, `hand`, `item` |
 | `ItemDrop` | before, after | A player throws an item away, with the key or out of a screen. Denied, it goes back. | `player`, `item` |
 | `EntityUse` | before | A player clicks an entity with the use button. | `player`, `entity`, `hand`, `item: Option<Item>` |
@@ -355,7 +355,7 @@ app.before::<PlayerDamage>(|e| {
 | `PlayerLeave` | after | A player left this Instance. They cannot be talked to any more. | `player`, `to: Option<String>` (the Instance they went to, `None` when they are gone) |
 | `Chat` | before, after | A player says something. | `player`, `message: String` (*can be changed*) |
 | `PlayerCommand` | before | A player runs any command, vanilla ones included. | `player`, `line: String` without the slash |
-| `Explosion` | before | Something explodes and would break blocks. Denied, it breaks none, but still hurts. | `dimension`, `x`, `y`, `z`, `blocks: Vec<BlockPos>` (*can be changed*: take out what is to stay), `source: Option<Entity>` |
+| `Explosion` | before | Something explodes and would break blocks. Denied, it breaks none, but still hurts. | `world`, `dimension`, `x`, `y`, `z`, `blocks: Vec<BlockPos>` (*can be changed*: take out what is to stay), `source: Option<Entity>` |
 
 An `Entity` has `id` (a number, while it is loaded), `uuid`, `kind` such as `minecraft:zombie`, `position`, and `player: Option<Player>` when it is one. `entity.is("zombie")` compares the kind.
 
@@ -375,7 +375,7 @@ What needs the player themselves is asked of the server each time. When they are
 | `player.title(title, subtitle)` | Large text in the middle of the screen. |
 | `player.sound(name)` | Plays a sound to this player, such as `entity.experience_orb.pickup`. |
 | `player.has(permission) -> bool` | Whether they have a [permission](#20-permissions) here. |
-| `player.teleport(position) -> Result<()>` | Within this Instance, also to another dimension. |
+| `player.teleport(position) -> Result<()>` | Within this Instance, also to another dimension or [World](#worlds). |
 | `player.transfer(destination)` | To another Instance, see [transfers](#16-transfers). |
 | `player.kick(reason) -> Result<()>` | Off the server. |
 | `player.set_gamemode(GameMode::Creative) -> Result<()>` | `Survival`, `Creative`, `Adventure` or `Spectator`. |
@@ -504,7 +504,7 @@ Gathering the values may take a while, so do that in a [job](#17-background-jobs
 
 ## 12. Blocks and dimensions
 
-`Dimension::Overworld`, `Dimension::TheNether` and `Dimension::TheEnd` are the dimensions of this Instance.
+`Dimension::Overworld`, `Dimension::TheNether` and `Dimension::TheEnd` are the dimensions of the first World of this Instance. For another one, or for wherever a player is, see [Worlds](#worlds).
 
 ```rust,handler
 let at = player.info()?.position.block();
@@ -527,10 +527,70 @@ Each call crosses the border of the plugin, which takes a few microseconds. For 
 
 - A `Block` is text such as `minecraft:oak_log[axis=y]`. `.name()`, `.is("oak_log")`, `.is_air()`, `.property("axis")`. Wherever a block is wanted, a `&str` does.
 - A `BlockPos` has `x`, `y`, `z`, `BlockPos::new(x, y, z)` and `.offset(x, y, z)`.
-- A `Position` has `dimension`, `x`, `y`, `z`, `yaw` and `pitch`, `Position::new(dimension, x, y, z)`, `.block()` and `.distance(&other)`.
+- A `Position` has `world`, `dimension`, `x`, `y`, `z`, `yaw` and `pitch`, `Position::new(dimension, x, y, z)` in the first World, `.in_world(world)`, `.space()`, `.block()` and `.distance(&other)`, which ignores World and dimension.
 - An `Area` is a box with both corners: `Area::new(a, b)` with any two corners, `Area::around(center, radius)` over the whole height, `.contains(pos)`, `.contains_position(&position)`. In a configuration it reads `area = { from = [0, 60, 0], to = [31, 100, 31] }`.
 
 Changes by plugins update neighbours like `/fill` does: sand falls, redstone reacts. They fire no block events. Containers that are replaced drop nothing.
+
+### Worlds
+
+*Since 1.1.* An Instance has a first World, `World::FIRST`, and can have [more](../worlds.md). Positions and the events about blocks say which `world` they are about.
+
+A `Space` is a dimension of a World. It has all functions of the table above, so this works wherever somebody is:
+
+```rust,handler
+let here = player.info()?.position;
+here.space().set_block(here.block().offset(0, -1, 0), "gold_block")?;
+World::named("farms")?.at(Dimension::Overworld).set_block(BlockPos::new(0, 64, 0), "stone")?;
+```
+
+**Compare the World as well** when you protect or count something at fixed places. `e.dimension == Dimension::Overworld` is true in the overworld of every World:
+
+```rust,setup
+app.before::<BlockBreak>(|e| {
+    if e.world.is_first() && e.dimension == Dimension::Overworld && e.pos.y < 0 {
+        e.deny("Not that deep");
+    }
+});
+```
+
+| Function | What it does |
+| --- | --- |
+| `World::named(name) -> Result<World>` | Fails if this cannot be a name. Whether there is such a World shows once it is used: then it is `Gone`. |
+| `world.name()`, `world.is_first()`, `world == "farms"` | |
+| `world.at(dimension) -> Space` | |
+| `worlds::list() -> Vec<WorldInfo>` | All that are open, the first one first. |
+| `worlds::get(name) -> Result<WorldInfo>` | One of them. |
+| `worlds::create(world, source).await -> Result<WorldInfo>` | Makes one. It stays until somebody deletes it, also after a restart. |
+| `worlds::reset(world) -> Result<()>` | Undoes everything that happened in it since it was made. |
+| `worlds::delete(world) -> Result<()>` | Takes it away. |
+
+- A `WorldInfo` has `world`, `kind` (`normal`, `flat`, `empty`, `nether` or `end`), `made_from: Option<String>`, `spawn: Position` and `players`.
+- A `WorldSource` is `WorldSource::terrain("flat")`, `WorldSource::Terrain { kind, seed }`, `WorldSource::schematic("lighthouse.schem")` for a file in `schematics/`, or `WorldSource::copy_of(world)`.
+
+An arena that is as new for every round:
+
+```rust,handler
+async fn enter(player: &Player, arena: World) -> Result<()> {
+    let info = match worlds::get(arena.name()) {
+        Ok(info) => {
+            worlds::reset(arena)?;
+            info
+        }
+        Err(_) => worlds::create(arena, WorldSource::schematic("lighthouse.schem")).await?,
+    };
+    player.teleport(info.spawn)
+}
+
+let (player, arena) = (player.clone(), World::named("arena-1")?);
+spawn(async move {
+    if let Err(e) = enter(&player, arena).await {
+        player.tell(e.message);
+    }
+});
+```
+
+Making a World happens beside the game and takes a moment. `reset` and `delete` first send everybody who is there to the spawn of the Instance, and then do their work at once, which can take some milliseconds.
 
 ## 13. The Instance: `server`
 
@@ -815,7 +875,8 @@ Handlers of `after` events and timers have no result. Deal with errors in them, 
 
 ## 23. What plugins cannot do yet
 
-- Create Instances, reset worlds or work with more than one World in an Instance.
+- Create Instances.
+- Change the settings and game rules of a World, or import one from vanilla. The [commands](../worlds.md) do that.
 - Open files or network connections.
 - Hold on to entities other than players. Use `server::run_command` with selectors.
 - Hear of fluids, pistons, fire, falling blocks, trampled crops or mobs that change blocks.

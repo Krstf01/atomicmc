@@ -58,7 +58,9 @@ class Client(mc.ProtocolClient):
         return any(slot and slot["item"] == f"minecraft:{item}" for slot in self.player_inventory)
 
 
-class LayoutTest(unittest.TestCase):
+class ServerTest(unittest.TestCase):
+    """A server in an empty folder, and clients for it."""
+
     def setUp(self):
         work = tempfile.TemporaryDirectory(prefix="atomic-layout-")
         self.addCleanup(work.cleanup)
@@ -212,6 +214,8 @@ class LayoutTest(unittest.TestCase):
             config += f'instance = "{next(iter(instances))}"\n'
         (service / "service.toml").write_text(config, encoding="utf-8")
 
+
+class LayoutTest(ServerTest):
     def test_legacy_hostname_alias_resolves_once(self):
         data = self.root / "legacy"
         data.mkdir()

@@ -17,7 +17,7 @@ use super::data::{self, f32_of, f64_of, i32_of, strip};
 use super::level::{off, HeightmapKind, Rand, WorldGenLevel};
 use super::providers::{HeightP, IntP};
 use crate::vredstone::{rel, Dir};
-use crate::{blocks, Dimension};
+use crate::{blocks, DimensionKind};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use parking_lot::RwLock;
@@ -120,7 +120,7 @@ pub struct Registry {
 
 impl Registry {
     /// Registry for a dimension's generator (`WorldGenerationContext` range).
-    pub fn of(dim: Dimension) -> &'static Registry {
+    pub fn of(dim: DimensionKind) -> &'static Registry {
         static R: OnceLock<[Registry; 2]> = OnceLock::new();
         let r = R.get_or_init(|| {
             [(-64, 384), (0, 128)].map(|(min_y, height)| Registry {
@@ -130,7 +130,7 @@ impl Registry {
                 placed: RwLock::default(),
             })
         });
-        &r[(dim != Dimension::Overworld) as usize]
+        &r[(dim != DimensionKind::Overworld) as usize]
     }
 
     pub fn configured(&self, name: &'static str) -> Arc<Feature> {

@@ -336,8 +336,8 @@ pub struct Heart {
 
 /// `Level.isMoonVisible`
 fn natural_night(g: &TenantInner, dim: Dimension) -> bool {
-    let t = g.meta.time_of_day.rem_euclid(24_000);
-    dim == Dimension::Overworld && (12_600..=23_400).contains(&t)
+    let t = g.day_time(dim).rem_euclid(24_000);
+    dim.is_overworld() && (12_600..=23_400).contains(&t)
 }
 
 fn has_logs(g: &mut TenantInner, dim: Dimension, pos: BlockPos, st: u16) -> bool {
@@ -447,12 +447,12 @@ impl TenantRuntime {
             }
         }
         if !bound {
-            let spawns = g.gamerules.get_bool(crate::vanilla::gamerules::rule::DO_MOB_SPAWNING);
+            let spawns = g.rules(dim).get_bool(crate::vanilla::gamerules::rule::DO_MOB_SPAWNING);
             let near = |p: &crate::tenant::ConnectedPlayer| {
                 let d = (p.x - pos.x as f64).powi(2) + (p.y - pos.y as f64).powi(2) + (p.z - pos.z as f64).powi(2);
                 p.dimension == dim && p.gamemode != 3 && d < 32.0 * 32.0
             };
-            if to == "awake" && g.settings.difficulty != 0 && spawns && g.players.values().any(near) {
+            if to == "awake" && g.difficulty(dim) != 0 && spawns && g.players.values().any(near) {
                 self.wake_protector(g, dim, pos);
             }
         } else if let Some(i) = who {
@@ -469,7 +469,7 @@ impl TenantRuntime {
         let Some(kind) = atomic_data::entity_id_by_name("creaking") else { return };
         for _ in 0..5 {
             let (x, z) = (pos.x + r.int(33) - 16, pos.z + r.int(33) - 16);
-            if !g.state.in_border(BlockPos::new(x, pos.y + 8, z)) {
+            if !g.in_border(dim, BlockPos::new(x, pos.y + 8, z)) {
                 continue;
             }
             let w = g.world_for_mut(dim);

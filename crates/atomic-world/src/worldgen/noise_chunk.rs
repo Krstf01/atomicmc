@@ -7,7 +7,7 @@ use super::noise::{clamped_map, lerp, lerp2, map};
 use super::proto::Proto;
 use super::random::{LegacyRandom, PositionalRandom, RandomSource, Xoroshiro};
 use super::surface::SurfaceSystem;
-use crate::Dimension;
+use crate::DimensionKind;
 use atomic_protocol::types::BlockPos;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -19,7 +19,7 @@ pub const AIR: u16 = 0;
 
 /// `NoiseGeneratorSettings` + `RandomState` of one dimension and seed.
 pub struct NoiseState {
-    pub dim: Dimension,
+    pub dim: DimensionKind,
     pub seed: i64,
     pub zoom_seed: i64,
     pub graph: Graph,
@@ -90,16 +90,16 @@ struct Veins {
 }
 
 impl NoiseState {
-    pub fn new(dim: Dimension, seed: i64) -> Self {
+    pub fn new(dim: DimensionKind, seed: i64) -> Self {
         let (settings, biomes) = match dim {
-            Dimension::Overworld => ("overworld", BiomeSource::MultiNoise(ParameterList::overworld())),
-            Dimension::TheNether => ("nether", BiomeSource::MultiNoise(ParameterList::nether())),
-            Dimension::TheEnd => ("end", BiomeSource::End),
+            DimensionKind::Overworld => ("overworld", BiomeSource::MultiNoise(ParameterList::overworld())),
+            DimensionKind::TheNether => ("nether", BiomeSource::MultiNoise(ParameterList::nether())),
+            DimensionKind::TheEnd => ("end", BiomeSource::End),
         };
         Self::with_settings(dim, seed, settings, biomes)
     }
 
-    pub fn with_settings(dim: Dimension, seed: i64, settings: &str, biomes: BiomeSource) -> Self {
+    pub fn with_settings(dim: DimensionKind, seed: i64, settings: &str, biomes: BiomeSource) -> Self {
         let s = data::require(&format!("worldgen/noise_settings/{settings}"));
         let legacy = s["legacy_random_source"].as_bool().unwrap_or(false);
         let random =

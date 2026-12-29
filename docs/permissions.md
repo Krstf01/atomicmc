@@ -29,6 +29,9 @@ Everybody has the rank `default`. It allows the commands everybody has in vanill
 | `atomicmc.permissions.manage` | Changing ranks and permissions, if it is granted for the whole Network |
 | `atomicmc.plugins.manage` | `/plugins` and `/plugins reload` |
 | `atomicmc.network.manage` | [`/network reload`](reload.md) |
+| `atomicmc.worlds.manage` | Everything with [`/world`](worlds.md) |
+| `atomicmc.worlds.tp.<world>` | Going to a World with `/world tp` |
+| `atomicmc.spawn.manage` | `/setspawn` and `/unsetspawn` |
 
 Plugins add their own. Tab completes all that are known. `minecraft.command.*` stands for everything that begins like that, and `*` for everything.
 

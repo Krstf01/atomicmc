@@ -1,0 +1,565 @@
+"""Worlds of an Instance, its spawn, and the looks of chat and tab. Does not read or write Paper goldens."""
+
+import gzip
+import itertools
+import shutil
+import struct
+import threading
+import time
+import tomllib
+import unittest
+
+import test_layout as layout
+from harness import mc_protocol as mc
+
+ADMIN = layout.ADMIN
+
+
+class Client(layout.Client):
+    tab = None
+    difficulty = None
+
+    def _handle_play_packet(self, packet, payload):
+        if not self.configuring:
+            if packet == 0x73:  # Set Tab List Header And Footer (Play CB)
+                r = mc.PacketReader(payload)
+                self.tab = tuple(mc.nbt_text_to_plain(r.read_nbt()) for _ in range(2))
+            if packet == 0x0A:  # Change Difficulty (Play CB)
+                self.difficulty = payload[0]
+        before = self.dimension
+        super()._handle_play_packet(packet, payload)
+        if packet == mc.CB_RESPAWN and self.dimension != before:
+            # Another level for the client: nothing of the old one is left.
+            self.chunks.clear()
+            self.blocks_seen.clear()
+            self.entities.clear()
+
+
+layout.Client = Client
+
+
+def nbt(value, name=None):
+    """Binary NBT of plain values: `(kind, value)` for numbers and arrays."""
+    if isinstance(value, dict):
+        body = b"".join(nbt(v, k) for k, v in value.items()) + b"\0"
+        kind = 10
+    elif isinstance(value, str):
+        raw = value.encode()
+        kind, body = 8, struct.pack(">H", len(raw)) + raw
+    elif isinstance(value, list):
+        parts = [nbt(v) for v in value]
+        inner = parts[0][0] if parts else 0
+        kind, body = 9, bytes([inner]) + struct.pack(">i", len(parts)) + b"".join(p[1] for p in parts)
+    else:
+        kind, raw = value
+        forms = {"b": (1, ">b"), "s": (2, ">h"), "i": (3, ">i"), "l": (4, ">q"), "f": (5, ">f"), "d": (6, ">d")}
+        if kind == "bytes":
+            kind, body = 7, struct.pack(">i", len(raw)) + bytes(raw)
+        elif kind == "ints":
+            kind, body = 11, struct.pack(f">i{len(raw)}i", len(raw), *raw)
+        else:
+            kind, body = forms[kind][0], struct.pack(forms[kind][1], raw)
+    if name is None:
+        return kind, body
+    raw = name.encode()
+    return bytes([kind]) + struct.pack(">H", len(raw)) + raw + body
+
+
+class WorldsTest(layout.ServerTest):
+    def begin(self, extra="", gameplay=""):
+        """A flat, peaceful server with an admin."""
+        (self.root / "server.toml").write_text(
+            f'online_mode = false\n{extra}\n[gameplay]\nlevel_type = "flat"\ndifficulty = "easy"\nspawn_monsters = false\n{gameplay}', encoding="utf-8")
+        self.start()
+        self.console(f"op {ADMIN}", ADMIN)
+        return self.connect()
+
+    def config(self, name):
+        return tomllib.loads((self.root / f"worlds/{name}/world.toml").read_text(encoding="utf-8"))
+
+    def make(self, line, name):
+        return self.console(line, f"{name} is ready")
+
+    def go(self, client, world, dimension=None):
+        client.send_command(f"world tp {world}")
+        dimension = dimension or ("minecraft:overworld" if world == "survival" else f"atomicmc:{world}")
+        self.wait(client, lambda c: c.dimension == dimension and len(c.chunks) >= 9, f"In {world}")
+        client.drain(0.3)
+
+    def block(self, client, x, y, z, name):
+        self.wait(client, lambda c: (c.get_block_from_chunks(x, y, z) or "").split("[")[0] == f"minecraft:{name}", f"{name} at {x} {y} {z}")
+
+    def test_a_world_keeps_what_happens_in_it(self):
+        admin = self.begin()
+        self.make("world create farms flat 42", "farms")
+        self.assertEqual(self.config("farms"), {"type": "flat", "seed": 42})
+        self.console("world create farms", "There is a World farms already")
+        self.console("world create Farms", "cannot be the name of a World")
+        self.console("world create survival", "already")
+        self.go(admin, "farms")
+        self.block(admin, 0, -61, 0, "grass_block")
+        admin.send_command("setblock 3 -60 3 diamond_block")
+        self.block(admin, 3, -60, 3, "diamond_block")
+        self.command(admin, 'setblock 4 -60 3 chest{Items:[{Slot:2b,id:"minecraft:apple",count:7}]}', "commands.setblock.success")
+        self.command(admin, 'summon pig 5 -60 5 {Tags:["mine"],NoAI:1b}', "commands.summon.success")
+        self.command(admin, "time set 6000", "commands.time.set")
+        self.command(admin, "give @s emerald 3", "commands.give.success")
+        # Only here
+        self.command(admin, "execute in minecraft:overworld run setblock 3 -60 3 gold_block", "commands.setblock.success")
+        self.command(admin, "execute in atomicmc:farms if block 3 -60 3 diamond_block", "commands.execute.conditional.pass")
+        self.command(admin, "execute in atomicmc:nowhere run seed", "argument.dimension.invalid")
+        self.command(admin, "seed", "42")
+        self.go(admin, "survival")
+        self.block(admin, 3, -60, 3, "gold_block")
+        self.assertTrue(admin.has_item("emerald"))
+        self.command(admin, "execute if entity @e[tag=mine,distance=..100]", "commands.execute.conditional.fail")
+        self.command(admin, "world list", "farms: flat, nobody is there")
+        # Its other dimensions are its own, too.
+        self.command(admin, "execute in atomicmc:farms/the_nether run forceload add 0 0", "commands.forceload.added.single")
+        self.command(admin, "execute in atomicmc:farms/the_nether run setblock 0 100 0 glowstone", "commands.setblock.success")
+        self.go(admin, "farms")
+        self.command(admin, "tp @s 8.5 -60 8.5", "commands.teleport.success")
+        for _ in range(2):
+            self.stop()
+            self.start()
+            admin = self.connect()
+            # Where somebody was in it is remembered as well.
+            self.wait(admin, lambda c: c.dimension == "atomicmc:farms", "Still in farms")
+            self.assertAlmostEqual(admin.pos[0], 8.5, places=1)
+            self.block(admin, 3, -60, 3, "diamond_block")
+            self.command(admin, "data get block 4 -60 3 Items", "count: 7")
+            self.command(admin, "execute if entity @e[tag=mine]", "commands.execute.conditional.pass")
+            self.command(admin, "execute in atomicmc:farms/the_nether if block 0 100 0 glowstone", "commands.execute.conditional.pass")
+            admin.clear_capture()
+            admin.send_command("time query daytime")
+            self.wait(admin, lambda c: any("commands.time.query" in m for m in c.chat_log), "Time")
+            self.assertLess(int(admin.chat_log[-1].split("(")[1].split(")")[0]), 9000)
+
+    def test_what_is_different_in_a_world(self):
+        admin = self.begin()
+        self.make("world create arena empty", "arena")
+        other = self.connect("Other")
+        self.command(admin, "world set arena difficulty hard", "difficulty is hard in arena now")
+        self.command(admin, "world set arena pvp false", "pvp is false in arena now")
+        self.command(admin, "world set arena view_distance 2", "view_distance is 2 in arena now")
+        self.command(admin, "world set arena view_distance 99", "from 2 to 32")
+        self.command(admin, "world gamerule arena keepInventory true", "keepInventory is true in arena now")
+        self.command(admin, "world gamerule arena doDaylightCycle false", "is false in arena")
+        self.command(admin, "world gamerule arena randomTickSpeed", "randomTickSpeed is 3 in arena, as in the whole Instance")
+        self.command(admin, "world set survival pvp false", "Change it in")
+        self.assertEqual(self.config("arena")["settings"], {"difficulty": "hard", "pvp": False, "view_distance": 2})
+        self.assertEqual(self.config("arena")["gamerules"], {"keepInventory": True, "doDaylightCycle": False})
+        self.assertEqual(admin.difficulty, 1)
+        for client in (admin, other):
+            self.go(client, "arena") if client is admin else self.command(admin, "world tp arena Other", "Other is in arena now")
+        self.wait(other, lambda c: c.dimension == "atomicmc:arena", "Sent there")
+        self.block(admin, 2, 63, -2, "stone")
+        self.block(admin, 3, 63, 0, "air")
+        self.assertEqual((admin.pos[0], admin.pos[1]), (0.5, 64.0))
+        self.wait(admin, lambda c: c.difficulty == 3, "Hard")
+        self.wait(admin, lambda c: len(c.chunks) == 25, "View distance 2")
+        # Vanilla commands are about the World one is in.
+        self.command(admin, "gamerule keepInventory", "keepInventory, true")
+        self.command(admin, "gamerule fallDamage false", "commands.gamerule.set")
+        self.command(admin, "difficulty normal", "commands.difficulty.success")
+        self.assertEqual(self.config("arena")["gamerules"]["fallDamage"], False)
+        self.assertEqual(self.config("arena")["settings"]["difficulty"], "normal")
+        # Nobody hurts anybody here, and who dies keeps everything and comes back here.
+        self.command(admin, "give Other diamond 4", "commands.give.success")
+        other.drain(0.3)
+        before = other.health
+        admin.send_interact(other.entity_id, 1)
+        other.drain(0.5)
+        self.assertEqual(other.health, before)
+        self.command(admin, "kill Other", "commands.kill.success")
+        self.wait(other, lambda c: c.health <= 0, "Dead")
+        other.send_client_command(0)
+        self.wait(other, lambda c: c.health > 0 and c.dimension == "atomicmc:arena", "Back in the arena")
+        self.assertTrue(other.has_item("diamond"))
+        self.go(admin, "survival")
+        self.command(admin, "gamerule keepInventory", "keepInventory, false")
+        self.command(admin, "difficulty", "options.difficulty.easy")
+        # What the Instance has counts wherever there is nothing else.
+        self.command(admin, "gamerule doMobLoot false", "commands.gamerule.set")
+        self.command(admin, "world gamerule arena doMobLoot", "is false in arena, as in the whole Instance")
+        self.command(admin, "world unset arena keepInventory", "arena has the keepInventory of the Instance now")
+        self.assertNotIn("keepInventory", self.config("arena")["gamerules"])
+        self.command(admin, "world info arena", "fallDamage false")
+
+        # By hand
+        path = self.root / "worlds/arena/world.toml"
+        path.write_text(path.read_text(encoding="utf-8").replace("pvp = false", "pvp = true # finally"), encoding="utf-8")
+        shutil.copytree(self.root / "worlds/arena", self.root / "worlds/second")
+        said = self.console("network reload --preview", "This was a preview")
+        self.assertIn("World arena: pvp false → true", said)
+        self.assertIn("New World second", said)
+        self.console("network reload", "New World second")
+        admin.send_interact(other.entity_id, 1)
+        self.command(admin, "world info arena", "pvp true")
+        self.go(admin, "second")
+        self.block(admin, 0, 63, 0, "stone")
+        shutil.move(self.root / "worlds/second", self.root / "second")
+        self.console("network reload", "Removed World second")
+        self.wait(admin, lambda c: c.dimension == "minecraft:overworld", "Sent out")
+        self.assertFalse((self.root / "worlds/second").exists())
+        path.write_text(path.read_text(encoding="utf-8") + "\nblue = 1\n", encoding="utf-8")
+        said = self.console("network reload", "Nothing changed")
+        self.assertIn("world.toml", said)
+
+    def test_damage_rules_are_those_of_the_world(self):
+        admin = self.begin()
+        self.make("world create farms flat", "farms")
+        self.command(admin, "world gamerule farms fallDamage false", "fallDamage")
+
+        def hurts():
+            admin.clear_capture()
+            admin.send_command(f"damage {ADMIN} 1 minecraft:fall")
+            self.wait(admin, lambda c: any("commands.damage" in m for m in c.chat_log), "Damage")
+            return any("commands.damage.success" in m for m in admin.chat_log)
+
+        self.assertTrue(hurts())
+        self.go(admin, "farms")
+        self.assertFalse(hurts())
+
+    def test_clones_resets_and_goes_away(self):
+        admin = self.begin()
+        admin.send_command("setblock 2 -60 2 gold_block")
+        self.block(admin, 2, -60, 2, "gold_block")
+        self.make("world clone survival copy", "copy")
+        self.go(admin, "copy")
+        self.block(admin, 2, -60, 2, "gold_block")
+        admin.send_command("setblock 2 -60 2 iron_block")
+        self.block(admin, 2, -60, 2, "iron_block")
+        self.make("world clone copy again", "again")
+        self.go(admin, "again")
+        self.block(admin, 2, -60, 2, "iron_block")
+        self.command(admin, "world reset again", "again is as new")
+        self.wait(admin, lambda c: c.dimension == "minecraft:overworld", "Sent out by the reset")
+        self.block(admin, 2, -60, 2, "gold_block")
+        self.go(admin, "again")
+        self.block(admin, 2, -60, 2, "air")
+        self.command(admin, "world unload again", "again is closed")
+        self.wait(admin, lambda c: c.dimension == "minecraft:overworld", "Sent out")
+        self.command(admin, "world tp again", "again is not loaded")
+        self.assertFalse(self.config("again")["loaded"])
+        self.command(admin, "world list", "again: not loaded")
+        self.command(admin, "world load again", "again is open")
+        self.go(admin, "again")
+        # Somebody whose World goes away while they are not there starts at the spawn.
+        self.leave(admin)
+        self.console("world delete again", "again is gone")
+        self.assertFalse((self.root / "worlds/again").exists())
+        kept = list((self.root / "state/removed/worlds/standalone").iterdir())
+        self.assertEqual([p.name.split("-")[0] for p in kept], ["again", "again"])
+        admin = self.connect()
+        self.assertEqual(admin.dimension, "minecraft:overworld")
+        self.console("world delete survival", "survival is the first World")
+        self.make("world create again flat", "again")
+        self.go(admin, "again")
+        self.block(admin, 2, -60, 2, "air")
+
+    def test_a_building_and_a_vanilla_world(self):
+        # A platform with a chest and a sign, and a pillar in the middle nobody can stand in
+        palette = {"minecraft:air": ("i", 0), "minecraft:oak_planks": ("i", 1), "minecraft:chest[facing=south,type=single,waterlogged=false]": ("i", 2),
+                   "minecraft:lava[level=0]": ("i", 3), "future:block": ("i", 4)}
+        width, height, length = 21, 4, 21
+        data = [0] * (width * height * length)
+        for z in range(length):
+            for x in range(width):
+                data[z * width + x] = 1
+        at = lambda x, y, z: (y * length + z) * width + x
+        data[at(10, 1, 10)] = 3
+        data[at(3, 1, 4)] = 2
+        data[at(5, 1, 5)] = 4
+        schem = {"Schematic": {
+            "Version": ("i", 3), "DataVersion": ("i", 4440), "Width": ("s", width), "Height": ("s", height), "Length": ("s", length),
+            "Blocks": {"Palette": palette, "Data": ("bytes", data),
+                       "BlockEntities": [{"Id": "minecraft:chest", "Pos": ("ints", [3, 1, 4]), "Data": {
+                           "Items": [{"Slot": ("b", 0), "id": "minecraft:diamond", "count": ("i", 9)}]}}]},
+            "Entities": [{"Id": "minecraft:cow", "Pos": [("d", 8.5), ("d", 1.0), ("d", 8.5)], "Data": {"Tags": ["mine"], "NoAI": ("b", 1)}}]}}
+        (self.root / "schematics/lobbies").mkdir(parents=True)
+        (self.root / "schematics/lobbies/small one.schem").write_bytes(gzip.compress(nbt(schem, "")))
+        (self.root / "schematics/broken.schem").write_bytes(b"\x1f\x8bno")
+        admin = self.begin()
+        said = self.make("world schematic lobby lobbies/small one.schem", "lobby")
+        self.assertIn("21 x 4 x 21 blocks, 1 entities", said)
+        self.assertIn("future:block (1)", said)
+        self.console("world schematic other broken.schem", "There is no World other, because this went wrong: broken.schem: it is")
+        self.console("world schematic other ../server.toml", "is not in schematics/")
+        self.console("world schematic other nothing.schem", "There is no nothing.schem")
+        self.assertFalse((self.root / "worlds/other").exists())
+        self.assertEqual(self.config("lobby")["made_from"], "lobbies/small one.schem")
+        self.go(admin, "lobby")
+        # Next to the lava in the middle, on the planks
+        self.assertEqual(admin.pos[1], 65.0)
+        self.assertLessEqual(max(abs(admin.pos[0] - 0.5), abs(admin.pos[2] - 0.5)), 1.0)
+        self.assertNotEqual((admin.pos[0], admin.pos[2]), (0.5, 0.5))
+        self.block(admin, 0, 65, 0, "lava")
+        self.block(admin, -10, 64, -10, "oak_planks")
+        self.block(admin, 11, 64, 0, "air")
+        self.command(admin, "data get block -7 65 -6 Items", "count: 9")
+        self.command(admin, "execute if entity @e[tag=mine]", "commands.execute.conditional.pass")
+        admin.send_command("setblock 0 66 0 bedrock")
+        self.block(admin, 0, 66, 0, "bedrock")
+        self.command(admin, "data merge block -7 65 -6 {Items:[]}", "commands.data.block.modified")
+        self.command(admin, "world setspawn", "comes in at")
+        self.command(admin, "world reset lobby", "lobby is as new")
+        self.wait(admin, lambda c: c.dimension == "minecraft:overworld", "Sent out")
+        self.go(admin, "lobby")
+        self.block(admin, 0, 66, 0, "air")
+        self.command(admin, "data get block -7 65 -6 Items", "count: 9")
+        self.command(admin, "execute if entity @e[tag=mine]", "commands.execute.conditional.pass")
+
+        # What the server exports itself is a World of vanilla.
+        self.go(admin, "survival")
+        self.command(admin, 'setblock 1 -60 1 barrel{Items:[{Slot:1b,id:"minecraft:gold_ingot",count:3}]}', "commands.setblock.success")
+        self.command(admin, 'summon sheep 2 -60 2 {Tags:["vanilla"],NoAI:1b,Color:14b}', "commands.summon.success")
+        self.console("save-all", "Saved the game")
+        exported = self.root / "worlds/survival/tenants/standalone/world"
+        (self.root / "imports").mkdir(exist_ok=True)
+        shutil.copytree(exported, self.root / "imports/old")
+        level = {"Data": {"SpawnX": ("i", 4), "SpawnY": ("i", -60), "SpawnZ": ("i", 5), "DayTime": ("l", 18000),
+                          "GameRules": {"doDaylightCycle": "false", "keepInventory": "false"},
+                          "WorldGenSettings": {"seed": ("l", 1234567890123), "dimensions": {"minecraft:overworld": {"generator": {
+                              "type": "minecraft:flat", "settings": {"layers": [
+                                  {"block": "minecraft:bedrock", "height": ("i", 1)}, {"block": "minecraft:dirt", "height": ("i", 2)},
+                                  {"block": "minecraft:grass_block", "height": ("i", 1)}]}}}}}}}
+        (self.root / "imports/old/level.dat").write_bytes(gzip.compress(nbt(level, "")))
+        said = self.make("world import museum old", "museum")
+        self.assertIn("overworld: ", said)
+        config = self.config("museum")
+        self.assertEqual((config["type"], config["seed"], config["gamerules"]), ("flat", 1234567890123, {"doDaylightCycle": False}))
+        self.go(admin, "museum")
+        self.assertEqual(admin.pos, (4.5, -60.0, 5.5))
+        self.block(admin, 1, -60, 1, "barrel")
+        self.block(admin, 40, -61, 40, "grass_block")
+        self.command(admin, "data get block 1 -60 1 Items", "gold_ingot")
+        self.command(admin, "data get entity @e[tag=vanilla,limit=1] Color", "14b")
+        self.command(admin, "time query daytime", "18000")
+        self.console("world import again nowhere", "There is no nowhere")
+
+    def test_the_spawn_of_the_instance(self):
+        admin = self.begin(gameplay='motd = "Hi" # there\n')
+        self.make("world create lobby empty", "lobby")
+        newcomer = self.connect("First")
+        self.assertEqual(newcomer.dimension, "minecraft:overworld")
+        self.go(admin, "lobby")
+        admin.send_move(1.5, 64.0, -1.25, 90.0, 10.0)
+        admin.drain(0.4)
+        self.command(admin, "setspawn", "The spawn is at 1.5 64 -1.25 in lobby now")
+        path = self.root / "server.toml"
+        deadline = time.monotonic() + 5
+        while "spawn = {" not in path.read_text(encoding="utf-8") and time.monotonic() < deadline:
+            time.sleep(0.05)
+        text = path.read_text(encoding="utf-8")
+        self.assertIn('motd = "Hi" # there', text)
+        self.assertEqual(tomllib.loads(text)["gameplay"]["spawn"], {"world": "lobby", "x": 1.5, "y": 64.0, "z": -1.25, "yaw": 90.0, "pitch": 10.0})
+        second = self.connect("Second")
+        self.assertEqual((second.dimension, second.pos, second.yaw), ("atomicmc:lobby", (1.5, 64.0, -1.25), 90.0))
+        # Who was here before stays where they were.
+        self.leave(newcomer)
+        newcomer = self.connect("First")
+        self.assertEqual(newcomer.dimension, "minecraft:overworld")
+        # Without a bed, the dead come back there.
+        self.command(admin, "kill First", "commands.kill.success")
+        self.wait(newcomer, lambda c: c.health <= 0, "Dead")
+        newcomer.send_client_command(0)
+        self.wait(newcomer, lambda c: c.health > 0 and c.dimension == "atomicmc:lobby", "Back at the spawn")
+        self.leave(newcomer)
+
+        path.write_text(path.read_text(encoding="utf-8").replace("[gameplay]", "[gameplay]\nalways_spawn_on_join = true"), encoding="utf-8")
+        self.console("network reload", "always_spawn_on_join off → on")
+        self.console("world tp survival Second", "Second is in survival now")
+        self.wait(second, lambda c: c.dimension == "minecraft:overworld", "In survival")
+        self.leave(second)
+        second = self.connect("Second")
+        self.assertEqual((second.dimension, second.pos), ("atomicmc:lobby", (1.5, 64.0, -1.25)))
+        self.stop()
+        self.start()
+        admin = self.connect()
+        self.assertEqual(admin.dimension, "atomicmc:lobby")
+        self.command(admin, "unsetspawn", "The Instance has no spawn any more")
+        self.command(admin, "unsetspawn", "There is no spawn to take away")
+        third = self.connect("Third")
+        self.assertEqual(third.dimension, "minecraft:overworld")
+        self.command(third, "setspawn", "command.unknown.command")
+        self.command(third, "world tp lobby", "command.unknown.command")
+        self.console("perm user allow Third atomicmc.worlds.tp.lobby", "Third")
+        self.go(third, "lobby")
+        self.command(third, "world tp survival", "There is no World survival")
+        self.command(third, "world create mine", "Expected list|info|tp")
+        self.leave(*self.clients)
+        self.wait_until_asleep()
+        self.assertNotIn("spawn", tomllib.loads(path.read_text(encoding="utf-8"))["gameplay"])
+        path.write_text(path.read_text(encoding="utf-8").replace("[gameplay]", '[gameplay]\nspawn = { world = "lobby", x = 1, y = 2 }'), encoding="utf-8")
+        self.console("network reload", "Nothing changed")
+
+    def test_chat_and_tab(self):
+        admin = self.begin()
+        friend = self.connect("Friend")
+        friend.send_chat("hello &cyou")
+        self.wait(admin, lambda c: "Friend: hello &cyou" in c.chat_log, "The format there is without a setting")
+        self.assertIsNone(admin.tab)
+        self.console("rank create vip", "vip")
+        self.console('rank prefix set vip "&6[VIP] "', "vip")
+        self.console("rank grant Friend vip", "vip")
+        path = self.root / "server.toml"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text + '''
+chat_format = "&7{WORLD} &r{PREFIX}{NAME}{SUFFIX} &8> &f{MESSAGE}"
+tab_format_top = """
+&b&lMy Server
+{ONLINE} of {MAX_PLAYERS} are here
+"""
+tab_format_bottom = "You are {NAME} ({RANK}) in {WORLD}"
+''', encoding="utf-8")
+        self.console("network reload", "chat_format")
+        self.wait(friend, lambda c: c.tab == ("My Server\n2 of 20 are here", "You are Friend (vip) in survival"), "Tab")
+        friend.send_chat("{NAME} &a")
+        self.wait(admin, lambda c: "survival [VIP] Friend > {NAME} &a" in c.chat_log, "Chat")
+        self.make("world create lobby empty", "lobby")
+        self.console("world tp lobby Friend", "Friend is in lobby now")
+        self.wait(friend, lambda c: c.tab and c.tab[1].endswith("in lobby"), "Tab follows")
+        self.leave(admin)
+        self.wait(friend, lambda c: c.tab[0].endswith("1 of 20 are here"), "Tab counts")
+
+        path.write_text(path.read_text(encoding="utf-8").replace("{MESSAGE}", "{MESAGE}"), encoding="utf-8")
+        said = self.console("network reload", "Nothing changed")
+        self.assertIn("server.toml: chat_format needs {MESSAGE}", said)
+        path.write_text(text + 'chat_format = "<{PREFIX}{NAME}{SUFFIX}> {MESSAGE}"\n', encoding="utf-8")
+        self.console("network reload", "chat_format")
+        self.wait(friend, lambda c: c.tab == ("", ""), "Tab is empty again")
+        friend.send_chat("vanilla")
+        self.wait(friend, lambda c: any(m.startswith("[") and "vanilla" in m for m in c.chat_log), "A real chat message")
+
+    def test_portals_stay_in_their_world(self):
+        admin = self.begin(gameplay='gamemode = "creative"\n')
+        self.make("world create farms empty", "farms")
+        self.go(admin, "farms")
+        for line in ("fill 10 63 10 13 67 10 obsidian", "fill 11 64 10 12 66 10 nether_portal[axis=x]"):
+            self.command(admin, line, "commands.fill.success")
+        admin.send_command("tp @s 12 64 10.5")
+        self.wait(admin, lambda c: c.dimension == "atomicmc:farms/the_nether", "Through the portal")
+        self.wait(admin, lambda c: len(c.chunks) >= 9, "Terrain of its Nether")
+        self.command(admin, "world list", "farms: empty, 1 player")
+        self.go(admin, "farms")
+        self.command(admin, "world set farms allow_nether false", "allow_nether is false in farms now")
+        admin.send_command("tp @s 12 64 10.5")
+        admin.drain(1.5)
+        self.assertEqual(admin.dimension, "atomicmc:farms")
+        self.command(admin, "tp @s 0.5 64 0.5", "commands.teleport.success")
+        # As in vanilla, whoever just left a portal has to stay out of the next one for a moment.
+        admin.drain(1)
+        admin.send_command("setblock 0 64 0 end_portal")
+        self.wait(admin, lambda c: c.dimension == "atomicmc:farms/the_end", "Into its End")
+        self.command(admin, "execute in minecraft:the_end run forceload query", "(minecraft:the_end)")
+        self.go(admin, "survival")
+
+    def test_an_instance_without_terrain(self):
+        (self.root / "server.toml").write_text('[gameplay]\nlevel_type = "empty"\n', encoding="utf-8")
+        self.start()
+        for name in ("One", "Two", "Three"):
+            player = self.connect(name)
+            player.drain(0.5)
+            self.assertEqual(player.pos[1], 64.0)
+            self.assertLessEqual(max(abs(player.pos[0] - 0.5), abs(player.pos[2] - 0.5)), 2.0)
+        self.block(player, 0, 63, 0, "stone")
+        self.block(player, 5, 63, 5, "air")
+
+    def test_worlds_come_and_go_while_players_hop(self):
+        """Nobody gets stuck, and nobody loses anything."""
+        admin = self.begin()
+        names = [f"Hopper{i}" for i in range(4)]
+        hoppers = [self.connect(name) for name in names]
+        self.console("perm rank allow default atomicmc.worlds.tp.*", "default")
+        for i, name in enumerate(names):
+            self.command(admin, f"give {name} diamond {i + 1}", "commands.give.success")
+        self.make("world create stay flat", "stay")
+        done, problems = threading.Event(), []
+
+        def hop(client, places):
+            try:
+                while not done.is_set():
+                    client.send_command(f"world tp {next(places)}")
+                    client.drain(0.1)
+            except Exception as error:  # Reported by the test itself.
+                problems.append(f"{client.username}: {error!r}")
+
+        places = ["survival", "stay", "comes", "copy"]
+        threads = [threading.Thread(target=hop, args=(c, itertools.cycle(places[i:] + places[:i]))) for i, c in enumerate(hoppers)]
+        for thread in threads:
+            thread.start()
+        try:
+            for _ in range(8):
+                self.make("world create comes empty", "comes")
+                self.make("world clone stay copy", "copy")
+                time.sleep(0.2)
+                self.console("world reset comes", "comes is as new")
+                self.console("world unload copy", "copy is closed")
+                self.console("world load copy", "copy is open")
+                self.console("network reload", "Nothing has changed in the files")
+                self.console("world delete comes", "comes is gone")
+                self.console("world delete copy", "copy is gone")
+        finally:
+            done.set()
+            for thread in threads:
+                thread.join(20)
+        self.assertFalse(problems)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(sorted(p.name for p in (self.root / "worlds").iterdir()), ["stay", "survival"])
+        for i, client in enumerate(hoppers):
+            client.drain(0.5)
+            self.assertFalse(client._closed)
+            self.assertIn(client.dimension, ("minecraft:overworld", "atomicmc:stay"))
+            self.wait(client, lambda c: any(s and s["count"] == i + 1 for s in c.player_inventory), "Diamonds are still there")
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        self.assertNotIn("ERROR", log)
+        self.assertNotIn("panicked", log)
+
+    def test_every_instance_has_its_own(self):
+        self.install_network(survival="", lobby="")
+        self.start()
+        self.console("world create farms flat", "Say which Instance")
+        self.console("world create farms flat --instance nowhere/main", "There is no Instance nowhere/main")
+        self.make("world create farms flat 1 --instance survival/main", "farms")
+        self.make("world create farms empty 2 --instance lobby/main", "farms")
+        self.assertTrue((self.root / "services/lobby/instances/main/worlds/farms/world.toml").is_file())
+        self.console("world set farms pvp false --instance lobby/main", "pvp is false in farms now")
+        self.wait_until_asleep()
+        self.console(f"op {ADMIN}", ADMIN)
+        admin = self.connect()
+        self.go(admin, "farms")
+        self.block(admin, 0, -61, 0, "grass_block")
+        admin.send_command("setblock 1 -60 1 gold_block")
+        self.block(admin, 1, -60, 1, "gold_block")
+        self.switch(admin, "instance lobby", "lobby/main")
+        self.assertEqual(admin.dimension, "minecraft:overworld")
+        self.go(admin, "farms")
+        self.block(admin, 0, 63, 0, "stone")
+        # Everybody finds what they left, also when the Instance moves.
+        (self.root / "services/survival").rename(self.root / "services/smp")
+        network = self.root / "network.toml"
+        network.write_text(network.read_text(encoding="utf-8").replace('"survival"', '"smp"'), encoding="utf-8")
+        self.console("network reload", "survival/main is smp/main now")
+        self.switch(admin, "instance smp", "smp/main")
+        self.wait(admin, lambda c: c.dimension == "atomicmc:farms", "Still in farms")
+        self.block(admin, 1, -60, 1, "gold_block")
+        # Its folder is taken away while somebody builds in one of its Worlds.
+        admin.send_command("setblock 2 -60 1 iron_block")
+        self.block(admin, 2, -60, 1, "iron_block")
+        (self.root / "services/smp").rename(self.root / "away")
+        network.write_text(network.read_text(encoding="utf-8").replace('"smp"', '"lobby"'), encoding="utf-8")
+        self.console("network reload", "Removed Instance smp/main")
+        self.wait(admin, lambda c: any("Joined Instance lobby/main" in m for m in c.chat_log), "Sent to the lobby")
+        self.assertFalse((self.root / "services/smp").exists())
+        time.sleep(1)
+        (self.root / "away").rename(self.root / "services/smp")
+        self.console("network reload", "New Instance smp/main")
+        self.switch(admin, "instance smp", "smp/main")
+        self.wait(admin, lambda c: c.dimension == "atomicmc:farms", "Still in farms")
+        self.block(admin, 1, -60, 1, "gold_block")
+        self.block(admin, 2, -60, 1, "iron_block")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

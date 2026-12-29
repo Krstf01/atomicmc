@@ -179,7 +179,8 @@ impl TenantRuntime {
     /// The death screen and the message in chat.
     pub(crate) fn announce_death(&self, g: &mut TenantInner, eid: i32) {
         let comp = self.compression();
-        let shown = g.gamerules.get_bool(super::gamerules::rule::SHOW_DEATH_MESSAGES);
+        let dim = g.players.get(&eid).map_or(atomic_world::Dimension::OVERWORLD, |p| p.dimension);
+        let shown = g.rules(dim).get_bool(super::gamerules::rule::SHOW_DEATH_MESSAGES);
         let msg = death_message(g, eid);
         let Some(p) = g.players.get_mut(&eid) else { return };
         p.combat.clear();

@@ -3,7 +3,7 @@
 
 use atomic_world::worldgen::biome::biome_name;
 use atomic_world::worldgen::pipeline::{Generator, Stage};
-use atomic_world::Dimension;
+use atomic_world::DimensionKind;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -12,9 +12,9 @@ fn main() {
         let name = std::path::Path::new(&path).file_stem().unwrap().to_string_lossy().into_owned();
         let parts: Vec<&str> = name.split('_').collect();
         let dim = match parts[0] {
-            "overworld" => Dimension::Overworld,
-            "nether" => Dimension::TheNether,
-            _ => Dimension::TheEnd,
+            "overworld" => DimensionKind::Overworld,
+            "nether" => DimensionKind::TheNether,
+            _ => DimensionKind::TheEnd,
         };
         let seed: i64 = parts[1].parse().unwrap();
         let data = std::fs::read(&path).unwrap();

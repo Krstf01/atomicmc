@@ -1020,7 +1020,7 @@ pub fn stop(c: &mut Cx, h: &mut Habit) {
         Habit::Cuddle { owner, .. } => {
             lie(c, false);
             let rested = c.g.players.get(owner).is_some_and(|p| p.sleep.counter >= 100);
-            let t = c.g.meta.time_of_day.rem_euclid(24000);
+            let t = c.g.day_time(c.dim).rem_euclid(24000);
             // getTimeOfDay between 0.77 and 0.8
             if rested && (22800..23600).contains(&t) && c.rng().f32() < 0.7 {
                 morning_gift(c);

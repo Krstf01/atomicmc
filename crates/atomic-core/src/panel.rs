@@ -68,6 +68,9 @@ pub struct TenantSettings {
     pub spawn_monsters: bool,
     pub spawn_animals: bool,
     pub allow_nether: bool,
+    /// `/setspawn`, which has its place in the configuration of the Instance.
+    #[serde(skip)]
+    pub spawn: Option<crate::worlds::places::SpawnPlace>,
 }
 
 impl Default for TenantSettings {
@@ -87,6 +90,7 @@ impl Default for TenantSettings {
             spawn_monsters: true,
             spawn_animals: true,
             allow_nether: true,
+            spawn: None,
         }
     }
 }

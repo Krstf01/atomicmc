@@ -17,7 +17,7 @@ use atomic_world::worldgen::level::HeightmapKind;
 use atomic_world::worldgen::random::{slime_chunk_random, RandomSource, WorldgenRandom};
 use atomic_world::worldgen::structure::References;
 use atomic_world::worldgen::{biome, data};
-use atomic_world::{blocks, ChunkPos, Dimension};
+use atomic_world::{blocks, ChunkPos, Dimension, DimensionKind, World};
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
@@ -26,23 +26,35 @@ use uuid::Uuid;
 /// Chunks of a tenant that already got their structure mobs and animals, one bit each.
 #[derive(Debug, Default)]
 pub struct Populated {
-    regions: FxHashMap<(u8, i32, i32), Box<[u32; 32]>>,
+    regions: FxHashMap<(Dimension, i32, i32), Box<[u32; 32]>>,
     /// Whether mobs come with chunks, or only things.
     enabled: bool,
 }
 
 impl Populated {
     pub fn load(enabled: bool, saved: &[(u8, i32, i32, Vec<u32>)]) -> Self {
-        let regions = saved.iter().filter_map(|(d, x, z, b)| Some(((*d, *x, *z), Box::new(b.as_slice().try_into().ok()?)))).collect();
-        Populated { regions, enabled }
+        let mut p = Populated { regions: FxHashMap::default(), enabled };
+        p.add(World::FIRST, saved);
+        p
     }
 
-    pub fn save(&self) -> Vec<(u8, i32, i32, Vec<u32>)> {
-        self.regions.iter().map(|(k, b)| (k.0, k.1, k.2, b.to_vec())).collect()
+    pub fn add(&mut self, world: World, saved: &[(u8, i32, i32, Vec<u32>)]) {
+        let one = |(d, x, z, b): &(u8, i32, i32, Vec<u32>)| {
+            Some(((world.dimension(DimensionKind::from_u8(*d)), *x, *z), Box::new(b.as_slice().try_into().ok()?)))
+        };
+        self.regions.extend(saved.iter().filter_map(one));
+    }
+
+    pub fn save(&self, world: World) -> Vec<(u8, i32, i32, Vec<u32>)> {
+        self.regions.iter().filter(|(k, _)| k.0.world == world).map(|(k, b)| (k.0.kind as u8, k.1, k.2, b.to_vec())).collect()
+    }
+
+    pub fn forget(&mut self, world: World) {
+        self.regions.retain(|k, _| k.0.world != world);
     }
 
     pub fn has(&self, dim: Dimension, c: ChunkPos) -> bool {
-        self.regions.get(&(dim as u8, c.x >> 5, c.z >> 5)).is_some_and(|b| b[(c.z & 31) as usize] >> (c.x & 31) & 1 != 0)
+        self.regions.get(&(dim, c.x >> 5, c.z >> 5)).is_some_and(|b| b[(c.z & 31) as usize] >> (c.x & 31) & 1 != 0)
     }
 
     /// False when the chunk was there before.
@@ -50,12 +62,12 @@ impl Populated {
         if self.has(dim, c) {
             return false;
         }
-        self.regions.entry((dim as u8, c.x >> 5, c.z >> 5)).or_default()[(c.z & 31) as usize] |= 1 << (c.x & 31);
+        self.regions.entry((dim, c.x >> 5, c.z >> 5)).or_default()[(c.z & 31) as usize] |= 1 << (c.x & 31);
         true
     }
 
     fn remove(&mut self, dim: Dimension, c: ChunkPos) {
-        if let Some(b) = self.regions.get_mut(&(dim as u8, c.x >> 5, c.z >> 5)) {
+        if let Some(b) = self.regions.get_mut(&(dim, c.x >> 5, c.z >> 5)) {
             b[(c.z & 31) as usize] &= !(1 << (c.x & 31));
         }
     }
@@ -201,15 +213,15 @@ fn dark_enough(w: &TenantWorld, p: BlockPos, l: &Light, r: &mut Rng) -> bool {
     if sky as i32 > r.int(32) {
         return false;
     }
-    let limit = if w.dimension == Dimension::TheNether { 15 } else { 0 };
+    let limit = if w.dimension.is_nether() { 15 } else { 0 };
     if limit < 15 && block as i32 > limit {
         return false;
     }
     let b = if l.thunder { (sky as i32 - 10).max(block as i32) } else { (sky as i32 - l.dark).max(block as i32) };
-    b <= match w.dimension {
-        Dimension::TheNether => 7,
-        Dimension::TheEnd => 15,
-        Dimension::Overworld => r.int(8),
+    b <= match w.dimension.kind {
+        DimensionKind::TheNether => 7,
+        DimensionKind::TheEnd => 15,
+        DimensionKind::Overworld => r.int(8),
     }
 }
 
@@ -448,17 +460,17 @@ impl TenantRuntime {
             });
         }
         g.to_watchers(a, encode_entity_event(a, 18, self.compression()));
-        if g.gamerules.get_bool(rule::DO_MOB_LOOT) {
+        if g.rules(dim).get_bool(rule::DO_MOB_LOOT) {
             let xp = g.world_for_mut(dim).rand_int(7) as i32 + 1;
             self.award_xp_locked(g, dim, (p[0], p[1], p[2]), xp);
         }
         g.survival_dirty = true;
     }
 
-    pub(super) fn light(&self, g: &TenantInner) -> Light {
-        let dark = crate::tenant::sky_darken_and_angle(g).0;
-        let moon = (g.meta.time_of_day / 24_000).rem_euclid(8) as i32;
-        Light { dark: dark | moon << 8, thunder: g.thundering, difficulty: g.settings.difficulty, spawner: false }
+    pub(super) fn light(&self, g: &TenantInner, dim: Dimension) -> Light {
+        let dark = crate::tenant::sky_darken_and_angle(g, dim).0;
+        let moon = (g.day_time(dim) / 24_000).rem_euclid(8) as i32;
+        Light { dark: dark | moon << 8, thunder: g.thundering(dim), difficulty: g.difficulty(dim), spawner: false }
     }
 
     /// Whether a mob spawner may put a mob at `at`: room, light and what its data asks for.
@@ -468,9 +480,9 @@ impl TenantRuntime {
             return false;
         }
         let p = BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
-        let mut light = self.light(g);
+        let mut light = self.light(g, dim);
         light.spawner = true;
-        if dim != Dimension::Overworld {
+        if !dim.is_overworld() {
             light.dark &= !0xFF;
         }
         let mut r = Rng(g.meta.world_age as u64 ^ self.tenant_hash ^ (at[0].to_bits() ^ at[2].to_bits()));
@@ -503,19 +515,16 @@ impl TenantRuntime {
 
     /// `ServerChunkCache.tickChunks`: natural spawning around every player.
     pub(crate) fn tick_spawning(&self, g: &mut TenantInner, now: u64) {
-        if !g.gamerules.get_bool(rule::DO_MOB_SPAWNING) {
-            return;
-        }
-        let mut light = self.light(g);
-        let moon = light.dark >> 8;
         let mut r = Rng(now.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ self.tenant_hash);
-        for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+        for dim in g.dimensions() {
             let players: Vec<(f64, f64, f64)> =
                 g.players.values().filter(|p| p.dimension == dim && p.gamemode != 3).map(|p| (p.x, p.y, p.z)).collect();
-            if players.is_empty() {
+            if players.is_empty() || !g.rules(dim).get_bool(rule::DO_MOB_SPAWNING) {
                 continue;
             }
-            light.dark = if dim == Dimension::Overworld { light.dark & 0xFF } else { 0 } | moon << 8;
+            let mut light = self.light(g, dim);
+            let moon = light.dark >> 8;
+            light.dark = if dim.is_overworld() { light.dark & 0xFF } else { 0 } | moon << 8;
             // Per-player mob caps: what counts against a player is within their simulation distance.
             let near = |m: &WorldMob, p: &(f64, f64, f64)| (m.x - p.0).abs() <= 136.0 && (m.z - p.2).abs() <= 136.0;
             let mut count = vec![[0i32; 7]; players.len()];
@@ -526,7 +535,7 @@ impl TenantRuntime {
                     }
                 }
             }
-            let range = g.settings.view_distance.clamp(2, 8);
+            let range = g.view_distance(dim).clamp(2, 8);
             let mut chunks: Vec<ChunkPos> = Vec::new();
             for p in &players {
                 let c = ChunkPos::from_block(p.0.floor() as i32, p.2.floor() as i32);
@@ -548,7 +557,7 @@ impl TenantRuntime {
             let mut refs_cache: FxHashMap<(i32, i32), Arc<References>> = FxHashMap::default();
             for (ci, cat) in CATEGORIES.iter().enumerate() {
                 let hostile = ci == 0;
-                let allowed = if hostile { g.settings.spawn_monsters && light.difficulty > 0 } else { g.settings.spawn_animals };
+                let allowed = if hostile { g.monsters_spawn(dim) && light.difficulty > 0 } else { g.animals_spawn(dim) };
                 if !allowed || now % cat.3 != 0 {
                     continue;
                 }
@@ -603,7 +612,7 @@ impl TenantRuntime {
         if y < dim.min_y() + 1 || is_conductor(w.get_block(BlockPos::new(x, y, z))) {
             return 0;
         }
-        let spawn = g.spawn_point();
+        let spawn = g.spawn_point(dim);
         let mut made = 0;
         for _ in 0..3 {
             let (mut px, mut pz) = (x, z);
@@ -622,7 +631,7 @@ impl TenantRuntime {
                     .iter()
                     .map(|p| (p.0 - at[0]).powi(2) + (p.1 - at[1]).powi(2) + (p.2 - at[2]).powi(2))
                     .fold(f64::INFINITY, f64::min);
-                let near_spawn = dim == Dimension::Overworld && {
+                let near_spawn = dim.is_overworld() && {
                     let s = [spawn.x as f64 + 0.5, spawn.y as f64 + 0.5, spawn.z as f64 + 0.5];
                     (s[0] - at[0]).powi(2) + (s[1] - at[1]).powi(2) + (s[2] - at[2]).powi(2) < 576.0
                 };
@@ -686,13 +695,15 @@ impl TenantRuntime {
             return;
         }
         let missing = Live::misses();
-        let light = self.light(g);
+        let light = self.light(g, dim);
         let mobs = g.populated.enabled;
-        let animals = mobs && g.settings.spawn_animals && g.gamerules.get_bool(rule::DO_MOB_SPAWNING);
+        let animals = mobs && g.animals_spawn(dim) && g.rules(dim).get_bool(rule::DO_MOB_SPAWNING);
         let Some(w) = g.world_for(dim) else { return };
         let base = w.base(c);
         let mut out = Vec::new();
-        if animals && dim != Dimension::TheEnd && w.source.generator().is_some() {
+        // What comes from a file brings its own.
+        let from_map = w.source.in_map(c);
+        if animals && !from_map && !dim.is_end() && w.source.generator().is_some() {
             self.chunk_animals(g, w, c, &light, &mut out);
         }
         if Live::misses() != missing {
@@ -707,10 +718,15 @@ impl TenantRuntime {
         // `StructureTemplate.addEntitiesToWorld` and what pieces of structures add themselves
         for e in base.entities.iter() {
             let living = atomic_data::entity_id_by_name(data::strip(&e.id)).and_then(atomic_data::entity_def).is_some_and(crate::vanilla::entity_state::is_mob);
-            if living && !mobs {
+            if living && !mobs && !from_map {
                 continue;
             }
             let mut nbt = crate::vanilla::nbt::parse_snbt_compound(&e.nbt).unwrap_or_default();
+            if from_map {
+                nbt.remove("UUID");
+                self.load_entity_quietly(g, data::strip(&e.id), Uuid::new_v4(), dim, e.pos, &nbt);
+                continue;
+            }
             for k in ["UUID", "Pos", "block_pos", "TileX", "TileY", "TileZ"] {
                 nbt.remove(k);
             }
@@ -794,7 +810,7 @@ impl TenantRuntime {
 /// `NaturalSpawner.getTopNonCollidingPos`
 fn top_position(w: &TenantWorld, kind: u16, map: HeightmapKind, x: i32, z: i32) -> BlockPos {
     let mut p = BlockPos::new(x, w.height(map, x, z), z);
-    if w.dimension == Dimension::TheNether {
+    if w.dimension.is_nether() {
         while !blocks::is_air(w.get_block(p)) && p.y > w.dimension.min_y() {
             p.y -= 1;
         }
@@ -852,7 +868,7 @@ fn likes(w: &TenantWorld, m: &WorldMob, l: &Light) -> bool {
             }
             let raw = raw(w, p, l.dark & 0xFF) as f32 / 15.0;
             let f = raw / (4.0 - 3.0 * raw);
-            let ambient = if w.dimension == Dimension::TheNether { 0.1 } else { 0.0 };
+            let ambient = if w.dimension.is_nether() { 0.1 } else { 0.0 };
             -(f + (1.0 - f) * ambient - 0.5) >= 0.0
         }
         _ => true,

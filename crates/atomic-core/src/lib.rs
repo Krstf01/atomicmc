@@ -6,6 +6,7 @@ pub mod files;
 pub mod hypervisor;
 pub mod inventory;
 pub mod layout;
+pub mod looks;
 pub mod saver;
 pub mod mob;
 pub mod mob_ai;
@@ -17,5 +18,6 @@ pub mod reload;
 pub mod survival_persist;
 pub mod tenant;
 pub mod vanilla;
+pub mod worlds;
 
 pub use hypervisor::{Hypervisor, HypervisorConfig, HypervisorMetrics};
