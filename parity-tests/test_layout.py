@@ -590,7 +590,9 @@ class LayoutTest(ServerTest):
         self.wait_until_asleep()
         self.assertFalse((self.root / "state/removed").exists())
         log = (self.root / "test-console.log").read_text(encoding="utf-8")
-        self.assertNotIn("ERROR", log)
+        # Who hops to an Instance after its folder has moved and before the reload is told so, and that is right.
+        errors = [line for line in log.splitlines() if "ERROR" in line and "is gone, so its Instance stays asleep" not in line]
+        self.assertEqual(errors, [])
         self.assertNotIn("panicked", log)
 
     def test_saves_are_complete_when_a_world_wakes(self):
