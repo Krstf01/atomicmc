@@ -9,7 +9,7 @@ use crate::overlay::{TenantWorld, WorldMutationEvents};
 use crate::section::SectionInterner;
 use crate::source::{BaseChunk, WorldSource};
 use crate::vredstone::{self as eng, Cx};
-use crate::{behavior, ChunkPos};
+use crate::{ChunkPos, behavior};
 use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashSet;
 use std::sync::Arc;

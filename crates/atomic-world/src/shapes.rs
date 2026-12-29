@@ -19,14 +19,22 @@ pub fn face_rects(boxes: &[[f64; 6]], d: Dir) -> Vec<Rect> {
     let positive = matches!(d, Dir::Up | Dir::South | Dir::East);
     boxes
         .iter()
-        .filter(|bx| if positive { bx[axis] <= 1.0 - EPS && bx[axis + 3] > 1.0 - EPS } else { bx[axis] <= EPS && bx[axis + 3] > EPS })
+        .filter(|bx| {
+            if positive {
+                bx[axis] <= 1.0 - EPS && bx[axis + 3] > 1.0 - EPS
+            } else {
+                bx[axis] <= EPS && bx[axis + 3] > EPS
+            }
+        })
         .map(|bx| [bx[a], bx[b], bx[a + 3], bx[b + 3]])
         .collect()
 }
 
 /// Whether the union of `rects` covers `target` completely.
 pub fn covers(rects: &[Rect], target: Rect) -> bool {
-    if rects.iter().any(|r| r[0] <= target[0] + EPS && r[1] <= target[1] + EPS && r[2] >= target[2] - EPS && r[3] >= target[3] - EPS) {
+    if rects.iter().any(|r| {
+        r[0] <= target[0] + EPS && r[1] <= target[1] + EPS && r[2] >= target[2] - EPS && r[3] >= target[3] - EPS
+    }) {
         return true;
     }
     if rects.len() < 2 {

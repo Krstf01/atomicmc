@@ -1,6 +1,6 @@
 //! What happens in an Instance.
 
-use crate::{Block, BlockPos, Dimension, World, Entity, Hand, Item, Player, PlayerId, Text};
+use crate::{Block, BlockPos, Dimension, Entity, Hand, Item, Player, PlayerId, Text, World};
 use serde::{Deserialize, Serialize};
 
 /// When a handler hears of an event.

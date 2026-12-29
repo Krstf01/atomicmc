@@ -3,19 +3,19 @@
 use super::biome;
 use super::carver::{Carver, Target};
 use super::density::{Graph, Lanes};
-use super::feature::{features_per_step, Registry};
+use super::feature::{Registry, features_per_step};
 use super::noise_chunk::{Beard, NoiseChunk, NoiseState};
 use super::proto::{Carved, Column, Proto, ProtoBlockEntity, ProtoEntity};
 use super::random::{PositionalRandom, RandomSource, WorldgenRandom};
 use super::region::{Decoration, Region};
-use super::settle::{settle, Raw};
+use super::settle::{Raw, settle};
 use super::structure::beard::Beardifier;
 use super::structure::{Placing, References, Structures};
 use super::template::BoundingBox;
+use crate::DimensionKind;
 use crate::lighting::ChunkLight;
 use crate::section::SectionInterner;
 use crate::source::BaseChunk;
-use crate::DimensionKind;
 use atomic_protocol::types::BlockPos;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -190,8 +190,7 @@ impl Generator {
 
     /// Quart biomes of a chunk (`[y][z][x]`), cached.
     pub fn biomes(&self, cx: i32, cz: i32) -> Arc<[u8]> {
-        self.biome_cache
-            .get((cx, cz), || with_lanes(&self.noise.graph, |l| self.noise.fill_biomes(l, cx, cz)).into())
+        self.biome_cache.get((cx, cz), || with_lanes(&self.noise.graph, |l| self.noise.fill_biomes(l, cx, cz)).into())
     }
 
     /// Drop all working caches.
@@ -300,7 +299,9 @@ impl Generator {
             earlier.sort_unstable();
             let before: Vec<Arc<Decoration>> = earlier
                 .into_iter()
-                .map(|(_, c)| if self.is_exact(c) { self.decoration(c.0, c.1) } else { self.first_decoration(c.0, c.1) })
+                .map(
+                    |(_, c)| if self.is_exact(c) { self.decoration(c.0, c.1) } else { self.first_decoration(c.0, c.1) },
+                )
                 .collect();
             Arc::new(self.decorate_on(cx, cz, &before))
         })
@@ -324,7 +325,13 @@ impl Generator {
     }
 
     /// Decorate one chunk against explicit neighbour chunks (diagnostics, order experiments).
-    pub fn decorate_with(&self, cx: i32, cz: i32, chunks: &[Arc<Carved>], trace: bool) -> (Decoration, Vec<TraceEntry>) {
+    pub fn decorate_with(
+        &self,
+        cx: i32,
+        cz: i32,
+        chunks: &[Arc<Carved>],
+        trace: bool,
+    ) -> (Decoration, Vec<TraceEntry>) {
         let mut region = Region::new(self, cx, cz, chunks);
         region.trace = trace.then(Vec::new);
         self.decorate(&mut region, cx, cz);
@@ -420,7 +427,10 @@ impl Generator {
             }
             c.block_entities.extend(d.block_entities.iter().filter(|b| mine(&b.pos)).cloned());
             c.entities.extend(
-                d.entities.iter().filter(|e| (e.pos[0].floor() as i32) >> 4 == cx && (e.pos[2].floor() as i32) >> 4 == cz).cloned(),
+                d.entities
+                    .iter()
+                    .filter(|e| (e.pos[0].floor() as i32) >> 4 == cx && (e.pos[2].floor() as i32) >> 4 == cz)
+                    .cloned(),
             );
             c.post_process.extend(d.post_process.iter().filter(|p| mine(p)));
             c.fluid_ticks.extend(d.fluid_ticks.iter().filter(|t| mine(&t.0)));
@@ -446,8 +456,14 @@ impl Generator {
         self.raw_cache.get((cx, cz), || {
             let d = self.decorated(cx, cz);
             let (min_y, biomes) = (self.noise.dim.min_y(), self.biomes(cx, cz));
-            let base = BaseChunk::assemble(min_y, &d.column, &biomes, d.block_entities, d.entities, SectionInterner::global());
-            Arc::new(Raw { base: Arc::new(base), post_process: d.post_process, block_ticks: d.block_ticks, fluid_ticks: d.fluid_ticks })
+            let base =
+                BaseChunk::assemble(min_y, &d.column, &biomes, d.block_entities, d.entities, SectionInterner::global());
+            Arc::new(Raw {
+                base: Arc::new(base),
+                post_process: d.post_process,
+                block_ticks: d.block_ticks,
+                fluid_ticks: d.fluid_ticks,
+            })
         })
     }
 
@@ -481,7 +497,12 @@ impl Generator {
         };
         let carved: Vec<_> = carved.into_iter().collect();
         carved.par_iter().with_max_len(1).for_each(|c| drop(self.carved(c.0, c.1)));
-        first.into_iter().collect::<Vec<_>>().par_iter().with_max_len(1).for_each(|c| drop(self.first_decoration(c.0, c.1)));
+        first
+            .into_iter()
+            .collect::<Vec<_>>()
+            .par_iter()
+            .with_max_len(1)
+            .for_each(|c| drop(self.first_decoration(c.0, c.1)));
         // Each in turn takes the next in order, so nobody waits long for an earlier one.
         let full = sorted(full);
         let next = std::sync::atomic::AtomicUsize::new(0);
@@ -504,8 +525,10 @@ impl Generator {
         let changes: Vec<Arc<[(BlockPos, u16)]>> = around((cx, cz), 2)
             .map(|(x, z)| {
                 self.settle_cache.get((x, z), || {
-                    let near: Vec<Arc<Raw>> =
-                        (-1..=1).flat_map(|i| (-1..=1).map(move |k| (i, k))).map(|(i, k)| self.raw(x + i, z + k)).collect();
+                    let near: Vec<Arc<Raw>> = (-1..=1)
+                        .flat_map(|i| (-1..=1).map(move |k| (i, k)))
+                        .map(|(i, k)| self.raw(x + i, z + k))
+                        .collect();
                     settle(self, x, z, &near).into()
                 })
             })

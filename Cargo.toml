@@ -7,6 +7,7 @@ members = [
     "crates/atomic-data",
     "crates/atomic-protocol",
     "crates/atomic-world",
+    "crates/atomic-edit",
     "crates/atomic-storage",
     "crates/atomic-core",
     "crates/atomic-server",

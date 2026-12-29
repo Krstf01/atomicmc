@@ -3,7 +3,6 @@ use atomic_world::DimensionKind;
 use atomic_world::worldgen::pipeline::{Generator, Stage};
 use std::time::Instant;
 
-
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let dim = match a.first().map(String::as_str) {

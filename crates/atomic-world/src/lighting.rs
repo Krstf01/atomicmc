@@ -6,10 +6,10 @@
 
 use crate::blocks::AIR;
 use crate::section::ChunkSection;
-use crate::shapes::{covers, face_rects, Rect};
+use crate::shapes::{Rect, covers, face_rects};
 use crate::vredstone::Dir;
 use crate::{ChunkPos, DimensionKind};
-use atomic_data::{block_class, state_luminance, state_opacity, BlockClass as C};
+use atomic_data::{BlockClass as C, block_class, state_luminance, state_opacity};
 use atomic_protocol::types::{BlockPos, PacketWriter};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
@@ -185,14 +185,21 @@ impl ChunkLight {
 
     /// Light of the chunk in the middle of 3x3 (x major), with some blocks changed: their column
     /// counted from the first chunk (`[x, z]`), their height above the bottom, and what they are.
-    pub fn compute(dim: DimensionKind, near: &[&[Arc<ChunkSection>]; 9], changes: &[(usize, usize, usize, u16)]) -> Self {
+    pub fn compute(
+        dim: DimensionKind,
+        near: &[&[Arc<ChunkSection>]; 9],
+        changes: &[(usize, usize, usize, u16)],
+    ) -> Self {
         let f = facts();
         let n = near[4].len();
         let min_y = dim.min_y();
-        let filled = |s: &[Arc<ChunkSection>]| s.iter().enumerate().fold(0u32, |a, (i, s)| a | ((s.non_air_count > 0) as u32) << i);
+        let filled = |s: &[Arc<ChunkSection>]| {
+            s.iter().enumerate().fold(0u32, |a, (i, s)| a | ((s.non_air_count > 0) as u32) << i)
+        };
         let stored = next_to_blocks(near.iter().fold(0, |a, s| a | filled(s)));
         // Nothing but air above this.
-        let used = near.iter().map(|s| s.iter().rposition(|s| s.non_air_count > 0).map_or(0, |i| i + 1)).max().unwrap_or(0);
+        let used =
+            near.iter().map(|s| s.iter().rposition(|s| s.non_air_count > 0).map_or(0, |i| i + 1)).max().unwrap_or(0);
         // Blocks on top shine into the section above.
         let used = if used == 0 { 0 } else { used + 1 };
         let h = used * 16;
@@ -211,7 +218,9 @@ impl ChunkLight {
                     let at = ((i * 16 + (row >> 4)) * W + z0 + (row & 15)) * W + x0;
                     states[at..at + 16].copy_from_slice(b);
                     if glows {
-                        glow.extend(b.iter().enumerate().filter_map(|(k, b)| Some(((at + k) as u32, Some(f.state[*b as usize].1).filter(|v| *v > 0)?))));
+                        glow.extend(b.iter().enumerate().filter_map(|(k, b)| {
+                            Some(((at + k) as u32, Some(f.state[*b as usize].1).filter(|v| *v > 0)?))
+                        }));
                     }
                 }
             }
@@ -295,7 +304,9 @@ impl ChunkLight {
                     let from = low(c);
                     // Up to where a neighbour column is roofed; the lowest one also looks down.
                     let mut to = from + 1;
-                    for (ok, o) in [(x > 0, c.wrapping_sub(1)), (x + 1 < W, c + 1), (z > 0, c.wrapping_sub(W)), (z + 1 < W, c + W)] {
+                    for (ok, o) in
+                        [(x > 0, c.wrapping_sub(1)), (x + 1 < W, c + 1), (z > 0, c.wrapping_sub(W)), (z + 1 < W, c + W)]
+                    {
                         if ok {
                             to = to.max(low(o));
                         }
@@ -392,7 +403,9 @@ impl<T: LitWorld> Engine<'_, T> {
     /// Layer and index of a place, if there is light at all.
     fn at(&self, p: BlockPos) -> Option<(usize, usize)> {
         let y = p.y - self.min_y + 16;
-        (0..self.height + 32).contains(&y).then(|| ((y >> 4) as usize, ((y & 15) << 8 | (p.z & 15) << 4 | p.x & 15) as usize))
+        (0..self.height + 32)
+            .contains(&y)
+            .then(|| ((y >> 4) as usize, ((y & 15) << 8 | (p.z & 15) << 4 | p.x & 15) as usize))
     }
 
     fn get(&self, p: BlockPos) -> Option<u8> {
@@ -625,8 +638,25 @@ mod tests {
         let mut w = TenantWorld::flat(1);
         let mut r = LegacyRandom::new(5);
         let kinds: Vec<u16> = [
-            "stone", "stone", "stone", "glass", "torch", "glowstone", "water", "oak_leaves", "oak_slab[type=bottom]", "oak_slab[type=top]",
-            "oak_stairs[facing=north]", "snow[layers=5]", "lava", "tinted_glass", "farmland", "air", "air", "air", "air",
+            "stone",
+            "stone",
+            "stone",
+            "glass",
+            "torch",
+            "glowstone",
+            "water",
+            "oak_leaves",
+            "oak_slab[type=bottom]",
+            "oak_slab[type=top]",
+            "oak_stairs[facing=north]",
+            "snow[layers=5]",
+            "lava",
+            "tinted_glass",
+            "farmland",
+            "air",
+            "air",
+            "air",
+            "air",
         ]
         .iter()
         .map(|s| if *s == "air" { AIR } else { st(s) })

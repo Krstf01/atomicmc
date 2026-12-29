@@ -6,8 +6,8 @@ use atomic_protocol::types::BlockPos;
 
 use crate::overlay::TenantWorld;
 use crate::vredstone::{
-    bid, bname, flag, handle_neighbor_changed, has_neighbor_signal, prop, rel, schedule_tick, set, set_block, setb,
-    update_neighbors_at, update_neighbour_for_output_signal, Cx, Dir, prio, UPDATE_ALL, UPDATE_LIMIT,
+    Cx, Dir, UPDATE_ALL, UPDATE_LIMIT, bid, bname, flag, handle_neighbor_changed, has_neighbor_signal, prio, prop, rel,
+    schedule_tick, set, set_block, setb, update_neighbors_at, update_neighbour_for_output_signal,
 };
 
 pub fn is_rail(st: u16) -> bool {
@@ -252,7 +252,9 @@ pub fn update_state(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16, fr
     match bname(st) {
         "rail" => {
             let from_state = atomic_data::block_def(from).default_state;
-            if crate::vredstone::is_signal_source(cx, from_state) && RailState::new(pos, st).potential_connections(w) == 3 {
+            if crate::vredstone::is_signal_source(cx, from_state)
+                && RailState::new(pos, st).potential_connections(w) == 3
+            {
                 update_dir(w, cx, pos, st, false);
             }
         }
@@ -329,7 +331,15 @@ fn find_powered(w: &TenantWorld, cx: &Cx, pos: BlockPos, st: u16, forward: bool,
         || (check_below && same_rail_powered(w, cx, BlockPos::new(x, y - 1, z), bid(st), forward, depth, s))
 }
 
-fn same_rail_powered(w: &TenantWorld, cx: &Cx, pos: BlockPos, block: u16, forward: bool, depth: i32, from: &str) -> bool {
+fn same_rail_powered(
+    w: &TenantWorld,
+    cx: &Cx,
+    pos: BlockPos,
+    block: u16,
+    forward: bool,
+    depth: i32,
+    from: &str,
+) -> bool {
     let st = w.get_block(pos);
     if bid(st) != block {
         return false;

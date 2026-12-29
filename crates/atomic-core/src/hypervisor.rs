@@ -496,6 +496,7 @@ impl Hypervisor {
             access,
             home,
             &snap.block_deltas,
+            &snap.block_sections,
             snap.players,
             survival_save,
             self.config.compression_threshold,
@@ -620,6 +621,7 @@ impl Hypervisor {
             if !res.dirty_deltas.is_empty() {
                 let _ = self.store.append_block_deltas(h, &res.dirty_deltas);
             }
+            self.keep_sections(h, &res.dirty_sections);
             if let Some(m) = res.meta_snapshot {
                 let _ = self.store.save_tenant_meta(h, &m);
             }
@@ -698,6 +700,12 @@ impl Hypervisor {
         }
     }
 
+    fn keep_sections(&self, tenant: u64, list: &[(atomic_world::ChunkPos, u8, atomic_world::overlay::Patch)]) {
+        if !list.is_empty() {
+            let _ = self.store.append_block_sections(tenant, &atomic_world::bulk::encode_sections(list));
+        }
+    }
+
     /// Flush all active tenants to disk cleanly (used on shutdown).
     pub fn flush_all_active(&self) {
         for entry in self.active_tenants.iter() {
@@ -707,6 +715,7 @@ impl Hypervisor {
             if !deltas.is_empty() {
                 let _ = self.store.append_block_deltas(t.tenant_hash, &deltas);
             }
+            self.keep_sections(t.tenant_hash, &guard.worlds.first.take_dirty_sections());
             let _ = self.store.save_tenant_meta(t.tenant_hash, &guard.meta);
             for p in guard.players.values() {
                 let _ = self.store.save_player_state(
@@ -907,6 +916,7 @@ impl Hypervisor {
             if !deltas.is_empty() {
                 let _ = self.store.append_block_deltas(h, &deltas);
             }
+            self.keep_sections(h, &guard.worlds.first.take_dirty_sections());
             let _ = self.store.save_tenant_meta(h, &guard.meta);
             rt.pinned_hot.store(false, Ordering::Relaxed);
         }
@@ -1389,6 +1399,7 @@ impl Hypervisor {
             if !dirty.is_empty() {
                 let _ = self.store.append_block_deltas(h, &dirty);
             }
+            self.keep_sections(h, &guard.worlds.first.take_dirty_sections());
             let _ = self.store.save_tenant_meta(h, &guard.meta);
             let _ = self.store.flush_all();
         }
@@ -1405,6 +1416,7 @@ impl Hypervisor {
             &meta,
             &settings,
             &snap.block_deltas,
+            &snap.block_sections,
             &players,
         )
         .map_err(|e| e.to_string())?;
@@ -1449,11 +1461,14 @@ impl Hypervisor {
             .iter()
             .map(|&(x, y, z, st)| (BlockPos::new(x, y, z), st))
             .collect();
-        if !deltas.is_empty() {
-            self.store
-                .append_block_deltas(h, &deltas)
-                .map_err(|e| e.to_string())?;
+        let mut from = 0;
+        for (older, text) in &bp.block_sections {
+            let older = (*older).clamp(from, deltas.len());
+            self.store.append_block_deltas(h, &deltas[from..older]).map_err(|e| e.to_string())?;
+            self.store.append_block_sections(h, &crate::files::decode_base64(text)?).map_err(|e| e.to_string())?;
+            from = older;
         }
+        self.store.append_block_deltas(h, &deltas[from..]).map_err(|e| e.to_string())?;
         for p in &bp.players {
             if let Ok(uuid) = uuid::Uuid::parse_str(&p.uuid) {
                 let _ = self.store.save_player_state(

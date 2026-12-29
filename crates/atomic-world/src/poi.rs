@@ -4,8 +4,8 @@
 //! A chunk is only indexed once somebody asks about it, so worlds without villagers never pay
 //! for this. How many villagers hold a point is not saved: whoever indexes a chunk counts them.
 
-use crate::overlay::TenantWorld;
 use crate::ChunkPos;
+use crate::overlay::TenantWorld;
 use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashMap;
 use std::sync::LazyLock;
@@ -74,11 +74,7 @@ pub fn tickets(kind: u8) -> u8 {
 
 /// `PoiType.validRange`
 pub fn valid_range(kind: u8) -> i32 {
-    if kind == MEETING {
-        6
-    } else {
-        1
-    }
+    if kind == MEETING { 6 } else { 1 }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +106,8 @@ fn dist2(a: BlockPos, b: BlockPos) -> i64 {
 }
 
 fn chunks_around(at: BlockPos, radius: i32) -> impl Iterator<Item = ChunkPos> {
-    let (a, b) = (ChunkPos::from_block(at.x - radius, at.z - radius), ChunkPos::from_block(at.x + radius, at.z + radius));
+    let (a, b) =
+        (ChunkPos::from_block(at.x - radius, at.z - radius), ChunkPos::from_block(at.x + radius, at.z + radius));
     (a.x..=b.x).flat_map(move |x| (a.z..=b.z).map(move |z| ChunkPos { x, z }))
 }
 

@@ -6,11 +6,13 @@
 //! operations may be added within an [`ABI`]; removing or changing one needs a new number.
 
 mod command;
+mod edit;
 mod event;
 mod host;
 mod types;
 
 pub use command::*;
+pub use edit::*;
 pub use event::*;
 pub use host::*;
 pub use types::*;
@@ -231,7 +233,11 @@ mod tests {
         let written = std::fs::read_to_string(&file).unwrap_or_default().replace("\r\n", "\n");
         assert!(written == now, "{} is not up to date. See the comment of this test", file.display());
         let changelog = std::fs::read_to_string(docs.join("changelog.md")).unwrap();
-        assert!(changelog.contains(&format!("## {}", super::VERSION)), "docs/sdk/changelog.md has no entry for {}", super::VERSION);
+        assert!(
+            changelog.contains(&format!("## {}", super::VERSION)),
+            "docs/sdk/changelog.md has no entry for {}",
+            super::VERSION
+        );
         assert!(super::VERSION.starts_with(&format!("{}.", super::ABI)));
     }
 }

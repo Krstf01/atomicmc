@@ -4,7 +4,13 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let data = std::fs::read(&a[0]).unwrap();
     let overworld = a[0].contains("overworld");
-    let (h, min) = if overworld { (384usize, -64) } else if a[0].contains("nether") { (128, 0) } else { (256, 0) };
+    let (h, min) = if overworld {
+        (384usize, -64)
+    } else if a[0].contains("nether") {
+        (128, 0)
+    } else {
+        (256, 0)
+    };
     let mut at = 0;
     let mut w = HashMap::new();
     while at < data.len() {

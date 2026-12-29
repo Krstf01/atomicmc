@@ -100,6 +100,7 @@ fn profile_elapsed(start: Option<Instant>) -> u64 {
 pub struct TenantTickResult {
     pub should_hibernate: bool,
     pub dirty_deltas: Vec<(BlockPos, u16)>,
+    pub dirty_sections: Vec<(ChunkPos, u8, atomic_world::overlay::Patch)>,
     pub meta_snapshot: Option<PersistedTenantMeta>,
     /// Settings, access lists and default game mode to save after a command changed them.
     pub access: Option<(TenantSettings, AccessLists, u8)>,
@@ -658,7 +659,14 @@ impl TenantInner {
                 Arc::new(build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned, p.shoulders.as_deref()))
             }))
             .collect();
-        let old = |w: Option<&TenantWorld>| crate::worlds::save::deltas(w).into_iter().map(|(p, st)| (p.x, p.y, p.z, st)).collect();
+        let mut sections = Vec::new();
+        let mut old = |w: Option<&TenantWorld>| {
+            let all = crate::worlds::save::Changes::of(w);
+            if let Some(w) = w.filter(|_| !all.sections.is_empty()) {
+                sections.push((w.dimension.kind as u8, all.sections));
+            }
+            all.blocks.into_iter().map(|(p, st)| (p.x, p.y, p.z, st)).collect()
+        };
         let (nether_deltas, end_deltas) = (old(self.worlds.nether.as_deref()), old(self.worlds.end.as_deref()));
         let mut entities = crate::vanilla::persist::snapshot_entities(self);
         let more = self.home.as_ref().map(|home| home.instance().more_worlds.clone());
@@ -668,6 +676,7 @@ impl TenantInner {
             block_entities: self.block_entities.snapshot(),
             entities: entities.into_iter().map(|e| e.1).collect(),
             more_worlds,
+            sections,
             block_entity_extra: self.block_entity_extra.iter().map(|(&k, c)| (k, c.clone())).collect(),
             rest: TenantSurvivalSave {
                 nether_deltas,
@@ -767,6 +776,7 @@ impl TenantRuntime {
         access: AccessLists,
         home: Option<Arc<Home>>,
         deltas: &[(BlockPos, u16)],
+        sections: &[(usize, Vec<u8>)],
         offline_players: FxHashMap<Uuid, PersistedPlayerState>,
         survival_save: Option<TenantSurvivalSave>,
         compression: Option<usize>,
@@ -778,7 +788,16 @@ impl TenantRuntime {
     ) -> Arc<Self> {
         let level = LevelType::from_u8(meta.level_type);
         let mut worlds = Worlds::new(TenantWorld::with_source(WorldSource::get(DimensionKind::Overworld, meta.seed, level)));
-        worlds.first.load_deltas(deltas);
+        let mut from = 0;
+        for (older, bytes) in sections {
+            worlds.first.load_deltas(&deltas[from..*older]);
+            from = *older;
+            match atomic_world::bulk::decode_sections(bytes) {
+                Some(l) => worlds.first.load_sections(l),
+                None => tracing::error!("Some saved sections of {} are broken", meta.host),
+            }
+        }
+        worlds.first.load_deltas(&deltas[from..]);
         let (saved_entities, saved_be_extra, saved_rules) = survival_save
             .as_ref()
             .map(|sv| (sv.entities.clone(), sv.block_entity_extra.clone(), sv.gamerules.clone()))
@@ -806,6 +825,12 @@ impl TenantRuntime {
                 if !deltas.is_empty() {
                     let deltas: Vec<(BlockPos, u16)> = deltas.into_iter().map(|(x, y, z, s)| (BlockPos::new(x, y, z), s)).collect();
                     worlds.get_mut(dim).load_deltas(&deltas);
+                }
+            }
+            for (kind, text) in sv.sections {
+                match crate::files::decode_base64(&text).ok().and_then(|b| atomic_world::bulk::decode_sections(&b)) {
+                    Some(l) => worlds.get_mut(World::FIRST.dimension(DimensionKind::from_u8(kind))).load_sections(l),
+                    None => tracing::error!("Some saved sections of {} are broken", meta.host),
                 }
             }
         }
@@ -2471,6 +2496,7 @@ impl TenantRuntime {
                 return TenantTickResult {
                     should_hibernate: false,
                     dirty_deltas: Vec::new(),
+                    dirty_sections: Vec::new(),
                     meta_snapshot: None,
                     access: None,
                     timings,
@@ -2483,6 +2509,7 @@ impl TenantRuntime {
             if global_tick.saturating_sub(since) >= hibernate_grace_ticks {
                 self.retire_plugins(&mut guard);
                 let deltas = guard.worlds.first.take_dirty_deltas();
+                let sections = guard.worlds.first.take_dirty_sections();
                 let meta = guard.meta.clone();
                 if guard.survival_dirty {
                     self.queue_save(&mut guard);
@@ -2491,6 +2518,7 @@ impl TenantRuntime {
                 return TenantTickResult {
                     should_hibernate: true,
                     dirty_deltas: deltas,
+                    dirty_sections: sections,
                     meta_snapshot: Some(meta),
                     access,
                     timings,
@@ -2499,6 +2527,7 @@ impl TenantRuntime {
             return TenantTickResult {
                 should_hibernate: false,
                 dirty_deltas: Vec::new(),
+                    dirty_sections: Vec::new(),
                 meta_snapshot: None,
                 access: None,
                 timings,
@@ -3159,11 +3188,13 @@ impl TenantRuntime {
         }
         let save_snapshot = profile.then(Instant::now);
         let mut deltas_out = Vec::new();
+        let mut sections_out = Vec::new();
         let mut meta_out = None;
         if global_tick.saturating_sub(guard.last_flush_tick) >= 200
-            && (!guard.worlds.first.dirty_deltas.is_empty() || guard.survival_dirty)
+            && (guard.worlds.first.is_dirty() || guard.survival_dirty)
         {
             deltas_out = guard.worlds.first.take_dirty_deltas();
+            sections_out = guard.worlds.first.take_dirty_sections();
             meta_out = Some(guard.meta.clone());
             if guard.survival_dirty {
                 self.queue_save(&mut guard);
@@ -3222,6 +3253,7 @@ impl TenantRuntime {
             access,
             should_hibernate: false,
             dirty_deltas: deltas_out,
+            dirty_sections: sections_out,
             meta_snapshot: meta_out,
             timings,
         }

@@ -63,7 +63,8 @@ impl Shape for Scattered {
 /// chunk is always that chunk, and the ground is taken before any decoration, so every chunk of
 /// the structure agrees whatever the order.
 fn settle(kind: Scattered, bb: BoundingBox, p: &Placing) -> BoundingBox {
-    let ground = |x: i32, z: i32| p.source.carved(x >> 4, z >> 4).first_free(HeightmapKind::MotionBlockingNoLeaves, x, z);
+    let ground =
+        |x: i32, z: i32| p.source.carved(x >> 4, z >> 4).first_free(HeightmapKind::MotionBlockingNoLeaves, x, z);
     let to = match kind {
         Scattered::DesertPyramid => {
             // updateHeightPositionToLowestGroundHeight(level, -random.nextInt(3))

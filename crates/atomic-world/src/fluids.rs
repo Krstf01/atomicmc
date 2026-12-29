@@ -2,14 +2,14 @@
 //! engine: new-liquid evaluation, slope search, waterloggable containers, lava/water reactions
 //! (`LiquidBlock.shouldSpreadLiquid`, `LavaFluid.spreadTo`).
 
-use atomic_data::{is_instance, state_bits, BlockClass as C};
+use atomic_data::{BlockClass as C, is_instance, state_bits};
 use atomic_protocol::types::BlockPos;
 
 use crate::blocks;
 use crate::overlay::TenantWorld;
-use crate::view::BlockView;
 use crate::shapes;
-use crate::vredstone::{self as eng, rel, Cx, Dir, UPDATE_ALL, UPDATE_LIMIT};
+use crate::view::BlockView;
+use crate::vredstone::{self as eng, Cx, Dir, UPDATE_ALL, UPDATE_LIMIT, rel};
 
 pub const WATER: u8 = 1;
 pub const LAVA: u8 = 2;
@@ -37,7 +37,12 @@ impl Fluid {
     #[inline]
     pub fn of(state: u16) -> Fluid {
         let b = state_bits::get(state);
-        Fluid { kind: (b >> 18 & 3) as u8, amount: (b >> 20 & 15) as u8, source: b & 1 << 24 != 0, falling: b & 1 << 25 != 0 }
+        Fluid {
+            kind: (b >> 18 & 3) as u8,
+            amount: (b >> 20 & 15) as u8,
+            source: b & 1 << 24 != 0,
+            falling: b & 1 << 25 != 0,
+        }
     }
 
     #[inline]
@@ -92,19 +97,11 @@ pub fn tick_delay(w: &dyn BlockView, kind: u8) -> u64 {
 }
 
 fn drop_off(w: &TenantWorld, kind: u8) -> i32 {
-    if kind == WATER || w.dimension.is_ultrawarm() {
-        1
-    } else {
-        2
-    }
+    if kind == WATER || w.dimension.is_ultrawarm() { 1 } else { 2 }
 }
 
 fn slope_find_distance(w: &TenantWorld, kind: u8) -> i32 {
-    if kind == WATER || w.dimension.is_ultrawarm() {
-        4
-    } else {
-        2
-    }
+    if kind == WATER || w.dimension.is_ultrawarm() { 4 } else { 2 }
 }
 
 /// Schedule the water tick a waterlogged block requests (`scheduleTick(pos, Fluids.WATER, 5)`).
@@ -115,7 +112,10 @@ pub fn schedule_water(w: &mut TenantWorld, cx: &Cx, pos: BlockPos) {
 /// `BlockState.getBlock() instanceof LiquidBlockContainer`.
 pub fn is_container(st: u16) -> bool {
     atomic_data::is_waterloggable(st)
-        || matches!(atomic_data::block_class(st), C::KelpBlock | C::KelpPlantBlock | C::SeagrassBlock | C::TallSeagrassBlock)
+        || matches!(
+            atomic_data::block_class(st),
+            C::KelpBlock | C::KelpPlantBlock | C::SeagrassBlock | C::TallSeagrassBlock
+        )
 }
 
 /// `LiquidBlockContainer.canPlaceLiquid(null, ...)`; `source` = the fluid is a source type.
@@ -241,11 +241,7 @@ fn new_liquid(w: &TenantWorld, kind: u8, pos: BlockPos, st: u16) -> Fluid {
         return Fluid { kind, amount: 8, source: false, falling: true };
     }
     let amount = max - drop_off(w, kind);
-    if amount <= 0 {
-        EMPTY
-    } else {
-        Fluid { kind, amount: amount as u8, source: false, falling: false }
-    }
+    if amount <= 0 { EMPTY } else { Fluid { kind, amount: amount as u8, source: false, falling: false } }
 }
 
 /// `FlowingFluid.spreadTo` (with the lava-over-water reaction of `LavaFluid`).
@@ -298,7 +294,9 @@ impl Slope<'_> {
             }
             let np = rel(pos, d);
             let ns = self.w.get_block(np);
-            if can_maybe_pass_through(self.kind, st, d, ns, Fluid::of(ns)) && can_hold_specific_fluid(ns, self.kind, false) {
+            if can_maybe_pass_through(self.kind, st, d, ns, Fluid::of(ns))
+                && can_hold_specific_fluid(ns, self.kind, false)
+            {
                 if self.is_hole(np, ns) {
                     return depth;
                 }
@@ -371,7 +369,9 @@ fn spread(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16, f: Fluid) {
     let bf = Fluid::of(bs);
     if can_maybe_pass_through(f.kind, st, Dir::Down, bs, bf) {
         let liquid = new_liquid(w, f.kind, below, bs);
-        if can_be_replaced_with(w, below, bf, liquid.kind, Dir::Down) && can_hold_specific_fluid(bs, liquid.kind, liquid.source) {
+        if can_be_replaced_with(w, below, bf, liquid.kind, Dir::Down)
+            && can_hold_specific_fluid(bs, liquid.kind, liquid.source)
+        {
             spread_to(w, cx, f.kind, below, bs, Dir::Down, liquid);
             let n = Dir::HORIZONTAL.iter().filter(|&&d| is_source_of(fluid_at(w, rel(pos, d)), f.kind)).count();
             if n >= 3 {

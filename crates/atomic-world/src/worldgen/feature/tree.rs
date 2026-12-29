@@ -1,7 +1,7 @@
 //! `TreeFeature`, `FallenTreeFeature`, trunk, foliage and root placers.
 
 use super::super::data::{f32_of, i32_of, strip};
-use super::super::level::{manhattan, off, up, PosSet, Rand, WorldGenLevel};
+use super::super::level::{PosSet, Rand, WorldGenLevel, manhattan, off, up};
 use super::super::noise::floor;
 use super::super::providers::IntP;
 use super::config::{BlockSet, StateP};
@@ -9,7 +9,7 @@ use super::decorator::{Context, Decorator};
 use super::mark_above;
 use crate::blocks;
 use crate::placement::{mth_cos, mth_sin};
-use crate::vredstone::{face_sturdy, flag, prop, rel, set, setb, seti, Dir};
+use crate::vredstone::{Dir, face_sturdy, flag, prop, rel, set, setb, seti};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use serde_json::Value;
@@ -206,8 +206,12 @@ impl Tree {
             },
             k => panic!("unknown trunk placer {k}"),
         };
-        let trunk =
-            Trunk { base: i32_of(&t["base_height"]), a: i32_of(&t["height_rand_a"]), b: i32_of(&t["height_rand_b"]), kind };
+        let trunk = Trunk {
+            base: i32_of(&t["base_height"]),
+            a: i32_of(&t["height_rand_a"]),
+            b: i32_of(&t["height_rand_b"]),
+            kind,
+        };
         let f = &c["foliage_placer"];
         let h = || i32_of(&f["height"]);
         let kind = match strip(f["type"].as_str().unwrap()) {
@@ -301,7 +305,8 @@ impl Tree {
 
     /// Trunk placer `validTreePos`.
     fn valid(&self, l: &dyn WorldGenLevel, p: BlockPos) -> bool {
-        valid_tree_pos(l, p) || matches!(&self.trunk.kind, TrunkKind::Upwards { through, .. } if through.has(l.get_block(p)))
+        valid_tree_pos(l, p)
+            || matches!(&self.trunk.kind, TrunkKind::Upwards { through, .. } if through.has(l.get_block(p)))
     }
 
     fn free(&self, l: &dyn WorldGenLevel, p: BlockPos) -> bool {
@@ -810,8 +815,11 @@ impl Tree {
                 {
                     true
                 } else {
-                    let (ax, az) =
-                        if large { (x.abs().min((x - 1).abs()), z.abs().min((z - 1).abs())) } else { (x.abs(), z.abs()) };
+                    let (ax, az) = if large {
+                        (x.abs().min((x - 1).abs()), z.abs().min((z - 1).abs()))
+                    } else {
+                        (x.abs(), z.abs())
+                    };
                     self.skip(r, ax, y, az, range, large)
                 };
                 if !skip {
@@ -822,7 +830,17 @@ impl Tree {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn hanging_row(&self, b: &mut Build, r: Rand, p: BlockPos, range: i32, y: i32, large: bool, chance: f32, extension: f32) {
+    fn hanging_row(
+        &self,
+        b: &mut Build,
+        r: Rand,
+        p: BlockPos,
+        range: i32,
+        y: i32,
+        large: bool,
+        chance: f32,
+        extension: f32,
+    ) {
         self.row(b, r, p, range, y, large);
         let e = large as i32;
         let log = up(p, -1);
@@ -1052,8 +1070,16 @@ fn tree_shape(h: i32, y: i32) -> f32 {
 }
 
 /// `TreeFeature.updateLeaves` + `StructureTemplate.updateShapeAtEdge`.
-fn update_leaves(l: &mut dyn WorldGenLevel, lo: BlockPos, hi: BlockPos, logs: &PosSet, deco: &[BlockPos], roots: &PosSet) {
-    let inside = |p: &BlockPos| (lo.x..=hi.x).contains(&p.x) && (lo.y..=hi.y).contains(&p.y) && (lo.z..=hi.z).contains(&p.z);
+fn update_leaves(
+    l: &mut dyn WorldGenLevel,
+    lo: BlockPos,
+    hi: BlockPos,
+    logs: &PosSet,
+    deco: &[BlockPos],
+    roots: &PosSet,
+) {
+    let inside =
+        |p: &BlockPos| (lo.x..=hi.x).contains(&p.x) && (lo.y..=hi.y).contains(&p.y) && (lo.z..=hi.z).contains(&p.z);
     let mut shape = Shape::new(lo, hi);
     for p in deco.iter().chain(roots.iter()) {
         shape.fill(*p);

@@ -1,14 +1,14 @@
 //! `SculkPatchFeature` with the worldgen `SculkSpreader`.
 
 use super::super::data::{f32_of, i32_of};
-use super::super::level::{between, manhattan, off, shuffle, up, Rand, WorldGenLevel};
+use super::super::level::{Rand, WorldGenLevel, between, manhattan, off, shuffle, up};
 use super::super::providers::IntP;
 use super::cave::multiface_state;
 use super::config::BlockSet;
 use super::st;
 use crate::behavior;
 use crate::blocks;
-use crate::vredstone::{bname, face_sturdy, flag, prop, rel, setb, tagged, Dir};
+use crate::vredstone::{Dir, bname, face_sturdy, flag, prop, rel, setb, tagged};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use serde_json::Value;
@@ -83,8 +83,8 @@ impl SculkPatch {
     pub fn place(&self, l: &mut dyn WorldGenLevel, r: Rand, p: BlockPos) -> bool {
         let s = l.get_block(p);
         let source = bname(s) == "water" && state_bits::fluid_source(s);
-        let can = is_sculk(s)
-            || (blocks::is_air(s) || source) && Dir::ALL.iter().any(|d| full(l.get_block(rel(p, *d))));
+        let can =
+            is_sculk(s) || (blocks::is_air(s) || source) && Dir::ALL.iter().any(|d| full(l.get_block(rel(p, *d))));
         if !can {
             return false;
         }
@@ -114,7 +114,15 @@ impl SculkPatch {
     }
 }
 
-pub fn update_cursors(l: &mut dyn WorldGenLevel, r: Rand, origin: BlockPos, cursors: &mut Vec<Cursor>, convert: bool, rep: &BlockSet, how: &Rules) {
+pub fn update_cursors(
+    l: &mut dyn WorldGenLevel,
+    r: Rand,
+    origin: BlockPos,
+    cursors: &mut Vec<Cursor>,
+    convert: bool,
+    rep: &BlockSet,
+    how: &Rules,
+) {
     if cursors.is_empty() {
         return;
     }
@@ -167,7 +175,15 @@ pub fn update_cursors(l: &mut dyn WorldGenLevel, r: Rand, origin: BlockPos, curs
 }
 
 impl Cursor {
-    fn update(&mut self, l: &mut dyn WorldGenLevel, r: Rand, origin: BlockPos, convert: bool, rep: &BlockSet, how: &Rules) {
+    fn update(
+        &mut self,
+        l: &mut dyn WorldGenLevel,
+        r: Rand,
+        origin: BlockPos,
+        convert: bool,
+        rep: &BlockSet,
+        how: &Rules,
+    ) {
         if self.charge <= 0 {
             return;
         }
@@ -206,7 +222,16 @@ impl Cursor {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn use_charge(&self, l: &mut dyn WorldGenLevel, r: Rand, s: u16, origin: BlockPos, convert: bool, rep: &BlockSet, how: &Rules) -> i32 {
+    fn use_charge(
+        &self,
+        l: &mut dyn WorldGenLevel,
+        r: Rand,
+        s: u16,
+        origin: BlockPos,
+        convert: bool,
+        rep: &BlockSet,
+        how: &Rules,
+    ) -> i32 {
         let charge = self.charge;
         match bname(s) {
             "sculk" => {
@@ -434,9 +459,7 @@ fn next_pos(l: &dyn WorldGenLevel, r: Rand, p: BlockPos) -> Option<BlockPos> {
         if is_sculk(s) && unobstructed(l, p, q) {
             found = Some(q);
             let substrate = bname(s) == "sculk_vein"
-                && Dir::ALL
-                    .iter()
-                    .any(|d| flag(s, d.name()) && tagged(l.get_block(rel(q, *d)), "sculk_replaceable"));
+                && Dir::ALL.iter().any(|d| flag(s, d.name()) && tagged(l.get_block(rel(q, *d)), "sculk_replaceable"));
             if substrate {
                 break;
             }

@@ -24,6 +24,8 @@ const KIND_TENANT_META: u8 = 1;
 const KIND_BLOCK_DELTAS: u8 = 2;
 const KIND_PLAYER_STATE: u8 = 3;
 const KIND_TENANT_DELETE: u8 = 4;
+/// Whole sections of blocks, in the form the world gives them.
+const KIND_BLOCK_SECTIONS: u8 = 5;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
@@ -64,6 +66,8 @@ pub struct PersistedPlayerState {
 pub struct LoadedTenantSnapshot {
     pub meta: Option<PersistedTenantMeta>,
     pub block_deltas: Vec<(BlockPos, u16)>,
+    /// Whole sections, with the number of `block_deltas` that are older.
+    pub block_sections: Vec<(usize, Vec<u8>)>,
     pub players: FxHashMap<Uuid, PersistedPlayerState>,
 }
 
@@ -85,11 +89,7 @@ struct Shard {
 
 impl Shard {
     fn open(path: &Path) -> StorageResult<Self> {
-        let mut file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .open(path)?;
+        let mut file = OpenOptions::new().create(true).read(true).write(true).open(path)?;
         let file_len = file.metadata()?.len();
         let mut meta_offsets: FxHashMap<u64, u64> = FxHashMap::default();
         let mut history: FxHashMap<u64, TenantHistory> = FxHashMap::default();
@@ -132,19 +132,11 @@ impl Shard {
                     KIND_TENANT_META => {
                         meta_offsets.insert(tenant_hash, pos);
                     }
-                    KIND_BLOCK_DELTAS => {
-                        history
-                            .entry(tenant_hash)
-                            .or_default()
-                            .delta_offsets
-                            .push(pos);
+                    KIND_BLOCK_DELTAS | KIND_BLOCK_SECTIONS => {
+                        history.entry(tenant_hash).or_default().delta_offsets.push(pos);
                     }
                     KIND_PLAYER_STATE => {
-                        history
-                            .entry(tenant_hash)
-                            .or_default()
-                            .player_offsets
-                            .push(pos);
+                        history.entry(tenant_hash).or_default().player_offsets.push(pos);
                     }
                     KIND_TENANT_DELETE => {
                         meta_offsets.remove(&tenant_hash);
@@ -161,12 +153,7 @@ impl Shard {
         }
         file.seek(SeekFrom::Start(pos))?;
 
-        Ok(Self {
-            file,
-            write_pos: pos,
-            meta_offsets,
-            history,
-        })
+        Ok(Self { file, write_pos: pos, meta_offsets, history })
     }
 
     fn build_header(kind: u8, tenant_hash: u64, payload: &[u8]) -> [u8; 21] {
@@ -197,19 +184,11 @@ impl Shard {
             KIND_TENANT_META => {
                 self.meta_offsets.insert(tenant_hash, offset);
             }
-            KIND_BLOCK_DELTAS => {
-                self.history
-                    .entry(tenant_hash)
-                    .or_default()
-                    .delta_offsets
-                    .push(offset);
+            KIND_BLOCK_DELTAS | KIND_BLOCK_SECTIONS => {
+                self.history.entry(tenant_hash).or_default().delta_offsets.push(offset);
             }
             KIND_PLAYER_STATE => {
-                self.history
-                    .entry(tenant_hash)
-                    .or_default()
-                    .player_offsets
-                    .push(offset);
+                self.history.entry(tenant_hash).or_default().player_offsets.push(offset);
             }
             KIND_TENANT_DELETE => {
                 self.meta_offsets.remove(&tenant_hash);
@@ -221,6 +200,10 @@ impl Shard {
     }
 
     fn read_payload_at(&mut self, offset: u64) -> StorageResult<Vec<u8>> {
+        self.read_record_at(offset).map(|r| r.1)
+    }
+
+    fn read_record_at(&mut self, offset: u64) -> StorageResult<(u8, Vec<u8>)> {
         self.file.seek(SeekFrom::Start(offset))?;
         let mut hdr = [0u8; 21];
         self.file.read_exact(&mut hdr)?;
@@ -230,7 +213,7 @@ impl Shard {
         let payload_len = u32::from_le_bytes(hdr[13..17].try_into().unwrap()) as usize;
         let mut payload = vec![0u8; payload_len];
         self.file.read_exact(&mut payload)?;
-        Ok(payload)
+        Ok((hdr[4], payload))
     }
 }
 
@@ -272,8 +255,7 @@ impl AtomicStore {
 
     /// High-throughput buffered bulk provisioning for 100k–1M+ dormant persistent worlds!
     pub fn bulk_provision_tenants(&self, tenants: &[(u64, PersistedTenantMeta)]) -> StorageResult<()> {
-        let mut per_shard: Vec<Vec<(u64, Vec<u8>)>> =
-            (0..self.shards.len()).map(|_| Vec::new()).collect();
+        let mut per_shard: Vec<Vec<(u64, Vec<u8>)>> = (0..self.shards.len()).map(|_| Vec::new()).collect();
         for (h, meta) in tenants {
             let mut buf = Vec::with_capacity(48 + meta.host.len() + meta.motd.len());
             encode_meta(&mut buf, meta);
@@ -284,12 +266,7 @@ impl AtomicStore {
                 continue;
             }
             let mut shard = self.shards[idx].lock();
-            let Shard {
-                ref mut file,
-                ref mut write_pos,
-                ref mut meta_offsets,
-                ..
-            } = *shard;
+            let Shard { ref mut file, ref mut write_pos, ref mut meta_offsets, .. } = *shard;
             meta_offsets.reserve(batch.len());
             let mut offset = *write_pos;
             file.seek(SeekFrom::Start(offset))?;
@@ -309,11 +286,7 @@ impl AtomicStore {
         Ok(())
     }
 
-    pub fn append_block_deltas(
-        &self,
-        tenant_hash: u64,
-        deltas: &[(BlockPos, u16)],
-    ) -> StorageResult<()> {
+    pub fn append_block_deltas(&self, tenant_hash: u64, deltas: &[(BlockPos, u16)]) -> StorageResult<()> {
         if deltas.is_empty() {
             return Ok(());
         }
@@ -330,11 +303,15 @@ impl AtomicStore {
         Ok(())
     }
 
-    pub fn save_player_state(
-        &self,
-        tenant_hash: u64,
-        state: &PersistedPlayerState,
-    ) -> StorageResult<()> {
+    /// Keep whole sections of blocks. What is in `payload` is up to the world.
+    pub fn append_block_sections(&self, tenant_hash: u64, payload: &[u8]) -> StorageResult<()> {
+        if !payload.is_empty() {
+            self.shard_for(tenant_hash).lock().append_record(KIND_BLOCK_SECTIONS, tenant_hash, payload)?;
+        }
+        Ok(())
+    }
+
+    pub fn save_player_state(&self, tenant_hash: u64, state: &PersistedPlayerState) -> StorageResult<()> {
         let mut buf = Vec::with_capacity(50);
         buf.extend_from_slice(state.uuid.as_bytes());
         buf.extend_from_slice(&state.x.to_le_bytes());
@@ -374,8 +351,10 @@ impl AtomicStore {
 
         if let Some(h) = hist {
             for off in h.delta_offsets {
-                let payload = shard.read_payload_at(off)?;
-                decode_deltas(&payload, &mut snap.block_deltas);
+                match shard.read_record_at(off)? {
+                    (KIND_BLOCK_SECTIONS, payload) => snap.block_sections.push((snap.block_deltas.len(), payload)),
+                    (_, payload) => decode_deltas(&payload, &mut snap.block_deltas),
+                }
             }
             for off in h.player_offsets {
                 let payload = shard.read_payload_at(off)?;
@@ -403,16 +382,12 @@ impl AtomicStore {
     }
 
     pub fn tenant_exists(&self, tenant_hash: u64) -> bool {
-        self.shard_for(tenant_hash)
-            .lock()
-            .meta_offsets
-            .contains_key(&tenant_hash)
+        self.shard_for(tenant_hash).lock().meta_offsets.contains_key(&tenant_hash)
     }
 
     pub fn delete_tenant(&self, tenant_hash: u64) -> StorageResult<bool> {
         let mut shard = self.shard_for(tenant_hash).lock();
-        let existed = shard.meta_offsets.contains_key(&tenant_hash)
-            || shard.history.contains_key(&tenant_hash);
+        let existed = shard.meta_offsets.contains_key(&tenant_hash) || shard.history.contains_key(&tenant_hash);
         if existed {
             shard.append_record(KIND_TENANT_DELETE, tenant_hash, &[])?;
             shard.file.flush()?;
@@ -423,12 +398,7 @@ impl AtomicStore {
     /// Paginated listing of persisted tenant metadata.
     /// Fast even at 1,000,000 worlds: O(limit) when `search` is empty; O(1) exact-host fast path
     /// plus bounded scan when searching.
-    pub fn list_tenant_metas(
-        &self,
-        search: &str,
-        offset: usize,
-        limit: usize,
-    ) -> Vec<(u64, PersistedTenantMeta)> {
+    pub fn list_tenant_metas(&self, search: &str, offset: usize, limit: usize) -> Vec<(u64, PersistedTenantMeta)> {
         let limit = limit.clamp(1, 200);
         let q = search.trim().to_ascii_lowercase();
         let mut out = Vec::with_capacity(limit);
@@ -618,16 +588,7 @@ fn decode_player(data: &[u8]) -> Option<PersistedPlayerState> {
     let pitch = f32::from_le_bytes(data[44..48].try_into().ok()?);
     let held_slot = data[48];
     let gamemode = data[49];
-    Some(PersistedPlayerState {
-        uuid,
-        x,
-        y,
-        z,
-        yaw,
-        pitch,
-        held_slot,
-        gamemode,
-    })
+    Some(PersistedPlayerState { uuid, x, y, z, yaw, pitch, held_slot, gamemode })
 }
 
 #[cfg(test)]
@@ -655,9 +616,7 @@ mod tests {
                     },
                 )
                 .unwrap();
-            store
-                .append_block_deltas(h, &[(BlockPos::new(10, 70, -5), 4340)])
-                .unwrap();
+            store.append_block_deltas(h, &[(BlockPos::new(10, 70, -5), 4340)]).unwrap();
             store
                 .save_player_state(
                     h,

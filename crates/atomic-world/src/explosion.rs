@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 use crate::blocks;
 use crate::fluids::Fluid;
 use crate::overlay::TenantWorld;
-use crate::physics::{clip_blocks, Aabb};
+use crate::physics::{Aabb, clip_blocks};
 
 /// Ray increments (0.3 long) through the shell of a 16³ grid.
 fn rays() -> &'static [[f64; 3]] {
@@ -49,13 +49,30 @@ fn resistance(st: u16) -> Option<f32> {
 fn destroyable(st: u16) -> bool {
     !matches!(
         atomic_data::block_def_for_state(st).name,
-        "barrier" | "bedrock" | "end_portal_frame" | "end_portal" | "end_gateway" | "command_block" | "repeating_command_block" | "chain_command_block" | "structure_block" | "jigsaw" | "moving_piston" | "piston_head"
+        "barrier"
+            | "bedrock"
+            | "end_portal_frame"
+            | "end_portal"
+            | "end_gateway"
+            | "command_block"
+            | "repeating_command_block"
+            | "chain_command_block"
+            | "structure_block"
+            | "jigsaw"
+            | "moving_piston"
+            | "piston_head"
     ) || atomic_data::block_def_for_state(st).name == "piston_head"
 }
 
 /// `calculateExplodedPositions`; `cap` limits the resistance seen by dangerous wither skulls
 /// (`WitherSkull.getBlockExplosionResistance`).
-pub fn exploded_positions(w: &mut TenantWorld, center: [f64; 3], radius: f32, fire: bool, cap: Option<f32>) -> Vec<BlockPos> {
+pub fn exploded_positions(
+    w: &mut TenantWorld,
+    center: [f64; 3],
+    radius: f32,
+    fire: bool,
+    cap: Option<f32>,
+) -> Vec<BlockPos> {
     struct Cell {
         resistance: f32,
         out: bool,
@@ -77,7 +94,13 @@ pub fn exploded_positions(w: &mut TenantWorld, center: [f64; 3], radius: f32, fi
                 if let (Some(cap), true) = (cap, r > 0.0) {
                     r = r.min(cap);
                 }
-                Cell { resistance: (r + 0.3) * 0.3, out: k.1 < min_y || k.1 > max_y, air: blocks::is_air(st), explode: None, state: st }
+                Cell {
+                    resistance: (r + 0.3) * 0.3,
+                    out: k.1 < min_y || k.1 > max_y,
+                    air: blocks::is_air(st),
+                    explode: None,
+                    state: st,
+                }
             });
             if c.out {
                 break;

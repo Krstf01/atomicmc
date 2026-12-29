@@ -1,9 +1,9 @@
 //! Compare the terrain stages with reference dumps written by `tools/dumpers/DumpTerrain.java`.
 //! Usage: terrain_check <dump files named dim_seed_cx_cz_n.bin>
 
+use atomic_world::DimensionKind;
 use atomic_world::worldgen::biome::biome_name;
 use atomic_world::worldgen::pipeline::{Generator, Stage};
-use atomic_world::DimensionKind;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -55,7 +55,10 @@ fn main() {
                         total[3] += 1;
                         if want != biome_name(*b) {
                             wrong[3] += 1;
-                            kinds.entry((3, want.to_string(), biome_name(*b).to_string())).or_insert((0, (cx, 0, cz))).0 += 1;
+                            kinds
+                                .entry((3, want.to_string(), biome_name(*b).to_string()))
+                                .or_insert((0, (cx, 0, cz)))
+                                .0 += 1;
                         }
                         at += 2 + len;
                     }
@@ -67,7 +70,7 @@ fn main() {
         }
         println!("  {:?} per chunk", spent / (total[0] / vol) as u32);
         let mut k: Vec<_> = kinds.into_iter().collect();
-        k.sort_by_key(|e| std::cmp::Reverse(e.1 .0));
+        k.sort_by_key(|e| std::cmp::Reverse(e.1.0));
         for ((s, w, g), (n, p)) in k.into_iter().take(12) {
             println!("    stage {s}: want {w} got {g} x{n} first {p:?}");
         }

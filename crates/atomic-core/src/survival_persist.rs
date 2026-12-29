@@ -150,6 +150,9 @@ pub struct TenantSurvivalSave {
     pub block_entities: Vec<SavedBlockEntity>,
     pub nether_deltas: Vec<(i32, i32, i32, u16)>,
     pub end_deltas: Vec<(i32, i32, i32, u16)>,
+    /// Sections with many changes: kind of the dimension, and the sections in Base64.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<(u8, String)>,
     /// Non-player entities as vanilla SNBT (with `id`, `Pos`, `UUID`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entities: Vec<String>,
@@ -179,6 +182,8 @@ pub struct SurvivalSnapshot {
     pub block_entities: BlockEntitySnapshot,
     pub entities: Vec<Compound>,
     pub block_entity_extra: Vec<((Dimension, BlockPos), Compound)>,
+    /// Sections with many changes, by the kind of the dimension.
+    pub sections: Vec<(u8, Vec<(atomic_world::ChunkPos, u8, atomic_world::overlay::Patch)>)>,
     /// Everything else as it is saved.
     pub rest: TenantSurvivalSave,
     /// The Worlds beside the first one, which have files of their own.
@@ -227,6 +232,11 @@ impl SurvivalSnapshot {
                 .filter(|((d, _), _)| d.world.is_first())
                 .map(|((d, p), c)| (d.kind as u8, p.x, p.y, p.z, to_snbt(&Tag::Compound(c))))
                 .collect(),
+            sections: self
+                .sections
+                .into_iter()
+                .map(|(kind, l)| (kind, crate::files::encode_base64(&atomic_world::bulk::encode_sections(&l))))
+                .collect(),
             ..self.rest
         };
         (save, self.block_entities)
@@ -250,6 +260,7 @@ pub fn save_survival_state(
         && save.block_entities.is_empty()
         && save.nether_deltas.is_empty()
         && save.end_deltas.is_empty()
+        && save.sections.is_empty()
     {
         return Ok(());
     }

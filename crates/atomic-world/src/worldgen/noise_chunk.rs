@@ -2,7 +2,7 @@
 
 use super::biome::{self, BiomeSource, ParameterList};
 use super::data::{self, block_state, i32_of, strip};
-use super::density::{cell_lerp_xyz, cell_lerp_yxz, Builder, FlatCaches, Graph, Lanes, NodeId, LANES};
+use super::density::{Builder, FlatCaches, Graph, LANES, Lanes, NodeId, cell_lerp_xyz, cell_lerp_yxz};
 use super::noise::{clamped_map, lerp, lerp2, map};
 use super::proto::Proto;
 use super::random::{LegacyRandom, PositionalRandom, RandomSource, Xoroshiro};
@@ -120,8 +120,9 @@ impl NoiseState {
                 a.iter()
                     .map(|p| {
                         let mut o = [(0, 0); 7];
-                        for (i, k) in
-                            ["temperature", "humidity", "continentalness", "erosion", "depth", "weirdness"].iter().enumerate()
+                        for (i, k) in ["temperature", "humidity", "continentalness", "erosion", "depth", "weirdness"]
+                            .iter()
+                            .enumerate()
                         {
                             let q = |v: &Value| biome::quantize(data::f32_of(v));
                             o[i] = match &p[*k] {
@@ -350,21 +351,8 @@ impl Fluid {
     }
 }
 
-const SAMPLING_OFFSETS: [(i32, i32); 13] = [
-    (0, 0),
-    (-2, -1),
-    (-1, -1),
-    (0, -1),
-    (1, -1),
-    (-3, 0),
-    (-2, 0),
-    (-1, 0),
-    (1, 0),
-    (-2, 1),
-    (-1, 1),
-    (0, 1),
-    (1, 1),
-];
+const SAMPLING_OFFSETS: [(i32, i32); 13] =
+    [(0, 0), (-2, -1), (-1, -1), (0, -1), (1, -1), (-3, 0), (-2, 0), (-1, 0), (1, 0), (-2, 1), (-1, 1), (0, 1), (1, 1)];
 
 /// Terrain adaptation around structures (`Beardifier`).
 pub trait Beard {
@@ -750,16 +738,7 @@ impl<'a> NoiseChunk<'a> {
                 for j in (0..ny).rev() {
                     let corner = |slot: usize| -> [f64; 8] {
                         let a = slot * stride + j;
-                        [
-                            c4[0][a],
-                            c4[1][a],
-                            c4[0][a + 1],
-                            c4[1][a + 1],
-                            c4[2][a],
-                            c4[3][a],
-                            c4[2][a + 1],
-                            c4[3][a + 1],
-                        ]
+                        [c4[0][a], c4[1][a], c4[0][a + 1], c4[1][a + 1], c4[2][a], c4[3][a], c4[2][a + 1], c4[3][a + 1]]
                     };
                     let (bx, by, bz) = (x0 + i as i32 * cw, st.min_y + j as i32 * ch, z0 + k as i32 * cw);
                     let top = by + ch - 1;
@@ -893,14 +872,11 @@ impl<'a> NoiseChunk<'a> {
             if self.corner_columns.contains_key(&key) {
                 continue;
             }
-            self.lanes
-                .set_column(key.0, key.1, (0..=ny as i32).map(|j| st.min_y + j * ch));
+            self.lanes.set_column(key.0, key.1, (0..=ny as i32).map(|j| st.min_y + j * ch));
             let all = self.lanes.all();
             let mut v = Vec::with_capacity(slots.len());
             for slot in &slots {
-                let super::density::Node::Interpolated { input, .. } =
-                    g.nodes[g.interpolated[*slot] as usize]
-                else {
+                let super::density::Node::Interpolated { input, .. } = g.nodes[g.interpolated[*slot] as usize] else {
                     unreachable!()
                 };
                 self.lanes.eval(g, input, all);
@@ -943,9 +919,7 @@ impl<'a> NoiseChunk<'a> {
         // Top down like the original, so aquifer caches fill in the same way.
         let mut out = vec![AIR; st.height as usize];
         for y in (0..st.height).rev() {
-            out[y as usize] = self
-                .substance(x, st.min_y + y, z, density[y as usize])
-                .unwrap_or(st.default_block);
+            out[y as usize] = self.substance(x, st.min_y + y, z, density[y as usize]).unwrap_or(st.default_block);
         }
         out
     }
@@ -979,8 +953,7 @@ impl<'a> NoiseChunk<'a> {
 
     /// `OreVeinifier`.
     fn vein(&mut self, x: i32, y: i32, z: i32, toggle: f64, ridged: f64) -> Option<u16> {
-        let (blocks, lo, hi) =
-            if toggle > 0.0 { (&self.st.vein.copper, 0, 50) } else { (&self.st.vein.iron, -60, -8) };
+        let (blocks, lo, hi) = if toggle > 0.0 { (&self.st.vein.copper, 0, 50) } else { (&self.st.vein.iron, -60, -8) };
         let (a, b) = (hi - y, y - lo);
         if a < 0 || b < 0 {
             return None;

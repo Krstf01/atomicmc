@@ -2,11 +2,11 @@
 
 use super::super::data::{self, block_state, f32_of, f64_of, i32_of, strip};
 use super::super::level::{Rand, WorldGenLevel};
-use super::super::noise::{clamped_map, NormalNoise};
+use super::super::noise::{NormalNoise, clamped_map};
 use super::super::providers::{IntP, Weighted};
 use super::super::random::WorldgenRandom;
 use crate::behavior;
-use crate::vredstone::{face_sturdy, set, seti, Dir};
+use crate::vredstone::{Dir, face_sturdy, set, seti};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
 use serde_json::Value;
@@ -146,11 +146,34 @@ fn states(v: &Value) -> Vec<u16> {
 pub enum StateP {
     Simple(u16),
     Weighted(Weighted<u16>),
-    RandomInt { source: Box<StateP>, property: &'static str, values: IntP },
+    RandomInt {
+        source: Box<StateP>,
+        property: &'static str,
+        values: IntP,
+    },
     Rotated(u16),
-    Noise { noise: Box<NormalNoise>, scale: f32, states: Vec<u16> },
-    DualNoise { noise: Box<NormalNoise>, scale: f32, states: Vec<u16>, slow: Box<NormalNoise>, slow_scale: f32, variety: (i32, i32) },
-    Threshold { noise: Box<NormalNoise>, scale: f32, threshold: f32, high_chance: f32, default: u16, low: Vec<u16>, high: Vec<u16> },
+    Noise {
+        noise: Box<NormalNoise>,
+        scale: f32,
+        states: Vec<u16>,
+    },
+    DualNoise {
+        noise: Box<NormalNoise>,
+        scale: f32,
+        states: Vec<u16>,
+        slow: Box<NormalNoise>,
+        slow_scale: f32,
+        variety: (i32, i32),
+    },
+    Threshold {
+        noise: Box<NormalNoise>,
+        scale: f32,
+        threshold: f32,
+        high_chance: f32,
+        default: u16,
+        low: Vec<u16>,
+        high: Vec<u16>,
+    },
 }
 
 fn pick_noise(states: &[u16], v: f64) -> u16 {
@@ -263,7 +286,9 @@ impl RuleTest {
                 BlockSet::from_names([strip(v["block"].as_str().unwrap())]),
                 f32_of(&v["probability"]),
             ),
-            "random_blockstate_match" => RuleTest::RandomState(block_state(&v["block_state"]), f32_of(&v["probability"])),
+            "random_blockstate_match" => {
+                RuleTest::RandomState(block_state(&v["block_state"]), f32_of(&v["probability"]))
+            }
             t => panic!("unknown rule test {t}"),
         }
     }

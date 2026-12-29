@@ -2,10 +2,11 @@
 //!
 //! Tier 0 (Unmodified chunk): 0 bytes per tenant, read from the shared `WorldSource`.
 //! Tier 1 (Sparse, 1..=128 block mutations): compact FxHashMap<u32, u16>.
-//! Tier 2 (Materialized, >128 block mutations): CoW Vec<Arc<ChunkSection>> with SectionInterner.
+//! Tier 2 (Dense, after heavy changes and bulk edits): a whole section and a bit per changed block for each section
+//! that has changes. What is not changed is still read from the shared terrain, so nothing has to be generated.
 
-use crate::lighting::ChunkLight;
 use crate::blocks;
+use crate::lighting::ChunkLight;
 use crate::section::{ChunkSection, SectionInterner};
 use crate::source::{BaseChunk, Heightmaps, LevelType, WorldSource};
 use crate::wire::{self, ChunkView};
@@ -14,13 +15,12 @@ use atomic_protocol::types::BlockPos;
 use bytes::Bytes;
 use dashmap::DashMap;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-/// Promote a sparse chunk to materialized CoW sections only after heavy terraforming (>4096 deltas).
-/// Keeping normal builds/fluids in Tier-1 Sparse avoids synchronous 98,304-block chunk generation
-/// and keeps block edits O(1) (~15ns) with zero section-cloning or global DashMap contention!
+/// Promote a sparse chunk to dense sections only after heavy terraforming (>4096 deltas).
+/// Keeping normal builds/fluids in Tier-1 Sparse keeps block edits O(1) (~15ns) with zero section-cloning or global DashMap contention!
 pub const SPARSE_PROMOTION_THRESHOLD: usize = 4096;
 
 #[inline]
@@ -37,38 +37,139 @@ pub const fn unpack_local_pos(packed: u32, min_y: i32) -> (usize, i32, usize) {
     (lx, y, lz)
 }
 
+/// A bit for every block of a section, in the order of [`ChunkSection::block_index`].
+pub type SectionBits = [u64; 64];
+
+/// Changed blocks of one section.
+#[derive(Clone, Debug)]
+pub struct Patch {
+    /// Only the changed blocks count. The biomes do not.
+    pub data: Arc<ChunkSection>,
+    /// Which blocks are changed; `None` if all of them are.
+    pub changed: Option<Arc<SectionBits>>,
+}
+
+impl Patch {
+    pub fn has(&self, i: usize) -> bool {
+        self.changed.as_ref().is_none_or(|b| b[i >> 6] >> (i & 63) & 1 == 1)
+    }
+
+    pub fn count(&self) -> usize {
+        self.changed.as_ref().map_or(4096, |b| b.iter().map(|w| w.count_ones() as usize).sum())
+    }
+
+    /// Every changed block with its index.
+    pub fn each(&self, mut f: impl FnMut(usize, u16)) {
+        let dense = self.data.to_dense();
+        match &self.changed {
+            None => dense.iter().enumerate().for_each(|(i, st)| f(i, *st)),
+            Some(b) => each_bit(b, |i| f(i, dense[i])),
+        }
+    }
+
+    /// The section as it is with these changes on top of `base`.
+    pub fn over(&self, base: &Arc<ChunkSection>) -> Arc<ChunkSection> {
+        let Some(bits) = &self.changed else {
+            if self.data.biomes == base.biomes {
+                return self.data.clone();
+            }
+            return Arc::new(ChunkSection { biomes: base.biomes.clone(), ..(*self.data).clone() });
+        };
+        if Arc::ptr_eq(&self.data, base) {
+            return base.clone();
+        }
+        let (mut out, new) = (base.to_dense(), self.data.to_dense());
+        each_bit(bits, |i| out[i] = new[i]);
+        Arc::new(ChunkSection::from_dense(&out, base.biomes.clone()))
+    }
+}
+
+/// Call `f` with every bit that is set.
+#[inline]
+pub fn each_bit(bits: &SectionBits, mut f: impl FnMut(usize)) {
+    for (i, w) in bits.iter().enumerate() {
+        let mut w = *w;
+        while w != 0 {
+            f(i << 6 | w.trailing_zeros() as usize);
+            w &= w - 1;
+        }
+    }
+}
+
+/// Changed sections of a chunk that is not sparse.
+pub type DenseSections = Vec<Option<Patch>>;
+
 #[derive(Clone)]
 pub enum ChunkOverlay {
     Sparse(FxHashMap<u32, u16>),
-    Materialized {
-        sections: Vec<Arc<ChunkSection>>,
-        deltas: FxHashMap<u32, u16>,
-    },
+    Dense(DenseSections),
 }
 
 impl ChunkOverlay {
     pub fn delta_count(&self) -> usize {
         match self {
             ChunkOverlay::Sparse(m) => m.len(),
-            ChunkOverlay::Materialized { deltas, .. } => deltas.len(),
+            ChunkOverlay::Dense(l) => l.iter().flatten().map(Patch::count).sum(),
+        }
+    }
+
+    /// Every changed block whose state is wanted, by its packed place in the chunk.
+    pub fn each(&self, wanted: impl Fn(u16) -> bool, mut f: impl FnMut(u32, u16)) {
+        match self {
+            ChunkOverlay::Sparse(m) => m.iter().filter(|d| wanted(*d.1)).for_each(|(k, st)| f(*k, *st)),
+            ChunkOverlay::Dense(l) => {
+                for (s, p) in l.iter().enumerate() {
+                    if let Some(p) = p.as_ref().filter(|p| p.data.any_state(&wanted)) {
+                        p.each(|i, st| {
+                            if wanted(st) {
+                                f((s << 12 | i) as u32, st)
+                            }
+                        });
+                    }
+                }
+            }
         }
     }
 
     pub fn estimated_bytes(&self) -> usize {
         match self {
             ChunkOverlay::Sparse(m) => 32 + m.capacity() * 8,
-            ChunkOverlay::Materialized { sections, deltas } => {
-                let sec_bytes: usize = sections
-                    .iter()
-                    .map(|s| {
-                        let rc = Arc::strong_count(s).max(1);
-                        (std::mem::size_of::<ChunkSection>() + s.heap_bytes()) / rc
-                    })
-                    .sum();
-                192 + sec_bytes + deltas.capacity() * 8
+            ChunkOverlay::Dense(l) => {
+                let of = |p: &Patch| {
+                    let bits = p.changed.as_ref().map_or(0, |b| 512 / Arc::strong_count(b).max(1));
+                    bits + (std::mem::size_of::<ChunkSection>() + p.data.heap_bytes())
+                        / Arc::strong_count(&p.data).max(1)
+                };
+                64 + l.capacity() * std::mem::size_of::<Option<Patch>>() + l.iter().flatten().map(of).sum::<usize>()
             }
         }
     }
+
+    /// The same changes by section.
+    pub fn into_dense(self, sections: usize) -> DenseSections {
+        let m = match self {
+            ChunkOverlay::Dense(l) => return l,
+            ChunkOverlay::Sparse(m) => m,
+        };
+        let mut by_section: Vec<Vec<(usize, u16)>> = vec![Vec::new(); sections];
+        for (k, st) in m {
+            if let Some(l) = by_section.get_mut((k >> 12) as usize) {
+                l.push(((k & 0xFFF) as usize, st));
+            }
+        }
+        by_section.into_iter().map(|l| (!l.is_empty()).then(|| patch_of(&l))).collect()
+    }
+}
+
+fn patch_of(l: &[(usize, u16)]) -> Patch {
+    // One of the changed states, so that the palette stays small.
+    let (mut dense, mut bits) = ([l[0].1; 4096], [0u64; 64]);
+    for (i, st) in l {
+        dense[*i] = *st;
+        bits[i >> 6] |= 1 << (i & 63);
+    }
+    let changed = bits.iter().any(|w| *w != u64::MAX).then(|| Arc::new(bits));
+    Patch { data: Arc::new(ChunkSection::from_dense(&dense, crate::section::SectionBiomes::Uniform(0))), changed }
 }
 
 /// Level-wide conditions the block engine reads (game rules, weather, time of day). The
@@ -224,6 +325,10 @@ pub struct TenantWorld {
     /// Sections whose biomes a command changed.
     pub painted: FxHashMap<(ChunkPos, u8), crate::section::SectionBiomes>,
     pub dirty_deltas: Vec<(BlockPos, u16)>,
+    /// Sections a bulk edit wrote since the last save.
+    pub(crate) dirty_sections: FxHashSet<(ChunkPos, u8)>,
+    /// Every block that changes while a bulk edit works out light.
+    pub watched: Option<Vec<BlockPos>>,
     pub total_mutations: u64,
     /// Exact 0..=15 Comparator analog fullness signals for containers (Chest, Furnace, Hopper, Dispenser, ShulkerBox).
     /// Empty map costs 0 heap bytes until a container is populated!
@@ -271,6 +376,24 @@ impl crate::lighting::LitWorld for TenantWorld {
     }
 }
 
+/// Change one block of a dense chunk.
+fn put_dense(l: &mut DenseSections, key: u32, state: u16) {
+    let (s, i) = ((key >> 12) as usize, (key & 0xFFF) as usize);
+    if l.len() <= s {
+        l.resize(s + 1, None);
+    }
+    let Some(p) = &mut l[s] else {
+        l[s] = Some(patch_of(&[(i, state)]));
+        return;
+    };
+    Arc::make_mut(&mut p.data).set(i & 15, i >> 8, i >> 4 & 15, state);
+    if !p.has(i) {
+        if let Some(bits) = &mut p.changed {
+            Arc::make_mut(bits)[i >> 6] |= 1 << (i & 63);
+        }
+    }
+}
+
 impl TenantWorld {
     pub fn new(seed: u64) -> Self {
         Self::new_in_dimension(DimensionKind::Overworld, seed)
@@ -306,6 +429,8 @@ impl TenantWorld {
             light_deltas: FxHashMap::default(),
             painted: FxHashMap::default(),
             dirty_deltas: Vec::new(),
+            dirty_sections: FxHashSet::default(),
+            watched: None,
             total_mutations: 0,
             container_signals: FxHashMap::default(),
             emitted: FxHashMap::default(),
@@ -345,7 +470,11 @@ impl TenantWorld {
             }
             for (k, st) in s.to_dense().into_iter().enumerate() {
                 if listens(st) {
-                    let p = BlockPos::new(c.x * 16 + (k & 15) as i32, min_y + i as i32 * 16 + (k >> 8) as i32, c.z * 16 + (k >> 4 & 15) as i32);
+                    let p = BlockPos::new(
+                        c.x * 16 + (k & 15) as i32,
+                        min_y + i as i32 * 16 + (k >> 8) as i32,
+                        c.z * 16 + (k >> 4 & 15) as i32,
+                    );
                     if listens(self.get_block(p)) {
                         self.listeners.insert(p);
                     }
@@ -452,7 +581,14 @@ impl TenantWorld {
     }
 
     /// A page was turned: the comparator output `signal` and a short pulse.
-    pub fn lectern_page(&mut self, pos: BlockPos, st: u16, signal: u8, tick: u64, interner: &SectionInterner) -> WorldMutationEvents {
+    pub fn lectern_page(
+        &mut self,
+        pos: BlockPos,
+        st: u16,
+        signal: u8,
+        tick: u64,
+        interner: &SectionInterner,
+    ) -> WorldMutationEvents {
         self.container_signals.insert(pos, signal);
         self.redstone_action(tick, interner, |w, cx| {
             crate::vredstone::lectern_power(w, cx, pos, st, true);
@@ -471,17 +607,12 @@ impl TenantWorld {
             let lx = pos.x.rem_euclid(16) as u8;
             let lz = pos.z.rem_euclid(16) as u8;
             let key = pack_local_pos(lx, pos.y, lz, min_y);
-            let overlay = self
-                .chunks
-                .entry(cpos)
-                .or_insert_with(|| ChunkOverlay::Sparse(FxHashMap::default()));
+            let overlay = self.chunks.entry(cpos).or_insert_with(|| ChunkOverlay::Sparse(FxHashMap::default()));
             match overlay {
                 ChunkOverlay::Sparse(map) => {
                     map.insert(key, state);
                 }
-                ChunkOverlay::Materialized { deltas, .. } => {
-                    deltas.insert(key, state);
-                }
+                ChunkOverlay::Dense(l) => put_dense(l, key, state),
             }
             *self.touched_sections.entry(cpos).or_default() |= 1 << ((pos.y - min_y) >> 4);
             self.total_mutations += 1;
@@ -507,11 +638,13 @@ impl TenantWorld {
                             return state;
                         }
                     }
-                    ChunkOverlay::Materialized { sections, .. } => {
-                        let sec_idx = ((pos.y - min_y) / 16) as usize;
-                        let ly = ((pos.y - min_y) % 16) as usize;
-                        if let Some(sec) = sections.get(sec_idx) {
-                            return sec.get(lx as usize, ly, lz as usize);
+                    ChunkOverlay::Dense(l) => {
+                        let ly = (pos.y - min_y) as usize;
+                        if let Some(Some(p)) = l.get(ly >> 4) {
+                            let (lx, ly, lz) = (lx as usize, ly & 15, lz as usize);
+                            if p.has(ChunkSection::block_index(lx, ly, lz)) {
+                                return p.data.get(lx, ly, lz);
+                            }
                         }
                     }
                 }
@@ -594,7 +727,16 @@ impl TenantWorld {
         let mut n: Vec<i32> = base.sections.iter().map(|s| s.non_air_count as i32).collect();
         match self.chunks.get(&c) {
             None => {}
-            Some(ChunkOverlay::Materialized { sections, .. }) => n = sections.iter().map(|s| s.non_air_count as i32).collect(),
+            Some(ChunkOverlay::Dense(l)) => {
+                for ((n, p), s) in n.iter_mut().zip(l).zip(base.sections.iter()) {
+                    if let Some(p) = p {
+                        *n = match p.changed {
+                            None => p.data.non_air_count,
+                            Some(_) => p.over(s).non_air_count,
+                        } as i32;
+                    }
+                }
+            }
             Some(ChunkOverlay::Sparse(m)) => {
                 for (k, st) in m {
                     let old = base.get((k & 15) as usize, (k >> 8) as usize, (k >> 4 & 15) as usize);
@@ -636,11 +778,8 @@ impl TenantWorld {
                             check(k, st);
                         }
                     }
-                    ChunkOverlay::Materialized { deltas, .. } => {
-                        for (&k, &st) in deltas {
-                            check(k, st);
-                        }
-                    }
+                    // Looking at every block costs more than the light.
+                    ChunkOverlay::Dense(_) => return usize::MAX,
                 }
                 count
             }
@@ -660,7 +799,8 @@ impl TenantWorld {
         if self.settled.contains(&c) {
             return;
         }
-        let near: Vec<ChunkPos> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z))).collect();
+        let near: Vec<ChunkPos> =
+            (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z))).collect();
         let mut all_known = true;
         for n in &near {
             if !self.chunks.contains_key(n) {
@@ -757,16 +897,17 @@ impl TenantWorld {
 
     /// Whether reading the chunk is instant.
     pub fn is_ready(&self, pos: ChunkPos) -> bool {
-        self.pinned.contains_key(&pos)
-            || matches!(self.chunks.get(&pos), Some(ChunkOverlay::Materialized { .. }))
-            || self.source.cached(pos).is_some()
+        self.pinned.contains_key(&pos) || self.source.cached(pos).is_some()
     }
 
     /// Whether whatever is at this place can tick. Asks for the chunk if it is missing.
     #[inline]
     pub fn awake(&self, x: f64, z: f64) -> bool {
         let c = ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
-        self.pinned.contains_key(&c) || !crate::source::Live::is_on() || self.is_ready(c) || self.source.request(c).is_some()
+        self.pinned.contains_key(&c)
+            || !crate::source::Live::is_on()
+            || self.is_ready(c)
+            || self.source.request(c).is_some()
     }
 
     /// Current first free y (`getHeight(kind, x, z)`), player changes included.
@@ -812,12 +953,7 @@ impl TenantWorld {
     }
 
     /// Low-level CoW block mutation without re-triggering fluid/redstone cascades.
-    pub fn set_block_raw(
-        &mut self,
-        pos: BlockPos,
-        new_state: u16,
-        _interner: &SectionInterner,
-    ) -> Option<u16> {
+    pub fn set_block_raw(&mut self, pos: BlockPos, new_state: u16, _interner: &SectionInterner) -> Option<u16> {
         let min_y = self.dimension.min_y();
         let max_y = self.dimension.max_y();
         if !(min_y..=max_y).contains(&pos.y) {
@@ -869,36 +1005,23 @@ impl TenantWorld {
                 map.insert(key, new_state);
                 map.len() > SPARSE_PROMOTION_THRESHOLD
             }
-            Some(ChunkOverlay::Materialized { sections, deltas }) => {
-                deltas.insert(key, new_state);
-                let sec_idx = ((pos.y - min_y) / 16) as usize;
-                let ly = ((pos.y - min_y) % 16) as usize;
-                if let Some(sec_arc) = sections.get_mut(sec_idx) {
-                    // In-place CoW mutation via Arc::make_mut (0 global DashMap contention!)
-                    Arc::make_mut(sec_arc).set(lx, ly, lz, new_state);
-                }
+            Some(ChunkOverlay::Dense(l)) => {
+                put_dense(l, key, new_state);
                 false
             }
         };
 
         if needs_promote {
-            if let Some(ChunkOverlay::Sparse(deltas)) = self.chunks.remove(&cpos) {
-                let mut sections = self.base(cpos).sections.to_vec();
-                for (&k, &st) in &deltas {
-                    let (dlx, dy, dlz) = unpack_local_pos(k, min_y);
-                    let sec_idx = ((dy - min_y) / 16) as usize;
-                    let ly = ((dy - min_y) % 16) as usize;
-                    if let Some(sec_arc) = sections.get_mut(sec_idx) {
-                        Arc::make_mut(sec_arc).set(dlx, ly, dlz, st);
-                    }
-                }
-                self.chunks.insert(
-                    cpos,
-                    ChunkOverlay::Materialized { sections, deltas },
-                );
+            let count = self.dimension.num_sections();
+            if let Some(o) = self.chunks.get_mut(&cpos) {
+                let sparse = std::mem::replace(o, ChunkOverlay::Dense(Vec::new()));
+                *o = ChunkOverlay::Dense(sparse.into_dense(count));
             }
         }
 
+        if let Some(l) = &mut self.watched {
+            l.push(pos);
+        }
         // The rest is saved as a whole.
         if self.dimension == Dimension::OVERWORLD {
             self.dirty_deltas.push((pos, new_state));
@@ -951,7 +1074,9 @@ impl TenantWorld {
         current_tick: u64,
         interner: &SectionInterner,
     ) -> WorldMutationEvents {
-        self.redstone_action(current_tick, interner, |w, cx| crate::vredstone::after_command_place(w, cx, pos, old, new_state))
+        self.redstone_action(current_tick, interner, |w, cx| {
+            crate::vredstone::after_command_place(w, cx, pos, old, new_state)
+        })
     }
 
     /// `ServerLevel.updateNeighboursOnBlockSet` after command placement.
@@ -969,7 +1094,14 @@ impl TenantWorld {
 
     /// `BlockInput.place` shaping: `Block.updateFromNeighbourShapes`, falling back to the
     /// parsed state if that yields air, with the command's explicit properties re-applied.
-    pub fn command_shape(&mut self, pos: BlockPos, state: u16, explicit: &[String], current_tick: u64, interner: &SectionInterner) -> u16 {
+    pub fn command_shape(
+        &mut self,
+        pos: BlockPos,
+        state: u16,
+        explicit: &[String],
+        current_tick: u64,
+        interner: &SectionInterner,
+    ) -> u16 {
         let mut scratch = WorldMutationEvents::default();
         let shaped = {
             let mut cx = crate::vredstone::Cx::new(interner, current_tick, &mut scratch);
@@ -985,7 +1117,11 @@ impl TenantWorld {
     }
 
     /// Everything that is due, moving pistons too.
-    pub fn process_scheduled_ticks_full(&mut self, current_tick: u64, interner: &SectionInterner) -> WorldMutationEvents {
+    pub fn process_scheduled_ticks_full(
+        &mut self,
+        current_tick: u64,
+        interner: &SectionInterner,
+    ) -> WorldMutationEvents {
         let mut ev = self.process_due_ticks(current_tick, interner);
         ev.absorb(self.process_moving_pistons(current_tick, interner));
         ev
@@ -999,17 +1135,16 @@ impl TenantWorld {
     pub fn process_moving_pistons(&mut self, current_tick: u64, interner: &SectionInterner) -> WorldMutationEvents {
         let mut events = WorldMutationEvents::default();
         if self.has_moving_pistons() {
-            crate::vredstone::tick_moving_pistons(self, &mut crate::vredstone::Cx::new(interner, current_tick, &mut events));
+            crate::vredstone::tick_moving_pistons(
+                self,
+                &mut crate::vredstone::Cx::new(interner, current_tick, &mut events),
+            );
         }
         events
     }
 
     /// Scheduled block and fluid ticks, then block events (`ServerLevel.tick`). Free when nothing is due.
-    pub fn process_due_ticks(
-        &mut self,
-        current_tick: u64,
-        interner: &SectionInterner,
-    ) -> WorldMutationEvents {
+    pub fn process_due_ticks(&mut self, current_tick: u64, interner: &SectionInterner) -> WorldMutationEvents {
         use crate::vredstone as eng;
         let mut events = WorldMutationEvents::default();
         let Some(v) = self.vr.as_ref() else { return events };
@@ -1048,13 +1183,8 @@ impl TenantWorld {
     }
 
     /// Backwards-compatible wrapper for tests.
-    pub fn process_scheduled_ticks(
-        &mut self,
-        current_tick: u64,
-        interner: &SectionInterner,
-    ) -> Vec<(BlockPos, u16)> {
-        self.process_scheduled_ticks_full(current_tick, interner)
-            .block_updates
+    pub fn process_scheduled_ticks(&mut self, current_tick: u64, interner: &SectionInterner) -> Vec<(BlockPos, u16)> {
+        self.process_scheduled_ticks_full(current_tick, interner).block_updates
     }
 
     /// Apply a spherical explosion (TNT power=4.0, Creeper power=3.0). Returns destroyed `(pos, old_block)`.
@@ -1091,9 +1221,62 @@ impl TenantWorld {
         (destroyed, events)
     }
 
+    /// Whether there is something to save.
+    pub fn is_dirty(&self) -> bool {
+        !self.dirty_deltas.is_empty() || !self.dirty_sections.is_empty()
+    }
 
     pub fn take_dirty_deltas(&mut self) -> Vec<(BlockPos, u16)> {
         std::mem::take(&mut self.dirty_deltas)
+    }
+
+    /// A section was written as a whole. Light and heights of its chunk are old until [`Self::set_light`].
+    pub(crate) fn section_written(&mut self, c: ChunkPos, section: u8) {
+        self.tops.remove(&c);
+        self.light_deltas.remove(&c);
+        for n in (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z))) {
+            if !self.pinned.contains_key(&n) {
+                self.lit.remove(&n);
+                self.settled.remove(&n);
+            }
+        }
+        if self.dimension == Dimension::OVERWORLD {
+            self.dirty_sections.insert((c, section));
+        }
+        self.total_mutations += 1;
+    }
+
+    pub(crate) fn install_light(&mut self, c: ChunkPos, light: Arc<ChunkLight>, tops: Box<Heightmaps>) {
+        self.lit.insert(c, light);
+        self.settled.insert(c);
+        if self.chunks.contains_key(&c) {
+            self.tops.insert(c, tops);
+        }
+    }
+
+    /// Forget what is known about the light and the heights of a chunk; it is worked out when somebody asks.
+    pub fn unsettle(&mut self, c: ChunkPos) {
+        self.tops.remove(&c);
+        self.lit.remove(&c);
+        self.settled.remove(&c);
+    }
+
+    /// All changes, for a save of the whole world.
+    pub fn all_changes(&self) -> (Vec<(BlockPos, u16)>, Vec<(ChunkPos, u8, Patch)>) {
+        let (mut blocks, mut sections) = (Vec::new(), Vec::new());
+        let min_y = self.dimension.min_y();
+        for (c, o) in &self.chunks {
+            match o {
+                ChunkOverlay::Sparse(m) => blocks.extend(m.iter().map(|(k, st)| {
+                    let (lx, y, lz) = unpack_local_pos(*k, min_y);
+                    (BlockPos::new(c.x * 16 + lx as i32, y, c.z * 16 + lz as i32), *st)
+                })),
+                ChunkOverlay::Dense(l) => {
+                    sections.extend(l.iter().enumerate().filter_map(|(s, p)| Some((*c, s as u8, p.clone()?))))
+                }
+            }
+        }
+        (blocks, sections)
     }
 
     pub fn estimated_ram_bytes(&self) -> usize {
@@ -1119,7 +1302,6 @@ impl TenantWorld {
     }
 }
 
-
 /// Blocks and light of a chunk, taken out of the world to be encoded elsewhere.
 pub struct ChunkSnapshot {
     pub blocks: ChunkOverlaySnapshot,
@@ -1131,37 +1313,40 @@ pub struct ChunkSnapshot {
 pub enum ChunkOverlaySnapshot {
     Unmodified,
     Sparse(Vec<(u32, u16)>),
-    Materialized(Vec<Arc<ChunkSection>>),
+    Dense(DenseSections),
+    /// All sections, whatever was generated.
+    Whole(Vec<Arc<ChunkSection>>),
 }
 
 impl TenantWorld {
     /// `PortalForcer.findClosestPortalPosition`: the nearest nether portal block in a square, the
     /// lowest of several. Portals are never generated, so only changed chunks are looked at.
     pub fn closest_portal(&self, at: BlockPos, radius: i32, ok: impl Fn(BlockPos) -> bool) -> Option<BlockPos> {
-        let (a, b) = (ChunkPos::from_block(at.x - radius, at.z - radius), ChunkPos::from_block(at.x + radius, at.z + radius));
+        let (a, b) =
+            (ChunkPos::from_block(at.x - radius, at.z - radius), ChunkPos::from_block(at.x + radius, at.z + radius));
         let min_y = self.dimension.min_y();
         let mut best: Option<(i64, i32, BlockPos)> = None;
-        let states: Vec<u16> =
-            (0..atomic_data::state_count() as u16).filter(|s| crate::poi::type_of(*s) == Some(crate::poi::NETHER_PORTAL)).collect();
+        let states: Vec<u16> = (0..atomic_data::state_count() as u16)
+            .filter(|s| crate::poi::type_of(*s) == Some(crate::poi::NETHER_PORTAL))
+            .collect();
         for x in a.x..=b.x {
             for z in a.z..=b.z {
-                let deltas = match self.chunks.get(&ChunkPos::new(x, z)) {
-                    Some(ChunkOverlay::Sparse(m)) => m,
-                    Some(ChunkOverlay::Materialized { deltas, .. }) => deltas,
-                    None => continue,
-                };
-                for (k, _) in deltas.iter().filter(|d| states.contains(d.1)) {
-                    let (lx, y, lz) = unpack_local_pos(*k, min_y);
-                    let p = BlockPos::new(x * 16 + lx as i32, y, z * 16 + lz as i32);
-                    let d = |a: i32, b: i32| ((a - b) as i64).pow(2);
-                    if (p.x - at.x).abs() > radius || (p.z - at.z).abs() > radius || !ok(p) {
-                        continue;
-                    }
-                    let key = (d(p.x, at.x) + d(p.y, at.y) + d(p.z, at.z), p.y, p);
-                    if best.is_none_or(|b| (key.0, key.1) < (b.0, b.1)) {
-                        best = Some(key);
-                    }
-                }
+                let Some(overlay) = self.chunks.get(&ChunkPos::new(x, z)) else { continue };
+                overlay.each(
+                    |st| states.contains(&st),
+                    |k, _| {
+                        let (lx, y, lz) = unpack_local_pos(k, min_y);
+                        let p = BlockPos::new(x * 16 + lx as i32, y, z * 16 + lz as i32);
+                        let d = |a: i32, b: i32| ((a - b) as i64).pow(2);
+                        if (p.x - at.x).abs() > radius || (p.z - at.z).abs() > radius || !ok(p) {
+                            return;
+                        }
+                        let key = (d(p.x, at.x) + d(p.y, at.y) + d(p.z, at.z), p.y, p);
+                        if best.is_none_or(|b| (key.0, key.1) < (b.0, b.1)) {
+                            best = Some(key);
+                        }
+                    },
+                );
             }
         }
         best.map(|b| b.2)
@@ -1188,20 +1373,44 @@ impl TenantWorld {
 
     fn check_light(&mut self, c: ChunkPos, file: std::ffi::OsString) {
         use std::io::Write;
-        let all: Vec<Vec<Arc<ChunkSection>>> = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z))).map(|n| self.sections(n)).collect();
+        let all: Vec<Vec<Arc<ChunkSection>>> = (-1..=1)
+            .flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z)))
+            .map(|n| self.sections(n))
+            .collect();
         let want = ChunkLight::compute(self.dimension.kind, &std::array::from_fn(|i| all[i].as_slice()), &[]);
         let have = self.chunk_light(c);
         let mut bad = Vec::new();
         for l in 0..want.sky.len() {
             for i in 0..4096 {
                 if want.sky[l].get(i) != have.sky[l].get(i) || want.block[l].get(i) != have.block[l].get(i) {
-                    bad.push((l as i32 * 16 - 80 + (i >> 8) as i32, i >> 4 & 15, i & 15, want.sky[l].get(i), have.sky[l].get(i), want.block[l].get(i), have.block[l].get(i)));
+                    bad.push((
+                        l as i32 * 16 - 80 + (i >> 8) as i32,
+                        i >> 4 & 15,
+                        i & 15,
+                        want.sky[l].get(i),
+                        have.sky[l].get(i),
+                        want.block[l].get(i),
+                        have.block[l].get(i),
+                    ));
                 }
             }
         }
         if !bad.is_empty() {
-            let lows: Vec<_> = (0..256).filter(|i| want.lowest[*i] != have.lowest[*i]).map(|i| (i & 15, i >> 4, want.lowest[i], have.lowest[i])).take(6).collect();
-            let _ = std::fs::OpenOptions::new().append(true).create(true).open(file).map(|mut f| writeln!(f, "{c:?} {} wrong (y z x, sky want have, block want have) {:?} lowest {lows:?} settled {} unlit {}", bad.len(), &bad[..bad.len().min(6)], self.settled.contains(&c), self.unlit.len()));
+            let lows: Vec<_> = (0..256)
+                .filter(|i| want.lowest[*i] != have.lowest[*i])
+                .map(|i| (i & 15, i >> 4, want.lowest[i], have.lowest[i]))
+                .take(6)
+                .collect();
+            let _ = std::fs::OpenOptions::new().append(true).create(true).open(file).map(|mut f| {
+                writeln!(
+                    f,
+                    "{c:?} {} wrong (y z x, sky want have, block want have) {:?} lowest {lows:?} settled {} unlit {}",
+                    bad.len(),
+                    &bad[..bad.len().min(6)],
+                    self.settled.contains(&c),
+                    self.unlit.len()
+                )
+            });
         }
     }
 
@@ -1216,18 +1425,15 @@ impl TenantWorld {
                 *s = Arc::new(ChunkSection { biomes: b.clone(), ..(**s).clone() });
             }
         }
-        ChunkOverlaySnapshot::Materialized(sections)
+        ChunkOverlaySnapshot::Whole(sections)
     }
 
-    fn snapshot_blocks(&self, pos: ChunkPos) -> ChunkOverlaySnapshot {
+    /// The changes of a chunk, to be read elsewhere.
+    pub fn snapshot_blocks(&self, pos: ChunkPos) -> ChunkOverlaySnapshot {
         match self.chunks.get(&pos) {
             None => ChunkOverlaySnapshot::Unmodified,
-            Some(ChunkOverlay::Sparse(m)) => {
-                ChunkOverlaySnapshot::Sparse(m.iter().map(|(&k, &v)| (k, v)).collect())
-            }
-            Some(ChunkOverlay::Materialized { sections, .. }) => {
-                ChunkOverlaySnapshot::Materialized(sections.clone())
-            }
+            Some(ChunkOverlay::Sparse(m)) => ChunkOverlaySnapshot::Sparse(m.iter().map(|(&k, &v)| (k, v)).collect()),
+            Some(ChunkOverlay::Dense(l)) => ChunkOverlaySnapshot::Dense(l.clone()),
         }
     }
 }
@@ -1236,7 +1442,15 @@ impl TenantWorld {
 pub fn snapshot_sections(source: &WorldSource, pos: ChunkPos, snap: &ChunkOverlaySnapshot) -> Vec<Arc<ChunkSection>> {
     match snap {
         ChunkOverlaySnapshot::Unmodified => source.chunk(pos).sections.to_vec(),
-        ChunkOverlaySnapshot::Materialized(sections) => sections.clone(),
+        ChunkOverlaySnapshot::Whole(sections) => sections.clone(),
+        ChunkOverlaySnapshot::Dense(l) => {
+            let base = source.chunk(pos);
+            let of = |(i, s): (usize, &Arc<ChunkSection>)| match l.get(i) {
+                Some(Some(p)) => p.over(s),
+                _ => s.clone(),
+            };
+            base.sections.iter().enumerate().map(of).collect()
+        }
         ChunkOverlaySnapshot::Sparse(deltas) => {
             let mut sections = source.chunk(pos).sections.to_vec();
             let min_y = source.dim.min_y();
@@ -1279,7 +1493,8 @@ pub fn encode_chunk_from_snapshot(
     let base = source.chunk(pos);
     let light = snap.light.as_ref().unwrap_or(&base.light);
     let stored = snap.stored.unwrap_or(light.stored);
-    let view = ChunkView { dim: source.dim, pos, sections: &sections, heights: &heights, base: Some(&base), light, stored };
+    let view =
+        ChunkView { dim: source.dim, pos, sections: &sections, heights: &heights, base: Some(&base), light, stored };
     wire::encode_chunk(&view, compression)
 }
 
@@ -1371,18 +1586,10 @@ mod tests {
             let lx = (i % 16) as i32;
             let lz = ((i / 16) % 16) as i32;
             let ly = 80 + (i / 256) as i32;
-            world.set_block_with_events(
-                BlockPos::new(lx, ly, lz),
-                blocks::DIAMOND_BLOCK,
-                20,
-                &interner,
-            );
+            world.set_block_with_events(BlockPos::new(lx, ly, lz), blocks::DIAMOND_BLOCK, 20, &interner);
         }
         let cpos = ChunkPos::new(0, 0);
-        assert!(matches!(
-            world.chunks.get(&cpos),
-            Some(ChunkOverlay::Materialized { .. })
-        ));
+        assert!(matches!(world.chunks.get(&cpos), Some(ChunkOverlay::Dense(_))));
         assert_eq!(world.get_block(BlockPos::new(0, 80, 0)), blocks::DIAMOND_BLOCK);
     }
 
@@ -1404,9 +1611,7 @@ mod tests {
         assert_eq!(world.get_block(BlockPos::new(2, 111, 0)), blocks::water_state(2));
 
         // Lava source placed adjacent to water -> Obsidian!
-        let (_, ev) = world
-            .set_block_with_events(BlockPos::new(3, 111, 0), blocks::LAVA, 12, &interner)
-            .unwrap();
+        let (_, ev) = world.set_block_with_events(BlockPos::new(3, 111, 0), blocks::LAVA, 12, &interner).unwrap();
         assert_eq!(world.get_block(BlockPos::new(3, 111, 0)), blocks::OBSIDIAN);
         assert!(ev.level_events.iter().any(|e| e.0 == 1501));
 
@@ -1633,8 +1838,14 @@ mod tests {
         world.set_block_with_events(f2, fence_def, 2, &interner);
         let s1 = world.get_block(f1);
         let s2 = world.get_block(f2);
-        assert_eq!(s1, atomic_data::resolve_horizontal_connection(fence_def, false, false, true, false, false).unwrap());
-        assert_eq!(s2, atomic_data::resolve_horizontal_connection(fence_def, false, false, false, true, false).unwrap());
+        assert_eq!(
+            s1,
+            atomic_data::resolve_horizontal_connection(fence_def, false, false, true, false, false).unwrap()
+        );
+        assert_eq!(
+            s2,
+            atomic_data::resolve_horizontal_connection(fence_def, false, false, false, true, false).unwrap()
+        );
 
         // 2. Place two adjacent cobblestone_walls -> both dynamically connect!
         let w1 = BlockPos::new(5, 130, 8);
@@ -1675,7 +1886,9 @@ mod tests {
         let sculk_inact = blocks::sculk_sensor_encode(0, 0, false);
         world.set_block_with_events(sculk, sculk_inact, 60, &interner);
         assert!(world.listeners.contains(&sculk));
-        world.redstone_action(61, &interner, |w, cx| crate::sculk::activate(w, cx, sculk, crate::sculk::strength(3.0, 8), 13, -1));
+        world.redstone_action(61, &interner, |w, cx| {
+            crate::sculk::activate(w, cx, sculk, crate::sculk::strength(3.0, 8), 13, -1)
+        });
         let dec = blocks::sculk_sensor_decode(world.get_block(sculk));
         assert_eq!(dec, Some((10, 1, false)));
         // ACTIVE_TICKS = 30, then COOLDOWN_TICKS = 10

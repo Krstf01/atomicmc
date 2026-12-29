@@ -3,7 +3,7 @@
 
 use super::super::biome::{self, info};
 use super::super::data::{i32_of, strip};
-use super::super::level::{between, empty, off, shuffle, up, HeightmapKind, Rand, WorldGenLevel};
+use super::super::level::{HeightmapKind, Rand, WorldGenLevel, between, empty, off, shuffle, up};
 use super::super::noise::floor;
 use super::super::providers::IntP;
 use super::config::{BlockSet, Predicate, StateP};
@@ -11,8 +11,8 @@ use super::tree::is_dirt;
 use super::{is_water, mark_above, solid, st};
 use crate::behavior::{self, can_survive};
 use crate::blocks;
-use crate::vredstone::{bname, face_sturdy, prop, rel, set, setb, seti, Dir};
-use atomic_data::{is_instance, state_bits, BlockClass as C};
+use crate::vredstone::{Dir, bname, face_sturdy, prop, rel, set, setb, seti};
+use atomic_data::{BlockClass as C, is_instance, state_bits};
 use atomic_protocol::types::BlockPos;
 use serde_json::Value;
 
@@ -488,7 +488,13 @@ impl HugeMushroom {
                         if y >= h || ex != ez {
                             let s = faces(
                                 self.cap.state(r, p),
-                                &[("up", y >= h - 1), ("west", x < -m), ("east", x > m), ("north", z < -m), ("south", z > m)],
+                                &[
+                                    ("up", y >= h - 1),
+                                    ("west", x < -m),
+                                    ("east", x > m),
+                                    ("north", z < -m),
+                                    ("south", z > m),
+                                ],
                             );
                             put(l, off(p, x, y, z), s);
                         }
@@ -702,7 +708,7 @@ impl Fossil {
     }
 
     pub fn place(&self, l: &mut dyn WorldGenLevel, r: Rand, p: BlockPos) -> bool {
-        use super::super::template::{processors, template, BoundingBox, Mirror, Rotation, Settings};
+        use super::super::template::{BoundingBox, Mirror, Rotation, Settings, processors, template};
         let rot = Rotation::random(r);
         let i = r.next_int(self.bones.len() as i32) as usize;
         let (bone, overlay) = (template(self.bones[i]), template(self.overlays[i]));
@@ -742,4 +748,3 @@ impl Fossil {
 pub(crate) fn floor_f(v: f32) -> i32 {
     floor(v as f64)
 }
-

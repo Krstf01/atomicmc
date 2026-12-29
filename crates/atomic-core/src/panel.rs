@@ -215,6 +215,9 @@ pub struct BackupPayload {
     pub level_type: u8,
     pub settings: TenantSettings,
     pub block_deltas: Vec<(i32, i32, i32, u16)>,
+    /// Whole sections in Base64, with the number of `block_deltas` that are older.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub block_sections: Vec<(usize, String)>,
     pub players: Vec<BackupPlayerRecord>,
 }
 
@@ -241,6 +244,7 @@ pub fn create_cow_backup(
     meta: &PersistedTenantMeta,
     settings: &TenantSettings,
     deltas: &[(BlockPos, u16)],
+    sections: &[(usize, Vec<u8>)],
     players: &[PersistedPlayerState],
 ) -> std::io::Result<BackupSummary> {
     let dir = backups_dir(data_dir, host);
@@ -266,6 +270,7 @@ pub fn create_cow_backup(
         level_type: meta.level_type,
         settings: settings.clone(),
         block_deltas: deltas.iter().map(|(p, s)| (p.x, p.y, p.z, *s)).collect(),
+        block_sections: sections.iter().map(|(n, b)| (*n, crate::files::encode_base64(b))).collect(),
         players: players
             .iter()
             .map(|p| BackupPlayerRecord {

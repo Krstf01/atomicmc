@@ -1,7 +1,7 @@
 //! Content-addressed Copy-on-Write 16x16x16 ChunkSections with global cross-tenant deduplication.
 
-use crate::blocks;
 use crate::SECTION_VOLUME;
+use crate::blocks;
 use atomic_protocol::types::PacketWriter;
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
@@ -96,11 +96,7 @@ impl ChunkSection {
 
     pub fn new_uniform(block: u16, biome: u8) -> Self {
         Self {
-            non_air_count: if blocks::is_air(block) {
-                0
-            } else {
-                SECTION_VOLUME as u16
-            },
+            non_air_count: if blocks::is_air(block) { 0 } else { SECTION_VOLUME as u16 },
             biomes: SectionBiomes::Uniform(biome),
             storage: SectionStorage::Uniform(block),
         }
@@ -127,11 +123,7 @@ impl ChunkSection {
         }
 
         if all_same {
-            return Self {
-                non_air_count: non_air,
-                biomes,
-                storage: SectionStorage::Uniform(first),
-            };
+            return Self { non_air_count: non_air, biomes, storage: SectionStorage::Uniform(first) };
         }
 
         // Build palette (linear scan is blazing fast for typical 2-12 unique states per section)
@@ -162,11 +154,7 @@ impl ChunkSection {
         }
 
         if overflow {
-            return Self {
-                non_air_count: non_air,
-                biomes,
-                storage: SectionStorage::Direct(Box::new(*blocks_arr)),
-            };
+            return Self { non_air_count: non_air, biomes, storage: SectionStorage::Direct(Box::new(*blocks_arr)) };
         }
 
         let bits: u8 = match palette.len() {

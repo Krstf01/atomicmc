@@ -30,9 +30,14 @@ impl World {
     /// Whether this can be the name of a World, and so of a folder and of a dimension.
     pub fn valid_name(name: &str) -> bool {
         let device = matches!(name, "con" | "prn" | "aux" | "nul")
-            || name.len() == 4 && (name.starts_with("com") || name.starts_with("lpt")) && name.as_bytes()[3].is_ascii_digit();
+            || name.len() == 4
+                && (name.starts_with("com") || name.starts_with("lpt"))
+                && name.as_bytes()[3].is_ascii_digit();
         let fits = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_');
-        (1..=32).contains(&name.len()) && !device && !matches!(name.as_bytes()[0], b'-' | b'_') && name.bytes().all(fits)
+        (1..=32).contains(&name.len())
+            && !device
+            && !matches!(name.as_bytes()[0], b'-' | b'_')
+            && name.bytes().all(fits)
     }
 
     /// The World of this name, whether or not somebody has one.
@@ -71,7 +76,11 @@ impl World {
     }
 
     pub const fn dimensions(self) -> [Dimension; 3] {
-        [self.dimension(DimensionKind::Overworld), self.dimension(DimensionKind::TheNether), self.dimension(DimensionKind::TheEnd)]
+        [
+            self.dimension(DimensionKind::Overworld),
+            self.dimension(DimensionKind::TheNether),
+            self.dimension(DimensionKind::TheEnd),
+        ]
     }
 }
 
@@ -208,7 +217,9 @@ mod tests {
     #[test]
     fn names_go_there_and_back() {
         let farms = World::named("farms");
-        for dim in [Dimension::THE_NETHER, farms.dimension(DimensionKind::Overworld), farms.dimension(DimensionKind::TheEnd)] {
+        for dim in
+            [Dimension::THE_NETHER, farms.dimension(DimensionKind::Overworld), farms.dimension(DimensionKind::TheEnd)]
+        {
             assert_eq!(Dimension::from_name(dim.registry_name()), Some(dim));
         }
         assert_eq!(World::named("survival"), World::FIRST);
@@ -217,7 +228,9 @@ mod tests {
         for bad in ["", "Farms", "../x", "a/b", "con", "com1", "-a", "a b", &"x".repeat(33)] {
             assert!(!World::valid_name(bad), "{bad}");
         }
-        for (dim, json) in [(Dimension::THE_END, "2"), (farms.dimension(DimensionKind::TheNether), "\"atomicmc:farms/the_nether\"")] {
+        for (dim, json) in
+            [(Dimension::THE_END, "2"), (farms.dimension(DimensionKind::TheNether), "\"atomicmc:farms/the_nether\"")]
+        {
             assert_eq!(serde_json::to_string(&dim).unwrap(), json);
             assert_eq!(serde_json::from_str::<Dimension>(json).unwrap(), dim);
         }

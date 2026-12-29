@@ -4,7 +4,8 @@ use atomic_protocol::types::BlockPos;
 
 use crate::overlay::TenantWorld;
 use crate::vredstone::{
-    bid, bname, flag, prio, rel, schedule_tick, set, set_block, setb, seti, tagged, update_neighbors_at, Cx, Dir, UPDATE_ALL, UPDATE_LIMIT,
+    Cx, Dir, UPDATE_ALL, UPDATE_LIMIT, bid, bname, flag, prio, rel, schedule_tick, set, set_block, setb, seti, tagged,
+    update_neighbors_at,
 };
 pub use crate::worldgen::feature::sculk::Cursor;
 
@@ -133,7 +134,9 @@ pub fn occluded(w: &TenantWorld, from: BlockPos, to: BlockPos) -> bool {
     Dir::ALL.iter().all(|d| {
         let (x, y, z) = d.offset();
         let e = 1.0e-5f32 as f64;
-        crate::physics::in_line(w, [a[0] + x as f64 * e, a[1] + y as f64 * e, a[2] + z as f64 * e], b, |st| tagged(st, "occludes_vibration_signals"))
+        crate::physics::in_line(w, [a[0] + x as f64 * e, a[1] + y as f64 * e, a[2] + z as f64 * e], b, |st| {
+            tagged(st, "occludes_vibration_signals")
+        })
     })
 }
 
@@ -144,11 +147,7 @@ pub fn strength(distance: f32, radius: i32) -> u8 {
 }
 
 pub fn radius_of(st: u16) -> i32 {
-    if bname(st) == "calibrated_sculk_sensor" {
-        16
-    } else {
-        8
-    }
+    if bname(st) == "calibrated_sculk_sensor" { 16 } else { 8 }
 }
 
 pub fn is_sensor(st: u16) -> bool {

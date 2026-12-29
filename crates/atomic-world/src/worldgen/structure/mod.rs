@@ -251,8 +251,17 @@ pub fn defs() -> &'static [Def] {
                     "encapsulate" => Adapt::Encapsulate,
                     _ => Adapt::None,
                 };
-                let spawn_overrides = v.get("spawn_overrides").and_then(|o| o.as_object()).is_some_and(|o| !o.is_empty());
-                Some(Def { name, step, index, adapt, biomes: biome_mask(&v["biomes"]), spawn_overrides, shape: shape(v)? })
+                let spawn_overrides =
+                    v.get("spawn_overrides").and_then(|o| o.as_object()).is_some_and(|o| !o.is_empty());
+                Some(Def {
+                    name,
+                    step,
+                    index,
+                    adapt,
+                    biomes: biome_mask(&v["biomes"]),
+                    spawn_overrides,
+                    shape: shape(v)?,
+                })
             })
             .collect()
     })
@@ -396,11 +405,8 @@ impl Structures {
         } else {
             Vec::new()
         };
-        let spawn_sets: Vec<&'static Set> = sets
-            .iter()
-            .copied()
-            .filter(|s| s.entries.iter().any(|e| defs()[e.0].spawn_overrides))
-            .collect();
+        let spawn_sets: Vec<&'static Set> =
+            sets.iter().copied().filter(|s| s.entries.iter().any(|e| defs()[e.0].spawn_overrides)).collect();
         let rings = sets
             .iter()
             .find_map(|s| match s.placement {
@@ -408,7 +414,14 @@ impl Structures {
                 _ => None,
             })
             .unwrap_or_default();
-        Structures { seed: st.seed, sets, spawn_sets, rings: Mutex::new(rings), starts: Mutex::default(), spawn_starts: Mutex::default() }
+        Structures {
+            seed: st.seed,
+            sets,
+            spawn_sets,
+            rings: Mutex::new(rings),
+            starts: Mutex::default(),
+            spawn_starts: Mutex::default(),
+        }
     }
 
     pub fn trim(&self) {

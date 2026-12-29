@@ -367,7 +367,8 @@ pub fn uniform_cell(c: (i32, i32, i32), mut at: impl FnMut(i32, i32, i32) -> u8)
 /// `BiomeManager.getBiome`: the quart cell whose jittered centre is nearest to a block.
 pub fn zoom(zoom_seed: i64, p: BlockPos) -> (i32, i32, i32) {
     let next = |s: i64, v: i64| {
-        s.wrapping_mul(s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)).wrapping_add(v)
+        s.wrapping_mul(s.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407))
+            .wrapping_add(v)
     };
     let fiddle = |s: i64| (((s >> 24) & 1023) - 512) as f64 * 8.789_062_5E-4;
     let (i, j, k) = (p.x - 2, p.y - 2, p.z - 2);

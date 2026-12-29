@@ -9,7 +9,7 @@ use super::super::template::{
     BoundingBox, Jigsaw, Mirror, Processor, Rotation, Settings, Template, processors, processors_of, template,
 };
 use super::{Body, Ctx, Piece, Placing, Shape, Stub};
-use crate::vredstone::{rel, Dir};
+use crate::vredstone::{Dir, rel};
 use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashMap;
 use serde_json::Value;

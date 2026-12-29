@@ -1,16 +1,19 @@
 //! `BonemealableBlock`: valid targets and growth for every block class, plus
 //! `BoneMealItem.growWaterPlant`.
 
-use atomic_data::{block_class, is_instance, state_bits, BlockClass as C};
+use atomic_data::{BlockClass as C, block_class, is_instance, state_bits};
 use atomic_protocol::types::BlockPos;
 
 use crate::behavior::{self, can_survive, is, raw_brightness};
 use crate::blocks;
 use crate::fluids::{self, Fluid};
 use crate::overlay::TenantWorld;
-use crate::random_tick::{self, bamboo_height_above, bamboo_height_below, grow_bamboo, growing_can_grow_into, growing_head, max_age};
+use crate::random_tick::{
+    self, bamboo_height_above, bamboo_height_below, grow_bamboo, growing_can_grow_into, growing_head, max_age,
+};
 use crate::vredstone::{
-    bid, bname, facing, flag, int, prop, rel, set, set_block, setb, seti, tagged, Cx, Dir, UPDATE_ALL, UPDATE_CLIENTS, UPDATE_LIMIT,
+    Cx, Dir, UPDATE_ALL, UPDATE_CLIENTS, UPDATE_LIMIT, bid, bname, facing, flag, int, prop, rel, set, set_block, setb,
+    seti, tagged,
 };
 
 fn dflt(name: &str) -> u16 {
@@ -94,13 +97,24 @@ pub fn is_valid_target(w: &TenantWorld, pos: BlockPos, st: u16) -> bool {
         C::TallDryGrassBlock => has_spreadable(w, pos, dflt("short_dry_grass")),
         C::CaveVinesBlock | C::CaveVinesPlantBlock => !flag(st, "berries"),
         C::CocoaBlock => int(st, "age") < 2,
-        C::FlowerBedBlock | C::MushroomBlock | C::ShortDryGrassBlock | C::SmallDripleafBlock | C::TallFlowerBlock | C::SaplingBlock => true,
-        C::FungusBlock => is(w.get_block(rel(pos, Dir::Down)), if is(st, "warped_fungus") { "warped_nylium" } else { "crimson_nylium" }),
-        C::GlowLichenBlock => Dir::ALL.iter().any(|&d| crate::multiface::can_spread_in_any_direction(w, pos, st, d.opposite())),
-        C::WeepingVinesPlantBlock | C::TwistingVinesPlantBlock | C::KelpPlantBlock => growing_head_pos(w, pos, st).is_some_and(|(p, h)| {
-            let (d, _) = growing_head(h).unwrap_or((Dir::Up, 0.0));
-            growing_can_grow_into(h, w.get_block(rel(p, d)))
-        }),
+        C::FlowerBedBlock
+        | C::MushroomBlock
+        | C::ShortDryGrassBlock
+        | C::SmallDripleafBlock
+        | C::TallFlowerBlock
+        | C::SaplingBlock => true,
+        C::FungusBlock => is(
+            w.get_block(rel(pos, Dir::Down)),
+            if is(st, "warped_fungus") { "warped_nylium" } else { "crimson_nylium" },
+        ),
+        C::GlowLichenBlock => {
+            Dir::ALL.iter().any(|&d| crate::multiface::can_spread_in_any_direction(w, pos, st, d.opposite()))
+        }
+        C::WeepingVinesPlantBlock | C::TwistingVinesPlantBlock | C::KelpPlantBlock => growing_head_pos(w, pos, st)
+            .is_some_and(|(p, h)| {
+                let (d, _) = growing_head(h).unwrap_or((Dir::Up, 0.0));
+                growing_can_grow_into(h, w.get_block(rel(p, d)))
+            }),
         C::WeepingVinesBlock | C::TwistingVinesBlock | C::KelpBlock => {
             let (d, _) = growing_head(st).unwrap_or((Dir::Up, 0.0));
             growing_can_grow_into(st, w.get_block(rel(pos, d)))
@@ -111,7 +125,11 @@ pub fn is_valid_target(w: &TenantWorld, pos: BlockPos, st: u16) -> bool {
         C::MossyCarpetBlock => flag(st, "bottom") && behavior::moss_carpet_topper(w, pos, || true) != blocks::AIR,
         C::NetherrackBlock => {
             atomic_data::state_opacity(above) == 0
-                && (-1..=1).any(|x| (-1..=1).any(|y| (-1..=1).any(|z| tagged(w.get_block(BlockPos::new(pos.x + x, pos.y + y, pos.z + z)), "nylium"))))
+                && (-1..=1).any(|x| {
+                    (-1..=1).any(|y| {
+                        (-1..=1).any(|z| tagged(w.get_block(BlockPos::new(pos.x + x, pos.y + y, pos.z + z)), "nylium"))
+                    })
+                })
         }
         C::PitcherCropBlock => pitcher_lower(w, pos, st).is_some_and(|(p, s)| {
             let age = int(s, "age") + 1;
@@ -213,7 +231,12 @@ fn perform(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
             }
         }
         C::BonemealableFeaturePlacerBlock => {
-            feature(w, cx, if is(st, "pale_moss_block") { "pale_moss_patch_bonemeal" } else { "moss_patch_bonemeal" }, up(pos, 1));
+            feature(
+                w,
+                cx,
+                if is(st, "pale_moss_block") { "pale_moss_patch_bonemeal" } else { "moss_patch_bonemeal" },
+                up(pos, 1),
+            );
         }
         C::BushBlock | C::FireflyBushBlock => {
             if let Some(p) = spreadable(w, pos, st) {
@@ -237,7 +260,12 @@ fn perform(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
             }
         }
         C::FungusBlock => {
-            feature(w, cx, if is(st, "warped_fungus") { "warped_fungus_planted" } else { "crimson_fungus_planted" }, pos);
+            feature(
+                w,
+                cx,
+                if is(st, "warped_fungus") { "warped_fungus_planted" } else { "crimson_fungus_planted" },
+                pos,
+            );
         }
         C::GlowLichenBlock => crate::multiface::spread_from_random_face(w, cx, pos, st),
         C::GrassBlock => grass(w, cx, pos),
@@ -440,7 +468,11 @@ fn sea_pickles(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
         for j in 0..width {
             for y in pos.y - 1..=pos.y {
                 let p = BlockPos::new(pos.x - 2 + i, y, pos.z - half + j);
-                if p != pos && w.rand_int(6) == 0 && is(w.get_block(p), "water") && tagged(w.get_block(rel(p, Dir::Down)), "coral_blocks") {
+                if p != pos
+                    && w.rand_int(6) == 0
+                    && is(w.get_block(p), "water")
+                    && tagged(w.get_block(rel(p, Dir::Down)), "coral_blocks")
+                {
                     let n = w.rand_int(4) as u8 + 1;
                     put(w, cx, p, seti(dflt("sea_pickle"), "pickles", n), UPDATE_ALL);
                 }

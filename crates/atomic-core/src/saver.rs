@@ -178,7 +178,11 @@ mod tests {
         std::fs::write(folder.join("world.toml"), "type = \"flat\"").unwrap();
         let saver = Saver::default();
         let submit = |blocks: Option<u16>, day_time: i64| {
-            let blocks = blocks.map(|st| [vec![(BlockPos::new(1, 2, 3), st)], Vec::new(), Vec::new()]);
+            let blocks = blocks.map(|st| {
+                let mut all = crate::worlds::save::Blocks::default();
+                all[0].blocks.push((BlockPos::new(1, 2, 3), st));
+                all
+            });
             let rest = WorldSave { day_time, ..WorldSave::default() };
             let world = WorldSnapshot { world: World::named("farms"), folder: folder.clone(), entities: Vec::new(), blocks, rest };
             let snapshot = SurvivalSnapshot { more_worlds: vec![world], ..SurvivalSnapshot::default() };
@@ -189,7 +193,7 @@ mod tests {
         submit(None, 2);
         saver.settle(1);
         let (save, blocks) = read(&folder).unwrap();
-        assert_eq!((save.unwrap().day_time, blocks[0].as_slice()), (2, &[(BlockPos::new(1, 2, 3), 7)][..]));
+        assert_eq!((save.unwrap().day_time, blocks[0].blocks.as_slice()), (2, &[(BlockPos::new(1, 2, 3), 7)][..]));
         assert!(!saver.take_failed(&folder));
         // Something is in the way of the file.
         std::fs::remove_file(folder.join("blocks.dat")).unwrap();

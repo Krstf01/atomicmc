@@ -88,12 +88,7 @@ fn aabb_clip_face(b: &Aabb, from: [f64; 3], d: [f64; 3], t: &mut f64) -> Option<
         let s = (plane - from[a]) / d[a];
         let pu = from[u] + s * d[u];
         let pv = from[v] + s * d[v];
-        if 0.0 < s
-            && s < *t
-            && b.min[u] - EPS < pu
-            && pu < b.max[u] + EPS
-            && b.min[v] - EPS < pv
-            && pv < b.max[v] + EPS
+        if 0.0 < s && s < *t && b.min[u] - EPS < pu && pu < b.max[u] + EPS && b.min[v] - EPS < pv && pv < b.max[v] + EPS
         {
             *t = s;
             face = Some(f);
@@ -136,7 +131,14 @@ fn clip_shape(boxes: &[[f64; 6]], pos: BlockPos, from: [f64; 3], to: [f64; 3]) -
     if boxes.iter().any(|b| world_box(b).contains(probe)) {
         // Direction.getApproximateNearest(d).getOpposite()
         let (mut best, mut face) = (f64::NEG_INFINITY, 0u8);
-        for (f, n) in [(0u8, [0.0, -1.0, 0.0]), (1, [0.0, 1.0, 0.0]), (2, [0.0, 0.0, -1.0]), (3, [0.0, 0.0, 1.0]), (4, [-1.0, 0.0, 0.0]), (5, [1.0, 0.0, 0.0])] {
+        for (f, n) in [
+            (0u8, [0.0, -1.0, 0.0]),
+            (1, [0.0, 1.0, 0.0]),
+            (2, [0.0, 0.0, -1.0]),
+            (3, [0.0, 0.0, 1.0]),
+            (4, [-1.0, 0.0, 0.0]),
+            (5, [1.0, 0.0, 0.0]),
+        ] {
             let dot = d[0] * n[0] + d[1] * n[1] + d[2] * n[2];
             if dot > best {
                 best = dot;
@@ -180,12 +182,9 @@ pub fn clip_outline(world: &TenantWorld, from: [f64; 3], to: [f64; 3], fluid: Cl
         let above = crate::fluids::Fluid::of(world.get_block(BlockPos::new(p.x, p.y + 1, p.z)));
         let h = if above.kind == f.kind { 1.0 } else { f.own_height() as f64 };
         let liquid = clip_shape(&[[0.0, 0.0, 0.0, 1.0, h, 1.0]], p, from, to);
-        let d2 = |h: &Option<BlockHit>| h.map_or(f64::MAX, |h| (0..3).map(|i| (h.loc[i] - from[i]).powi(2)).sum::<f64>());
-        if d2(&block) <= d2(&liquid) {
-            block
-        } else {
-            liquid
-        }
+        let d2 =
+            |h: &Option<BlockHit>| h.map_or(f64::MAX, |h| (0..3).map(|i| (h.loc[i] - from[i]).powi(2)).sum::<f64>());
+        if d2(&block) <= d2(&liquid) { block } else { liquid }
     })
 }
 
@@ -199,7 +198,9 @@ fn traverse_blocks(from: [f64; 3], to: [f64; 3], test: impl Fn(BlockPos) -> Opti
     if from == to {
         return None;
     }
-    let lerp = |t: f64, a: [f64; 3], b: [f64; 3]| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
+    let lerp = |t: f64, a: [f64; 3], b: [f64; 3]| {
+        [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]
+    };
     let end = lerp(-1.0e-7, to, from);
     let start = lerp(-1.0e-7, from, to);
     let mut c = [start[0].floor() as i32, start[1].floor() as i32, start[2].floor() as i32];
@@ -212,7 +213,13 @@ fn traverse_blocks(from: [f64; 3], to: [f64; 3], test: impl Fn(BlockPos) -> Opti
     let mut delta = [f64::MAX; 3];
     let mut next = [f64::MAX; 3];
     for a in 0..3 {
-        step[a] = if d[a] > 0.0 { 1 } else if d[a] < 0.0 { -1 } else { 0 };
+        step[a] = if d[a] > 0.0 {
+            1
+        } else if d[a] < 0.0 {
+            -1
+        } else {
+            0
+        };
         if step[a] != 0 {
             delta[a] = step[a] as f64 / d[a];
             let frac = start[a] - start[a].floor();
@@ -442,7 +449,8 @@ pub fn fluid_flow(world: &TenantWorld, pos: BlockPos, water: bool) -> [f64; 3] {
     for (dx, dz) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
         let p2 = BlockPos::new(pos.x + dx, pos.y, pos.z + dz);
         let n = world.get_block(p2);
-        let affects = fluid_amount(n, water) > 0 || (fluid_amount(n, !water) == 0 && !blocks::is_fluid(n)) || blocks::is_air(n);
+        let affects =
+            fluid_amount(n, water) > 0 || (fluid_amount(n, !water) == 0 && !blocks::is_fluid(n)) || blocks::is_air(n);
         if !affects {
             continue;
         }
@@ -496,7 +504,15 @@ pub struct FluidContact {
 
 /// `Entity.updateFluidHeightAndDoFluidPushing(fluid, scale)`: returns contact and adds the push
 /// to `vel` (entities that are not players get a normalised flow).
-pub fn fluid_push(world: &TenantWorld, bb: &Aabb, vel: &mut [f64; 3], water: bool, scale: f64, pushed: bool, is_player: bool) -> FluidContact {
+pub fn fluid_push(
+    world: &TenantWorld,
+    bb: &Aabb,
+    vel: &mut [f64; 3],
+    water: bool,
+    scale: f64,
+    pushed: bool,
+    is_player: bool,
+) -> FluidContact {
     let b = bb.deflate(0.001);
     let (x0, x1) = (b.min[0].floor() as i32, b.max[0].ceil() as i32);
     let (y0, y1) = (b.min[1].floor() as i32, b.max[1].ceil() as i32);

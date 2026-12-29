@@ -1,8 +1,8 @@
 //! Replay `tools/dumpers/DumpDecorated.java`: decorate a square of chunks one after another in
 //! x major order and compare with the reference made in the same order.
+use atomic_world::DimensionKind;
 use atomic_world::worldgen::pipeline::Generator;
 use atomic_world::worldgen::proto::Carved;
-use atomic_world::DimensionKind;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -79,7 +79,7 @@ fn main() {
         }
         println!("{stem}: {} chunks, {exact} exact, {wrong} wrong", keys.len());
         let mut v: Vec<_> = stats.into_iter().collect();
-        v.sort_by_key(|e| std::cmp::Reverse(e.1 .0));
+        v.sort_by_key(|e| std::cmp::Reverse(e.1.0));
         for (f, (n, p, by, w, s)) in v.into_iter().take(25) {
             println!("  {f:32} {n:6} {p:?} by {by:?} want {} got {}", name(w), name(s));
         }

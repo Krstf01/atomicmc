@@ -2,11 +2,11 @@
 
 use super::super::level::{off, shuffle, up};
 use super::super::random::{RandomSource, WorldgenRandom};
-use super::super::template::{template, transform, BoundingBox, Mirror, Processor, Rotation, Settings};
-use super::piece::{persistent_mob, st, Draw, With};
+use super::super::template::{BoundingBox, Mirror, Processor, Rotation, Settings, template, transform};
+use super::piece::{Draw, With, persistent_mob, st};
 use super::templates::{lowest_in_5x5, place_template};
 use super::{Body, Ctx, Piece, Placing, Shape, Start, Stub};
-use crate::vredstone::{bname, Dir};
+use crate::vredstone::{Dir, bname};
 use atomic_protocol::types::BlockPos;
 use std::sync::Arc;
 
@@ -332,7 +332,7 @@ fn go(p: BlockPos, rotation: Rotation, moves: &[(Dir, i32)]) -> BlockPos {
 }
 
 use Dir::{East, North, South, West};
-use Rotation::{Ccw90, Cw180, Cw90};
+use Rotation::{Ccw90, Cw90, Cw180};
 
 impl Placer<'_> {
     fn mirrored(&mut self, name: impl Into<String>, at: BlockPos, rotation: Rotation, mirror: Mirror) {

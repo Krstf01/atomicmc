@@ -8,8 +8,8 @@
 use crate::overlay::TenantWorld;
 use crate::vdata;
 use crate::worldgen::md5::md5_bytes;
-use crate::worldgen::random::{mix_stafford_13, LegacyRandom, RandomSource, Xoroshiro};
-use atomic_protocol::items::{item_name, ItemStack};
+use crate::worldgen::random::{LegacyRandom, RandomSource, Xoroshiro, mix_stafford_13};
+use atomic_protocol::items::{ItemStack, item_name};
 use atomic_protocol::types::BlockPos;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -341,8 +341,22 @@ fn entity_pred(v: &'static Value) -> EntityPred {
 }
 
 pub const COLORS: [&str; 16] = [
-    "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green",
-    "red", "black",
+    "white",
+    "orange",
+    "magenta",
+    "light_blue",
+    "yellow",
+    "lime",
+    "pink",
+    "gray",
+    "light_gray",
+    "cyan",
+    "purple",
+    "blue",
+    "brown",
+    "green",
+    "red",
+    "black",
 ];
 
 fn cond(v: &'static Value) -> Cond {
@@ -375,7 +389,10 @@ fn cond(v: &'static Value) -> Cond {
         }
         "any_of" => Cond::Any(terms()),
         "all_of" => Cond::All(terms()),
-        "table_bonus" => Cond::Table(enchant_id(s(&v["enchantment"])), arr(&v["chances"]).map(|c| c.as_f64().unwrap_or(0.0) as f32).collect()),
+        "table_bonus" => Cond::Table(
+            enchant_id(s(&v["enchantment"])),
+            arr(&v["chances"]).map(|c| c.as_f64().unwrap_or(0.0) as f32).collect(),
+        ),
         "killed_by_player" => Cond::ByPlayer,
         "random_chance" => Cond::Chance(num(&v["chance"], 0.0)),
         "inverted" => Cond::Not(Box::new(cond(&v["term"]))),
@@ -383,7 +400,12 @@ fn cond(v: &'static Value) -> Cond {
             let e = &v["enchanted_chance"];
             let f = |v: &Value| v.as_f64().unwrap_or(0.0) as f32;
             let (base, per) = if e.is_number() { (f(e), 0.0) } else { (f(&e["base"]), f(&e["per_level_above_first"])) };
-            Cond::ChanceEnchanted { plain: f(&v["unenchanted_chance"]), base, per, ench: enchant_id(s(&v["enchantment"])) }
+            Cond::ChanceEnchanted {
+                plain: f(&v["unenchanted_chance"]),
+                base,
+                per,
+                ench: enchant_id(s(&v["enchantment"])),
+            }
         }
         "damage_source_properties" => {
             let p = &v["predicate"];
@@ -417,8 +439,12 @@ fn func(v: &'static Value) -> Apply {
     let f = match s(&v["function"]) {
         "set_count" => Func::Count(num(&v["count"], 1.0), add),
         "explosion_decay" => Func::Decay,
-        "enchanted_count_increase" => Func::Looting(ench(), num(&v["count"], 0.0), v["limit"].as_i64().unwrap_or(0) as i32),
-        "enchant_randomly" => Func::EnchantRandomly(enchants(&v["options"]), v["only_compatible"].as_bool().unwrap_or(true)),
+        "enchanted_count_increase" => {
+            Func::Looting(ench(), num(&v["count"], 0.0), v["limit"].as_i64().unwrap_or(0) as i32)
+        }
+        "enchant_randomly" => {
+            Func::EnchantRandomly(enchants(&v["options"]), v["only_compatible"].as_bool().unwrap_or(true))
+        }
         "enchant_with_levels" => Func::EnchantLevels(num(&v["levels"], 0.0), enchants(&v["options"])),
         "copy_components" => Func::Copy(arr(&v["include"]).map(s).collect()),
         "set_potion" => Func::Potion(atomic_data::POTIONS.iter().find(|p| p.name == s(&v["id"])).map_or(0, |p| p.id)),
@@ -427,7 +453,11 @@ fn func(v: &'static Value) -> Apply {
             match s(&v["formula"]) {
                 "ore_drops" => Func::Ores(ench()),
                 "uniform_bonus_count" => Func::BonusUniform(ench(), p["bonusMultiplier"].as_i64().unwrap_or(1) as i32),
-                _ => Func::BonusBinomial(ench(), p["extra"].as_i64().unwrap_or(0) as i32, p["probability"].as_f64().unwrap_or(0.0) as f32),
+                _ => Func::BonusBinomial(
+                    ench(),
+                    p["extra"].as_i64().unwrap_or(0) as i32,
+                    p["probability"].as_f64().unwrap_or(0.0) as f32,
+                ),
             }
         }
         "set_damage" => Func::Damage(num(&v["damage"], 0.0), add),
@@ -441,9 +471,9 @@ fn func(v: &'static Value) -> Apply {
             let n = |v: &Value| v.as_f64().map(|v| v as i32);
             if l.is_number() { Func::Limit(n(l), n(l)) } else { Func::Limit(n(&l["min"]), n(&l["max"])) }
         }
-        "set_components" => {
-            Func::Components(v["components"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.to_string())).collect())
-        }
+        "set_components" => Func::Components(
+            v["components"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.to_string())).collect(),
+        ),
         "set_name" => {
             let key = if s(&v["target"]) == "item_name" { "item_name" } else { "custom_name" };
             Func::Components(vec![(key.into(), v["name"].to_string())])
@@ -543,7 +573,8 @@ pub fn block_table(state: u16) -> Option<&'static Table> {
     let t = T.get_or_init(|| (0..atomic_data::BLOCKS.len()).map(|_| OnceLock::new()).collect());
     *t.get(def.id as usize)?.get_or_init(|| {
         let n = def.name;
-        table(&format!("blocks/{n}")).or_else(|| n.contains("wall_").then(|| table(&format!("blocks/{}", n.replacen("wall_", "", 1)))).flatten())
+        table(&format!("blocks/{n}"))
+            .or_else(|| n.contains("wall_").then(|| table(&format!("blocks/{}", n.replacen("wall_", "", 1)))).flatten())
     })
 }
 
@@ -593,7 +624,8 @@ impl Num {
 }
 
 fn state_matches(st: u16, name: &str, props: &[(&str, &str)]) -> bool {
-    atomic_data::block_def_for_state(st).name == name && props.iter().all(|(k, v)| atomic_data::block_state::get_property(st, k) == Some(*v))
+    atomic_data::block_def_for_state(st).name == name
+        && props.iter().all(|(k, v)| atomic_data::block_state::get_property(st, k) == Some(*v))
 }
 
 impl EntityPred {
@@ -715,7 +747,8 @@ impl Func {
             }
             Func::EnchantRandomly(l, compatible) => {
                 let book = item_name(d.item.item_id) == "book";
-                let l: Vec<u8> = l.iter().copied().filter(|e| book || !compatible || supports(*e, d.item.item_id)).collect();
+                let l: Vec<u8> =
+                    l.iter().copied().filter(|e| book || !compatible || supports(*e, d.item.item_id)).collect();
                 if l.is_empty() {
                     return;
                 }
@@ -835,7 +868,8 @@ pub fn modify(v: &Value, item: ItemStack, p: &Params, r: &mut dyn RandomSource) 
             None if known.len() >= 4096 => return item,
             None => {
                 let v: &'static Value = Box::leak(Box::new(v.clone()));
-                let l: &'static [Apply] = Box::leak(if v.is_array() { funcs(v) } else { vec![func(v)] }.into_boxed_slice());
+                let l: &'static [Apply] =
+                    Box::leak(if v.is_array() { funcs(v) } else { vec![func(v)] }.into_boxed_slice());
                 known.insert(key, l);
                 l
             }
@@ -915,7 +949,9 @@ impl Table {
                         }
                     }
                     (Kind::Inline(t), _) => t.roll(c, &mut give),
-                    (Kind::Dynamic, _) => c.p.dynamic.iter().for_each(|i| give(Drop { item: *i, n: i.count as i32 }, c)),
+                    (Kind::Dynamic, _) => {
+                        c.p.dynamic.iter().for_each(|i| give(Drop { item: *i, n: i.count as i32 }, c))
+                    }
                     (Kind::Empty | Kind::Alternatives(_), _) => {}
                 }
             }
@@ -1025,7 +1061,9 @@ fn item_set(v: &'static Value) -> Vec<u16> {
 fn ench(id: u8) -> Option<&'static Ench> {
     static T: OnceLock<Vec<Ench>> = OnceLock::new();
     let t = T.get_or_init(|| {
-        let cost = |v: &Value| (v["base"].as_i64().unwrap_or(0) as i32, v["per_level_above_first"].as_i64().unwrap_or(0) as i32);
+        let cost = |v: &Value| {
+            (v["base"].as_i64().unwrap_or(0) as i32, v["per_level_above_first"].as_i64().unwrap_or(0) as i32)
+        };
         atomic_data::ENCHANTMENTS
             .iter()
             .map(|e| {
@@ -1085,7 +1123,10 @@ pub fn select_enchantments(r: &mut dyn RandomSource, item: &ItemStack, level: i3
         .filter(|e| book || e.supported.contains(&id) && e.primary.as_ref().is_none_or(|p| p.contains(&id)))
         .filter_map(|e| {
             let cost = |c: (i32, i32), l: i32| c.0 + c.1 * (l - 1);
-            (1..=e.max).rev().find(|l| level >= cost(e.min_cost, *l) && level <= cost(e.max_cost, *l)).map(|l| (e.id, l as u8, e.weight))
+            (1..=e.max)
+                .rev()
+                .find(|l| level >= cost(e.min_cost, *l) && level <= cost(e.max_cost, *l))
+                .map(|l| (e.id, l as u8, e.weight))
         })
         .collect();
     let mut pick = |r: &mut dyn RandomSource, can: &[(u8, u8, i32)]| {
@@ -1153,7 +1194,11 @@ mod tests {
 
     #[test]
     fn every_block_with_drops_has_its_table() {
-        let missing: Vec<&str> = atomic_data::BLOCKS.iter().filter(|b| b.loot_len > 0 && block_table(b.default_state).is_none()).map(|b| b.name).collect();
+        let missing: Vec<&str> = atomic_data::BLOCKS
+            .iter()
+            .filter(|b| b.loot_len > 0 && block_table(b.default_state).is_none())
+            .map(|b| b.name)
+            .collect();
         assert!(missing.is_empty(), "{missing:?}");
     }
 }

@@ -250,18 +250,14 @@ impl TenantRuntime {
             if ((c.x * 16 + 8 - x).abs()).max((c.z * 16 + 8 - z).abs()) > 136 {
                 continue;
             }
-            let deltas = match o {
-                atomic_world::overlay::ChunkOverlay::Sparse(m) => m,
-                atomic_world::overlay::ChunkOverlay::Materialized { deltas, .. } => deltas,
-            };
-            for (k, _) in deltas.iter().filter(|(_, st)| name(**st) == "lightning_rod") {
-                let (lx, y, lz) = atomic_world::overlay::unpack_local_pos(*k, min_y);
+            o.each(|st| name(st) == "lightning_rod", |k, _| {
+                let (lx, y, lz) = atomic_world::overlay::unpack_local_pos(k, min_y);
                 let p = BlockPos::new(c.x * 16 + lx as i32, y, c.z * 16 + lz as i32);
                 let d = [(p.x - x) as i64, (p.y - top.y) as i64, (p.z - z) as i64].iter().map(|v| v * v).sum::<i64>();
                 if d <= 128 * 128 && rod.is_none_or(|r| d < r.0) && w.height(HeightmapKind::WorldSurface, p.x, p.z) - 1 == p.y {
                     rod = Some((d, p));
                 }
-            }
+            });
         }
         if let Some((_, p)) = rod {
             return BlockPos::new(p.x, p.y + 1, p.z);

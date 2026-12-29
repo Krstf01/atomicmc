@@ -42,7 +42,11 @@ pub fn enable(root: &Path, limit: u64) {
     }
     let exe = std::env::current_exe().ok().and_then(|p| fs::metadata(p).ok());
     let stamp = exe.map_or(0, |m| {
-        let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
+        let t = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as u64);
         xxh3_64_with_seed(&m.len().to_le_bytes(), t)
     });
     let s = Store {
@@ -112,7 +116,8 @@ impl Store {
     }
 
     fn add(&self, bytes: u64) {
-        if self.used.fetch_add(bytes, Ordering::Relaxed) + bytes > self.limit && !self.cleaning.load(Ordering::Relaxed) {
+        if self.used.fetch_add(bytes, Ordering::Relaxed) + bytes > self.limit && !self.cleaning.load(Ordering::Relaxed)
+        {
             std::thread::spawn(clean);
         }
     }
@@ -130,7 +135,8 @@ pub fn load(w: World, p: ChunkPos) -> Option<BaseChunk> {
     let mut at = [0u8; 8];
     f.seek(SeekFrom::Start(slot(p))).ok()?;
     f.read_exact(&mut at).ok()?;
-    let (from, len) = (u32::from_le_bytes(at[..4].try_into().unwrap()), u32::from_le_bytes(at[4..].try_into().unwrap()));
+    let (from, len) =
+        (u32::from_le_bytes(at[..4].try_into().unwrap()), u32::from_le_bytes(at[4..].try_into().unwrap()));
     if from == 0 || !(9..1 << 22).contains(&len) {
         return None;
     }
@@ -337,7 +343,10 @@ fn read(b: &[u8]) -> Option<BaseChunk> {
             bits @ (1 | 2 | 4 | 8) => {
                 let n = i.u16()? as usize;
                 let palette = i.shorts(n)?.collect();
-                let data = i.take(SECTION_VOLUME * bits as usize / 8)?.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().unwrap()));
+                let data = i
+                    .take(SECTION_VOLUME * bits as usize / 8)?
+                    .chunks_exact(8)
+                    .map(|b| u64::from_le_bytes(b.try_into().unwrap()));
                 SectionStorage::Paletted { bits, palette, data: data.collect() }
             }
             _ => return None,
@@ -360,7 +369,8 @@ fn read(b: &[u8]) -> Option<BaseChunk> {
             })
             .collect()
     };
-    let light = Arc::new(ChunkLight { sky: layers(sections.len() + 2)?, block: layers(sections.len() + 2)?, lowest, stored });
+    let light =
+        Arc::new(ChunkLight { sky: layers(sections.len() + 2)?, block: layers(sections.len() + 2)?, lowest, stored });
     let mut block_entities = Vec::new();
     for _ in 0..i.i32()? {
         let pos = BlockPos::new(i.i32()?, i.i32()?, i.i32()?);
@@ -368,11 +378,18 @@ fn read(b: &[u8]) -> Option<BaseChunk> {
     }
     let mut entities = Vec::new();
     for _ in 0..i.i32()? {
-        let pos = [i.get().map(f64::from_le_bytes)?, i.get().map(f64::from_le_bytes)?, i.get().map(f64::from_le_bytes)?];
+        let pos =
+            [i.get().map(f64::from_le_bytes)?, i.get().map(f64::from_le_bytes)?, i.get().map(f64::from_le_bytes)?];
         entities.push(ProtoEntity { pos, id: i.text()?, nbt: i.text()? });
     }
     let sections: Vec<Arc<ChunkSection>> = sections;
-    Some(BaseChunk { sections: sections.into(), heights, block_entities: block_entities.into(), entities: entities.into(), light })
+    Some(BaseChunk {
+        sections: sections.into(),
+        heights,
+        block_entities: block_entities.into(),
+        entities: entities.into(),
+        light,
+    })
 }
 
 #[cfg(test)]

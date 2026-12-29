@@ -77,11 +77,7 @@ fn grad(h: u8, x: f64, y: f64, z: f64) -> f64 {
 /// `PerlinNoise.wrap`.
 #[inline(always)]
 pub fn wrap(v: f64) -> f64 {
-    if (-16_777_216.0..16_777_216.0).contains(&v) {
-        v
-    } else {
-        v - (v / 3.355_443_2e7 + 0.5).floor() * 3.355_443_2e7
-    }
+    if (-16_777_216.0..16_777_216.0).contains(&v) { v } else { v - (v / 3.355_443_2e7 + 0.5).floor() * 3.355_443_2e7 }
 }
 
 #[derive(Debug, Clone)]
@@ -171,7 +167,8 @@ impl PerlinNoise {
             .iter()
             .enumerate()
             .map(|(i, &a)| {
-                (a != 0.0).then(|| ImprovedNoise::new(&mut f.from_hash_of(&format!("octave_{}", first_octave + i as i32))))
+                (a != 0.0)
+                    .then(|| ImprovedNoise::new(&mut f.from_hash_of(&format!("octave_{}", first_octave + i as i32))))
             })
             .collect();
         Self::finish(levels, first_octave, amplitudes)
@@ -303,13 +300,30 @@ pub struct BlendedNoise {
 }
 
 impl BlendedNoise {
-    pub fn new(r: &mut impl RandomSource, xz_scale: f64, y_scale: f64, xz_factor: f64, y_factor: f64, smear: f64) -> Self {
+    pub fn new(
+        r: &mut impl RandomSource,
+        xz_scale: f64,
+        y_scale: f64,
+        xz_factor: f64,
+        y_factor: f64,
+        smear: f64,
+    ) -> Self {
         let min_limit = PerlinNoise::new_legacy(r, -15, &[1.0; 16]);
         let max_limit = PerlinNoise::new_legacy(r, -15, &[1.0; 16]);
         let main = PerlinNoise::new_legacy(r, -7, &[1.0; 8]);
         let y_mul = 684.412 * y_scale;
         let max_value = min_limit.edge_value(y_mul + 2.0);
-        BlendedNoise { min_limit, max_limit, main, xz_mul: 684.412 * xz_scale, y_mul, xz_factor, y_factor, smear, max_value }
+        BlendedNoise {
+            min_limit,
+            max_limit,
+            main,
+            xz_mul: 684.412 * xz_scale,
+            y_mul,
+            xz_factor,
+            y_factor,
+            smear,
+            max_value,
+        }
     }
 
     pub fn get(&self, x: i32, y: i32, z: i32) -> f64 {
@@ -392,7 +406,9 @@ impl SimplexNoise {
         let h0 = self.p(a + self.p(b)) % 12;
         let h1 = self.p(a + i + self.p(b + i1)) % 12;
         let h2 = self.p(a + 1 + self.p(b + 1)) % 12;
-        70.0 * (Self::corner(h0, d4, d5, 0.0, 0.5) + Self::corner(h1, d6, d7, 0.0, 0.5) + Self::corner(h2, d8, d9, 0.0, 0.5))
+        70.0 * (Self::corner(h0, d4, d5, 0.0, 0.5)
+            + Self::corner(h1, d6, d7, 0.0, 0.5)
+            + Self::corner(h2, d8, d9, 0.0, 0.5))
     }
 
     pub fn get3(&self, x: f64, y: f64, z: f64) -> f64 {
