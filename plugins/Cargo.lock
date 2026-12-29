@@ -164,6 +164,7 @@ name = "profiler"
 version = "1.0.0"
 dependencies = [
  "atomic-sdk",
+ "serde",
 ]
 
 [[package]]

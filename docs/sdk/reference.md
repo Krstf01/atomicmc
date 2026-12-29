@@ -1,6 +1,6 @@
 # Plugin SDK reference
 
-Everything the SDK can do, in one file. It describes **SDK version 1.2** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
+Everything the SDK can do, in one file. It describes **SDK version 1.3** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
 
 People may prefer to start with the [tutorial](tutorial.md). Coding agents can work from this file alone.
 
@@ -601,6 +601,7 @@ Making a World happens beside the game and takes a moment. `reset` and `delete` 
 | `server::broadcast(text)` | A line of chat for everybody in this Instance. |
 | `server::stats() -> Stats` | `tick` (age of the Instance), `mspt`, `tps`, `players`, `max_players`, `network_players`. |
 | `server::timings() -> Result<Timings>` | Where the time of the latest tick went, in milliseconds: `tick` (counts up with every tick), `total`, and `parts` by name: `plugins`, `players`, `mobs`, `tracking`, `items`, `tnt`, `block_entities`, `fluids`, `redstone`, `block_updates`, `random_ticks`, `spawning`, `environment`, `chunks`, `saving` and `other`. Only measured while a plugin asks, so the first call fails with `Unavailable`; ask in every tick. Not in jobs. |
+| `server::usage() -> Result<Usage>` | What the server uses of its machine, with all of its Instances. See [below](#what-the-server-uses). |
 | `server::spawn_point() -> Result<BlockPos>` | Where players appear for the first time. |
 | `server::now_ms() -> u64` | Milliseconds since 1970. `std::time` does not work in plugins. |
 | `server::run_command(line) -> Result<CommandResult>` | Runs a vanilla command with the rights of a command block, at the spawn of the overworld. `success: bool` and `result: i32`, as for `/execute store`. Nobody sees any output. |
@@ -617,6 +618,36 @@ let day = server::run_command("time query day")?.result;
 ```
 
 It cannot run `/op`, `/ban`, `/whitelist`, `/stop` and other commands above the level of command blocks, nor commands of plugins.
+
+### What the server uses
+
+`server::usage()` gives a `Usage`:
+
+| Field | |
+| --- | --- |
+| `at` | When it was measured, in milliseconds. Only good for comparing. |
+| `cpu`, `cores` | Processor time of the server in milliseconds, and how many cores it may use. |
+| `memory`, `memory_limit` | Bytes of memory it has, and may have at most. |
+| `received`, `sent` | Bytes from players and to players, as they go over the network. |
+| `machine_cpu`, `machine_cores` | Processor time of everything on the machine, and all of its cores. |
+| `machine_memory`, `machine_memory_total` | Bytes of memory in use on the machine, and all it has. |
+
+`cores` and `memory_limit` are the limits of the container, service or job the server runs in, or those of the machine without any. `cores` can be a part of one, such as 1.5.
+
+Times and bytes count up. `usage.since(&before)` compares two measurements and gives an `Option<Load>`: `cpu` (from 0 to 1, where 1 is all the server may use), `machine_cpu` (1 is every core of the machine), and `received` and `sent` in bytes per second. It is `None` if no time went by, as an answer can be up to 40 milliseconds old. Leave about a second between the two, because systems count processor time in steps of 10 milliseconds and more.
+
+```rust,handler
+let before = server::usage()?;
+spawn(async move {
+    wait(20).await;
+    let Ok(now) = server::usage() else { return };
+    if let Some(load) = now.since(&before) {
+        info!("{:.0}% of the processor, {:.0} bytes/s sent", load.cpu * 100.0, load.sent);
+    }
+});
+```
+
+It works on Linux and Windows, also in jobs, and fails with `Unavailable` on other systems.
 
 ## 14. Storage
 

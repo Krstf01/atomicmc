@@ -1,4 +1,7 @@
-//! `/tps`, `/mspt` and `/profiler`: how the server keeps up, and what its time goes into.
+//! `/tps`, `/mspt` and `/profiler`: how the server keeps up, and what its time goes into. `/usagebar`: what it uses of
+//! its machine.
+
+mod load;
 
 use atomic_sdk::prelude::*;
 use std::cell::RefCell;
@@ -7,6 +10,22 @@ use std::rc::Rc;
 
 /// Ticks that are remembered: five minutes.
 const KEPT: usize = 6000;
+
+/// `[plugin.profiler.config]` in the configuration of the server.
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Config {
+    /// Ticks between two updates of the bars.
+    interval: u32,
+    /// Mbit/s of the connection, at which the bar of the network is full.
+    bandwidth: f64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { interval: 20, bandwidth: 100.0 }
+    }
+}
 
 struct Tick {
     at: u64,
@@ -20,6 +39,7 @@ struct Recorder {
     last: u64,
     /// When each second (20 ticks) ended, for 15 minutes.
     seconds: VecDeque<u64>,
+    usage: load::History,
 }
 
 impl Recorder {
@@ -39,6 +59,7 @@ impl Recorder {
         if self.seconds.len() > 901 {
             self.seconds.pop_front();
         }
+        self.usage.record();
     }
 
     /// Ticks per second by the clock on the wall.
@@ -154,6 +175,9 @@ fn profile(cx: &CommandContext, r: &Recorder, seconds: usize) {
         cx.reply(Text::new(format!("{late} of {n} ticks took longer than 50 ms, which players notice")).red());
     }
 
+    // What the whole server uses, for the same time.
+    r.usage.report(seconds).into_iter().for_each(|line| cx.reply(line));
+
     // Hardly anything is left out, but nobody wants to read ten lines of 0%.
     for (part, took) in parts.iter().filter(|p| p.1 >= average * 0.01).take(8) {
         let share = took / average.max(f64::MIN_POSITIVE);
@@ -209,6 +233,13 @@ async fn entities(cx: &CommandContext) {
 }
 
 fn setup(app: &mut App) -> Result<()> {
+    let Config { interval, bandwidth } = app.config()?;
+    if !(1..=1200).contains(&interval) {
+        return atomic_sdk::fail("interval has to be between 1 and 1200 ticks");
+    }
+    if !(bandwidth > 0.0 && bandwidth.is_finite()) {
+        return atomic_sdk::fail("bandwidth has to be more than 0 Mbit/s");
+    }
     app.permission("profiler.tps", "See TPS and MSPT", Access::Granted);
     app.permission("profiler.use", "See what the time of the server goes into", Access::Granted);
 
@@ -258,14 +289,18 @@ fn setup(app: &mut App) -> Result<()> {
         .about("What the time of the server goes into")
         .permission("profiler.use")
         .arg(arg::integer("seconds").min(1).max(300).optional())
-        .run_async(move |cx, (seconds,)| {
+        .run_async({
             let recorder = recorder.clone();
-            async move {
-                profile(&cx, &recorder.borrow(), seconds.unwrap_or(60) as usize);
-                entities(&cx).await;
-                Ok(())
+            move |cx, (seconds,)| {
+                let recorder = recorder.clone();
+                async move {
+                    profile(&cx, &recorder.borrow(), seconds.unwrap_or(60) as usize);
+                    entities(&cx).await;
+                    Ok(())
+                }
             }
         });
+    load::setup(app, &recorder, interval, bandwidth);
     Ok(())
 }
 

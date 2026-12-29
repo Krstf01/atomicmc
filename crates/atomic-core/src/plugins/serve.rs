@@ -81,6 +81,7 @@ pub(super) fn anywhere(
             ok(())
         }
         Request::Now => ok(crate::vanilla::server_state::now_ms()),
+        Request::Usage => crate::usage::now().map_or_else(|| Err(unavailable("The server cannot measure this on its system")), ok),
         Request::StorageGet { keys } => ok(plugin.storage.get(keys)),
         Request::StorageList { prefix, after, limit } => {
             ok(plugin.storage.list(prefix, after.as_deref(), (*limit as usize).min(10_000)))
@@ -495,7 +496,7 @@ impl InWorld<'_> {
                 ok(op)
             }
             Request::Snapshot | Request::Sleep { .. } => Err(unavailable("Only a background job can do that")),
-            Request::Log { .. } | Request::Now | Request::StorageGet { .. } | Request::StorageList { .. } | Request::Instances | Request::NetworkPlayers => {
+            Request::Log { .. } | Request::Now | Request::Usage | Request::StorageGet { .. } | Request::StorageList { .. } | Request::Instances | Request::NetworkPlayers => {
                 unreachable!("answered by anywhere")
             }
         }

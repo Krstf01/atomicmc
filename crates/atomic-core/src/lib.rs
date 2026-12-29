@@ -17,6 +17,7 @@ pub mod plugins;
 pub mod reload;
 pub mod survival_persist;
 pub mod tenant;
+pub mod usage;
 pub mod vanilla;
 pub mod worlds;
 
