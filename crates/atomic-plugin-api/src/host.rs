@@ -16,6 +16,8 @@ pub enum Request {
     Now,
     /// → [`Stats`](crate::Stats)
     Stats,
+    /// Where the time of the latest tick went. The server only measures it while somebody asks → [`Timings`](crate::Timings)
+    Timings,
     /// Where players appear for the first time, in the overworld → [`BlockPos`]
     Spawn,
 
