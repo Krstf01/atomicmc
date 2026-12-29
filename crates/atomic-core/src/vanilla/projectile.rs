@@ -87,7 +87,7 @@ impl TenantRuntime {
             }
             self.trident_return(g, i);
             if let ProjectileKind::ShulkerBullet { .. } = g.arrows[i].kind {
-                if g.settings.difficulty == 0 {
+                if g.difficulty(dim) == 0 {
                     g.arrows.remove(i);
                     continue;
                 }
@@ -98,13 +98,8 @@ impl TenantRuntime {
             }
             let targets = self.projectile_targets(g, i);
             let step = {
-                let TenantInner { arrows, world, nether_world, end_world, .. } = &mut *g;
-                let w = match dim {
-                    Dimension::Overworld => Some(&*world),
-                    Dimension::TheNether => nether_world.as_deref(),
-                    Dimension::TheEnd => end_world.as_deref(),
-                };
-                match w {
+                let TenantInner { arrows, worlds, .. } = &mut *g;
+                match worlds.get(dim) {
                     Some(w) => tick_projectile(w, &mut arrows[i], &targets),
                     None => continue,
                 }
@@ -384,7 +379,7 @@ impl TenantRuntime {
                     }
                     self.answered(g, target_id, &from, Some(weapon));
                 }
-                if channeling && g.thundering && behavior::raining_at(g.world_for_mut(dim), BlockPos::new(pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32)) {
+                if channeling && g.thundering(dim) && behavior::raining_at(g.world_for_mut(dim), BlockPos::new(pos.0.floor() as i32, pos.1.floor() as i32, pos.2.floor() as i32)) {
                     let by = attacker.filter(|a| g.players.contains_key(a));
                     let at = [pos.0.floor() + 0.5, pos.1.floor(), pos.2.floor() + 0.5];
                     self.strike(g, dim, at, false, by);
@@ -415,7 +410,7 @@ impl TenantRuntime {
                 if hurt {
                     self.answered(g, target_id, &from, None);
                 }
-                let secs = match g.settings.difficulty {
+                let secs = match g.difficulty(dim) {
                     2 => 10,
                     3 => 40,
                     _ => 0,
@@ -430,7 +425,7 @@ impl TenantRuntime {
             ProjectileKind::Fireball { power } => {
                 self.hurt_target(g, t, 6.0, "fireball", &from);
                 self.answered(g, target_id, &from, None);
-                self.explode(g, dim, pos, Blast { fire: g.gamerules.get_bool(super::gamerules::rule::MOB_GRIEFING), attacker, ..Blast::new(power as f32, Interaction::Mob) }, interner);
+                self.explode(g, dim, pos, Blast { fire: g.rules(dim).get_bool(super::gamerules::rule::MOB_GRIEFING), attacker, ..Blast::new(power as f32, Interaction::Mob) }, interner);
                 true
             }
             ProjectileKind::SmallFireball => {
@@ -543,7 +538,7 @@ impl TenantRuntime {
                 true
             }
             ProjectileKind::Fireball { power } => {
-                let b = Blast { fire: g.gamerules.get_bool(super::gamerules::rule::MOB_GRIEFING), attacker: (owner >= 0).then_some(owner), ..Blast::new(power as f32, Interaction::Mob) };
+                let b = Blast { fire: g.rules(dim).get_bool(super::gamerules::rule::MOB_GRIEFING), attacker: (owner >= 0).then_some(owner), ..Blast::new(power as f32, Interaction::Mob) };
                 self.explode(g, dim, pos, b, interner);
                 true
             }
@@ -743,7 +738,7 @@ impl TenantRuntime {
                 self.world_act(g, dim, interner, |w, cx| behavior::dripleaf_tilt(w, cx, pos, st, "full"));
             }
             C::ChorusFlowerBlock | C::DecoratedPotBlock => {
-                if g.gamerules.get_bool(super::gamerules::rule::PROJECTILES_CAN_BREAK_BLOCKS) {
+                if g.rules(dim).get_bool(super::gamerules::rule::PROJECTILES_CAN_BREAK_BLOCKS) {
                     self.world_act(g, dim, interner, |w, cx| eng::destroy_block(w, cx, pos, true, UPDATE_LIMIT));
                 }
             }
@@ -782,7 +777,7 @@ impl TenantRuntime {
                     }
                 }
                 if tp {
-                    if g.world_for_mut(dim).rand_f32() < 0.05 && g.gamerules.get_bool(super::gamerules::rule::DO_MOB_SPAWNING) {
+                    if g.world_for_mut(dim).rand_f32() < 0.05 && g.rules(dim).get_bool(super::gamerules::rule::DO_MOB_SPAWNING) {
                         self.summon_entity(g, dim, "endermite", from, &super::nbt::Compound::new());
                     }
                     self.damage_player_locked(g, owner, 5.0, damage_id("ender_pearl"), None);

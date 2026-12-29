@@ -131,7 +131,7 @@ impl TenantRuntime {
     }
 
     pub(crate) fn flush_blocks(&self, g: &mut TenantInner) {
-        for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+        for dim in g.dimensions() {
             if g.world_for(dim).is_some_and(|w| !w.unlit.is_empty()) {
                 self.flush_light(g, dim);
             }

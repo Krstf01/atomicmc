@@ -15,7 +15,7 @@ use super::template::BoundingBox;
 use crate::lighting::ChunkLight;
 use crate::section::SectionInterner;
 use crate::source::BaseChunk;
-use crate::Dimension;
+use crate::DimensionKind;
 use atomic_protocol::types::BlockPos;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -155,17 +155,17 @@ impl<T: Clone> Shared<T> {
 }
 
 impl Generator {
-    pub fn new(dim: Dimension, seed: i64) -> Self {
+    pub fn new(dim: DimensionKind, seed: i64) -> Self {
         Self::with_structures(dim, seed, true)
     }
 
-    pub fn with_structures(dim: Dimension, seed: i64, structures: bool) -> Self {
+    pub fn with_structures(dim: DimensionKind, seed: i64, structures: bool) -> Self {
         let noise = NoiseState::new(dim, seed);
         let mut carvers = FxHashMap::default();
         for name in ["cave", "cave_extra_underground", "canyon", "nether_cave"] {
             carvers.insert(name, Carver::parse(name, noise.min_y, noise.height));
         }
-        let name = if dim == Dimension::Overworld { "overworld" } else { "nether" };
+        let name = if dim == DimensionKind::Overworld { "overworld" } else { "nether" };
         let steps = features_per_step(&noise.biomes.possible(name));
         let structures = Structures::new(&noise, structures);
         let region_random = noise.random.from_hash_of("minecraft:worldgen_region_random").fork_positional();
@@ -259,7 +259,7 @@ impl Generator {
     /// one player walked outwards from the origin, so a seed always gives the same world.
     pub fn order(&self, c: (i32, i32)) -> [i32; 5] {
         let near = |x: i32, z: i32| (x.abs().max(z.abs()) <= 2).then(|| LOAD_ORDER[(z + 2) as usize][(x + 2) as usize]);
-        if self.noise.dim == Dimension::Overworld {
+        if self.noise.dim == DimensionKind::Overworld {
             let s = self.spawn_chunk();
             if let Some(i) = near(c.0 - s.0, c.1 - s.1) {
                 return [0, i, 0, 0, 0];
@@ -274,7 +274,7 @@ impl Generator {
     /// Chunk the search for a world spawn starts in.
     pub fn spawn_chunk(&self) -> (i32, i32) {
         *self.spawn_chunk.get_or_init(|| {
-            if self.noise.dim != Dimension::Overworld {
+            if self.noise.dim != DimensionKind::Overworld {
                 return (0, 0);
             }
             let (x, z) = self.noise.find_spawn_position();
@@ -530,7 +530,7 @@ impl Generator {
     fn carve(&self, chunk: &mut Proto, nc: &mut NoiseChunk, region: &mut BiomeRegion) {
         let st = &self.noise;
         let (cx, cz) = (chunk.cx, chunk.cz);
-        if st.dim == Dimension::TheEnd {
+        if st.dim == DimensionKind::TheEnd {
             return;
         }
         let mut starts = Vec::new();

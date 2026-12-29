@@ -145,24 +145,25 @@ impl GameRules {
     }
 
     /// Vanilla `Value.toString()`.
-    pub fn display(&self, idx: usize) -> String {
+    pub fn shown(idx: usize, value: i32) -> String {
         match RULES[idx].1 {
-            RuleKind::Bool => (self.values[idx] != 0).to_string(),
-            RuleKind::Int => self.values[idx].to_string(),
+            RuleKind::Bool => (value != 0).to_string(),
+            RuleKind::Int => value.to_string(),
         }
     }
 
-    /// Parse and set from command text. Bool accepts only `true`/`false` (Brigadier `bool`).
-    pub fn set_from_str(&mut self, idx: usize, raw: &str) -> Result<(), ()> {
-        match RULES[idx].1 {
-            RuleKind::Bool => match raw {
-                "true" => self.values[idx] = 1,
-                "false" => self.values[idx] = 0,
-                _ => return Err(()),
-            },
-            RuleKind::Int => self.values[idx] = raw.parse::<i32>().map_err(|_| ())?,
+    /// Parse from command text. Bool accepts only `true`/`false` (Brigadier `bool`).
+    pub fn value_of(idx: usize, raw: &str) -> Option<i32> {
+        match (RULES[idx].1, raw) {
+            (RuleKind::Bool, "true") => Some(1),
+            (RuleKind::Bool, "false") => Some(0),
+            (RuleKind::Bool, _) => None,
+            (RuleKind::Int, raw) => raw.parse().ok(),
         }
-        Ok(())
+    }
+
+    pub fn set(&mut self, idx: usize, value: i32) {
+        self.values[idx] = value;
     }
 
     /// Non-default rules as `(name, value)` for persistence.

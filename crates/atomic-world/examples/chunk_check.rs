@@ -4,7 +4,7 @@
 use atomic_data::state_bits;
 use atomic_world::worldgen::biome::biome_name;
 use atomic_world::worldgen::pipeline::Generator;
-use atomic_world::Dimension;
+use atomic_world::DimensionKind;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -32,9 +32,9 @@ fn main() {
         let stem = std::path::Path::new(&path).file_stem().unwrap().to_string_lossy().into_owned();
         let parts: Vec<&str> = stem.split('_').collect();
         let dim = match parts[0] {
-            "overworld" => Dimension::Overworld,
-            "nether" => Dimension::TheNether,
-            _ => Dimension::TheEnd,
+            "overworld" => DimensionKind::Overworld,
+            "nether" => DimensionKind::TheNether,
+            _ => DimensionKind::TheEnd,
         };
         let structures = parts[4] == "s1";
         let g = Generator::with_structures(dim, parts[1].parse().unwrap(), structures);
@@ -101,7 +101,7 @@ fn main() {
 }
 
 /// Per feature: how many of its final writes agree with the reference.
-fn trace_features(g: &Generator, dim: Dimension, data: &[u8], limit: usize, only: Option<&str>) {
+fn trace_features(g: &Generator, dim: DimensionKind, data: &[u8], limit: usize, only: Option<&str>) {
     let vol = dim.height() as usize * 256;
     let mut at = 0;
     let mut world: HashMap<(i32, i32), usize> = HashMap::new();

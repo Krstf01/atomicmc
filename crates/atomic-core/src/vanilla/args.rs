@@ -181,7 +181,7 @@ mod tests {
     use super::*;
 
     fn src() -> Source {
-        Source { entity: None, dim: Dimension::Overworld, pos: (10.0, 64.0, -3.0), rot: (0.0, 0.0), eye_height: 1.62, eyes: false }
+        Source { entity: None, dim: Dimension::OVERWORLD, pos: (10.0, 64.0, -3.0), rot: (0.0, 0.0), eye_height: 1.62, eyes: false }
     }
 
     #[test]

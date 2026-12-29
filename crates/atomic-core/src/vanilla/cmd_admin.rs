@@ -16,7 +16,7 @@ use atomic_protocol::text::Text;
 use atomic_protocol::types::{build_packet, BlockPos, PacketWriter};
 use atomic_world::section::SectionInterner;
 use atomic_world::worldgen::random::RandomSource;
-use atomic_world::{blocks, ChunkPos, Dimension};
+use atomic_world::{blocks, ChunkPos};
 use uuid::Uuid;
 
 const SOUND_SOURCES: [&str; 11] = ["master", "music", "record", "weather", "block", "hostile", "neutral", "player", "ambient", "voice", "ui"];
@@ -125,8 +125,8 @@ impl Cmd<'_> {
                 let span = (hi - lo + 1) as i32;
                 let v = lo as i32
                     + match rest.first() {
-                        Some(s) => self.g.world.loot.with(s, |r| r.next_int(span)),
-                        None => self.g.world.rand_int(span as u32) as i32,
+                        Some(s) => self.g.worlds.first.loot.with(s, |r| r.next_int(span)),
+                        None => self.g.worlds.first.rand_int(span as u32) as i32,
                     };
                 self.g.result = Some(v);
                 if *kind == "value" {
@@ -143,7 +143,7 @@ impl Cmd<'_> {
                 };
                 let flag = |i: usize| rest.get(i).map_or(Some(true), |s| s.parse::<bool>().ok());
                 let (world, name) = (flag(1)?, flag(2)?);
-                let loot = self.g.world.loot.clone();
+                let loot = self.g.worlds.first.loot.clone();
                 if *what == "*" {
                     if let Some(s) = seed {
                         loot.set_defaults(s, world, name);
@@ -239,12 +239,20 @@ impl Cmd<'_> {
             Some(s) => self.angle(s)?,
             None => 0.0,
         };
-        if self.src.dim != Dimension::Overworld {
+        if !self.src.dim.is_overworld() {
             return self.fail("commands.setworldspawn.failure.not_overworld", vec![]);
         }
-        self.g.world_spawn = Some((pos.0, pos.1, pos.2, angle));
-        self.g.survival_dirty = true;
-        self.all(encode_default_spawn_position(BlockPos::new(pos.0, pos.1, pos.2), angle, self.comp()));
+        let world = self.src.dim.world;
+        if world.is_first() {
+            self.g.world_spawn = Some((pos.0, pos.1, pos.2, angle));
+            self.g.survival_dirty = true;
+            self.rt.tell_spawn(self.g, world);
+        } else {
+            let spot = crate::worlds::config::Spot { yaw: angle, ..crate::worlds::config::Spot::on(BlockPos::new(pos.0, pos.1, pos.2)) };
+            if self.rt.change_world(self.g, world, |c| c.spawn = Some(spot)).is_err() {
+                return self.fail("commands.setworldspawn.failure.not_overworld", vec![]);
+            }
+        }
         self.ok("commands.setworldspawn.success", vec![n(pos.0), n(pos.1), n(pos.2), n(angle)], true)
     }
 
@@ -370,7 +378,7 @@ impl Cmd<'_> {
         }
         let Ok(l) = self.players(who) else { return Some(()) };
         let range = if volume > 1.0 { 16.0 * volume as f64 } else { 16.0 };
-        let seed = self.g.world.rand_u64() as i64;
+        let seed = self.g.worlds.first.rand_u64() as i64;
         let name = sound.strip_prefix("minecraft:").unwrap_or(sound);
         let known = atomic_data::sound_event_id(name);
         let mut heard = Vec::new();
@@ -494,7 +502,7 @@ impl Cmd<'_> {
     }
 
     fn border(&mut self, a: &[&str]) -> Done {
-        let mut b = self.g.state.border.unwrap_or_default();
+        let mut b = self.g.border(self.src.dim).unwrap_or_default();
         let old = b;
         let f2 = |v: f64| Text::lit(format!("{v:.2}"));
         let comp = self.comp();
@@ -578,10 +586,10 @@ impl Cmd<'_> {
             }
             _ => return None,
         };
-        self.g.state.border = Some(b);
+        self.g.set_border(self.src.dim, b);
         self.g.survival_dirty = true;
-        if let Some(p) = packet {
-            self.all(p);
+        for pl in packet.iter().flat_map(|_| self.g.players.values()).filter(|p| p.dimension.world == self.src.dim.world) {
+            let _ = packet.iter().try_for_each(|p| pl.tx.try_send(p.clone()));
         }
         self.ok(key, args, true)
     }
@@ -935,7 +943,7 @@ impl Cmd<'_> {
         let dname = || Text::lit(dim.registry_name());
         let column = |x: &str, z: &str, s: &Source| parse_block_pos(&[x, "~", z], s).map(|p| (p.0, p.2));
         let shown = |c: ChunkPos| Text::lit(format!("[{}, {}]", c.x, c.z));
-        let here: Vec<ChunkPos> = self.g.state.forced.iter().filter(|f| f.0 == dim as u8).map(|f| ChunkPos::new(f.1, f.2)).collect();
+        let here: Vec<ChunkPos> = self.g.state.forced.iter().filter(|f| f.0 == dim).map(|f| ChunkPos::new(f.1, f.2)).collect();
         match a {
             ["query"] => {
                 if here.is_empty() {
@@ -958,7 +966,7 @@ impl Cmd<'_> {
                 self.fail("commands.forceload.query.failure", vec![shown(c), dname()])
             }
             ["remove", "all"] => {
-                self.g.state.forced.retain(|f| f.0 != dim as u8);
+                self.g.state.forced.retain(|f| f.0 != dim);
                 self.ok("commands.forceload.removed.all", vec![dname()], true)
             }
             [op @ ("add" | "remove"), at @ ..] if at.len() == 2 || at.len() == 4 => {
@@ -986,9 +994,9 @@ impl Cmd<'_> {
                 }
                 for c in &changed {
                     if add {
-                        self.g.state.forced.push((dim as u8, c.x, c.z));
+                        self.g.state.forced.push((dim, c.x, c.z));
                     } else {
-                        self.g.state.forced.retain(|f| *f != (dim as u8, c.x, c.z));
+                        self.g.state.forced.retain(|f| *f != (dim, c.x, c.z));
                     }
                 }
                 self.g.survival_dirty = true;
@@ -1037,7 +1045,7 @@ impl Cmd<'_> {
         let count = if teams { groups.len() } else { l.len() };
         let (lo, hi) = ([cx as f64 - range as f64, cz as f64 - range as f64], [cx as f64 + range as f64, cz as f64 + range as f64]);
         self.g.world_for_mut(dim);
-        let mut r = crate::mob::Rng(self.g.world.rand_u64());
+        let mut r = crate::mob::Rng(self.g.worlds.first.rand_u64());
         let mut place = || [lo[0] + r.f64() * (hi[0] - lo[0]), lo[1] + r.f64() * (hi[1] - lo[1])];
         let mut at: Vec<[f64; 2]> = (0..count).map(|_| place()).collect();
         let dist = |a: &[f64; 2], b: &[f64; 2]| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt();
@@ -1458,7 +1466,7 @@ impl TenantRuntime {
             "spawnpoint" => c.spawnpoint(a),
             "setworldspawn" => c.setworldspawn(a),
             "seed" if a.is_empty() => {
-                let seed = c.g.meta.seed as i64;
+                let seed = c.g.source_for(c.src.dim).seed as i64;
                 c.g.result = Some(seed as i32);
                 c.ok("commands.seed.success", vec![Text::copy_on_click(&seed.to_string())], false)
             }
@@ -1542,12 +1550,15 @@ impl TenantRuntime {
 
     /// World border ticking and its damage (`LivingEntity.baseTick`).
     pub(crate) fn tick_border(&self, g: &mut TenantInner) {
-        let Some(b) = g.state.border else { return };
+        if g.state.border.is_none() && g.worlds.more.iter().all(|r| r.border.is_none()) {
+            return;
+        }
         let out: Vec<(i32, f32)> = g
             .players
             .values()
             .filter(|p| p.gamemode != 1 && p.gamemode != 3 && !p.vitals.is_dead)
             .filter_map(|p| {
+                let b = g.border(p.dimension)?;
                 let d = b.distance(p.x, p.z) + b.buffer;
                 (d < 0.0 && b.damage > 0.0).then(|| (p.entity_id, (-d * b.damage).floor().max(1.0) as f32))
             })
@@ -1581,7 +1592,6 @@ impl TenantRuntime {
         let mut out: Vec<bytes::Bytes> = g.state.teams.iter().map(|t| t.packet(0, &t.members, comp)).collect();
         out.extend(g.state.bars.iter().filter(|b| b.visible && b.players.contains(&uuid)).map(|b| b.packet(0, comp)));
         out.extend(g.scoreboard.join_packets(comp));
-        out.push(g.state.border.unwrap_or_default().initialize(comp));
         out
     }
 }

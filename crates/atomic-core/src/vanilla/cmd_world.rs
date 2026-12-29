@@ -339,7 +339,7 @@ impl TenantRuntime {
         let (ly, hy) = (p1.1.min(p2.1), p1.1.max(p2.1));
         let (lz, hz) = (p1.2.min(p2.2), p1.2.max(p2.2));
         let vol = (hx - lx + 1) as i64 * (hy - ly + 1) as i64 * (hz - lz + 1) as i64;
-        let limit = g.gamerules.get_int(GameRules::index_of("commandModificationBlockLimit").unwrap_or(26)) as i64;
+        let limit = g.rules(src.dim).get_int(GameRules::index_of("commandModificationBlockLimit").unwrap_or(26)) as i64;
         if vol > limit {
             self.cmd_failure(
                 g,
@@ -424,7 +424,7 @@ impl TenantRuntime {
     /// `CloneCommands.clone`
     fn cmd_clone(&self, g: &mut TenantInner, src_eid: i32, src: &Source, a: &[&str], tick: u64, interner: &SectionInterner) -> Result<(), Text> {
         let unknown = || Text::tr("command.unknown.command", vec![]);
-        let dim_of = |n: &str| Dimension::from_name(n).ok_or_else(|| Text::tr("argument.dimension.invalid", vec![Text::lit(n)]));
+        let dim_of = |n: &str| g.dimension_named(n).ok_or_else(|| Text::tr("argument.dimension.invalid", vec![Text::lit(n)]));
         let (from, a) = if a.first() == Some(&"from") { (dim_of(a.get(1).ok_or_else(unknown)?)?, &a[2..]) } else { (src.dim, a) };
         if a.len() < 9 {
             return Err(unknown());
@@ -450,7 +450,7 @@ impl TenantRuntime {
             return Err(Text::tr("commands.clone.overlap", vec![]));
         }
         let vol = (sx + 1) as i64 * (sy + 1) as i64 * (sz + 1) as i64;
-        let limit = g.gamerules.get_int(GameRules::index_of("commandModificationBlockLimit").unwrap_or(26)) as i64;
+        let limit = g.rules(src.dim).get_int(GameRules::index_of("commandModificationBlockLimit").unwrap_or(26)) as i64;
         if vol > limit {
             return Err(Text::tr("commands.clone.toobig", vec![Text::arg(limit), Text::arg(vol)]));
         }

@@ -186,7 +186,7 @@ impl TenantRuntime {
             breach: super::enchants::breach(&super::enchants::weapon_of(g, from)),
             enchant_protection: ((1.0 - kept) * 25.0).clamp(0.0, 20.0),
             creative: matches!(p.gamemode, 1 | 3),
-            difficulty: g.settings.difficulty,
+            difficulty: g.difficulty(dim),
             by_living_non_player: from.by.is_some_and(|a| g.mobs.iter().any(|m| m.entity_id == a)),
             has_attacker: from.by.is_some(),
             guard: parts,
@@ -315,7 +315,7 @@ impl TenantRuntime {
     fn can_harm(&self, g: &TenantInner, by: Option<i32>, eid: i32) -> bool {
         let Some(a) = by.and_then(|a| g.players.get(&a)) else { return true };
         let team = |id: i32| g.players.get(&id).and_then(|p| g.state.team_of(&p.username));
-        g.settings.pvp && team(a.entity_id).is_none_or(|t| t.friendly_fire || team(eid).is_none_or(|o| o.name != t.name))
+        g.pvp(a.dimension) && team(a.entity_id).is_none_or(|t| t.friendly_fire || team(eid).is_none_or(|o| o.name != t.name))
     }
 
     /// Player.playSound: its own client plays it by itself.
@@ -335,7 +335,7 @@ impl TenantRuntime {
         let fire = damage_tags(dtype) & tag::IS_FIRE != 0;
         let explosion = damage_tags(dtype) & tag::IS_EXPLOSION != 0;
         for &i in slots {
-            let seed = g.world_for_mut(atomic_world::Dimension::Overworld).rand_u64();
+            let seed = g.world_for_mut(atomic_world::Dimension::OVERWORLD).rand_u64();
             let Some(p) = g.players.get_mut(&eid) else { return };
             let s = &mut p.inventory.slots[i];
             let worn = *s;
@@ -436,12 +436,13 @@ impl TenantRuntime {
         if let Some(killer) = by.filter(|a| *a != eid).and_then(|a| g.subject(a)) {
             self.criterion_blow_by(g, eid, &killer, dtype);
         }
-        let keeps = g.gamerules.get_bool(super::gamerules::rule::KEEP_INVENTORY);
+        let Some(dim) = g.players.get(&eid).map(|p| p.dimension) else { return };
+        let keeps = g.rules(dim).get_bool(super::gamerules::rule::KEEP_INVENTORY);
         let mut drops = Vec::new();
         let mut xp = 0;
         let Some(p) = g.players.get_mut(&eid) else { return };
         let (dim, feet) = (p.dimension, (p.x, p.y, p.z));
-        let drops_loot = g.gamerules.get_bool(super::gamerules::rule::DO_MOB_LOOT);
+        let drops_loot = g.rules(dim).get_bool(super::gamerules::rule::DO_MOB_LOOT);
         if let Some(w) = g.world_for(dim).filter(|_| drops_loot) {
             // Their loot table is empty but has a random sequence.
             w.loot.with("entities/player", |_| ());

@@ -492,8 +492,9 @@ pub fn load(m: &mut WorldMob, nbt: &Compound) {
     if m.def().name != "zombie_villager" {
         ensure_offers(m, seed);
     }
+    let dim = m.dimension;
     if let (Some(b), Some(t)) = (crate::mob::brain::brain_mut(m), nbt.get("Brain")) {
-        b.load(t);
+        b.load(t, dim);
     }
     if let Some(Tag::IntArray(p)) = nbt.get("sleeping_pos") {
         if let (&[x, y, z], Some(k)) = (&p[..], m.keep.as_mut().filter(|k| k.brain.is_some())) {
@@ -773,7 +774,8 @@ impl TenantRuntime {
 
     /// `Villager.shouldRestock` and `restock`, when it works at its job site.
     pub(crate) fn restock(&self, g: &mut TenantInner, id: i32) -> bool {
-        let (now, day) = (g.meta.world_age, g.meta.time_of_day);
+        let Some(dim) = g.mobs.iter().find(|m| m.entity_id == id).map(|m| m.dimension) else { return false };
+        let (now, day) = (g.meta.world_age, g.day_time(dim));
         let Some(v) = g.mobs.iter_mut().find(|m| m.entity_id == id).and_then(villager_mut) else { return false };
         let mut fresh = now > v.last_restock + 12000;
         if v.last_check > 0 {

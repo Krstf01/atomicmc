@@ -178,7 +178,7 @@ impl TenantRuntime {
                 if r.int(200) == 0 {
                     let (sound, vol) = match imitate(g, dim, &b, &mut r) {
                         Some(s) => (s, 0.7),
-                        None => (ambient(g.settings.difficulty == 0, &mut r), 1.0),
+                        None => (ambient(g.difficulty(dim) == 0, &mut r), 1.0),
                     };
                     let pitch = pitch(&mut r);
                     g.play_sound(dim, at, &sound, 7, vol, pitch, None, self.compression());

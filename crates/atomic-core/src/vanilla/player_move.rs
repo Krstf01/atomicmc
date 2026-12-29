@@ -315,7 +315,8 @@ impl TenantRuntime {
     pub(crate) fn move_player(&self, g: &mut TenantInner, eid: i32, to: [Option<f64>; 3], rot: Option<(f32, f32)>, on_ground: bool) -> bool {
         let comp = self.compression();
         let normal = g.tick_rate.runs_normally();
-        let unchecked = |g: &TenantInner, n: &str| super::gamerules::GameRules::index_of(n).is_some_and(|i| g.gamerules.get_bool(i));
+        let dim = g.players.get(&eid).map_or(Dimension::OVERWORLD, |p| p.dimension);
+        let unchecked = |g: &TenantInner, n: &str| super::gamerules::GameRules::index_of(n).is_some_and(|i| g.rules(dim).get_bool(i));
         let (free, free_gliding) = (unchecked(g, "disablePlayerMovementCheck"), unchecked(g, "disableElytraMovementCheck"));
         let Some(p) = g.players.get_mut(&eid) else { return false };
         let finite = to.iter().flatten().all(|v| v.is_finite()) && rot.is_none_or(|r| r.0.is_finite() && r.1.is_finite());
@@ -752,7 +753,7 @@ impl TenantRuntime {
             !p.inventory.slots[*i].is_empty() && n.starts_with("leather_")
         });
         let was_burning = p.vitals.fire_ticks > 0;
-        let raining = g.raining;
+        let raining = g.raining(dim);
         let w = g.world_for_mut(dim);
         let hot_floor = on_ground && !sneaking && name_of(w.get_block(on_pos(w, &b, at, true, 0.2f32 as f64))) == "magma_block";
         // Blocks passed on the way, at most a few per tick.
@@ -827,7 +828,7 @@ impl TenantRuntime {
                 _ => {}
             }
         }
-        if raining && dim == Dimension::Overworld {
+        if raining && dim.is_overworld() {
             let feet = BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
             douse |= atomic_world::behavior::raining_at(w, feet) || atomic_world::behavior::raining_at(w, BlockPos::new(feet.x, b.max[1].floor() as i32, feet.z));
         }
@@ -885,7 +886,7 @@ impl TenantRuntime {
         for (n, kind) in hits {
             self.damage_player_locked(g, eid, n, damage_id(kind), None);
         }
-        if wither && g.settings.difficulty != 0 {
+        if wither && g.difficulty(dim) != 0 {
             self.add_effect(g, eid, effect_id::WITHER, 0, 40);
         }
     }

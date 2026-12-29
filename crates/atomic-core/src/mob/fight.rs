@@ -22,7 +22,6 @@ use atomic_world::{blocks, ChunkPos, Dimension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-const END: Dimension = Dimension::TheEnd;
 const SKY: BlockPos = BlockPos { x: 0, y: 128, z: 0 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +54,13 @@ pub struct Fight {
     crystals: Vec<i32>,
     #[serde(skip, default = "bar")]
     bar: Bar,
+    /// The End it is about.
+    #[serde(skip, default = "the_end")]
+    end: Dimension,
+}
+
+fn the_end() -> Dimension {
+    Dimension::THE_END
 }
 
 fn bar() -> Bar {
@@ -62,7 +68,7 @@ fn bar() -> Bar {
 }
 
 impl Fight {
-    fn new(seed: i64) -> Self {
+    fn new(seed: i64, end: Dimension) -> Self {
         let mut gateways: Vec<i32> = (0..20).collect();
         shuffle(&mut gateways, &mut LegacyRandom::new(seed));
         Fight {
@@ -78,6 +84,7 @@ impl Fight {
             stage: None,
             crystals: Vec::new(),
             bar: bar(),
+            end,
         }
     }
 
@@ -104,8 +111,8 @@ fn fountain_chunks_ready(w: &TenantWorld) -> bool {
 }
 
 /// Whether the fountain stands around this bedrock column.
-fn is_fountain(g: &mut TenantInner, c: BlockPos) -> bool {
-    let w = g.world_for_mut(END);
+fn is_fountain(g: &mut TenantInner, end: Dimension, c: BlockPos) -> bool {
+    let w = g.world_for_mut(end);
     let rock = |x: i32, y: i32, z: i32| named(w.get_block(BlockPos::new(c.x + x, c.y + y, c.z + z)), "bedrock");
     (0..4).all(|y| rock(0, y, 0))
         && (-3i32..=3).all(|x| {
@@ -119,10 +126,10 @@ fn is_fountain(g: &mut TenantInner, c: BlockPos) -> bool {
 }
 
 /// End portals that lie open near the middle.
-fn open_portals(g: &mut TenantInner) -> Vec<BlockPos> {
+fn open_portals(g: &mut TenantInner, end: Dimension) -> Vec<BlockPos> {
     let mut out = Vec::new();
-    let w = g.world_for_mut(END);
-    let min = END.min_y();
+    let w = g.world_for_mut(end);
+    let min = end.min_y();
     for x in -8..=8 {
         for z in -8..=8 {
             let c = ChunkPos { x, z };
@@ -142,19 +149,19 @@ fn open_portals(g: &mut TenantInner) -> Vec<BlockPos> {
     out
 }
 
-fn spikes(g: &mut TenantInner) -> Vec<EndSpike> {
-    end_spikes(g.world_for_mut(END).seed as i64)
+fn spikes(g: &mut TenantInner, end: Dimension) -> Vec<EndSpike> {
+    end_spikes(g.world_for_mut(end).seed as i64)
 }
 
 /// `getTopBoundingBox` and who is in it
-fn on_spike(g: &TenantInner, s: &EndSpike) -> Vec<i32> {
+fn on_spike(g: &TenantInner, end: Dimension, s: &EndSpike) -> Vec<i32> {
     let (x, z, r) = (s.x as f64, s.z as f64, s.radius as f64);
     let b = Aabb { min: [x - r, -2032.0, z - r], max: [x + r, 2031.0, z + r] };
-    crystals_in(g, &b)
+    crystals_in(g, end, &b)
 }
 
-fn crystals_in(g: &TenantInner, b: &Aabb) -> Vec<i32> {
-    let l = g.generic_entities.iter().filter(|e| e.dimension == END && e.kind() == "end_crystal" && Aabb::of_entity(e.x, e.y, e.z, 2.0, 2.0).intersects(b));
+fn crystals_in(g: &TenantInner, end: Dimension, b: &Aabb) -> Vec<i32> {
+    let l = g.generic_entities.iter().filter(|e| e.dimension == end && e.kind() == "end_crystal" && Aabb::of_entity(e.x, e.y, e.z, 2.0, 2.0).intersects(b));
     l.map(|e| e.entity_id).collect()
 }
 
@@ -172,42 +179,44 @@ fn beam(g: &mut TenantInner, ids: &[i32], to: Option<BlockPos>) {
     }
 }
 
-fn near_enough(p: &crate::tenant::ConnectedPlayer) -> bool {
-    p.dimension == END && !p.vitals.is_dead && p.x * p.x + (p.y - 128.0).powi(2) + p.z * p.z <= 192.0 * 192.0
+fn near_enough(p: &crate::tenant::ConnectedPlayer, end: Dimension) -> bool {
+    p.dimension == end && !p.vitals.is_dead && p.x * p.x + (p.y - 128.0).powi(2) + p.z * p.z <= 192.0 * 192.0
 }
 
 impl TenantRuntime {
-    fn with_fight<R>(&self, g: &mut TenantInner, f: impl FnOnce(&Self, &mut TenantInner, &mut Fight) -> R) -> Option<R> {
-        let mut fight = g.state.fight.take()?;
+    fn with_fight<R>(&self, g: &mut TenantInner, end: Dimension, f: impl FnOnce(&Self, &mut TenantInner, &mut Fight) -> R) -> Option<R> {
+        let mut fight = g.fight_mut(end).take()?;
+        fight.end = end;
         let r = f(self, g, &mut fight);
-        g.state.fight = Some(fight);
+        *g.fight_mut(end) = Some(fight);
         Some(r)
     }
 
     /// `EndDragonFight.tick`
-    pub(crate) fn tick_fight(&self, g: &mut TenantInner, interner: &SectionInterner) {
-        if g.state.fight.is_none() {
-            if !g.players.values().any(near_enough) {
+    pub(crate) fn tick_fight(&self, g: &mut TenantInner, end: Dimension, interner: &SectionInterner) {
+        if g.fight(end).is_none() {
+            if !g.players.values().any(|p| near_enough(p, end)) {
                 return;
             }
-            let seed = g.world_for_mut(END).seed as i64;
-            g.state.fight = Some(Box::new(Fight::new(seed)));
+            let seed = g.world_for_mut(end).seed as i64;
+            *g.fight_mut(end) = Some(Box::new(Fight::new(seed, end)));
         }
         // The dragon asks the fight how many crystals there are, so it stays where it is.
-        let mut f = g.state.fight.as_mut().map(|f| (**f).clone()).unwrap_or_else(|| Fight::new(0));
+        let mut f = g.fight(end).cloned().unwrap_or_else(|| Fight::new(0, end));
+        f.end = end;
         let comp = self.compression();
         f.bar.set_visible(g, !f.killed, comp);
         f.since[2] += 1;
         if f.since[2] >= 20 {
-            let now: Vec<i32> = g.players.values().filter(|p| near_enough(p)).map(|p| p.entity_id).collect();
+            let now: Vec<i32> = g.players.values().filter(|p| near_enough(p, end)).map(|p| p.entity_id).collect();
             f.bar.set_players(g, now, comp);
             f.since[2] = 0;
         }
         if f.bar.players.is_empty() {
-            g.state.fight = Some(Box::new(f));
+            *g.fight_mut(end) = Some(Box::new(f));
             return;
         }
-        let w = g.world_for_mut(END);
+        let w = g.world_for_mut(end);
         let fountain_ready = fountain_chunks_ready(w);
         let mut loaded = fountain_ready;
         for x in -8..=8 {
@@ -229,7 +238,7 @@ impl TenantRuntime {
         if !f.killed {
             f.since[0] += (f.dragon.is_some()) as i32;
             if (f.dragon.is_none() || f.since[0] >= 1200) && loaded {
-                match g.mobs.iter().find(|m| m.dimension == END && is_dragon(m)) {
+                match g.mobs.iter().find(|m| m.dimension == end && is_dragon(m)) {
                     Some(m) => f.dragon = Some(m.uuid),
                     None => {
                         self.new_dragon(g, &mut f);
@@ -242,26 +251,27 @@ impl TenantRuntime {
                 self.count_crystals(g, &mut f);
             }
         }
-        g.state.fight = Some(Box::new(f));
+        *g.fight_mut(end) = Some(Box::new(f));
     }
 
     /// Old saves could place the podium at the minimum height while the center
     /// chunk was still generating. Only relocate that pattern under real terrain.
     fn repair_legacy_fountain(&self, g: &mut TenantInner, f: &mut Fight, interner: &SectionInterner) {
-        let low = END.min_y() + 1;
+        let end = f.end;
+        let low = end.min_y() + 1;
         let Some(old) = f.portal().filter(|p| *p == BlockPos::new(0, low, 0)) else { return };
-        let w = g.world_for_mut(END);
+        let w = g.world_for_mut(end);
         let surface = w.base(ChunkPos::new(0, 0)).heights.get(HeightmapKind::MotionBlockingNoLeaves)[0] as i32 - 1;
         let top = w.height(HeightmapKind::MotionBlockingNoLeaves, 0, 0) - 1;
-        if surface <= old.y + 3 || top <= old.y + 3 || !is_fountain(g, old) {
+        if surface <= old.y + 3 || top <= old.y + 3 || !is_fountain(g, end, old) {
             return;
         }
         let mut active = false;
         for x in -2..=2 {
             for z in -2..=2 {
                 let p = BlockPos::new(x, old.y, z);
-                if g.world_for_mut(END).get_block(p) == blocks::END_PORTAL {
-                    self.set_state(g, END, interner, p, blocks::AIR, 3);
+                if g.world_for_mut(end).get_block(p) == blocks::END_PORTAL {
+                    self.set_state(g, end, interner, p, blocks::AIR, 3);
                     active = true;
                 }
             }
@@ -272,18 +282,20 @@ impl TenantRuntime {
 
     /// `scanState`
     fn scan_end(&self, g: &mut TenantInner, f: &mut Fight, interner: &SectionInterner) {
-        f.previously_killed = !open_portals(g).is_empty();
+        let end = f.end;
+        f.previously_killed = !open_portals(g, end).is_empty();
         if !f.previously_killed && self.find_fountain(g, f).is_none() {
             self.fountain(g, f, false, interner);
         }
-        f.dragon = g.mobs.iter().find(|m| m.dimension == END && is_dragon(m)).map(|m| m.uuid);
+        f.dragon = g.mobs.iter().find(|m| m.dimension == end && is_dragon(m)).map(|m| m.uuid);
         f.killed = f.dragon.is_none() && f.previously_killed;
     }
 
     /// `findExitPortal`
     fn find_fountain(&self, g: &mut TenantInner, f: &mut Fight) -> Option<BlockPos> {
+        let end = f.end;
         let mut seen = Vec::new();
-        for p in open_portals(g) {
+        for p in open_portals(g, end) {
             for x in -2..=2 {
                 for z in -2..=2 {
                     let c = BlockPos::new(p.x + x, p.y, p.z + z);
@@ -293,18 +305,19 @@ impl TenantRuntime {
                 }
             }
         }
-        let top = g.world_for_mut(END).height(HeightmapKind::MotionBlocking, 0, 0);
-        seen.extend((END.min_y()..=top).rev().map(|y| BlockPos::new(0, y, 0)));
-        let c = seen.into_iter().find(|c| is_fountain(g, *c))?;
+        let top = g.world_for_mut(end).height(HeightmapKind::MotionBlocking, 0, 0);
+        seen.extend((end.min_y()..=top).rev().map(|y| BlockPos::new(0, y, 0)));
+        let c = seen.into_iter().find(|c| is_fountain(g, end, *c))?;
         f.portal.get_or_insert((c.x, c.y, c.z));
         Some(c)
     }
 
     /// `spawnExitPortal`
     fn fountain(&self, g: &mut TenantInner, f: &mut Fight, active: bool, interner: &SectionInterner) {
-        let low = END.min_y() + 1;
+        let end = f.end;
+        let low = end.min_y() + 1;
         let p = f.portal().unwrap_or_else(|| {
-            let w = g.world_for_mut(END);
+            let w = g.world_for_mut(end);
             let mut y = w.height(HeightmapKind::MotionBlockingNoLeaves, 0, 0) - 1;
             while y > 63 && named(w.get_block(BlockPos::new(0, y, 0)), "bedrock") {
                 y -= 1;
@@ -313,20 +326,21 @@ impl TenantRuntime {
         });
         let p = BlockPos::new(p.x, p.y.max(low), p.z);
         f.portal = Some((p.x, p.y, p.z));
-        self.end_work(g, DragonWork::Fountain { at: p, active }, interner);
+        self.end_work(g, end, DragonWork::Fountain { at: p, active }, interner);
         g.survival_dirty = true;
     }
 
-    fn end_work(&self, g: &mut TenantInner, w: DragonWork, interner: &SectionInterner) {
-        let extra = self.world_act(g, END, interner, |world, cx| dragon_work(world, cx, w));
-        self.adopt_placed(g, END, extra);
+    fn end_work(&self, g: &mut TenantInner, end: Dimension, w: DragonWork, interner: &SectionInterner) {
+        let extra = self.world_act(g, end, interner, |world, cx| dragon_work(world, cx, w));
+        self.adopt_placed(g, end, extra);
     }
 
     /// `createNewDragon`
     fn new_dragon(&self, g: &mut TenantInner, f: &mut Fight) -> Option<i32> {
+        let end = f.end;
         let kind = atomic_data::entity_id_by_name("ender_dragon")?;
-        let yaw = g.world_for_mut(END).rand_f32() * 360.0;
-        let mut m = WorldMob::new(self.alloc_entity_id(), Uuid::new_v4(), kind, END, 0.0, 128.0, 0.0);
+        let yaw = g.world_for_mut(end).rand_f32() * 360.0;
+        let mut m = WorldMob::new(self.alloc_entity_id(), Uuid::new_v4(), kind, end, 0.0, 128.0, 0.0);
         m.yaw = super::wrap_degrees(yaw);
         m.keep_mut().dragon = Some(Default::default());
         f.dragon = Some(m.uuid);
@@ -334,14 +348,14 @@ impl TenantRuntime {
         if let Some(i) = g.mobs.iter().position(|m| m.entity_id == id) {
             set_phase(self, g, i, HOLDING);
         }
-        self.calm_crystals(g);
+        self.calm_crystals(g, end);
         Some(id)
     }
 
     /// `resetSpikeCrystals`
-    fn calm_crystals(&self, g: &mut TenantInner) {
-        for s in spikes(g) {
-            let l = on_spike(g, &s);
+    fn calm_crystals(&self, g: &mut TenantInner, end: Dimension) {
+        for s in spikes(g, end) {
+            let l = on_spike(g, end, &s);
             beam(g, &l, None);
             for e in g.generic_entities.iter_mut().filter(|e| l.contains(&e.entity_id)) {
                 e.nbt_mut().put("Invulnerable", Tag::Byte(0));
@@ -351,12 +365,14 @@ impl TenantRuntime {
 
     /// `updateCrystalCount`
     fn count_crystals(&self, g: &mut TenantInner, f: &mut Fight) {
+        let end = f.end;
         f.since[1] = 0;
-        f.crystals_alive = spikes(g).iter().map(|s| on_spike(g, s).len() as i32).sum();
+        f.crystals_alive = spikes(g, end).iter().map(|s| on_spike(g, end, s).len() as i32).sum();
     }
 
     /// `DragonRespawnAnimation.tick`
     fn returns(&self, g: &mut TenantInner, f: &mut Fight, stage: Stage, time: i32, interner: &SectionInterner) {
+        let end = f.end;
         let comp = self.compression();
         match stage {
             Stage::Start => {
@@ -367,7 +383,7 @@ impl TenantRuntime {
                 if time >= 100 {
                     f.stage = Some((Stage::Pillars, 0));
                 } else if matches!(time, 0 | 50..=52 | 95..) {
-                    g.level_event(END, 3001, SKY, 0, false, comp);
+                    g.level_event(end, 3001, SKY, 0, false, comp);
                 }
             }
             Stage::Pillars => {
@@ -375,7 +391,7 @@ impl TenantRuntime {
                 if !first && !last {
                     return;
                 }
-                let l = spikes(g);
+                let l = spikes(g, end);
                 match l.get((time / 40) as usize).copied() {
                     Some(s) if first => beam(g, &f.crystals, Some(BlockPos::new(s.x, s.height + 1, s.z))),
                     Some(s) => {
@@ -383,18 +399,18 @@ impl TenantRuntime {
                             for z in -10..=10 {
                                 for x in -10..=10 {
                                     let p = BlockPos::new(s.x + x, s.height + y, s.z + z);
-                                    let st = g.world_for_mut(END).get_block(p);
+                                    let st = g.world_for_mut(end).get_block(p);
                                     if !blocks::is_air(st) {
-                                        self.set_state(g, END, interner, p, blocks::AIR, 3);
+                                        self.set_state(g, end, interner, p, blocks::AIR, 3);
                                     }
                                 }
                             }
                         }
                         let at = (s.x as f64 + 0.5, s.height as f64, s.z as f64 + 0.5);
-                        g.state.fight = Some(Box::new(f.clone()));
-                        self.explode(g, END, at, Blast::new(5.0, Interaction::Block), interner);
-                        self.end_work(g, DragonWork::Tower(s), interner);
-                        let new = on_spike(g, &s);
+                        *g.fight_mut(end) = Some(Box::new(f.clone()));
+                        self.explode(g, end, at, Blast::new(5.0, Interaction::Block), interner);
+                        self.end_work(g, end, DragonWork::Tower(s), interner);
+                        let new = on_spike(g, end, &s);
                         beam(g, &new, Some(SKY));
                     }
                     None if first => f.stage = Some((Stage::Dragon, 0)),
@@ -412,18 +428,18 @@ impl TenantRuntime {
                             }
                         }
                     }
-                    self.calm_crystals(g);
+                    self.calm_crystals(g, end);
                     let old = std::mem::take(&mut f.crystals);
-                    g.state.fight = Some(Box::new(f.clone()));
+                    *g.fight_mut(end) = Some(Box::new(f.clone()));
                     for id in old {
                         beam(g, &[id], None);
                         let Some(at) = g.generic_entities.iter().find(|e| e.entity_id == id).map(|e| (e.x, e.y, e.z)) else { continue };
                         let b = Blast { source: Some(id), ..Blast::new(6.0, Interaction::None) };
-                        self.explode(g, END, at, b, interner);
+                        self.explode(g, end, at, b, interner);
                         g.generic_entities.retain(|e| e.entity_id != id);
                     }
                 } else if time >= 80 || (1..5).contains(&time) {
-                    g.level_event(END, 3001, SKY, 0, false, comp);
+                    g.level_event(end, 3001, SKY, 0, false, comp);
                 } else if time == 0 {
                     beam(g, &f.crystals, Some(SKY));
                 }
@@ -432,12 +448,12 @@ impl TenantRuntime {
     }
 
     /// `tryRespawn`: four crystals on the rim of the fountain bring the dragon back.
-    pub(crate) fn crystal_placed(&self, g: &mut TenantInner, dim: Dimension, at: BlockPos) {
-        if dim != END {
+    pub(crate) fn crystal_placed(&self, g: &mut TenantInner, end: Dimension, at: BlockPos) {
+        if !end.is_end() {
             return;
         }
         let interner = self.interner.clone();
-        self.with_fight(g, |rt, g, f| {
+        self.with_fight(g, end, |rt, g, f| {
             if !f.killed || f.stage.is_some() {
                 return;
             }
@@ -454,7 +470,7 @@ impl TenantRuntime {
             for d in Dir::HORIZONTAL {
                 let q = rel(rel(up, d), d);
                 let b = Aabb { min: [q.x as f64, q.y as f64, q.z as f64], max: [q.x as f64 + 1.0, q.y as f64 + 1.0, q.z as f64 + 1.0] };
-                let l = crystals_in(g, &b);
+                let l = crystals_in(g, end, &b);
                 if l.is_empty() {
                     return;
                 }
@@ -466,10 +482,10 @@ impl TenantRuntime {
                     for z in -3..=3 {
                         for x in -3..=3 {
                             let q = BlockPos::new(c.x + x, c.y + y, c.z + z);
-                            let st = g.world_for_mut(END).get_block(q);
+                            let st = g.world_for_mut(end).get_block(q);
                             if named(st, "bedrock") || st == blocks::END_PORTAL {
                                 let stone = atomic_data::default_state_by_name("end_stone").unwrap_or(1);
-                                rt.set_state(g, END, &interner, q, stone, 3);
+                                rt.set_state(g, end, &interner, q, stone, 3);
                             }
                         }
                     }
@@ -482,16 +498,16 @@ impl TenantRuntime {
     }
 
     /// `onCrystalDestroyed`
-    pub(crate) fn crystal_gone(&self, g: &mut TenantInner, dim: Dimension, id: i32, at: [f64; 3], by: Option<i32>) {
-        if dim != END {
+    pub(crate) fn crystal_gone(&self, g: &mut TenantInner, end: Dimension, id: i32, at: [f64; 3], by: Option<i32>) {
+        if !end.is_end() {
             return;
         }
         let interner = self.interner.clone();
-        let whose = self.with_fight(g, |rt, g, f| {
+        let whose = self.with_fight(g, end, |rt, g, f| {
             if f.stage.is_some() && f.crystals.contains(&id) {
                 f.stage = None;
                 f.crystals.clear();
-                rt.calm_crystals(g);
+                rt.calm_crystals(g, end);
                 rt.fountain(g, f, true, &interner);
                 return None;
             }
@@ -507,13 +523,14 @@ impl TenantRuntime {
     /// `updateDragon`
     pub(crate) fn fight_sees(&self, g: &mut TenantInner, i: usize) {
         let m = &g.mobs[i];
-        if m.dimension != END || g.state.fight.as_ref().is_none_or(|f| f.dragon != Some(m.uuid)) {
+        let end = m.dimension;
+        if !end.is_end() || g.fight(end).is_none_or(|f| f.dragon != Some(m.uuid)) {
             return;
         }
         let left = m.health / super::living::max_health(m);
         let title = if m.custom_name().is_some() { g.entity_view(m.entity_id).map(|v| v.display_name()) } else { None };
         let comp = self.compression();
-        self.with_fight(g, |_, g, f| {
+        self.with_fight(g, end, |_, g, f| {
             f.bar.set_progress(g, left, comp);
             f.bar.set_name(g, title.unwrap_or_else(|| Text::tr("entity.minecraft.ender_dragon", vec![])), comp);
             f.since[0] = 0;
@@ -522,11 +539,12 @@ impl TenantRuntime {
 
     /// `setDragonKilled`: the way out opens, and another gateway.
     pub(crate) fn dragon_killed(&self, g: &mut TenantInner, m: &WorldMob) {
-        if m.dimension != END || g.state.fight.as_ref().is_none_or(|f| f.dragon != Some(m.uuid)) {
+        let end = m.dimension;
+        if !end.is_end() || g.fight(end).is_none_or(|f| f.dragon != Some(m.uuid)) {
             return;
         }
         let interner = self.interner.clone();
-        self.with_fight(g, |rt, g, f| {
+        self.with_fight(g, end, |rt, g, f| {
             let comp = rt.compression();
             f.bar.set_progress(g, 0.0, comp);
             f.bar.set_visible(g, false, comp);
@@ -534,13 +552,13 @@ impl TenantRuntime {
             if let Some(i) = f.gateways.pop() {
                 let a = 2.0 * (-std::f64::consts::PI + std::f64::consts::PI / 20.0 * i as f64);
                 let p = BlockPos::new((96.0 * a.cos()).floor() as i32, 75, (96.0 * a.sin()).floor() as i32);
-                g.level_event(END, 3000, p, 0, false, comp);
-                rt.end_work(g, DragonWork::Gateway(p), &interner);
+                g.level_event(end, 3000, p, 0, false, comp);
+                rt.end_work(g, end, DragonWork::Gateway(p), &interner);
             }
             if !f.previously_killed {
-                let y = g.world_for_mut(END).height(HeightmapKind::MotionBlocking, 0, 0);
+                let y = g.world_for_mut(end).height(HeightmapKind::MotionBlocking, 0, 0);
                 if let Some(egg) = atomic_data::default_state_by_name("dragon_egg") {
-                    rt.set_state(g, END, &interner, BlockPos::new(0, y, 0), egg, 3);
+                    rt.set_state(g, end, &interner, BlockPos::new(0, y, 0), egg, 3);
                 }
             }
             f.previously_killed = true;
@@ -551,14 +569,15 @@ impl TenantRuntime {
     /// `EndCrystal.tick`: fire always burns under it in the End.
     pub(crate) fn tick_crystal(&self, g: &mut TenantInner, i: usize, interner: &SectionInterner) -> bool {
         let e = &g.generic_entities[i];
-        if e.dimension != END {
+        let end = e.dimension;
+        if !end.is_end() {
             return true;
         }
         let p = BlockPos::new(e.x.floor() as i32, e.y.floor() as i32, e.z.floor() as i32);
-        let Some(w) = g.world_for(END).filter(|w| w.is_ready(ChunkPos::from_block(p.x, p.z))) else { return true };
+        let Some(w) = g.world_for(end).filter(|w| w.is_ready(ChunkPos::from_block(p.x, p.z))) else { return true };
         if blocks::is_air(w.get_block(p)) {
             let fire = atomic_world::behavior::fire_state(w, p);
-            self.set_state(g, END, interner, p, fire, 3);
+            self.set_state(g, end, interner, p, fire, 3);
         }
         true
     }

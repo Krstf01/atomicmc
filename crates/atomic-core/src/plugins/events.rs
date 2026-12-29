@@ -27,20 +27,20 @@ impl TenantRuntime {
 
     pub(crate) fn may_break(&self, g: &mut TenantInner, eid: i32, pos: BlockPos, state: u16) -> bool {
         let Some(player) = self.asker(g, EventKind::BlockBreak, eid) else { return true };
-        let dimension = values::api_dimension(g.players[&eid].dimension);
-        self.may_happen(g, BlockBreak { player, dimension, pos: values::api_pos(pos), block: values::block(state) }.into()).is_some()
+        let (world, dimension) = (values::api_world(g.players[&eid].dimension), values::api_dimension(g.players[&eid].dimension));
+        self.may_happen(g, BlockBreak { player, world, dimension, pos: values::api_pos(pos), block: values::block(state) }.into()).is_some()
     }
 
     pub(crate) fn broke(&self, g: &mut TenantInner, eid: i32, pos: BlockPos, state: u16) {
         let Some(player) = self.teller(g, EventKind::BlockBreak, eid) else { return };
-        let dimension = values::api_dimension(g.players[&eid].dimension);
-        self.happened(g, BlockBreak { player, dimension, pos: values::api_pos(pos), block: values::block(state) }.into());
+        let (world, dimension) = (values::api_world(g.players[&eid].dimension), values::api_dimension(g.players[&eid].dimension));
+        self.happened(g, BlockBreak { player, world, dimension, pos: values::api_pos(pos), block: values::block(state) }.into());
     }
 
     pub(crate) fn may_place(&self, g: &mut TenantInner, eid: i32, pos: BlockPos, state: u16, by: u8) -> bool {
         let Some(player) = self.asker(g, EventKind::BlockPlace, eid) else { return true };
-        let dimension = values::api_dimension(g.players[&eid].dimension);
-        let event = BlockPlace { player, dimension, pos: values::api_pos(pos), block: values::block(state), hand: hand(by) };
+        let (world, dimension) = (values::api_world(g.players[&eid].dimension), values::api_dimension(g.players[&eid].dimension));
+        let event = BlockPlace { player, world, dimension, pos: values::api_pos(pos), block: values::block(state), hand: hand(by) };
         self.may_happen(g, event.into()).is_some()
     }
 
@@ -48,15 +48,15 @@ impl TenantRuntime {
         let Some(player) = self.teller(g, EventKind::BlockPlace, eid) else { return };
         let dim = g.players[&eid].dimension;
         let block = values::block(g.world_for_mut(dim).get_block(pos));
-        let dimension = values::api_dimension(dim);
-        self.happened(g, BlockPlace { player, dimension, pos: values::api_pos(pos), block, hand: hand(by) }.into());
+        let (world, dimension) = (values::api_world(dim), values::api_dimension(dim));
+        self.happened(g, BlockPlace { player, world, dimension, pos: values::api_pos(pos), block, hand: hand(by) }.into());
     }
 
     fn block_use(&self, g: &mut TenantInner, player: Player, eid: i32, pos: BlockPos, by: u8, item: &ItemStack) -> Event {
         let dim = g.players[&eid].dimension;
         let block = values::block(g.world_for_mut(dim).get_block(pos));
-        let dimension = values::api_dimension(dim);
-        BlockUse { player, dimension, pos: values::api_pos(pos), block, hand: hand(by), item: values::item(item) }.into()
+        let (world, dimension) = (values::api_world(dim), values::api_dimension(dim));
+        BlockUse { player, world, dimension, pos: values::api_pos(pos), block, hand: hand(by), item: values::item(item) }.into()
     }
 
     pub(crate) fn may_use_block(&self, g: &mut TenantInner, eid: i32, pos: BlockPos, by: u8) -> bool {
@@ -186,7 +186,7 @@ impl TenantRuntime {
         }
         let source = source.and_then(|s| values::entity(g, s));
         let all = blocks.iter().map(|p| values::api_pos(*p)).collect();
-        let event = Explosion { dimension: values::api_dimension(dim), x: at[0], y: at[1], z: at[2], blocks: all, source };
+        let event = Explosion { world: values::api_world(dim), dimension: values::api_dimension(dim), x: at[0], y: at[1], z: at[2], blocks: all, source };
         match self.may_happen(g, event.into()) {
             Some(Event::Explosion(e)) => {
                 let keep: rustc_hash::FxHashSet<(i32, i32, i32)> = e.blocks.iter().map(|p| (p.x, p.y, p.z)).collect();

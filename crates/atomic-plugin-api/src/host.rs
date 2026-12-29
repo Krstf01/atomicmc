@@ -2,7 +2,7 @@
 //! `{"Ok": ...}` or `{"Err": {"code": ..., "message": ...}}`. Requests that take a while answer with the
 //! number of the operation, and its result arrives later as [`Call::Complete`](crate::Call::Complete).
 
-use crate::{Block, BlockPos, Dimension, GameMode, Item, PlayerId, Position, Text};
+use crate::{Block, BlockPos, Dimension, World, GameMode, Item, PlayerId, Position, Text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -69,13 +69,22 @@ pub enum Request {
     Sidebar { player: PlayerId, title: Text, lines: Vec<Text> },
 
     /// → [`Block`]
-    Block { dimension: Dimension, pos: BlockPos },
+    Block { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, pos: BlockPos },
     /// Fires no events → whether it changed anything.
-    SetBlocks { dimension: Dimension, blocks: Vec<(BlockPos, Block)> },
+    SetBlocks { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, blocks: Vec<(BlockPos, Block)> },
     /// A box of up to 32,768 blocks, both corners included → how many changed.
-    Fill { dimension: Dimension, from: BlockPos, to: BlockPos, block: Block },
+    Fill { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, from: BlockPos, to: BlockPos, block: Block },
     /// A box of up to 32,768 blocks → [`Area`]
-    ReadArea { dimension: Dimension, from: BlockPos, to: BlockPos },
+    ReadArea { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, from: BlockPos, to: BlockPos },
+    /// The Worlds of this Instance that are open, the first one first → list of [`WorldInfo`](crate::WorldInfo).
+    /// Since 1.1.
+    Worlds,
+    /// Make a World → operation, done with its [`WorldInfo`](crate::WorldInfo). Since 1.1.
+    MakeWorld { world: World, from: WorldSource },
+    /// Make a World as it was in the beginning. Who is in it goes to the spawn of the Instance. Since 1.1.
+    ResetWorld { world: World },
+    /// Take a World away. Who is in it goes to the spawn of the Instance. Since 1.1.
+    DeleteWorld { world: World },
     /// Run a vanilla command as a command block at the spawn would → [`CommandResult`]
     RunCommand { line: String },
 
@@ -105,6 +114,33 @@ pub enum Request {
     /// Network and Service plugins: tell the copy of this plugin in another Instance → operation, done
     /// with its answer.
     SendMessage { instance: String, topic: String, payload: Value },
+}
+
+/// What a new World is made of. Since 1.1.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "from", rename_all = "snake_case")]
+pub enum WorldSource {
+    /// `normal`, `flat`, `empty`, `nether` or `end`. Without a seed it is a random one.
+    Terrain { kind: String, seed: Option<i64> },
+    /// A file in `schematics/`.
+    Schematic { file: String },
+    /// Like another World of this Instance is right now.
+    World { world: World },
+}
+
+impl WorldSource {
+    pub fn terrain(kind: impl Into<String>) -> Self {
+        Self::Terrain { kind: kind.into(), seed: None }
+    }
+
+    pub fn schematic(file: impl Into<String>) -> Self {
+        Self::Schematic { file: file.into() }
+    }
+
+    pub fn copy_of(world: World) -> Self {
+        Self::World { world }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

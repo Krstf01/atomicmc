@@ -16,7 +16,7 @@ use crate::vredstone::{
     bid, bname, destroy_block, face_sturdy, facing, flag, has_neighbor_signal, has_scheduled, int, prop, remove_block, rel,
     schedule_tick, set, set_block, setb, seti, tagged, update_neighbors_at, Cx, Dir, prio, UPDATE_ALL, UPDATE_CLIENTS, UPDATE_LIMIT,
 };
-use crate::Dimension;
+use crate::DimensionKind;
 
 const AIR: u16 = blocks::AIR;
 
@@ -57,7 +57,7 @@ pub fn block_light(w: &TenantWorld, pos: BlockPos) -> u8 {
 
 /// `Level.isRainingAt`.
 pub fn raining_at(w: &TenantWorld, pos: BlockPos) -> bool {
-    if !w.env.raining || w.dimension != Dimension::Overworld {
+    if !w.env.raining || w.dimension.kind != DimensionKind::Overworld {
         return false;
     }
     if w.light_at(pos).0 < 15 || w.height(crate::worldgen::level::HeightmapKind::MotionBlocking, pos.x, pos.z) > pos.y {
@@ -853,10 +853,10 @@ fn fire_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
     let below = w.get_block(rel(pos, Dir::Down));
     let infiniburn = tagged(
         below,
-        match w.dimension {
-            Dimension::Overworld => "infiniburn_overworld",
-            Dimension::TheNether => "infiniburn_nether",
-            Dimension::TheEnd => "infiniburn_end",
+        match w.dimension.kind {
+            DimensionKind::Overworld => "infiniburn_overworld",
+            DimensionKind::TheNether => "infiniburn_nether",
+            DimensionKind::TheEnd => "infiniburn_end",
         },
     );
     let age = int(st, "age");
@@ -949,7 +949,7 @@ fn portal_edge(w: &dyn BlockView, pos: BlockPos, d: Dir) -> i32 {
 
 /// `BaseFireBlock.isPortal`: fire here would light a portal.
 pub fn portal_fits(w: &mut TenantWorld, pos: BlockPos, d: Dir) -> bool {
-    if w.dimension == Dimension::TheEnd || !Dir::ALL.iter().any(|o| is(w.get_block(rel(pos, *o)), "obsidian")) {
+    if w.dimension.kind == DimensionKind::TheEnd || !Dir::ALL.iter().any(|o| is(w.get_block(rel(pos, *o)), "obsidian")) {
         return false;
     }
     let axis_x = match d.axis() {
@@ -1490,7 +1490,7 @@ pub fn on_place(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16, old: u
         C::FireBlock | C::SoulFireBlock => {
             if !same {
                 let mut lit_portal = false;
-                if w.dimension != Dimension::TheEnd {
+                if w.dimension.kind != DimensionKind::TheEnd {
                     if let Some(shape) = PortalShape::find_empty(w, pos, true) {
                         shape.create(w, cx);
                         lit_portal = true;
@@ -1873,12 +1873,12 @@ pub fn turn_to_dirt(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos) {
 
 /// Overworld night as seen by eyeblossoms and creaking hearts (`isNaturalNight`).
 fn natural_night(w: &TenantWorld) -> bool {
-    w.dimension == Dimension::Overworld && w.env.natural_night
+    w.dimension.kind == DimensionKind::Overworld && w.env.natural_night
 }
 
 pub fn eyeblossom_change(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16, long: bool) {
     let open = is(st, "open_eyeblossom");
-    if w.dimension != Dimension::Overworld || natural_night(w) == open {
+    if w.dimension.kind != DimensionKind::Overworld || natural_night(w) == open {
         return;
     }
     let (name, snd) = if open { ("closed_eyeblossom", "close") } else { ("open_eyeblossom", "open") };

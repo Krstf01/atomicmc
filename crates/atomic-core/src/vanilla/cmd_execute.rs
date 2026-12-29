@@ -273,10 +273,10 @@ impl TenantRuntime {
                     i += 2;
                 }
                 "in" => {
-                    let d = Dimension::from_name(word(1)?).ok_or_else(|| err("argument.dimension.invalid", &[&super::brigadier::shown_id(a[i + 1])]))?;
+                    let d = g.dimension_named(word(1)?).ok_or_else(|| err("argument.dimension.invalid", &[&super::brigadier::shown_id(a[i + 1])]))?;
                     for c in &mut now {
                         // Distances shrink in the nether.
-                        let scale = |d: Dimension| if d == Dimension::TheNether { 8.0 } else { 1.0 };
+                        let scale = |d: Dimension| if d.is_nether() { 8.0 } else { 1.0 };
                         let k = scale(c.src.dim) / scale(d);
                         c.src.pos = (c.src.pos.0 * k, c.src.pos.1, c.src.pos.2 * k);
                         c.src.dim = d;
@@ -523,7 +523,7 @@ impl TenantRuntime {
                 Ok((2 + n, Answer::Count(Some(path.count(&at.load(g)) as i32))))
             }
             "dimension" => {
-                let d = Dimension::from_name(word(1)?).ok_or_else(|| err("argument.dimension.invalid", &[&super::brigadier::shown_id(a[1])]))?;
+                let d = g.dimension_named(word(1)?).ok_or_else(|| err("argument.dimension.invalid", &[&super::brigadier::shown_id(a[1])]))?;
                 yes(2, d == src.dim)
             }
             "entity" => Ok((2, Answer::Count(Some(self.entities_for(g, src, word(1)?)?.len() as i32)))),
@@ -546,7 +546,7 @@ impl TenantRuntime {
             "loaded" => {
                 let p = block(1)?;
                 let c = ChunkPos::from_block(p.x, p.z);
-                yes(4, g.players.values().any(|x| x.dimension == src.dim && x.loaded_chunks.contains(&c)) || g.state.forced.contains(&(src.dim as u8, c.x, c.z)))
+                yes(4, g.players.values().any(|x| x.dimension == src.dim && x.loaded_chunks.contains(&c)) || g.state.forced.contains(&(src.dim, c.x, c.z)))
             }
             "predicate" => {
                 let t = parse_snbt(word(1)?).map_err(|_| unknown())?;
@@ -588,9 +588,9 @@ impl TenantRuntime {
                 let r = super::nbt::java_string_hash(&format!("{:?}{}", src.pos, g.meta.world_age)) as u32;
                 (r.wrapping_mul(0x9E37_79B9) >> 8) as f64 / (1u32 << 24) as f64 <= v["chance"].as_f64().unwrap_or(0.0) - 1.0e-9
             }
-            "weather_check" => v["raining"].as_bool().is_none_or(|b| b == g.raining) && v["thundering"].as_bool().is_none_or(|b| b == g.thundering),
+            "weather_check" => v["raining"].as_bool().is_none_or(|b| b == g.raining(src.dim)) && v["thundering"].as_bool().is_none_or(|b| b == g.thundering(src.dim)),
             "time_check" => {
-                let t = g.meta.time_of_day;
+                let t = g.day_time(src.dim);
                 let t = v["period"].as_i64().filter(|p| *p > 0).map_or(t, |p| t % p);
                 super::advancements::within(&v["value"], t as f64)
             }
@@ -679,7 +679,7 @@ mod tests {
 
     #[test]
     fn looking_somewhere_uses_the_tables_of_the_game() {
-        let src = Source { entity: None, dim: Dimension::Overworld, pos: (0.5, 100.0, 0.5), rot: (0.0, 0.0), eye_height: 0.0, eyes: false };
+        let src = Source { entity: None, dim: Dimension::OVERWORLD, pos: (0.5, 100.0, 0.5), rot: (0.0, 0.0), eye_height: 0.0, eyes: false };
         assert_eq!(facing(&src, [5.5, 105.0, 5.5]), (-45.000004, -35.26439));
     }
 

@@ -440,6 +440,7 @@ impl Hypervisor {
                 tracing::error!("{host} stays asleep, because its latest saves cannot be moved out of {}: {e}", self.removed_dir().display());
                 return None;
             }
+            crate::reload::bring_worlds(&crate::reload::removed_worlds(&self.removed_dir(), &host), &instance.more_worlds);
         }
         let snap = self.store.load_tenant(h).unwrap_or_default();
         let (mut meta, is_new) = match snap.meta {
@@ -697,7 +698,7 @@ impl Hypervisor {
         for entry in self.active_tenants.iter() {
             let t = entry.value();
             let mut guard = t.inner.lock();
-            let deltas = guard.world.take_dirty_deltas();
+            let deltas = guard.worlds.first.take_dirty_deltas();
             if !deltas.is_empty() {
                 let _ = self.store.append_block_deltas(t.tenant_hash, &deltas);
             }
@@ -897,7 +898,7 @@ impl Hypervisor {
                 guard.players.clear();
                 rt.online_count.store(0, Ordering::Relaxed);
             }
-            let deltas = guard.world.take_dirty_deltas();
+            let deltas = guard.worlds.first.take_dirty_deltas();
             if !deltas.is_empty() {
                 let _ = self.store.append_block_deltas(h, &deltas);
             }
@@ -1379,7 +1380,7 @@ impl Hypervisor {
         // Flush live dirty deltas first if hot
         if let Some(entry) = self.active_tenants.get(&h) {
             let mut guard = entry.value().inner.lock();
-            let dirty = guard.world.take_dirty_deltas();
+            let dirty = guard.worlds.first.take_dirty_deltas();
             if !dirty.is_empty() {
                 let _ = self.store.append_block_deltas(h, &dirty);
             }

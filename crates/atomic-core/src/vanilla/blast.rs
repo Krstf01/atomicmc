@@ -93,9 +93,9 @@ impl TenantRuntime {
         // getDestroyType: drop decay game rules decide DESTROY vs DESTROY_WITH_DECAY
         let (breaks, decay) = match b.interaction {
             Interaction::None => (false, false),
-            Interaction::Block => (true, g.gamerules.get_bool(rule::BLOCK_EXPLOSION_DROP_DECAY)),
-            Interaction::Mob => (g.gamerules.get_bool(rule::MOB_GRIEFING), g.gamerules.get_bool(rule::MOB_EXPLOSION_DROP_DECAY)),
-            Interaction::Tnt => (true, g.gamerules.get_bool(rule::TNT_EXPLOSION_DROP_DECAY)),
+            Interaction::Block => (true, g.rules(dim).get_bool(rule::BLOCK_EXPLOSION_DROP_DECAY)),
+            Interaction::Mob => (g.rules(dim).get_bool(rule::MOB_GRIEFING), g.rules(dim).get_bool(rule::MOB_EXPLOSION_DROP_DECAY)),
+            Interaction::Tnt => (true, g.rules(dim).get_bool(rule::TNT_EXPLOSION_DROP_DECAY)),
             Interaction::Trigger => (true, false),
         };
         let positions = exploded_positions(g.world_for_mut(dim), center, b.radius, b.fire, b.resistance_cap);
@@ -333,8 +333,8 @@ impl TenantRuntime {
     /// `BlockBehaviour.onExplosionHit` for destructive explosions.
     fn blast_blocks(&self, g: &mut TenantInner, dim: Dimension, positions: &[BlockPos], radius: f32, decay: bool, wakes_bees: bool, interner: &SectionInterner) {
         let mut stacks: Vec<(BlockPos, ItemStack)> = Vec::new();
-        let tnt_explodes = g.gamerules.get_bool(rule::TNT_EXPLODES);
-        let drops_on = g.gamerules.get_bool(rule::DO_TILE_DROPS);
+        let tnt_explodes = g.rules(dim).get_bool(rule::TNT_EXPLODES);
+        let drops_on = g.rules(dim).get_bool(rule::DO_TILE_DROPS);
         for &p in positions {
             let st = g.world_for_mut(dim).get_block(p);
             if blocks::is_air(st) {

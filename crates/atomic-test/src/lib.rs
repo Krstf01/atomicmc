@@ -17,7 +17,7 @@
 //!
 //! Whatever goes wrong panics with an explanation, as it should in a test.
 
-pub use atomic_plugin_api::{Block, BlockPos, Dimension, Entity, GameMode, Item, Position, Stats};
+pub use atomic_plugin_api::{Block, BlockPos, Dimension, Entity, GameMode, Item, Position, Stats, World};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -291,10 +291,16 @@ impl Server {
         self.get::<Value>(json!({ "do": "run", "instance": instance, "line": line }))["success"] == true
     }
 
-    /// A block of the overworld of an Instance where somebody is.
+    /// A block of the overworld of the first World of an Instance where somebody is.
     #[track_caller]
     pub fn block(&self, instance: &str, pos: BlockPos) -> Block {
         self.get(json!({ "do": "block", "instance": instance, "pos": [pos.x, pos.y, pos.z] }))
+    }
+
+    /// A block of the overworld of a World in an Instance where somebody is.
+    #[track_caller]
+    pub fn block_in(&self, instance: &str, world: World, pos: BlockPos) -> Block {
+        self.get(json!({ "do": "block", "instance": instance, "world": world, "pos": [pos.x, pos.y, pos.z] }))
     }
 
     /// Everything that moves in an Instance, players among them.

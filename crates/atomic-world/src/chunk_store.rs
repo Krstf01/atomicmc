@@ -8,7 +8,7 @@ use crate::lighting::{ChunkLight, Layer};
 use crate::section::{ChunkSection, SectionBiomes, SectionInterner, SectionStorage};
 use crate::source::{BaseChunk, Heightmaps, LevelType};
 use crate::worldgen::proto::{ProtoBlockEntity, ProtoEntity};
-use crate::{ChunkPos, Dimension, SECTION_VOLUME};
+use crate::{ChunkPos, DimensionKind, SECTION_VOLUME};
 use atomic_protocol::types::BlockPos;
 use parking_lot::Mutex;
 use std::fs::{self, File, OpenOptions};
@@ -94,7 +94,7 @@ fn clean() {
 }
 
 /// World a chunk belongs to.
-pub type World = (Dimension, u64, LevelType);
+pub type World = (DimensionKind, u64, LevelType);
 
 impl Store {
     fn hash(&self, w: World, what: (i32, i32, u8)) -> u64 {
@@ -137,7 +137,12 @@ pub fn load(w: World, p: ChunkPos) -> Option<BaseChunk> {
     let mut b = vec![0u8; len as usize];
     f.seek(SeekFrom::Start(from as u64)).ok()?;
     f.read_exact(&mut b).ok()?;
-    let (sum, body) = b.split_at(8);
+    unpack(&b)
+}
+
+/// The opposite of [`pack`].
+pub(crate) fn unpack(b: &[u8]) -> Option<BaseChunk> {
+    let (sum, body) = b.split_at_checked(8)?;
     if sum != xxh3_64(body).to_le_bytes() {
         return None;
     }
@@ -146,16 +151,22 @@ pub fn load(w: World, p: ChunkPos) -> Option<BaseChunk> {
     read(&raw)
 }
 
+/// A chunk as it stands in a file: a checksum and the compressed rest.
+pub(crate) fn pack(c: &BaseChunk) -> Vec<u8> {
+    let mut body = vec![0u8; 8];
+    let mut z = flate2::write::DeflateEncoder::new(&mut body, flate2::Compression::fast());
+    // Writing to memory does not fail.
+    let _ = z.write_all(&write(c));
+    let _ = z.finish();
+    let sum = xxh3_64(&body[8..]).to_le_bytes();
+    body[..8].copy_from_slice(&sum);
+    body
+}
+
 /// Keep a chunk for later. Failing to only costs time.
 pub fn save(w: World, p: ChunkPos, c: &BaseChunk) {
     let Some(s) = STORE.get() else { return };
-    let mut body = vec![0u8; 8];
-    let mut z = flate2::write::DeflateEncoder::new(&mut body, flate2::Compression::fast());
-    if z.write_all(&write(c)).is_err() || z.finish().is_err() {
-        return;
-    }
-    let sum = xxh3_64(&body[8..]).to_le_bytes();
-    body[..8].copy_from_slice(&sum);
+    let body = pack(c);
     let h = s.hash(w, (p.x.div_euclid(SIDE), p.z.div_euclid(SIDE), 0));
     let path = s.path(h);
     let _own = s.locks[(h & 63) as usize].lock();
@@ -371,7 +382,7 @@ mod tests {
 
     #[test]
     fn chunks_come_back_as_they_were() {
-        let g = WorldSource::get(Dimension::Overworld, 42, LevelType::Normal);
+        let g = WorldSource::get(DimensionKind::Overworld, 42, LevelType::Normal);
         for p in [ChunkPos::new(0, 0), ChunkPos::new(-3, 7)] {
             let c = g.chunk(p);
             let d = read(&write(&c)).unwrap();
@@ -386,7 +397,7 @@ mod tests {
     fn files_are_read_back() {
         let dir = std::env::temp_dir().join(format!("atomic-chunks-{}", std::process::id()));
         enable(&dir, 1 << 30);
-        let w = (Dimension::TheNether, 7, LevelType::Normal);
+        let w = (DimensionKind::TheNether, 7, LevelType::Normal);
         let g = WorldSource::get(w.0, w.1, w.2);
         let c = g.chunk(ChunkPos::new(-1, 2));
         save(w, ChunkPos::new(-1, 2), &c);

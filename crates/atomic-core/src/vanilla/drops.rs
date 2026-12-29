@@ -179,7 +179,7 @@ impl TenantRuntime {
 
     /// `Block.dropResources`
     pub(crate) fn drop_block(&self, g: &mut TenantInner, dim: Dimension, pos: BlockPos, d: &Drop) {
-        if !g.gamerules.get_bool(rule::DO_TILE_DROPS) {
+        if !g.rules(dim).get_bool(rule::DO_TILE_DROPS) {
             return;
         }
         for i in self.block_drops(g, dim, pos, d) {
@@ -325,7 +325,7 @@ impl TenantRuntime {
         if creative {
             // BeehiveBlock.playerWillDestroy: neither bees nor honey get lost
             let honey = prop(old, "honey_level").is_some_and(|v| v != "0");
-            if is_instance(old, C::BeehiveBlock) && (honey || !bees.is_empty()) && g.gamerules.get_bool(rule::DO_TILE_DROPS) {
+            if is_instance(old, C::BeehiveBlock) && (honey || !bees.is_empty()) && g.rules(dim).get_bool(rule::DO_TILE_DROPS) {
                 let mut silk = ItemStack::new(atomic_data::item_id_by_name("stick").unwrap_or(0) as i32, 1);
                 silk.set_enchant(loot::enchant_id("silk_touch"), 1);
                 let d = Drop { st: old, tool: silk, by: Some(eid), explosion: None, be: be.as_ref(), extra: extra.as_ref() };
@@ -356,7 +356,7 @@ impl TenantRuntime {
             if let Some(p) = g.players.get_mut(&eid) {
                 p.vitals.add_exhaustion(0.005);
             }
-            if g.gamerules.get_bool(rule::DO_TILE_DROPS) {
+            if g.rules(dim).get_bool(rule::DO_TILE_DROPS) {
                 let d = Drop { st: old, tool, by: Some(eid), explosion: None, be: be.as_ref(), extra: extra.as_ref() };
                 for i in self.block_drops(g, dim, pos, &d) {
                     self.pop_resource(g, dim, pos, i);
@@ -426,7 +426,7 @@ impl TenantRuntime {
         match name_of(st) {
             // IceBlock.afterDestroy
             "ice" if !silk => {
-                if dim == Dimension::TheNether {
+                if dim.is_nether() {
                     return;
                 }
                 let below = g.world_for_mut(dim).get_block(rel(pos, Dir::Down));

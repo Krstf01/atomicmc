@@ -778,7 +778,7 @@ impl TenantRuntime {
             bookshelves: if let Kind::Enchanting { pos, .. } = kind { bookshelves(g, p.dimension, *pos) } else { 0 },
             time: g.meta.world_age,
             maps: g.state.maps.iter().map(|m| (m.id, g.facts_of(m))).collect(),
-            limited: g.gamerules.get_bool(super::gamerules::rule::DO_LIMITED_CRAFTING).then(|| p.adv.recipes.clone()),
+            limited: g.rules(p.dimension).get_bool(super::gamerules::rule::DO_LIMITED_CRAFTING).then(|| p.adv.recipes.clone()),
         }
     }
 

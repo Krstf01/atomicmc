@@ -3,7 +3,7 @@
 use crate::lighting::ChunkLight;
 use crate::section::ChunkSection;
 use crate::source::{BaseChunk, Heightmaps};
-use crate::{ChunkPos, Dimension};
+use crate::{ChunkPos, DimensionKind};
 use atomic_protocol::packets::write_chunk_header;
 use atomic_protocol::types::{BlockPos, PacketWriter};
 use bytes::Bytes;
@@ -75,7 +75,7 @@ fn write_heightmap(w: &mut PacketWriter, id: i32, h: &[i16; 256], min_y: i32) {
 
 /// Everything a chunk packet shows.
 pub struct ChunkView<'a> {
-    pub dim: Dimension,
+    pub dim: DimensionKind,
     pub pos: ChunkPos,
     pub sections: &'a [Arc<ChunkSection>],
     pub heights: &'a Heightmaps,

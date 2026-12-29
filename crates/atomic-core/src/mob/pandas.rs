@@ -129,7 +129,7 @@ fn like(c: &Cx, v: &str) -> bool {
 
 /// `isScared`
 pub fn scared(c: &Cx) -> bool {
-    c.g.thundering && like(c, "worried")
+    c.g.thundering(c.dim) && like(c, "worried")
 }
 
 /// `canPerformAction`
@@ -311,7 +311,7 @@ pub fn in_the_mood(c: &mut Cx) -> bool {
 pub fn tick(c: &mut Cx) {
     let target = c.target();
     if like(c, "worried") {
-        if c.g.thundering && !c.ai().in_water {
+        if c.g.thundering(c.dim) && !c.ai().in_water {
             set(c, SITS, true);
             st(c).eats = 0;
         } else if st(c).eats == 0 {
@@ -391,7 +391,7 @@ fn sneezed(c: &mut Cx) {
             super::living::jump_from_ground(&mut o);
         }
     }
-    if c.g.gamerules.get_bool(crate::vanilla::gamerules::rule::DO_MOB_LOOT) {
+    if c.g.rules(c.dim).get_bool(crate::vanilla::gamerules::rule::DO_MOB_LOOT) {
         let p = c.pos();
         for i in super::beasts::gift(c, "gameplay/panda_sneeze") {
             c.rt.spawn_dropped_item_locked(c.g, c.dim, i, p[0], p[1], p[2]);

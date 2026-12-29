@@ -7,7 +7,7 @@ use super::proto::{Carved, Column, ProtoBlockEntity, ProtoEntity};
 use super::random::Rng;
 use crate::view::{BlockView, ShapeLevel};
 use crate::vredstone::bname;
-use crate::Dimension;
+use crate::DimensionKind;
 use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -134,13 +134,13 @@ impl BlockView for Region<'_> {
         self.columns[c].get(self.index(p))
     }
 
-    fn dimension(&self) -> Dimension {
+    fn dimension(&self) -> DimensionKind {
         self.source.noise.dim
     }
 
     /// Chunks are not lit yet: full sky light, no block light.
     fn raw_brightness(&self, _pos: BlockPos) -> u8 {
-        if self.source.noise.dim == Dimension::TheNether { 0 } else { 15 }
+        if self.source.noise.dim == DimensionKind::TheNether { 0 } else { 15 }
     }
 }
 

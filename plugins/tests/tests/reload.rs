@@ -65,6 +65,15 @@ impl Folder {
         self.write(&format!("services/{service}/instances/{name}/instance.toml"), PLAY);
     }
 
+    /// Worlds are saved in the background, so a save may take a moment to show up.
+    fn wait_for(&self, path: &str) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !self.has(path) {
+            assert!(Instant::now() < until, "{path} did not show up");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn rename(&self, from: &str, to: &str) {
         patiently(|| fs::rename(self.0.join(from), self.0.join(to)));
     }
@@ -218,7 +227,8 @@ fn instances_come_and_go() {
 
     // It comes back with everything, although the last save was after the folder was gone.
     let last = "state/removed/tenants/games.arena";
-    assert!(!folder.has("services/games") && folder.has(last));
+    folder.wait_for(last);
+    assert!(!folder.has("services/games"));
     folder.rename("away/games", "services/games");
     assert!(reload(&server).contains("New Instance games/arena"));
     alice.command("instance games/arena");
