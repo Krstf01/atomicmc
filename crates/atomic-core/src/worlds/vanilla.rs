@@ -30,7 +30,7 @@ pub struct Imported {
 }
 
 const OLD: &str = "it has chunks from before 1.18. Open it once in Minecraft 1.21.8 with \"Optimize World\" (Edit World), and import it again";
-const LZ4: &str = "its regions are packed with LZ4. Set region-file-compression=deflate in server.properties, start Minecraft 1.21.8 once with --recreateRegionFiles, and import it again";
+const LZ4: &str = "its regions are packed with LZ4. On a vanilla server, set region-file-compression=deflate in server.properties and start 1.21.8 once with --recreateRegionFiles. On Paper, set compression-format: ZLIB under unsupported-settings in config/paper-global.yml and start it once with --forceUpgrade --recreateRegionFiles. Then import it again";
 
 /// The folders with `region` and `entities` of each dimension. Paper keeps the Nether and the End in folders of their
 /// own next to the first one.
@@ -494,7 +494,8 @@ mod tests {
 
         // Nobody should find out later that everything was made anew.
         std::fs::write(world.join("region/r.0.0.mca"), region(4, b"whatever")).unwrap();
-        assert!(import(&world, &to).err().unwrap().contains("LZ4"));
+        let why = import(&world, &to).err().unwrap();
+        assert!(why.contains("LZ4") && why.contains("region-file-compression") && why.contains("paper-global.yml"), "{why}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

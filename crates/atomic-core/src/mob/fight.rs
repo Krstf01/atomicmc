@@ -59,6 +59,14 @@ pub struct Fight {
     end: Dimension,
 }
 
+/// `UUIDUtil.CODEC`
+pub fn uuid(t: &Tag) -> Option<Uuid> {
+    match t {
+        Tag::IntArray(l) if l.len() == 4 => Some(Uuid::from_u128(l.iter().fold(0, |u, v| u << 32 | *v as u32 as u128))),
+        _ => None,
+    }
+}
+
 fn the_end() -> Dimension {
     Dimension::THE_END
 }
@@ -76,9 +84,7 @@ impl Fight {
         f.needs_scan = on("NeedsStateScanning").unwrap_or(true);
         f.killed = on("DragonKilled").unwrap_or(false);
         f.previously_killed = on("PreviouslyKilled").unwrap_or(false);
-        if let [a, b, c, d] = *ints("Dragon") {
-            f.dragon = Some(Uuid::from_u128([a, b, c, d].iter().fold(0, |u, v| u << 32 | *v as u32 as u128)));
-        }
+        f.dragon = c.get("Dragon").and_then(uuid);
         if let [x, y, z] = *ints("ExitPortalLocation") {
             f.portal = Some((x, y, z));
         }
