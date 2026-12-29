@@ -11,6 +11,9 @@ use std::sync::{Arc, LazyLock};
 
 const NOTED: u8 = 1;
 const TICKS: u8 = 2;
+/// When an edit changes more blocks of a section than this, the section is kept as a whole. That takes a little more
+/// room, but nobody has to lay it over the generated terrain any more to read it.
+const PARTLY: usize = 64;
 
 /// What has to be looked at block by block, by state.
 static KINDS: LazyLock<Box<[u8]>> = LazyLock::new(|| {
@@ -111,7 +114,8 @@ impl TenantWorld {
         }
         if !fresh {
             let now = self.section_now(e.chunk, s);
-            if !Arc::ptr_eq(&now, &e.old) && *now != *e.old {
+            // Sections from the disk do not know their biomes, so only blocks count.
+            if !Arc::ptr_eq(&now, &e.old) && now.storage != e.old.storage {
                 e.new = blend(&now, &e.new, &e.bits);
                 e.old = now;
             }
@@ -131,6 +135,7 @@ impl TenantWorld {
         l.resize(count.max(l.len()), None);
         let changed = match (&e.bits, l[s].take()) {
             (None, _) => None,
+            _ if e.count() > PARTLY => None,
             (Some(b), None) => Some(b.clone()),
             (Some(_), Some(Patch { changed: None, .. })) => None,
             (Some(b), Some(Patch { changed: Some(mut old), .. })) => {
@@ -324,6 +329,19 @@ mod tests {
                 assert!(s.to_dense() == t.to_dense() && s.biomes == t.biomes && s.non_air_count == t.non_air_count);
             }
         }
+    }
+
+    #[test]
+    fn a_section_from_the_disk_is_not_merged_again() {
+        let mut w = TenantWorld::flat(3);
+        let c = ChunkPos::new(0, 0);
+        w.write_section(&mut edit(&w, c, 4, None, blocks::STONE), true);
+        let mut e = edit(&w, c, 4, None, blocks::DIAMOND_BLOCK);
+        // Read again, it is another section with the same blocks and other biomes.
+        e.old = Arc::new(ChunkSection { biomes: SectionBiomes::Uniform(7), ..(*e.old).clone() });
+        let new = e.new.clone();
+        w.write_section(&mut e, false);
+        assert!(Arc::ptr_eq(&e.new, &new));
     }
 
     #[test]

@@ -66,6 +66,14 @@ impl<'a> Canvas<'a> {
         Some(i)
     }
 
+    /// If the section of `p` holds only one kind of block, which one.
+    pub fn uniform(&self, p: [i32; 3]) -> Option<u16> {
+        if !self.index.is_empty() && self.buffer(p.map(|v| v >> 4)).is_some() {
+            return None;
+        }
+        self.r.uniform(p)
+    }
+
     /// How it was before.
     pub fn old(&self, p: [i32; 3]) -> u16 {
         self.r.get(p)

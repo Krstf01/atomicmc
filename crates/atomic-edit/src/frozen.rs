@@ -3,7 +3,7 @@
 use crate::Bounds;
 use atomic_world::bulk::SectionEdit;
 use atomic_world::overlay::{ChunkOverlaySnapshot, TenantWorld, snapshot_sections};
-use atomic_world::section::{ChunkSection, SectionBiomes};
+use atomic_world::section::{ChunkSection, SectionBiomes, SectionStorage};
 use atomic_world::source::{BaseChunk, WorldSource};
 use atomic_world::{ChunkPos, DimensionKind, blocks};
 use dashmap::DashMap;
@@ -76,7 +76,7 @@ impl Frozen {
     /// Generate what is missing, on all threads.
     pub fn prepare(&self, list: &[ChunkPos]) {
         if list.iter().any(|c| self.source.cached(*c).is_none()) {
-            self.source.chunks(list);
+            generate(&self.source, list);
         }
     }
 
@@ -88,6 +88,11 @@ impl Frozen {
         let s: Sections = snapshot_sections(&self.source, c, snap).into();
         self.cache.insert(c, s.clone());
         s
+    }
+
+    /// The light of a chunk when this was made.
+    pub fn light_of(&self, c: ChunkPos) -> Arc<atomic_world::lighting::ChunkLight> {
+        self.lit.get(&c).cloned().unwrap_or_else(|| self.base(c).light.clone())
     }
 
     /// The same world after some edits.
@@ -126,6 +131,16 @@ impl Frozen {
     }
 }
 
+/// Generate these chunks if they are missing, 16 by 16 at once: with more, the generator would forget its work on
+/// some before it came to those next to them, and take many times longer.
+pub fn generate(source: &WorldSource, list: &[ChunkPos]) {
+    let mut areas: FxHashMap<(i32, i32), Vec<ChunkPos>> = FxHashMap::default();
+    list.iter().for_each(|c| areas.entry((c.x >> 4, c.z >> 4)).or_default().push(*c));
+    let mut areas: Vec<_> = areas.into_iter().collect();
+    areas.sort_unstable_by_key(|a| a.0);
+    areas.iter().for_each(|a| drop(source.chunks(&a.1)));
+}
+
 /// Reads single blocks. Each thread has its own, which remembers where it was.
 pub struct Reader<'a> {
     pub world: &'a Frozen,
@@ -139,6 +154,18 @@ impl<'a> Reader<'a> {
 
     pub fn section(&self, c: ChunkPos, s: usize) -> Arc<ChunkSection> {
         self.with(c, |l| l[s].clone())
+    }
+
+    /// The only block there is around `p`, 16 blocks each way.
+    pub fn uniform(&self, [x, y, z]: [i32; 3]) -> Option<u16> {
+        let up = y - self.min_y();
+        if up < 0 || y > self.max_y() {
+            return Some(blocks::AIR);
+        }
+        self.with(ChunkPos::from_block(x, z), |s| match s[(up >> 4) as usize].storage {
+            SectionStorage::Uniform(st) => Some(st),
+            _ => None,
+        })
     }
 
     fn with<R>(&self, c: ChunkPos, f: impl FnOnce(&Sections) -> R) -> R {

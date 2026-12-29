@@ -5,6 +5,7 @@ use crate::tenant::{TenantInner, TenantRuntime};
 use crate::vanilla::block_sync::has_chunk;
 use atomic_edit::{Bounds, Frozen};
 use atomic_world::lighting::ChunkLight;
+use bytes::Bytes;
 use atomic_world::source::Heightmaps;
 use atomic_world::{ChunkPos, Dimension};
 use rayon::prelude::*;
@@ -15,7 +16,8 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 /// Chunks that are lit together. Fewer come sooner.
 const TOGETHER: usize = 256;
 
-type Lit = Vec<(ChunkPos, Arc<ChunkLight>, Box<Heightmaps>)>;
+/// With a packet for players who have the chunk, if its light changed.
+type Lit = Vec<(ChunkPos, Arc<ChunkLight>, Box<Heightmaps>, Option<Bytes>)>;
 
 /// Of one dimension.
 #[derive(Default)]
@@ -107,12 +109,19 @@ impl TenantRuntime {
         let world = Frozen::of(w, around);
         w.watched = Some(Vec::new());
         let set = chunks.iter().copied().collect();
+        // These go out as a whole.
+        let whole = l.resend.clone();
+        let comp = self.compression();
         let (tx, rx) = channel();
         pool().spawn(move || {
             let one = |c: &ChunkPos| {
                 let near: [_; 9] = std::array::from_fn(|i| world.sections(ChunkPos::new(c.x + i as i32 / 3 - 1, c.z + i as i32 % 3 - 1)));
                 let light = ChunkLight::compute(dim.kind, &std::array::from_fn(|i| &near[i][..]), &[]);
-                (*c, Arc::new(light), Box::new(Heightmaps::compute(&near[4], dim.min_y())))
+                let packet = (!whole.contains(c) && *world.light_of(*c) != light).then(|| {
+                    let all = u32::MAX >> (32 - (dim.kind.num_sections() as u32 + 2).min(32));
+                    atomic_world::wire::encode_light_update(*c, &light, (all, all), comp)
+                });
+                (*c, Arc::new(light), Box::new(Heightmaps::compute(&near[4], dim.min_y())), packet)
             };
             let _ = tx.send(chunks.par_iter().map(one).collect());
         });
@@ -120,26 +129,18 @@ impl TenantRuntime {
     }
 
     fn install(&self, g: &mut TenantInner, dim: Dimension, l: &Light, list: Lit) {
-        let comp = self.compression();
         let w = g.world_for_mut(dim);
         // What changed meanwhile is not in there.
         let late = w.watched.take().unwrap_or_default();
         let changed: FxHashSet<ChunkPos> = late.iter().map(|p| ChunkPos::from_block(p.x, p.z)).collect();
-        for (c, light, tops) in list {
+        for (c, light, tops, packet) in list {
             let w = g.world_for_mut(dim);
             if !w.pinned.contains_key(&c) {
                 continue;
             }
-            let whole = l.resend.contains(&c);
-            let old = if whole { None } else { w.lit.get(&c).cloned().or_else(|| Some(w.base(c).light.clone())) };
-            w.set_light(c, light.clone(), (!changed.contains(&c) && !l.wanted.contains(&c)).then_some(tops));
-            if whole || old.is_some_and(|o| *o == *light) {
-                continue;
-            }
-            let all = u32::MAX >> (32 - (dim.kind.num_sections() as u32 + 2).min(32));
-            let mut packet = None;
+            w.set_light(c, light, (!changed.contains(&c) && !l.wanted.contains(&c)).then_some(tops));
+            let Some(packet) = packet.filter(|_| !l.resend.contains(&c)) else { continue };
             for p in g.players.values().filter(|p| p.dimension == dim && has_chunk(p, c)) {
-                let packet = packet.get_or_insert_with(|| atomic_world::wire::encode_light_update(c, &light, (all, all), comp));
                 let _ = p.tx.try_send(packet.clone());
             }
         }

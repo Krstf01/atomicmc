@@ -421,6 +421,7 @@ pub fn run(i: &Input) -> Result<Output> {
             };
             let (a, z) = shape.bounds().chunks();
             let list: Vec<ChunkPos> = (a.x..=z.x).flat_map(|x| (a.z..=z.z).map(move |z| ChunkPos::new(x, z))).collect();
+            crate::frozen::generate(&source, &list);
             let base = source.chunks(&list);
             let terrain = Terrain(source);
             let piece = Piece { grid: &terrain, bounds: shape.bounds().meet(w.world()), to: [0; 3] };

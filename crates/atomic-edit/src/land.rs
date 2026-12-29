@@ -71,7 +71,19 @@ fn ground(st: u16) -> bool {
 }
 
 fn top(c: &Canvas, x: i32, z: i32, low: i32, high: i32, fits: impl Fn(u16) -> bool) -> Option<i32> {
-    (low..=high).rev().find(|y| fits(c.get([x, *y, z])))
+    let mut y = high;
+    while y >= low {
+        // Air is mostly passed 16 blocks at once.
+        if y & 15 == 15 && c.uniform([x, y, z]).is_some_and(|st| !fits(st)) {
+            y -= 16;
+            continue;
+        }
+        if fits(c.get([x, y, z])) {
+            return Some(y);
+        }
+        y -= 1;
+    }
+    None
 }
 
 pub fn overlay(w: &Frozen, shape: &Shape, mask: &Mask, p: &Pattern, seed: u64, above: bool) -> Work {
@@ -105,7 +117,15 @@ pub fn naturalize(w: &Frozen, shape: &Shape, mask: &Mask, seed: u64) -> Work {
         let solid = |st: u16| !is_air(st) && blocks_motion(st);
         let boxed = matches!(shape, Shape::Cuboid(_));
         let mut covered = solid(c.get([x, high + 1, z]));
-        for y in (low..=high).rev() {
+        let mut above = high + 1;
+        while above > low {
+            above -= 1;
+            let y = above;
+            if y & 15 == 15 && c.uniform([x, y, z]).is_some_and(is_air) {
+                (covered, deep) = (false, 0);
+                above -= 15;
+                continue;
+            }
             let st = c.get([x, y, z]);
             let open = !std::mem::replace(&mut covered, solid(st));
             if !covered || !(boxed || shape.has([x, y, z])) {

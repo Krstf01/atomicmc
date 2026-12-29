@@ -23,12 +23,14 @@ use place::{Placing, Step};
 use rustc_hash::FxHashMap;
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// How long a tick may put sections in place, all sessions together.
 const TIME: Duration = Duration::from_millis(12);
+/// How long the tick an edit begins in may wait for it, so that most are in place at once.
+const GRACE: Duration = Duration::from_millis(8);
 /// Edits that look at fewer blocks are worked out within the tick.
 const AT_ONCE: u64 = 40_000;
 /// How many edits of a session can be undone.
@@ -60,6 +62,8 @@ pub struct Edits {
     light: FxHashMap<Dimension, light::Light>,
     /// Which session goes first in the next tick.
     turn: usize,
+    /// Set by the first edit that begins in a tick: how long all of them may take.
+    until: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -260,7 +264,8 @@ impl TenantRuntime {
         }
         s.queue.push_back(Job { edit, dim, back, began: Instant::now() });
         if s.now.is_none() {
-            self.next_edit(g, &name, Instant::now() + TIME / 2);
+            let end = *g.edits.until.get_or_insert_with(|| Instant::now() + GRACE + TIME);
+            self.next_edit(g, &name, end);
         }
         Ok(())
     }
@@ -268,9 +273,12 @@ impl TenantRuntime {
     /// Go on with the edits. Called once a tick.
     pub(crate) fn tick_edits(&self, g: &mut TenantInner) {
         if g.edits.sessions.is_empty() && g.edits.light.is_empty() {
+            g.edits.until = None;
             return;
         }
-        let end = Instant::now() + TIME;
+        // Edits that began in this tick took from the same time.
+        let now = Instant::now();
+        let end = g.edits.until.take().unwrap_or(now + TIME).max(now + TIME / 4);
         let mut names: Vec<String> = g.edits.sessions.iter().filter(|(_, s)| !s.idle()).map(|(n, _)| n.clone()).collect();
         if !names.is_empty() {
             names.sort_unstable();
@@ -293,13 +301,13 @@ impl TenantRuntime {
                     let Some(job) = s.queue.pop_front() else { return };
                     self.start_edit(g, name, job);
                 }
-                Some(Now::Working(job, rx)) => match rx.try_recv() {
+                Some(Now::Working(job, rx)) => match rx.recv_timeout(patience(&job, end)) {
                     Ok(done) => self.worked_out(g, name, job, done),
-                    Err(TryRecvError::Empty) => {
+                    Err(RecvTimeoutError::Timeout) => {
                         s.now = Some(Now::Working(job, rx));
                         return;
                     }
-                    Err(TryRecvError::Disconnected) => job.back.send(Err(Error::new(ErrorCode::Failed, "Something went wrong within the server"))),
+                    Err(RecvTimeoutError::Disconnected) => job.back.send(Err(Error::new(ErrorCode::Failed, "Something went wrong within the server"))),
                 },
                 Some(Now::Placing(job, mut p, reply, left)) => {
                     if !g.worlds.has(job.dim.world) {
@@ -474,6 +482,11 @@ impl TenantRuntime {
         let g = self.inner.lock();
         g.edits.busy() || g.edits.light.values().any(|l| !l.idle())
     }
+}
+
+/// How much longer a tick may wait for an edit, which is nothing after its first few milliseconds.
+fn patience(job: &Job, end: Instant) -> Duration {
+    (job.began + GRACE).min(end).saturating_duration_since(Instant::now())
 }
 
 fn finish(job: Job, mut reply: Edited) {
