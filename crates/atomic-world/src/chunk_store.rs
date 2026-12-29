@@ -372,7 +372,8 @@ fn read(b: &[u8]) -> Option<BaseChunk> {
         entities.push(ProtoEntity { pos, id: i.text()?, nbt: i.text()? });
     }
     let sections: Vec<Arc<ChunkSection>> = sections;
-    Some(BaseChunk { sections: sections.into(), heights, block_entities: block_entities.into(), entities: entities.into(), light })
+    let ticking = crate::source::ticking_sections(&sections);
+    Some(BaseChunk { ticking, sections: sections.into(), heights, block_entities: block_entities.into(), entities: entities.into(), light })
 }
 
 #[cfg(test)]

@@ -150,6 +150,16 @@ pub struct BaseChunk {
     pub block_entities: Box<[ProtoBlockEntity]>,
     pub entities: Box<[ProtoEntity]>,
     pub light: Arc<ChunkLight>,
+    /// Sections with blocks that get random ticks, and how many of them.
+    pub ticking: Box<[(u8, u16)]>,
+}
+
+/// `LevelChunkSection.tickingBlockCount` of the sections that have any.
+pub(crate) fn ticking_sections(sections: &[Arc<ChunkSection>]) -> Box<[(u8, u16)]> {
+    let ticks = |st: &u16| state_bits::randomly_ticking(*st);
+    let some = sections.iter().enumerate().filter(|(_, s)| s.any_state(|st| ticks(&st)));
+    let counted = some.map(|(i, s)| (i as u8, s.to_dense().iter().filter(|st| ticks(st)).count() as u16));
+    counted.filter(|t| t.1 > 0).collect()
 }
 
 /// Light of chunks that are not finished.
@@ -181,6 +191,7 @@ impl BaseChunk {
             + self.entities.iter().map(|e| 80 + e.id.len() + e.nbt.len()).sum::<usize>();
         std::mem::size_of::<Self>()
             + self.light.heap_bytes()
+            + self.ticking.len() * 4
             + std::mem::size_of::<Heightmaps>()
             + self.sections.len() * 8
             + sections
@@ -204,8 +215,10 @@ impl BaseChunk {
             })
         };
         let map = |k: usize| -> [i16; 256] { std::array::from_fn(|i| c.heights[k][i] as i16 + min_y as i16) };
+        let sections: Box<[Arc<ChunkSection>]> = c.sections.iter().enumerate().map(section).collect();
         BaseChunk {
-            sections: c.sections.iter().enumerate().map(section).collect(),
+            ticking: ticking_sections(&sections),
+            sections,
             heights: Box::new(Heightmaps {
                 world_surface: map(1),
                 ocean_floor: map(3),
@@ -266,6 +279,7 @@ impl BaseChunk {
             }
         }
         Arc::new(BaseChunk {
+            ticking: ticking_sections(&sections),
             sections: sections.into_boxed_slice(),
             heights,
             block_entities: self.block_entities.iter().filter(|b| !gone.contains(&b.pos)).cloned().collect(),
@@ -290,6 +304,7 @@ impl BaseChunk {
         let light = Arc::new(ChunkLight::compute_alone(dim, &sections));
         let top = [(dim.min_y() + layers.len() as i32) as i16; 256];
         BaseChunk {
+            ticking: ticking_sections(&sections),
             sections: sections.into_boxed_slice(),
             heights: Box::new(Heightmaps {
                 world_surface: top,
@@ -326,6 +341,7 @@ impl BaseChunk {
         BaseChunk {
             heights: Box::new(Heightmaps::compute(&sections, dim.min_y())),
             light: Arc::new(ChunkLight::compute(dim, &std::array::from_fn(|i| near[i].as_slice()), &[])),
+            ticking: ticking_sections(&sections),
             sections: sections.into(),
             block_entities: Box::default(),
             entities: Box::default(),
@@ -458,6 +474,7 @@ fn nothing(dim: DimensionKind) -> Arc<BaseChunk> {
         let empty = vec![SectionInterner::global().intern(ChunkSection::new_empty(SectionBiomes::Uniform(0))); dim.num_sections()];
         Arc::new(BaseChunk {
             light: Arc::new(ChunkLight::compute_alone(dim, &empty)),
+            ticking: Box::default(),
             sections: empty.clone().into(),
             heights: Box::new(Heightmaps {
                 world_surface: bottom,
@@ -709,6 +726,7 @@ impl WorldSource {
                 block_entities: Box::default(),
                 entities: Box::default(),
                 light: no_light(),
+                ticking: Box::default(),
             };
             Arc::new(WorldSource {
                 me: Weak::new(),

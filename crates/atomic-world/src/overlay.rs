@@ -247,12 +247,22 @@ pub struct TenantWorld {
     pub daylight_detectors: FxHashSet<BlockPos>,
     /// Beds, workstations and the like of the chunks somebody asked about.
     pub pois: crate::poi::Index,
-    /// Sections (bit per section) ever modified in each chunk; only these receive random ticks.
+    /// Sections (bit per section) ever modified in each chunk. They get random ticks besides those
+    /// that were generated with something to tick ([`BaseChunk::ticking`]).
     pub touched_sections: FxHashMap<ChunkPos, u32>,
     pub env: LevelEnv,
     /// Random sequences loot tables draw from, shared by the dimensions of a tenant.
     pub loot: Arc<crate::loot::Sequences>,
     rng: u64,
+}
+
+#[inline]
+fn split_mix(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
 }
 
 impl crate::lighting::LitWorld for TenantWorld {
@@ -360,11 +370,7 @@ impl TenantWorld {
     /// `level.random` (a SplitMix stream; vanilla seeds this source from the clock).
     #[inline]
     pub fn rand_u64(&mut self) -> u64 {
-        self.rng = self.rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.rng;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        split_mix(&mut self.rng)
     }
 
     /// Uniform in `0..n` (`n` = 0 yields 0).
@@ -525,6 +531,31 @@ impl TenantWorld {
             Some(b) => b.get(lx, ly, lz),
             None => self.source.chunk_now(cpos).get(lx, ly, lz),
         }
+    }
+
+    fn section_pos(&self, c: ChunkPos, sec: u8, i: usize) -> BlockPos {
+        let y = self.dimension.min_y() + sec as i32 * 16 + (i >> 8) as i32;
+        BlockPos::new(c.x * 16 + (i & 15) as i32, y, c.z * 16 + (i >> 4 & 15) as i32)
+    }
+
+    /// A random place in a section.
+    pub(crate) fn random_pos_in(&mut self, c: ChunkPos, sec: u8) -> BlockPos {
+        let i = self.rand_int(4096) as usize;
+        self.section_pos(c, sec, i)
+    }
+
+    /// A random one of the blocks a section was generated with that get random ticks. There has to be one.
+    pub(crate) fn random_ticking_in(&mut self, c: ChunkPos, sec: u8) -> BlockPos {
+        let mut rng = self.rng;
+        let s = &self.pinned[&c].sections[sec as usize];
+        let i = loop {
+            let i = split_mix(&mut rng) as usize >> 52;
+            if atomic_data::state_bits::randomly_ticking(s.get(i & 15, i >> 8, i >> 4 & 15)) {
+                break i;
+            }
+        };
+        self.rng = rng;
+        self.section_pos(c, sec, i)
     }
 
     /// Generated chunk under the changes of this tenant.
@@ -1045,7 +1076,7 @@ impl TenantWorld {
         events
     }
 
-    /// Random ticks for modified sections of chunks within `sim_distance` of the anchors.
+    /// Random ticks for the sections with something to tick in chunks within `sim_distance` of the anchors.
     pub fn process_random_ticks(
         &mut self,
         current_tick: u64,

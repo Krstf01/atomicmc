@@ -2629,7 +2629,7 @@ impl TenantRuntime {
         }
         timings.env_scheduled_ns += profile_elapsed(timer);
 
-        // 1b. Random ticks (ServerLevel.tickChunk) in modified sections near players
+        // 1b. Random ticks (ServerLevel.tickChunk) near players
         let timer = profile.then(Instant::now);
         for dim in guard.dimensions() {
             let tick_speed = guard.rules(dim).get_int(crate::vanilla::gamerules::rule::RANDOM_TICK_SPEED).max(0) as u32;
