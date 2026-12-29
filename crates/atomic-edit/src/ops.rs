@@ -155,8 +155,8 @@ fn scale(c: &Coordinates, b: Bounds) -> ([f64; 3], [f64; 3]) {
     }
 }
 
-fn formula(text: &str, seed: u64) -> Result<Arc<Expression>> {
-    Ok(Arc::new(Expression::parse(text, &["x", "y", "z"])?.seeded(seed)))
+fn formula(text: &str, i: &Input) -> Result<Arc<Expression>> {
+    Ok(Arc::new(Expression::parse(text, &["x", "y", "z"])?.seeded(i.seed).timed(&i.parser.clock)))
 }
 
 fn hollowed(m: Mask, hollow: bool) -> Mask {
@@ -328,6 +328,15 @@ fn tube(line: &[[f64; 3]], radius: f64) -> Marked {
 
 /// Do it. Nothing in the world changes; the output says what would.
 pub fn run(i: &Input) -> Result<Output> {
+    let out = work_out(i);
+    // Without this, whatever was done until then would be taken for the whole.
+    if i.parser.clock.is_late() {
+        return Err("The formula takes too long".into());
+    }
+    out
+}
+
+fn work_out(i: &Input) -> Result<Output> {
     use Action as A;
     let w = &i.world;
     let mask = i.mask.map(|m| i.parser.mask(m)).transpose()?.unwrap_or(Mask::All);
@@ -454,7 +463,7 @@ pub fn run(i: &Input) -> Result<Output> {
         }
         A::Deform { formula: f, coordinates } => {
             let shape = region()?;
-            let f = formula(f, seed)?;
+            let f = formula(f, i)?;
             let (zero, unit) = scale(coordinates, shape.bounds());
             sections(w, shape.bounds(), |r, c, s, low| {
                 let bits = match shape.cover(low) {
@@ -481,13 +490,13 @@ pub fn run(i: &Input) -> Result<Output> {
         A::Generate { formula: f, pattern: p, coordinates, hollow } => {
             let shape = region()?;
             let (zero, unit) = scale(coordinates, shape.bounds());
-            let m = hollowed(Mask::Where { formula: formula(f, seed)?, zero, unit }, *hollow);
+            let m = hollowed(Mask::Where { formula: formula(f, i)?, zero, unit }, *hollow);
             set(w, &shape, &mask.clone().and(m), &pattern(p)?, seed)
         }
         A::GenerateBiome { formula: f, biome, coordinates, hollow } => {
             let shape = region()?;
             let (zero, unit) = scale(coordinates, shape.bounds());
-            let m = hollowed(Mask::Where { formula: formula(f, seed)?, zero, unit }, *hollow);
+            let m = hollowed(Mask::Where { formula: formula(f, i)?, zero, unit }, *hollow);
             let id = biome_id(biome)?;
             out.biomes = paint(w, shape.bounds(), |r, p, _| {
                 (quart_in(&shape, p) && m.test(r, p) && mask.test(r, p)).then_some(id)
@@ -855,7 +864,13 @@ mod tests {
                 world: Frozen::of(&self.w, area),
                 action: &action,
                 mask,
-                parser: Parser { region: region.clone(), clipboard: self.clip.clone(), seed: 5, numbered: None },
+                parser: Parser {
+                    region: region.clone(),
+                    clipboard: self.clip.clone(),
+                    seed: 5,
+                    numbered: None,
+                    clock: Arc::default(),
+                },
                 region,
                 image: &picture,
                 seed: 5,
@@ -1003,6 +1018,32 @@ mod tests {
         );
         assert_eq!(w.at([20, 20, 15]), "air");
         assert_eq!(w.at([3, 10, 5]), atomic_data::block_def_for_state(before[0]).name);
+    }
+
+    #[test]
+    fn a_formula_without_an_end_is_an_error() {
+        let mut w = World::flat();
+        let set = |pattern: &str| Action::Set { pattern: pattern.into() };
+        let unit = Coordinates::Unit;
+        let formula = "while(1){}".to_string();
+        let begun = std::time::Instant::now();
+        for action in [
+            set("=while(1){}"),
+            set("#expression[while(1){}]"),
+            Action::Replace { from: Some("=while(1){}".into()), to: "stone".into() },
+            Action::Deform { formula: formula.clone(), coordinates: unit.clone() },
+            Action::Generate {
+                formula: formula.clone(),
+                pattern: "stone".into(),
+                coordinates: unit.clone(),
+                hollow: true,
+            },
+            Action::GenerateBiome { formula, biome: "plains".into(), coordinates: unit, hollow: false },
+        ] {
+            let e = w.with(action, cuboid([0, 100, 0], [40, 140, 40]), None).err().expect("no end");
+            assert!(e.contains("too long"), "{e}");
+        }
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
     }
 
     #[test]

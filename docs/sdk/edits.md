@@ -91,6 +91,8 @@ Which blocks fit. Of several with commas between them, one has to; with spaces b
 
 Numbers, `x`, `y`, `z`, variables of your own, `+ - * / % ^`, comparisons, `&&`, `||`, `!`, `a ? b : c`, and `if`, `while`, `for` and `return` as in Java. The last value counts.
 
+Formulas run outside the tick. An edit fails with an error, and changes nothing, if a loop goes round 100,000 times for one block, or if its formulas take more than 10 seconds together, plus 2 seconds for every 10 million blocks.
+
 - `Generate` sets blocks where the formula is above 0. `Deform` takes every block from where the formula puts `x`, `y` and `z`: `y-=0.2*sin(x*5)` makes waves.
 - `Coordinates` say where 0 is and how long 1 is: `Unit` goes from -1 to 1 within the region, `World` has the coordinates of the world, `From(pos)` and `Center` count blocks from a place.
 - Functions: `abs`, `sqrt`, `cbrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `exp`, `ln`, `log10`, `floor`, `ceil`, `round`, `rint`, `min`, `max`, `random`, `randint`, `perlin`, `voronoi`, `ridgedmulti`, `rotate`, `swap`, `query`, `queryAbs`, `queryRel`.

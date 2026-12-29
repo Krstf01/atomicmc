@@ -19,12 +19,12 @@ mod shape;
 mod turn;
 
 pub use clip::Clipboard;
-pub use expr::Expression;
+pub use expr::{Clock, Expression};
 pub use frozen::Frozen;
 pub use image::{Heights, png};
 pub use mask::Mask;
 pub use ops::{BiomeEdit, Input, Output, area, run};
-pub use parse::{Parser, check};
+pub use parse::{Parser, check, may_calculate};
 pub use pattern::Pattern;
 pub use shape::Shape;
 pub use turn::Turn;
