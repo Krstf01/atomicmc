@@ -6,10 +6,9 @@
 //! `entities/r.x.z.mca`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use atomic_protocol::types::BlockPos;
-use atomic_world::mca::{build_region_file, encode_chunk_anvil_nbt_with_extra, MC_1_21_8_DATA_VERSION};
+use atomic_world::mca::{build_region_file, encode_chunks, MC_1_21_8_DATA_VERSION};
 use atomic_world::{ChunkPos, Dimension, DimensionKind, World};
 
 use super::entity_nbt::block_entity_nbt;
@@ -46,9 +45,29 @@ impl TenantRuntime {
         for (source, chunks) in wanted {
             source.make(chunks);
         }
-        let g = self.inner.lock();
-        export_inner(&g, root)
+        // The world only waits until everything is collected, not for the compression and the disk.
+        let regions = collect(&self.inner.lock(), root);
+        let files = regions.len();
+        for (path, chunks) in regions {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(path, build_region_file(chunks))?;
+        }
+        Ok(files)
     }
+}
+
+/// Region files to write: where, and the uncompressed chunks in them.
+type Regions = Vec<(PathBuf, Vec<(ChunkPos, Vec<u8>)>)>;
+
+/// Sort chunks into the region files of a folder.
+fn by_region(dir: &Path, chunks: Vec<(ChunkPos, Vec<u8>)>, out: &mut Regions) {
+    let mut regions: BTreeMap<(i32, i32), Vec<(ChunkPos, Vec<u8>)>> = BTreeMap::new();
+    for c in chunks {
+        regions.entry((c.0.x.div_euclid(32), c.0.z.div_euclid(32))).or_default().push(c);
+    }
+    out.extend(regions.into_iter().map(|((x, z), l)| (dir.join(format!("r.{x}.{z}.mca")), l)));
 }
 
 /// Modified chunks, and those with block entities.
@@ -58,8 +77,9 @@ fn chunks_of(g: &TenantInner, dim: Dimension) -> BTreeSet<(i32, i32)> {
     changed.chain(holding).collect()
 }
 
-fn export_inner(g: &TenantInner, root: &Path) -> std::io::Result<usize> {
-    let mut files = 0usize;
+/// Everything the export writes, as the world is now.
+fn collect(g: &TenantInner, root: &Path) -> Regions {
+    let mut out = Regions::new();
     let views = g.entity_views();
     for dim in World::FIRST.dimensions() {
         let Some(world) = g.world_for(dim) else { continue };
@@ -84,22 +104,16 @@ fn export_inner(g: &TenantInner, root: &Path) -> std::io::Result<usize> {
             c.put("keepPacked", Tag::Byte(0));
             chunk_bes.entry((pos.x.div_euclid(16), pos.z.div_euclid(16))).or_default().push(Tag::Compound(c));
         }
-        let mut regions: BTreeMap<(i32, i32), Vec<(ChunkPos, Vec<u8>)>> = BTreeMap::new();
-        for (cx, cz) in chunks_of(g, dim) {
-            let mut extra = Vec::new();
-            let bes = chunk_bes.remove(&(cx, cz)).unwrap_or_default();
-            write_named("block_entities", &Tag::List(bes), &mut extra);
-            let cpos = ChunkPos { x: cx, z: cz };
-            let nbt = encode_chunk_anvil_nbt_with_extra(world, cpos, &extra);
-            regions.entry((cx.div_euclid(32), cz.div_euclid(32))).or_default().push((cpos, nbt));
-        }
-        if !regions.is_empty() {
-            std::fs::create_dir_all(base.join("region"))?;
-        }
-        for ((rx, rz), payloads) in regions {
-            std::fs::write(base.join("region").join(format!("r.{rx}.{rz}.mca")), build_region_file(payloads))?;
-            files += 1;
-        }
+        let chunks = chunks_of(g, dim)
+            .into_iter()
+            .map(|(x, z)| {
+                let mut extra = Vec::new();
+                let bes = chunk_bes.remove(&(x, z)).unwrap_or_default();
+                write_named("block_entities", &Tag::List(bes), &mut extra);
+                (ChunkPos { x, z }, extra)
+            })
+            .collect();
+        by_region(&base.join("region"), encode_chunks(world, chunks), &mut out);
 
         // Entities (players are saved separately, as in vanilla).
         let mut ent_chunks: BTreeMap<(i32, i32), Vec<Tag>> = BTreeMap::new();
@@ -112,25 +126,17 @@ fn export_inner(g: &TenantInner, root: &Path) -> std::io::Result<usize> {
             let key = ((e.pos.0.floor() as i32).div_euclid(16), (e.pos.2.floor() as i32).div_euclid(16));
             ent_chunks.entry(key).or_default().push(Tag::Compound(c));
         }
-        let mut ent_regions: BTreeMap<(i32, i32), Vec<(ChunkPos, Vec<u8>)>> = BTreeMap::new();
-        for ((cx, cz), ents) in ent_chunks {
-            let mut root_c = Compound::new();
-            root_c.put("DataVersion", Tag::Int(MC_1_21_8_DATA_VERSION));
-            root_c.put("Position", Tag::IntArray(vec![cx, cz]));
-            root_c.put("Entities", Tag::List(ents));
-            ent_regions
-                .entry((cx.div_euclid(32), cz.div_euclid(32)))
-                .or_default()
-                .push((ChunkPos { x: cx, z: cz }, encode_root(&root_c)));
-        }
-        if !ent_regions.is_empty() {
-            std::fs::create_dir_all(base.join("entities"))?;
-        }
-        for ((rx, rz), payloads) in ent_regions {
-            std::fs::write(base.join("entities").join(format!("r.{rx}.{rz}.mca")), build_region_file(payloads))?;
-            files += 1;
-        }
+        let chunks = ent_chunks
+            .into_iter()
+            .map(|((x, z), ents)| {
+                let mut root_c = Compound::new();
+                root_c.put("DataVersion", Tag::Int(MC_1_21_8_DATA_VERSION));
+                root_c.put("Position", Tag::IntArray(vec![x, z]));
+                root_c.put("Entities", Tag::List(ents));
+                (ChunkPos { x, z }, encode_root(&root_c))
+            })
+            .collect();
+        by_region(&base.join("entities"), chunks, &mut out);
     }
-    let _ = BlockPos::new(0, 0, 0);
-    Ok(files)
+    out
 }
