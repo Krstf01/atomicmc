@@ -252,7 +252,7 @@ pub struct TenantWorld {
     pub env: LevelEnv,
     /// Random sequences loot tables draw from, shared by the dimensions of a tenant.
     pub loot: Arc<crate::loot::Sequences>,
-    rng: u64,
+    pub(crate) rng: u64,
 }
 
 impl crate::lighting::LitWorld for TenantWorld {

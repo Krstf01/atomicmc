@@ -1,0 +1,111 @@
+{
+  "category": "entities_physics",
+  "checks": {
+    "lit_tnt_and_fuses": {
+      "kind": "exact",
+      "value": [
+        [
+          [
+            "commands.execute.conditional.pass_count(130)"
+          ],
+          [
+            [
+              "6"
+            ],
+            [
+              "6"
+            ],
+            [
+              "10"
+            ],
+            [
+              "10"
+            ]
+          ]
+        ],
+        [
+          [
+            "commands.execute.conditional.pass_count(130)"
+          ],
+          [
+            [
+              "2"
+            ],
+            [
+              "2"
+            ],
+            [
+              "10"
+            ],
+            [
+              "10"
+            ]
+          ]
+        ],
+        [
+          [
+            "commands.execute.conditional.pass_count(30)"
+          ],
+          [
+            [],
+            [],
+            [
+              "8"
+            ],
+            [
+              "8"
+            ]
+          ]
+        ],
+        [
+          [
+            "commands.execute.conditional.pass_count(30)"
+          ],
+          [
+            [],
+            [],
+            [
+              "4"
+            ],
+            [
+              "4"
+            ]
+          ]
+        ],
+        [
+          [
+            "commands.execute.conditional.fail"
+          ],
+          [
+            [],
+            [],
+            [],
+            []
+          ]
+        ],
+        [
+          [
+            "commands.execute.conditional.fail"
+          ],
+          [
+            [],
+            [],
+            [],
+            []
+          ]
+        ]
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "ff0797daedc87b684dd2ad39c26266ec1ac6d81fb6a63d667517abad8ddd6467",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-28T23:15:21.216385+00:00",
+  "scenario_id": "phys_tnt_limit",
+  "scenario_sha256": "d1315186b7eb9fed0e473f0a4ff00c63b1c6cbb34f7187a1680a8e12e75dae7a",
+  "schema_version": 1
+}

@@ -9,7 +9,7 @@ use atomic_protocol::packets::*;
 use atomic_protocol::types::BlockPos;
 use atomic_world::behavior;
 use atomic_world::blocks;
-use atomic_world::explosion::{exploded_positions, seen_fraction};
+use atomic_world::explosion::Sight;
 use atomic_world::physics::Aabb;
 use atomic_world::section::SectionInterner;
 use atomic_world::vredstone::{self as eng, rel, Dir, UPDATE_ALL, UPDATE_LIMIT};
@@ -67,7 +67,7 @@ fn mob_dims(g: &TenantInner, i: usize) -> (f64, f64) {
 
 impl TenantRuntime {
     /// A dragon feels an explosion as a whole and with each of its parts.
-    fn blows_on_dragon(&self, g: &mut TenantInner, i: usize, center: [f64; 3], b: &Blast, how: (&impl Fn(f64, f64, f64) -> f64, &impl Fn(f64, f32) -> f32), dtype: i32) {
+    fn blows_on_dragon(&self, g: &mut TenantInner, i: usize, center: [f64; 3], b: &Blast, how: (&impl Fn(f64, f64, f64) -> f64, &impl Fn(f64, f32) -> f32), sight: &mut Sight, dtype: i32) {
         let m = &g.mobs[i];
         let dim = m.dimension;
         let whole = Aabb::of_entity(m.x, m.y, m.z, 16.0, 8.0);
@@ -79,7 +79,7 @@ impl TenantRuntime {
             if d > 1.0 {
                 continue;
             }
-            let seen = seen_fraction(g.world_for_mut(dim), center, &bb);
+            let seen = sight.seen(g.world_for_mut(dim), &bb);
             let from = Blame { by: b.attacker, direct: b.source, at: Some(center), part, ..Blame::default() };
             self.hurt_mob_at(g, i, how.1(d, seen), dtype, &from);
         }
@@ -98,10 +98,12 @@ impl TenantRuntime {
             Interaction::Tnt => (true, g.rules(dim).get_bool(rule::TNT_EXPLOSION_DROP_DECAY)),
             Interaction::Trigger => (true, false),
         };
-        let positions = exploded_positions(g.world_for_mut(dim), center, b.radius, b.fire, b.resistance_cap);
+        let mut sight = Sight::new(center, b.resistance_cap);
+        let positions = sight.exploded_positions(g.world_for_mut(dim), b.radius, b.fire);
         let mut positions = if breaks { self.may_blow_up(g, dim, center, positions, b.source) } else { positions };
         g.game_event(dim, Event::Explode, center, b.source.unwrap_or(-1), 0);
-        let knock = self.blast_entities(g, dim, center, &b, interner);
+        let knock = self.blast_entities(g, dim, center, &b, &mut sight, interner);
+        drop(sight);
 
         if breaks {
             // Util.shuffle
@@ -149,7 +151,7 @@ impl TenantRuntime {
     }
 
     /// `hurtEntities`; returns the knockback of each hit player.
-    fn blast_entities(&self, g: &mut TenantInner, dim: Dimension, center: [f64; 3], b: &Blast, interner: &SectionInterner) -> Vec<(i32, [f64; 3])> {
+    fn blast_entities(&self, g: &mut TenantInner, dim: Dimension, center: [f64; 3], b: &Blast, sight: &mut Sight, interner: &SectionInterner) -> Vec<(i32, [f64; 3])> {
         let f = (b.radius * 2.0) as f64;
         let wind = b.interaction == Interaction::Trigger;
         let mult = b.lift.map_or(if wind { 1.22f32 as f64 } else { 1.0 }, |l| l as f64);
@@ -181,7 +183,7 @@ impl TenantRuntime {
             if d > 1.0 {
                 continue;
             }
-            let seen = seen_fraction(g.world_for_mut(dim), center, &Aabb::of_entity(x, y, z, 0.6, h));
+            let seen = sight.seen(g.world_for_mut(dim), &Aabb::of_entity(x, y, z, 0.6, h));
             if !wind {
                 let from = Blame { by: b.attacker, direct: b.source, at: Some(center), ..Blame::default() };
                 self.hurt_player_by(g, eid, damage(d, seen), dtype, &from);
@@ -218,12 +220,12 @@ impl TenantRuntime {
             }
             if crate::mob::dragon::is_dragon(&g.mobs[i]) {
                 if !wind {
-                    self.blows_on_dragon(g, i, center, &b, (&reach, &damage), dtype);
+                    self.blows_on_dragon(g, i, center, &b, (&reach, &damage), sight, dtype);
                 }
                 continue;
             }
             let (w, h) = mob_dims(g, i);
-            let seen = seen_fraction(g.world_for_mut(dim), center, &Aabb::of_entity(x, y, z, w, h));
+            let seen = sight.seen(g.world_for_mut(dim), &Aabb::of_entity(x, y, z, w, h));
             if !wind {
                 let from = Blame { by: b.attacker, direct: b.source, at: Some(center), ..Blame::default() };
                 let r = self.hurt_mob_at(g, i, damage(d, seen), dtype, &from);
@@ -249,7 +251,7 @@ impl TenantRuntime {
             if idim != dim || d > 1.0 {
                 continue;
             }
-            let seen = seen_fraction(g.world_for_mut(dim), center, &Aabb::of_entity(x, y, z, 0.25, 0.25));
+            let seen = sight.seen(g.world_for_mut(dim), &Aabb::of_entity(x, y, z, 0.25, 0.25));
             if !wind && super::lying::can_be_hurt(&g.dropped_items[i].item, dtype) {
                 g.game_event(dim, atomic_world::sculk::Event::EntityDamage, [x, y, z], b.attacker.unwrap_or(-1), 0);
                 let it = &mut g.dropped_items[i];
@@ -273,7 +275,7 @@ impl TenantRuntime {
             if odim != dim || d > 1.0 {
                 continue;
             }
-            let seen = seen_fraction(g.world_for_mut(dim), center, &Aabb::of_entity(x, y, z, 0.5, 0.5));
+            let seen = sight.seen(g.world_for_mut(dim), &Aabb::of_entity(x, y, z, 0.5, 0.5));
             let kb = push(x, y + 0.425, z, (1.0 - d) * seen as f64 * mult);
             let o = &mut g.xp_orbs[i];
             if !wind {
@@ -300,7 +302,7 @@ impl TenantRuntime {
             if d > 1.0 || Some(*id) == b.source {
                 continue;
             }
-            let seen = seen_fraction(g.world_for_mut(dim), center, &Aabb::of_entity(p[0], p[1], p[2], *w, *h));
+            let seen = sight.seen(g.world_for_mut(dim), &Aabb::of_entity(p[0], p[1], p[2], *w, *h));
             if !wind && seen > 0.0 {
                 if k {
                     self.hurt_vehicle(g, *id, damage(d, seen), tags, b.attacker, interner);
@@ -320,7 +322,7 @@ impl TenantRuntime {
             if tdim != dim || d > 1.0 || Some(eid) == b.source {
                 continue;
             }
-            let seen = seen_fraction(g.world_for_mut(dim), center, &Aabb::of_entity(x, y, z, 0.98, 0.98));
+            let seen = sight.seen(g.world_for_mut(dim), &Aabb::of_entity(x, y, z, 0.98, 0.98));
             let kb = push(x, y, z, (1.0 - d) * seen as f64 * mult);
             let t = &mut g.primed_tnts[i];
             t.vx += kb[0];
