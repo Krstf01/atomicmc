@@ -12,3 +12,4 @@ crate-type = ["cdylib"]
 [dependencies]
 atomic-sdk = { workspace = true }
 serde = { workspace = true }
+worldedit-api = { workspace = true }

@@ -151,6 +151,34 @@ fn setup(app: &mut App) -> Result<()> {
                 cx.reply(line);
             }
         });
+        // Through `worldedit`, for the player, and without it, for the plugin.
+        p.command("meadow").run(|cx, ()| {
+            let Some(s) = worldedit_api::SELECTION.call(&cx.player.id)? else { return fail("nothing selected") };
+            cx.reply(format!("selected {:?} to {:?}", s.from, s.to));
+            let set = atomic_sdk::edit::Action::set("grass_block");
+            worldedit_api::EDIT.call(&worldedit_api::Do::new(&cx.player, s.region, set))
+        });
+        p.command("fence").arg(arg::text("mask").optional()).run(|cx, (mask,)| {
+            worldedit_api::FENCE.call(&worldedit_api::Fence { player: cx.player.id, mask })?;
+            cx.reply(format!("undo {}", worldedit_api::SESSION.call(&cx.player.id)?.undo));
+            Ok(())
+        });
+        p.command("edit").run_async(|cx, ()| async move {
+            use atomic_sdk::edit::{Action, Region, Session, check_mask, check_pattern};
+            let (mine, space) = (Session::new("mine"), Space::default());
+            let p = BlockPos::new;
+            let region = Region::cuboid(p(0, 100, 0), p(49, 119, 49));
+            let set = mine.edit(space, Action::set("dirt")).region(region.clone()).await?;
+            let some = mine.edit(space, Action::set("30%stone")).region(region.clone()).mask("%50").seed(3).await?;
+            let count = |mask: &str| mine.edit(space, Action::Count { mask: mask.into() }).region(region.clone());
+            let stone = count("stone").await?.changed;
+            let limit = mine.edit(space, Action::set("sand")).region(region.clone()).limit(10).await;
+            let forgotten = mine.edit(space, Action::set("sand")).region(Region::sphere(p(20, 110, 20), 3.0)).forget().await?;
+            let undo = mine.undo(1).await?;
+            cx.reply(format!("edits {} {} {} {} {}", set.changed, some.changed == stone, limit.is_err(), forgotten.changed, undo.edits));
+            cx.reply(format!("left {:?} {} {}", mine.state()?, check_pattern("stoone").is_err(), check_mask("##logs").is_ok()));
+            Ok(())
+        });
         p.command("ticks").run(move |cx, ()| cx.reply(format!("ticks {}", ticks.get())));
         p.command("tried").run(move |cx, ()| cx.reply(tried.borrow().clone()));
         p.command("secret").permission("probe.secret").run(|cx, ()| cx.reply("you found it"));
