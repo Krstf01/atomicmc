@@ -20,7 +20,7 @@ use dashmap::DashMap;
 use parking_lot::Mutex;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
@@ -867,6 +867,19 @@ impl WorldSource {
             }
             list.par_iter().map(|p| self.chunk(*p)).collect()
         })
+    }
+
+    /// Generate those of many chunks that are neither in memory nor on disk, and wait for them.
+    pub fn make(&self, chunks: impl IntoIterator<Item = (i32, i32)>) {
+        /// Side of the areas made in one go. Their chunks share most of the work, which has to fit the caches.
+        const AREA: i32 = 8;
+        let mut areas = BTreeMap::<(i32, i32), Vec<ChunkPos>>::new();
+        for (x, z) in chunks {
+            areas.entry((x.div_euclid(AREA), z.div_euclid(AREA))).or_default().push(ChunkPos::new(x, z));
+        }
+        for area in areas.values() {
+            self.chunks(area);
+        }
     }
 
     /// Free the generator's working caches (finished chunks stay in the process wide cache).
