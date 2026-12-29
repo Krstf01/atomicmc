@@ -163,9 +163,7 @@ static MISSED: AtomicU64 = AtomicU64::new(0);
 
 impl Log {
     fn write(&self, level: Level, target: &str, text: &dyn fmt::Display, instance: Option<String>) -> String {
-        let mut line = String::with_capacity(128);
-        let _ = Now.format_time(&mut Writer::new(&mut line));
-        let _ = writeln!(line, " {level:>5} {target}: {text}");
+        let line = line(level, target, text);
         let _ = self.files.send(Message::Line { day: day_of(SystemTime::now()), text: line.clone(), instance });
         line
     }
@@ -175,6 +173,13 @@ impl Log {
             MISSED.fetch_add(1, Ordering::Relaxed);
         }
     }
+}
+
+fn line(level: Level, target: &str, text: &dyn fmt::Display) -> String {
+    let mut line = String::with_capacity(128);
+    let _ = Now.format_time(&mut Writer::new(&mut line));
+    let _ = writeln!(line, " {level:>5} {target}: {text}");
+    line
 }
 
 struct ToLog;
@@ -351,21 +356,37 @@ struct Latest {
     size: u64,
     day: u64,
     used: u64,
+    /// Why it goes on although it should have ended. The next line comes after this.
+    note: Option<String>,
 }
 
 impl Latest {
     /// What is there from the last time becomes an old file.
     fn begin(dir: PathBuf, day: u64, tidy_up: &Sender<()>) -> io::Result<Self> {
         fs::create_dir_all(&dir)?;
+        let mut latest = Self { dir, file: None, size: 0, day, used: 0, note: None };
         for name in [FORMER, LATEST] {
-            if let Ok(found) = fs::metadata(dir.join(name))
+            if let Ok(found) = fs::metadata(latest.dir.join(name))
                 && found.len() != 0
             {
-                archive(&dir, name, found.modified().map_or(day, day_of))?;
-                let _ = tidy_up.send(());
+                latest.end(name, found.modified().map_or(day, day_of), tidy_up);
             }
         }
-        Ok(Self { dir, file: None, size: 0, day, used: 0 })
+        Ok(latest)
+    }
+
+    /// Windows does not rename a file that another program has open, unless that program allows it. Then it stays as it
+    /// is until the next attempt, because a log that goes on is better than lines that are lost.
+    fn end(&mut self, name: &str, day: u64, tidy_up: &Sender<()>) {
+        match archive(&self.dir, name, day) {
+            Ok(()) => drop(tidy_up.send(())),
+            // Somebody deleted it.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => {
+                let path = self.dir.join(name);
+                self.note = Some(format!("Could not rename {}, so it stays for now: {e}", path.display()));
+            }
+        }
     }
 
     fn write(&mut self, day: u64, text: &str, max: u64, tidy_up: &Sender<()>) -> io::Result<()> {
@@ -374,21 +395,31 @@ impl Latest {
         if self.size != 0 && (day > self.day || full) {
             // Windows does not rename open files.
             self.file = None;
-            // If this fails, the file goes on and the next attempt is not with the next line.
+            // If it has to go on, the next attempt is not with the next line.
             self.size = 0;
             let ended = std::mem::replace(&mut self.day, day);
-            archive(&self.dir, LATEST, ended)?;
-            let _ = tidy_up.send(());
+            self.end(LATEST, ended, tidy_up);
         }
         self.day = self.day.max(day);
         let file = match &mut self.file {
             Some(file) => file,
             None => {
                 fs::create_dir_all(&self.dir)?;
-                self.file.insert(private(OpenOptions::new().create(true).append(true)).open(self.dir.join(LATEST))?)
+                let path = self.dir.join(LATEST);
+                let file = private(OpenOptions::new().create(true).append(true)).open(&path);
+                self.file.insert(file.map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?)
             }
         };
-        let done = file.write_all(text.as_bytes());
+        let mut done = Ok(());
+        if let Some(note) = self.note.take() {
+            let note = line(Level::WARN, "log", &note);
+            done = file.write_all(note.as_bytes());
+            match LOG.get() {
+                Some(log) => log.show(note),
+                None => drop(io::stderr().write_all(note.as_bytes())),
+            }
+        }
+        done = done.and_then(|()| file.write_all(text.as_bytes()));
         self.size += text.len() as u64;
         if done.is_err() {
             self.file = None;
@@ -686,6 +717,69 @@ mod tests {
         let names = [1, 2, 3].map(|n| format!("{day}-{n}.log.gz"));
         let expected = [(names[0].as_str(), "former\n"), (&names[1], "one\n"), (&names[2], "two\n"), (LATEST, "")];
         assert_eq!(pairs(&all), expected);
+    }
+
+    /// Keeps the logs in the folder from being renamed. They can still be written.
+    #[cfg(windows)]
+    fn hold(folder: &Folder) -> File {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_SHARE_READ and FILE_SHARE_WRITE, but not FILE_SHARE_DELETE.
+        OpenOptions::new().read(true).share_mode(3).open(folder.0.join(LATEST)).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn hold(folder: &Folder) -> impl Drop {
+        use std::os::unix::fs::PermissionsExt;
+        struct Held(PathBuf);
+        impl Drop for Held {
+            fn drop(&mut self) {
+                fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        fs::set_permissions(&folder.0, fs::Permissions::from_mode(0o500)).unwrap();
+        Held(folder.0.clone())
+    }
+
+    /// The lines without the notes that a file could not be renamed, and how many notes there were.
+    fn without_notes(text: &str) -> (String, usize) {
+        let (notes, lines): (Vec<_>, Vec<_>) = text.split_inclusive('\n').partition(|l| l.contains("Could not rename"));
+        (lines.concat(), notes.len())
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_renamed_goes_on() {
+        let folder = Folder::new();
+        files(&folder, false).write(TODAY, "before\n", None);
+        let held = hold(&folder);
+        if cfg!(unix) && File::create(folder.0.join("probe")).is_ok() {
+            return; // Nothing is forbidden to root.
+        }
+        let mut log = files(&folder, false);
+        log.max = 10;
+        for (day, text) in [(TODAY, "one\n"), (TODAY, "two\n"), (TODAY, "three\n"), (TODAY + 1, "four\n")] {
+            log.write(day, text, None);
+        }
+        let all = folder.all();
+        assert_eq!(folder.names(), [LATEST]);
+        // At the start, when it was full, and at midnight.
+        assert_eq!(without_notes(&all[0].1), ("before\none\ntwo\nthree\nfour\n".into(), 3));
+        drop(held);
+        log.write(TODAY + 2, "five\n", None);
+        let all = folder.all();
+        assert_eq!(folder.names(), ["2026-12-30-1.log", LATEST]);
+        assert_eq!(without_notes(&all[0].1).0, "before\none\ntwo\nthree\nfour\n");
+        assert_eq!(all[1].1, "five\n");
+    }
+
+    #[test]
+    fn a_deleted_file_begins_again() {
+        let folder = Folder::new();
+        let mut log = files(&folder, false);
+        log.write(TODAY, "one\n", None);
+        log.all.file = None;
+        fs::remove_file(folder.0.join(LATEST)).unwrap();
+        log.write(TODAY + 1, "two\n", None);
+        assert_eq!(pairs(&folder.all()), [(LATEST, "two\n")]);
     }
 
     #[test]

@@ -14,6 +14,8 @@ Everything the console shows is in `logs/` as well, together with what you type 
 
 Each start begins a new file, and so does each new day in UTC, which is the time in the log. Files that are done get compressed. `zcat` and `zgrep` read them without unpacking.
 
+On Windows, a program that has `latest.log` open can keep the server from renaming it. Then the server goes on writing into the same file, says so in the log, and tries again at the next occasion: when the file has grown by `max_file_mb` again, on the next day, or at the next start.
+
 The combined log has the lines of all Instances, so that you can follow a player from one to the next. Lines about an Instance have its address in brackets, and only those are in its own log. What you type into the console and what belongs to the whole server is only in the combined one.
 
 ## How much stays
