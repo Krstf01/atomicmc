@@ -207,6 +207,116 @@ class WorldsTest(layout.ServerTest):
         said = self.console("network reload", "Nothing changed")
         self.assertIn("world.toml", said)
 
+    def test_things_come_back_and_all_go_with_kill(self):
+        admin = self.begin()
+        here = {
+            "tnt": [f"summon tnt {x} -60 20 {{fuse:{5000 + 1000 * x},NoGravity:1b}}" for x in range(5)],
+            "pig": ["summon oak_boat 8 -60 20 {Passengers:[{id:pig,NoAI:1b}]}"],
+            "oak_boat": [],
+            "item": ['summon item 10 -60 20 {Item:{id:"minecraft:apple",count:3}}'],
+            "arrow": ["summon arrow 12 -60 20"],
+            "falling_block": ["summon falling_block 14 -50 20 {NoGravity:1b,Time:1}"],
+            "armor_stand": ["summon armor_stand 16 -60 20"],
+        }
+        self.command(admin, "gamemode creative", "gamemode.success")
+        for line in itertools.chain(*here.values()):
+            self.command(admin, line, "commands.summon.success")
+        counts = {f"minecraft:{kind}": max(1, len(lines)) for kind, lines in here.items()}
+
+        def shown(c):
+            kinds = [e["type"] for e in c.entities.values()]
+            return {k: kinds.count(k) for k in counts}
+
+        self.wait(admin, lambda c: shown(c) == counts, "Everything is there")
+        self.stop()
+        self.start()
+        admin = self.connect()
+        self.wait(admin, lambda c: shown(c) == counts, "Everything is there again")
+        for x in range(5):
+            # Each has its own fuse and not that of another one.
+            admin.clear_capture()
+            admin.send_command(f"execute positioned {x + .5} -60 20.5 run data get entity @e[type=tnt,sort=nearest,limit=1] fuse")
+            self.wait(admin, lambda c: any("commands.data.entity.query" in m for m in c.chat_log), "Fuse")
+            fuse = int("".join(ch for ch in admin.chat_log[-1].rsplit(" ", 1)[-1] if ch.isdigit()))
+            self.assertTrue(4000 + 1000 * x < fuse < 5000 + 1000 * x, admin.chat_log)
+        self.command(admin, "execute as @e[type=pig] on vehicle if entity @s[type=oak_boat]", "commands.execute.conditional.pass")
+        self.command(admin, "kill @e[type=!player]", "commands.kill.success.multiple")
+        self.wait(admin, lambda c: not any(shown(c)[k] for k in counts if k != "minecraft:item"), "Everything is gone")
+        self.command(admin, "execute if entity @e[type=!player,type=!item]", "commands.execute.conditional.fail")
+
+    def test_clients_see_what_is_there(self):
+        admin = self.begin(gameplay='gamemode = "creative"\n')
+        kinds = {"minecraft:tnt": 6, "minecraft:item": 2, "minecraft:falling_block": 1, "minecraft:oak_boat": 1, "minecraft:armor_stand": 1}
+        things = [f"summon tnt {x} -60 20 {{fuse:30000,NoGravity:1b,Tags:[t{x}]}}" for x in range(4)]
+        # These two have no NBT of their own.
+        things += [f"summon tnt {x} -60 20 {{fuse:30000}}" for x in (4, 6)]
+        things += ['summon item 8 -60 20 {Tags:[i],Item:{id:"minecraft:apple",count:3}}', 'summon item 12 -60 20 {Item:{id:"minecraft:stick",count:1}}']
+        things += ["summon falling_block 14 -50 20 {NoGravity:1b,Time:1}", "summon oak_boat 16 -60 20", "summon armor_stand 18 -60 20"]
+        for line in things:
+            self.command(admin, line, "commands.summon.success")
+
+        def seen(c):
+            return {k: sum(e["type"] == k for e in c.entities.values()) for k in kinds}
+
+        def all_there(c, what):
+            self.wait(c, lambda c: seen(c) == kinds, what)
+
+        def nothing_there(c, what):
+            self.wait(c, lambda c: not any(seen(c).values()), what)
+
+        def at(c, x, z):
+            return [e for e in c.entities.values() if abs(e["x"] - x) < .1 and abs(e["z"] - z) < .1]
+
+        all_there(admin, "Everything as it appears")
+        other = self.connect("Other")
+        all_there(other, "Everything for whoever joins")
+        for _ in range(2):
+            self.command(admin, "tp Other 400 -60 400", "commands.teleport.success")
+            nothing_there(other, "Nothing far away")
+            all_there(admin, "Still everything for the one who stayed")
+            self.command(admin, "tp Other 0 -60 0", "commands.teleport.success")
+            all_there(other, "Everything after coming back")
+        for _ in range(2):
+            self.command(admin, "execute in minecraft:the_nether run tp Other 0 100 0", "commands.teleport.success")
+            nothing_there(other, "Nothing in the Nether")
+            self.command(admin, "execute in minecraft:overworld run tp Other 0 -60 0", "commands.teleport.success")
+            all_there(other, "Everything after the Nether")
+        # What is changed from outside is told, whether it had NBT before or not.
+        self.command(admin, "tp @e[tag=t0] 0 -55 30", "commands.teleport.success")
+        self.command(admin, "execute positioned 4 -60 20 run tp @e[type=tnt,sort=nearest,limit=1] 4 -60 32", "commands.teleport.success")
+        self.command(admin, 'data merge entity @e[tag=t1,limit=1] {CustomName:"One"}', "commands.data.entity.modified")
+        self.command(admin, 'execute positioned 6 -60 20 run data merge entity @e[type=tnt,sort=nearest,limit=1] {Glowing:1b}', "commands.data.entity.modified")
+        self.command(admin, "execute positioned 8 -60 20 run data modify entity @e[tag=i,limit=1] Item.count set value 9", "commands.data.entity.modified")
+        for c in (admin, other):
+            self.wait(c, lambda c: at(c, .5, 30.5) and at(c, 4.5, 32.5), "Moved")
+            all_there(c, "Nothing got lost")
+        third = self.connect("Third")
+        all_there(third, "Everything for a third one")
+        third.drain(1)
+        for c in (admin, other):
+            c.drain(1)
+            # Whoever watched knows the same as who has just come, except for what burns down meanwhile.
+            for id, e in third.entities.items():
+                if e["type"] in kinds:
+                    mine = c.entities[id]
+                    self.assertTrue(all(abs(mine[k] - e[k]) < .01 for k in "xyz"), (mine, e))
+                    data = [{k: v for k, v in x["metadata"].items() if e["type"] != "minecraft:tnt" or int(k) != 8} for x in (mine, e)]
+                    self.assertEqual(data[0], data[1])
+        third.close()
+        self.clients.remove(third)
+        self.command(admin, "kill @e[tag=t2]", "commands.kill.success.single")
+        kinds["minecraft:tnt"] -= 1
+        for c in (admin, other):
+            all_there(c, "All but one")
+        self.command(admin, "execute as Other at @s run tp @e[tag=t3] 300 -60 300", "commands.teleport.success")
+        kinds["minecraft:tnt"] -= 1
+        for c in (admin, other):
+            all_there(c, "One went out of sight")
+        self.command(admin, "kill @e[type=!player]", "commands.kill.success.multiple")
+        for c in (admin, other):
+            c.drain(.5)
+            self.assertEqual({k: n for k, n in seen(c).items() if n and k != "minecraft:item"}, {})
+
     def test_damage_rules_are_those_of_the_world(self):
         admin = self.begin()
         self.make("world create farms flat", "farms")

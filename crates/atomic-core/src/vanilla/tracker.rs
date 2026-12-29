@@ -13,21 +13,63 @@ use crate::mob::Sent;
 use crate::mob_ai::ProjectileKind;
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
 use atomic_protocol::ids::play_cb;
+use atomic_protocol::items::ItemStack;
 use atomic_protocol::packets::*;
 use atomic_protocol::types::{build_packet, BlockPos, PacketWriter};
 use atomic_world::{ChunkPos, Dimension};
 use bytes::Bytes;
+use rustc_hash::FxHashMap;
+use std::cell::OnceCell;
 use std::sync::OnceLock;
 use uuid::Uuid;
 
 /// What clients know about an entity that has no state of its own for it.
 #[derive(Debug, Default)]
 pub struct Tracked {
-    sent: Sent,
     ticks: u32,
+    /// What the entity data below was made from.
+    look: Look,
+    /// Away from the rest, which is read every tick.
+    sent: Box<Sent>,
     /// Entity data as last sent.
     pub(super) data: Vec<(u8, Vec<u8>)>,
     alive: bool,
+}
+
+/// All that the entity data of the simplest entities is made from. Making it only to find that nothing is
+/// different takes far longer than comparing this.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Look {
+    /// The data has to be made to know.
+    #[default]
+    Unknown,
+    Item(ItemStack),
+    Orb(i32),
+    Tnt(u16),
+    Falling,
+}
+
+/// The list of the world an entity is in.
+#[derive(Debug, Clone, Copy)]
+enum List {
+    Items,
+    Orbs,
+    Tnt,
+    Falling,
+    Arrows,
+    Vehicles,
+    Generic,
+}
+
+/// Where an entity is, and how to find it while the lists stay as they are.
+struct Spot {
+    id: i32,
+    kind: u16,
+    list: List,
+    index: u32,
+    dim: Dimension,
+    pos: [f64; 3],
+    look: Look,
 }
 
 /// An entity as clients see it.
@@ -82,153 +124,36 @@ fn tracks_deltas(kind: u16) -> bool {
 }
 
 /// Every entity that is not a mob or player, in dimensions somebody is in.
-fn others(g: &TenantInner, only: Option<i32>) -> Vec<Seen> {
+fn spots(g: &TenantInner, only: Option<i32>) -> Vec<Spot> {
     let k = kinds();
     let watched = |d: Dimension| g.players.values().any(|p| p.dimension == d);
-    let want = |id: i32| only.is_none_or(|o| o == id);
-    // Name, flags and whatever else its NBT says
-    let rest = |kind: &str, id: i32, e: &mut Entries| e.0.extend(thing_data(kind, g.extras.get(&id).map(|b| &**b)));
-    let mut out = Vec::new();
-    let still = |pos: [f64; 3], vel: [f64; 3], on_ground: bool| Now { pos, vel, yaw: 0.0, pitch: 0.0, head: 0.0, on_ground };
-    let data = |f: &mut dyn FnMut(&mut Entries)| {
-        let mut w = Entries::default();
-        f(&mut w);
-        w.0
+    let want = |id: i32, d: Dimension| only.is_none_or(|o| o == id) && watched(d);
+    // What its NBT says is part of the data as well.
+    let look = |id: i32, l: Look| if g.extras.contains_key(&id) { Look::Unknown } else { l };
+    let mut out = Vec::with_capacity(if only.is_some() { 1 } else { g.dropped_items.len() + g.primed_tnts.len() });
+    let mut add = |list: List, index: usize, id: i32, kind: u16, dim: Dimension, pos: [f64; 3], look: Look| {
+        out.push(Spot { id, kind, list, index: index as u32, dim, pos, look });
     };
-    for e in g.dropped_items.iter().filter(|e| watched(e.dimension) && want(e.entity_id)) {
-        out.push(Seen {
-            id: e.entity_id,
-            uuid: e.uuid,
-            kind: k.item,
-            dim: e.dimension,
-            now: still([e.x, e.y, e.z], [e.vx, e.vy, e.vz], e.on_ground),
-            extra: 0,
-            data: data(&mut |w| {
-                rest("item", e.entity_id, w);
-                w.put(8, 7, |w| write_slot(w, e.item));
-            }),
-        });
+    for (i, e) in g.dropped_items.iter().enumerate().filter(|(_, e)| want(e.entity_id, e.dimension)) {
+        add(List::Items, i, e.entity_id, k.item, e.dimension, [e.x, e.y, e.z], look(e.entity_id, Look::Item(e.item)));
     }
-    for e in g.xp_orbs.iter().filter(|e| watched(e.dimension) && want(e.entity_id)) {
-        out.push(Seen {
-            id: e.entity_id,
-            uuid: e.uuid,
-            kind: k.orb,
-            dim: e.dimension,
-            now: still([e.x, e.y, e.z], [e.vx, e.vy, e.vz], e.on_ground),
-            extra: 0,
-            data: data(&mut |w| {
-                if e.value != 0 {
-                    w.put(8, 1, |w| w.write_varint(e.value));
-                }
-                rest("experience_orb", e.entity_id, w);
-            }),
-        });
+    for (i, e) in g.xp_orbs.iter().enumerate().filter(|(_, e)| want(e.entity_id, e.dimension)) {
+        add(List::Orbs, i, e.entity_id, k.orb, e.dimension, [e.x, e.y, e.z], look(e.entity_id, Look::Orb(e.value)));
     }
-    for e in g.primed_tnts.iter().filter(|e| watched(e.dimension) && want(e.entity_id)) {
-        out.push(Seen {
-            id: e.entity_id,
-            uuid: e.uuid,
-            kind: k.tnt,
-            dim: e.dimension,
-            now: still([e.x, e.y, e.z], [e.vx, e.vy, e.vz], e.on_ground),
-            extra: 0,
-            data: data(&mut |w| {
-                if e.fuse_ticks != 80 {
-                    w.put(8, 1, |w| w.write_varint(e.fuse_ticks as i32));
-                }
-                rest("tnt", e.entity_id, w);
-            }),
-        });
+    for (i, e) in g.primed_tnts.iter().enumerate().filter(|(_, e)| want(e.entity_id, e.dimension)) {
+        add(List::Tnt, i, e.entity_id, k.tnt, e.dimension, [e.x, e.y, e.z], look(e.entity_id, Look::Tnt(e.fuse_ticks)));
     }
-    for e in g.falling_blocks.iter().filter(|e| watched(e.dimension) && want(e.entity_id)) {
-        out.push(Seen {
-            id: e.entity_id,
-            uuid: e.uuid,
-            kind: k.falling,
-            dim: e.dimension,
-            now: still([e.x, e.y, e.z], [e.vx, e.vy, e.vz], e.on_ground),
-            extra: e.state as i32,
-            data: data(&mut |w| rest("falling_block", e.entity_id, w)),
-        });
+    for (i, e) in g.falling_blocks.iter().enumerate().filter(|(_, e)| want(e.entity_id, e.dimension)) {
+        add(List::Falling, i, e.entity_id, k.falling, e.dimension, [e.x, e.y, e.z], look(e.entity_id, Look::Falling));
     }
-    for e in g.arrows.iter().filter(|e| watched(e.dimension) && want(e.entity_id)) {
+    for (i, e) in g.arrows.iter().enumerate().filter(|(_, e)| want(e.entity_id, e.dimension)) {
         let kind = atomic_data::entity_id_by_name(e.type_name()).unwrap_or(0);
-        out.push(Seen {
-            id: e.entity_id,
-            uuid: e.uuid,
-            kind,
-            dim: e.dimension,
-            now: Now { pos: [e.x, e.y, e.z], vel: [e.vx, e.vy, e.vz], yaw: e.yaw, pitch: e.pitch, head: e.yaw, on_ground: false },
-            extra: e.shooter_id.max(0),
-            data: data(&mut |w| {
-                rest("", e.entity_id, w);
-                let mut put = |i: u8, kind: i32, f: &mut dyn FnMut(&mut PacketWriter)| w.put(i, kind, f);
-                let burning = e.fire || matches!(e.kind, ProjectileKind::Fireball { .. } | ProjectileKind::SmallFireball) && e.age_ticks > 1;
-                if burning {
-                    put(0, 0, &mut |w| w.write_u8(1));
-                }
-                if e.kind.is_arrow_like() {
-                    if e.crit || e.no_physics {
-                        put(8, 0, &mut |w| w.write_u8(e.crit as u8 | (e.no_physics as u8) << 1));
-                    }
-                    if let ProjectileKind::Arrow { pierce_left, .. } = e.kind {
-                        if pierce_left > 0 {
-                            put(9, 0, &mut |w| w.write_u8(pierce_left));
-                        }
-                    }
-                    if e.in_ground {
-                        put(10, 8, &mut |w| w.write_bool(true));
-                    }
-                    if let ProjectileKind::Trident { loyalty, .. } = e.kind {
-                        if loyalty > 0 {
-                            put(11, 0, &mut |w| w.write_u8(loyalty));
-                        }
-                        if e.item.enchant_bits != 0 && loyalty == 0 {
-                            put(12, 8, &mut |w| w.write_bool(true));
-                        }
-                    } else if let Some(c) = super::things::item_color(&e.item) {
-                        put(11, 1, &mut |w| w.write_varint(c));
-                    }
-                } else if let ProjectileKind::WitherSkull { blue } = e.kind {
-                    if blue {
-                        put(8, 8, &mut |w| w.write_bool(true));
-                    }
-                } else if !e.item.is_empty() {
-                    put(8, 7, &mut |w| write_slot(w, e.item));
-                }
-            }),
-        });
+        add(List::Arrows, i, e.entity_id, kind, e.dimension, [e.x, e.y, e.z], Look::Unknown);
     }
-    for e in g.vehicles.iter().filter(|e| watched(e.dimension) && want(e.entity_id)) {
-        out.push(Seen {
-            id: e.entity_id,
-            uuid: e.uuid,
-            kind: e.entity_type_id,
-            dim: e.dimension,
-            now: Now { pos: [e.x, e.y, e.z], vel: [e.vx, e.vy, e.vz], yaw: e.yaw, pitch: e.pitch, head: 0.0, on_ground: e.phys.on_ground },
-            extra: 0,
-            data: data(&mut |w| {
-                if e.phys.hurt_time > 0 {
-                    w.put(8, 1, |w| w.write_varint(e.phys.hurt_time));
-                }
-                if e.phys.hurt_side {
-                    w.put(9, 1, |w| w.write_varint(-1));
-                }
-                if e.phys.damage > 0.0 {
-                    w.put(10, 3, |w| w.write_f32(e.phys.damage));
-                }
-                for (k, on) in e.phys.paddles.iter().enumerate().filter(|p| *p.1) {
-                    w.put(11 + k as u8, 8, |w| w.write_bool(*on));
-                }
-                if e.phys.fuel > 0 {
-                    w.put(13, 8, |w| w.write_bool(true));
-                }
-                rest(VANILLA_ENTITY_TYPES[e.entity_type_id as usize].name, e.entity_id, w)
-            }),
-        });
+    for (i, e) in g.vehicles.iter().enumerate().filter(|(_, e)| want(e.entity_id, e.dimension)) {
+        add(List::Vehicles, i, e.entity_id, e.entity_type_id, e.dimension, [e.x, e.y, e.z], Look::Unknown);
     }
-    for e in g.generic_entities.iter().filter(|e| watched(e.dimension) && want(e.entity_id)) {
+    for (i, e) in g.generic_entities.iter().enumerate().filter(|(_, e)| want(e.entity_id, e.dimension)) {
         let t = &VANILLA_ENTITY_TYPES[e.entity_type_id as usize];
         if t.tracking_range == 0 {
             continue;
@@ -236,36 +161,168 @@ fn others(g: &TenantInner, only: Option<i32>) -> Vec<Seen> {
         // What hangs somewhere is told by its block.
         let hung = matches!(t.name, "item_frame" | "glow_item_frame" | "painting" | "leash_knot");
         let at = [e.x, e.y, e.z];
-        if let Some(h) = g.hooks.iter().find(|h| h.id == e.entity_id) {
-            out.push(Seen {
+        add(List::Generic, i, e.entity_id, e.entity_type_id, e.dimension, if hung { at.map(f64::floor) } else { at }, Look::Unknown);
+    }
+    out
+}
+
+/// All that clients see of the entity at a spot.
+fn seen_at(g: &TenantInner, spot: &Spot) -> Seen {
+    let i = spot.index as usize;
+    // Name, flags and whatever else its NBT says
+    let rest = |kind: &str, id: i32, e: &mut Entries| e.0.extend(thing_data(kind, g.extras.get(&id).map(|b| &**b)));
+    let data = |f: &mut dyn FnMut(&mut Entries)| {
+        let mut w = Entries::default();
+        f(&mut w);
+        w.0
+    };
+    let simple = |uuid: Uuid, vel: [f64; 3], on_ground: bool, extra: i32, data: Vec<(u8, Vec<u8>)>| {
+        let now = Now { pos: spot.pos, vel, yaw: 0.0, pitch: 0.0, head: 0.0, on_ground };
+        Seen { id: spot.id, uuid, kind: spot.kind, dim: spot.dim, now, extra, data }
+    };
+    match spot.list {
+        List::Items => {
+            let e = &g.dropped_items[i];
+            let data = data(&mut |w| {
+                rest("item", e.entity_id, w);
+                w.put(8, 7, |w| write_slot(w, e.item));
+            });
+            simple(e.uuid, [e.vx, e.vy, e.vz], e.on_ground, 0, data)
+        }
+        List::Orbs => {
+            let e = &g.xp_orbs[i];
+            let data = data(&mut |w| {
+                if e.value != 0 {
+                    w.put(8, 1, |w| w.write_varint(e.value));
+                }
+                rest("experience_orb", e.entity_id, w);
+            });
+            simple(e.uuid, [e.vx, e.vy, e.vz], e.on_ground, 0, data)
+        }
+        List::Tnt => {
+            let e = &g.primed_tnts[i];
+            let data = data(&mut |w| {
+                if e.fuse_ticks != 80 {
+                    w.put(8, 1, |w| w.write_varint(e.fuse_ticks as i32));
+                }
+                rest("tnt", e.entity_id, w);
+            });
+            simple(e.uuid, [e.vx, e.vy, e.vz], e.on_ground, 0, data)
+        }
+        List::Falling => {
+            let e = &g.falling_blocks[i];
+            simple(e.uuid, [e.vx, e.vy, e.vz], e.on_ground, e.state as i32, data(&mut |w| rest("falling_block", e.entity_id, w)))
+        }
+        List::Arrows => {
+            let e = &g.arrows[i];
+            Seen {
+                id: e.entity_id,
+                uuid: e.uuid,
+                kind: spot.kind,
+                dim: e.dimension,
+                now: Now { pos: [e.x, e.y, e.z], vel: [e.vx, e.vy, e.vz], yaw: e.yaw, pitch: e.pitch, head: e.yaw, on_ground: false },
+                extra: e.shooter_id.max(0),
+                data: data(&mut |w| {
+                    rest("", e.entity_id, w);
+                    let mut put = |i: u8, kind: i32, f: &mut dyn FnMut(&mut PacketWriter)| w.put(i, kind, f);
+                    let burning = e.fire || matches!(e.kind, ProjectileKind::Fireball { .. } | ProjectileKind::SmallFireball) && e.age_ticks > 1;
+                    if burning {
+                        put(0, 0, &mut |w| w.write_u8(1));
+                    }
+                    if e.kind.is_arrow_like() {
+                        if e.crit || e.no_physics {
+                            put(8, 0, &mut |w| w.write_u8(e.crit as u8 | (e.no_physics as u8) << 1));
+                        }
+                        if let ProjectileKind::Arrow { pierce_left, .. } = e.kind {
+                            if pierce_left > 0 {
+                                put(9, 0, &mut |w| w.write_u8(pierce_left));
+                            }
+                        }
+                        if e.in_ground {
+                            put(10, 8, &mut |w| w.write_bool(true));
+                        }
+                        if let ProjectileKind::Trident { loyalty, .. } = e.kind {
+                            if loyalty > 0 {
+                                put(11, 0, &mut |w| w.write_u8(loyalty));
+                            }
+                            if e.item.enchant_bits != 0 && loyalty == 0 {
+                                put(12, 8, &mut |w| w.write_bool(true));
+                            }
+                        } else if let Some(c) = super::things::item_color(&e.item) {
+                            put(11, 1, &mut |w| w.write_varint(c));
+                        }
+                    } else if let ProjectileKind::WitherSkull { blue } = e.kind {
+                        if blue {
+                            put(8, 8, &mut |w| w.write_bool(true));
+                        }
+                    } else if !e.item.is_empty() {
+                        put(8, 7, &mut |w| write_slot(w, e.item));
+                    }
+                }),
+            }
+        }
+        List::Vehicles => {
+            let e = &g.vehicles[i];
+            Seen {
                 id: e.entity_id,
                 uuid: e.uuid,
                 kind: e.entity_type_id,
                 dim: e.dimension,
-                now: Now { pos: at, vel: e.vel, yaw: e.yaw, pitch: e.pitch, head: 0.0, on_ground: false },
-                extra: h.owner,
+                now: Now { pos: [e.x, e.y, e.z], vel: [e.vx, e.vy, e.vz], yaw: e.yaw, pitch: e.pitch, head: 0.0, on_ground: e.phys.on_ground },
+                extra: 0,
                 data: data(&mut |w| {
-                    if let Some(t) = h.hooked {
-                        w.put(8, 1, |w| w.write_varint(t + 1));
+                    if e.phys.hurt_time > 0 {
+                        w.put(8, 1, |w| w.write_varint(e.phys.hurt_time));
                     }
-                    if h.biting {
-                        w.put(9, 8, |w| w.write_bool(true));
+                    if e.phys.hurt_side {
+                        w.put(9, 1, |w| w.write_varint(-1));
                     }
+                    if e.phys.damage > 0.0 {
+                        w.put(10, 3, |w| w.write_f32(e.phys.damage));
+                    }
+                    for (k, on) in e.phys.paddles.iter().enumerate().filter(|p| *p.1) {
+                        w.put(11 + k as u8, 8, |w| w.write_bool(*on));
+                    }
+                    if e.phys.fuel > 0 {
+                        w.put(13, 8, |w| w.write_bool(true));
+                    }
+                    rest(VANILLA_ENTITY_TYPES[e.entity_type_id as usize].name, e.entity_id, w)
                 }),
-            });
-            continue;
+            }
         }
-        out.push(Seen {
-            id: e.entity_id,
-            uuid: e.uuid,
-            kind: e.entity_type_id,
-            dim: e.dimension,
-            now: Now { pos: if hung { at.map(f64::floor) } else { at }, vel: e.vel, yaw: e.yaw, pitch: e.pitch, head: 0.0, on_ground: false },
-            extra: super::things::hang_data(t.name, e.nbt.as_deref()),
-            data: thing_data(t.name, e.nbt.as_deref()),
-        });
+        List::Generic => {
+            let e = &g.generic_entities[i];
+            let t = &VANILLA_ENTITY_TYPES[e.entity_type_id as usize];
+            let at = [e.x, e.y, e.z];
+            if let Some(h) = g.hooks.iter().find(|h| h.id == e.entity_id) {
+                return Seen {
+                    id: e.entity_id,
+                    uuid: e.uuid,
+                    kind: e.entity_type_id,
+                    dim: e.dimension,
+                    now: Now { pos: at, vel: e.vel, yaw: e.yaw, pitch: e.pitch, head: 0.0, on_ground: false },
+                    extra: h.owner,
+                    data: data(&mut |w| {
+                        if let Some(t) = h.hooked {
+                            w.put(8, 1, |w| w.write_varint(t + 1));
+                        }
+                        if h.biting {
+                            w.put(9, 8, |w| w.write_bool(true));
+                        }
+                    }),
+                };
+            }
+            Seen {
+                id: e.entity_id,
+                uuid: e.uuid,
+                kind: e.entity_type_id,
+                dim: e.dimension,
+                now: Now { pos: spot.pos, vel: e.vel, yaw: e.yaw, pitch: e.pitch, head: 0.0, on_ground: false },
+                extra: super::things::hang_data(t.name, e.nbt.as_deref()),
+                data: thing_data(t.name, e.nbt.as_deref()),
+            }
+        }
     }
-    out
 }
 
 /// Entries that are new or different, and those that are back to what clients assume.
@@ -299,9 +356,42 @@ fn data_packet(id: i32, data: &[(u8, Vec<u8>)], comp: Option<usize>) -> Bytes {
 
 /// `TrackedEntity.updatePlayer`: whether an entity of this type at `pos` reaches a client.
 fn reaches(p: &ConnectedPlayer, kind: u16, pos: [f64; 3]) -> bool {
+    in_range(p, kind, pos) && has_chunk(p, ChunkPos::from_block(pos[0].floor() as i32, pos[2].floor() as i32))
+}
+
+fn in_range(p: &ConnectedPlayer, kind: u16, pos: [f64; 3]) -> bool {
     let range = (VANILLA_ENTITY_TYPES[kind as usize].tracking_range * 16).min(p.view_distance * 16) as f64;
     let (dx, dz) = (p.x - pos[0], p.z - pos[2]);
-    dx * dx + dz * dz <= range * range && has_chunk(p, ChunkPos::from_block(pos[0].floor() as i32, pos[2].floor() as i32))
+    dx * dx + dz * dz <= range * range
+}
+
+/// [`reaches`] for many entities: they share few chunks, so each chunk is only looked up once.
+struct Reach<'a> {
+    p: &'a ConnectedPlayer,
+    from: [i32; 2],
+    side: i32,
+    /// `None` where nobody looked yet
+    chunks: Vec<Option<bool>>,
+}
+
+impl<'a> Reach<'a> {
+    fn new(p: &'a ConnectedPlayer) -> Self {
+        let r = p.view_distance as i32 + 1;
+        let from = [p.x, p.z].map(|v| (v.floor() as i32 >> 4) - r);
+        Reach { p, from, side: 2 * r + 1, chunks: vec![None; ((2 * r + 1) * (2 * r + 1)) as usize] }
+    }
+
+    fn has(&mut self, kind: u16, pos: [f64; 3]) -> bool {
+        if !in_range(self.p, kind, pos) {
+            return false;
+        }
+        let c = ChunkPos::from_block(pos[0].floor() as i32, pos[2].floor() as i32);
+        let (x, z) = (c.x - self.from[0], c.z - self.from[1]);
+        if !(0..self.side).contains(&x) || !(0..self.side).contains(&z) {
+            return has_chunk(self.p, c);
+        }
+        *self.chunks[(x * self.side + z) as usize].get_or_insert_with(|| has_chunk(self.p, c))
+    }
 }
 
 impl ConnectedPlayer {
@@ -349,20 +439,26 @@ impl TenantRuntime {
     /// `ChunkMap.tick`: movement of the other entities, then who sees what.
     pub(crate) fn track_entities(&self, g: &mut TenantInner) {
         let comp = self.compression();
-        let seen = others(g, None);
-        if !seen.is_empty() || !g.tracked.is_empty() {
+        let spots = spots(g, None);
+        if !spots.is_empty() || !g.tracked.is_empty() {
             let mut tracked = std::mem::take(&mut g.tracked);
-            tracked.values_mut().for_each(|t| t.alive = false);
-            for e in &seen {
-                let t = tracked.entry(e.id).or_default();
+            for spot in &spots {
+                let t = tracked.entry(spot.id).or_default();
                 t.alive = true;
-                let kind = &VANILLA_ENTITY_TYPES[e.kind as usize];
+                let kind = &VANILLA_ENTITY_TYPES[spot.kind as usize];
+                let due = t.ticks % kind.update_interval.max(1) as u32 == 0;
+                if !due && spot.look != Look::Unknown && spot.look == t.look {
+                    t.ticks = t.ticks.wrapping_add(1).max(1);
+                    continue;
+                }
+                let e = seen_at(g, spot);
+                t.look = spot.look;
                 if t.ticks == 0 {
                     t.sent.rest_at(&e.now);
                 } else {
                     let dirty = t.data != e.data;
                     let impulse = std::mem::take(&mut t.sent.impulse);
-                    if t.ticks % kind.update_interval.max(1) as u32 == 0 || dirty || impulse {
+                    if due || dirty || impulse {
                         let mut pkts = Vec::new();
                         if impulse || tracks_deltas(e.kind) {
                             let d: f64 = (0..3).map(|i| (e.now.vel[i] - t.sent.vel[i]).powi(2)).sum();
@@ -382,27 +478,32 @@ impl TenantRuntime {
                     }
                 }
                 if t.data != e.data {
-                    t.data.clone_from(&e.data);
+                    t.data = e.data;
                 }
                 t.ticks = t.ticks.wrapping_add(1).max(1);
             }
-            tracked.retain(|_, t| t.alive);
+            tracked.retain(|_, t| std::mem::take(&mut t.alive));
             g.tracked = tracked;
         }
+        let mobs: Vec<_> = g.mobs.iter().map(|m| (m.entity_id, m.entity_type_id, m.dimension, [m.x, m.y, m.z])).collect();
         let ids: Vec<i32> = g.players.keys().copied().collect();
+        // Whoever joins can see hundreds of thousands at once, so nothing is searched for each of them.
+        let known = OnceCell::new();
+        let find = |id: i32| known.get_or_init(|| spots.iter().map(|e| (e.id, e)).collect::<FxHashMap<i32, &Spot>>()).get(&id).copied();
         for eid in ids {
-            self.update_tracked(g, eid, &seen);
+            self.update_tracked(g, eid, &spots, &mobs, &find);
         }
     }
 
-    fn update_tracked(&self, g: &mut TenantInner, eid: i32, seen: &[Seen]) {
+    fn update_tracked<'a>(&self, g: &mut TenantInner, eid: i32, spots: &'a [Spot], mobs: &[(i32, u16, Dimension, [f64; 3])], find: &impl Fn(i32) -> Option<&'a Spot>) {
         let comp = self.compression();
         let p = &g.players[&eid];
         let dim = p.dimension;
         let mut now: Vec<i32> = Vec::with_capacity(p.tracked.len() + 4);
         if p.vitals.death_time < 20 {
-            now.extend(seen.iter().filter(|e| e.dim == dim && reaches(p, e.kind, e.now.pos)).map(|e| e.id));
-            now.extend(g.mobs.iter().filter(|m| m.dimension == dim && reaches(p, m.entity_type_id, [m.x, m.y, m.z])).map(|m| m.entity_id));
+            let mut reach = Reach::new(p);
+            now.extend(spots.iter().filter(|e| e.dim == dim && reach.has(e.kind, e.pos)).map(|e| e.id));
+            now.extend(mobs.iter().filter(|m| m.2 == dim && reach.has(m.1, m.3)).map(|m| m.0));
             now.extend(g.dying.iter().filter(|d| d.dim == dim && p.tracks(d.id)).map(|d| d.id));
             let player = atomic_protocol::PLAYER_ENTITY_TYPE_ID as u16;
             let near = |o: &&ConnectedPlayer| o.entity_id != eid && o.dimension == dim && p.sees(o) && reaches(p, player, [o.x, o.y, o.z]);
@@ -427,7 +528,8 @@ impl TenantRuntime {
         let p = &g.players[&eid];
         let new: Vec<i32> = now.iter().filter(|id| !p.tracks(**id)).copied().collect();
         for id in new {
-            self.pair(g, eid, id, seen);
+            let seen = find(id).map(|s| seen_at(g, s));
+            self.pair(g, eid, id, seen.as_ref());
         }
         if let Some(p) = g.players.get_mut(&eid) {
             p.tracked = now;
@@ -436,14 +538,14 @@ impl TenantRuntime {
 
     /// `ChunkMap.addEntity`: a new entity is shown at once.
     pub(crate) fn track_now(&self, g: &mut TenantInner, id: i32) {
-        let seen = others(g, Some(id));
-        if let Some(e) = seen.first() {
-            let mut t = Tracked { ticks: 1, data: e.data.clone(), alive: true, ..Default::default() };
+        let seen = spots(g, Some(id)).first().map(|s| seen_at(g, s));
+        if let Some(e) = &seen {
+            let mut t = Tracked { ticks: 1, data: e.data.clone(), ..Default::default() };
             t.sent.rest_at(&e.now);
             g.tracked.insert(id, t);
         }
         let mob = g.mobs.iter().find(|m| m.entity_id == id).map(|m| (m.dimension, m.entity_type_id, [m.x, m.y, m.z]));
-        let Some((dim, kind, at)) = mob.or_else(|| seen.first().map(|e| (e.dim, e.kind, e.now.pos))) else { return };
+        let Some((dim, kind, at)) = mob.or_else(|| seen.as_ref().map(|e| (e.dim, e.kind, e.now.pos))) else { return };
         let who: Vec<i32> = g
             .players
             .values()
@@ -457,7 +559,7 @@ impl TenantRuntime {
                     let _ = p.tx.try_send(crate::mob::meta::encode_equipment(id, &l, self.compression()));
                 }
             }
-            self.pair(g, eid, id, &seen);
+            self.pair(g, eid, id, seen.as_ref());
             if let Some(p) = g.players.get_mut(&eid) {
                 let k = p.tracked.partition_point(|x| *x < id);
                 p.tracked.insert(k, id);
@@ -487,14 +589,18 @@ impl TenantRuntime {
     }
 
     /// `ServerEntity.addPairing`: everything a client needs to show an entity.
-    fn pair(&self, g: &mut TenantInner, eid: i32, id: i32, seen: &[Seen]) {
-        self.show_bar(g, eid, id);
+    fn pair(&self, g: &mut TenantInner, eid: i32, id: i32, seen: Option<&Seen>) {
+        // Only mobs have a bar or ride, and asking goes through all of them.
+        let thing = seen.is_some();
+        if !thing {
+            self.show_bar(g, eid, id);
+        }
         let comp = self.compression();
         let Some(p) = g.players.get(&eid) else { return };
         let send = |b: Bytes| {
             let _ = p.tx.try_send(b);
         };
-        if let Some(e) = seen.iter().find(|e| e.id == id) {
+        if let Some(e) = seen {
             let t = &g.tracked[&id];
             let (a, v) = (t.sent.pos, t.sent.vel);
             send(encode_spawn_entity_with_data(
@@ -512,7 +618,7 @@ impl TenantRuntime {
             send(self.link_packet(id, h));
         }
         // sendPairingData: who sits on it and what it sits on
-        for v in [Some(id), g.vehicle_of(id)].into_iter().flatten() {
+        for v in [Some(id), if thing { None } else { g.vehicle_of(id) }].into_iter().flatten() {
             let l = g.riding.passengers(v);
             if !l.is_empty() {
                 send(encode_set_passengers(v, l, comp));

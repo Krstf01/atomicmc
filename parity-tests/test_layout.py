@@ -1,9 +1,11 @@
 """AtomicMC-specific acceptance test. Does not read or write Paper goldens."""
 
+import gzip
 import itertools
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import struct
 import subprocess
@@ -469,6 +471,89 @@ class LayoutTest(ServerTest):
         self.console("network reload", "spawn_protection 16 → 3")
         self.assertEqual([digs(guest, x) for x in (3, 4)], [False, True])
 
+    def test_the_log_has_what_players_run_and_say(self):
+        self.install_network(survival="", lobby="log_commands = false\nlog_chat = false\n")
+        self.start()
+        log = self.root / "logs/latest.log"
+
+        def logged(line):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if any(l.endswith(line) for l in log.read_text(encoding="utf-8").splitlines()):
+                    return
+                time.sleep(0.02)
+            self.fail(f"{line!r} is not in the log")
+
+        player = self.connect("Player")
+        player.send_chat("Hello there")
+        logged("[survival/main] <Player> Hello there")
+        # Whether it works or not, and never as more than one line.
+        player.send_command("gamemode creative")
+        logged("[survival/main] Player issued server command: /gamemode creative")
+        player.send_command("msg Player one\ntwo")
+        logged("[survival/main] Player issued server command: /msg Player one\\ntwo")
+
+        self.switch(player, "instance lobby", "lobby/main")
+        player.send_command("seed quiet")
+        player.send_chat("Quiet words")
+        self.wait(player, lambda c: any("Quiet words" in m for m in c.chat_log), "The chat in the lobby")
+        config = self.root / "services/lobby/instances/main/instance.toml"
+        config.write_text(config.read_text(encoding="utf-8").replace("log_commands = false", "log_commands = true"), encoding="utf-8")
+        self.console("network reload", "log_commands off → on")
+        player.send_chat("Quiet again")
+        player.send_command("seed loud")
+        logged("[lobby/main] Player issued server command: /seed loud")
+        text = log.read_text(encoding="utf-8")
+        for quiet in ("seed quiet", "Quiet words", "Quiet again"):
+            self.assertNotIn(quiet, text)
+
+    def test_the_log_is_split_and_complete(self):
+        self.install_network(survival="", lobby="")
+        logs = self.root / "logs"
+        logs.mkdir()
+        (logs / "atomic-server.log").write_text("From before\n", encoding="utf-8")
+
+        def lines(path):
+            return (logs / path).read_text(encoding="utf-8").splitlines()
+
+        self.start()
+        self.console("list", "Nobody is online")
+        self.console("bogus", "Unknown console command: bogus")
+        player = self.connect("Player")
+        self.switch(player, "instance lobby", "lobby/main")
+        self.leave(player)
+        self.wait_until_asleep()
+        self.stop()
+        said = lines("latest.log")
+        # What was typed and answered, and everything up to the end.
+        for line in ("console: > list", "console: Nobody is online", "console: > bogus",
+                     "console: Unknown console command: bogus. Try help", "console: > stop", "console: Saved the game",
+                     "[survival/main] Player joined the game", "[survival/main] Player left the game",
+                     "[lobby/main] Player joined the game", "[lobby/main] Player left the game"):
+            self.assertEqual(sum(l.endswith(line) for l in said), 1, line)
+        console = (self.root / "test-console.log").read_text(encoding="utf-8")
+        self.assertIn("[survival/main] Player joined the game\n", console)
+        self.assertIn("[lobby/main] Player left the game\n", console)
+        for name in ("survival/main", "lobby/main"):
+            self.assertEqual(lines(f"instances/{name}/latest.log"), [l for l in said if f": [{name}] " in l])
+        if os.name != "nt":
+            self.assertEqual((logs / "latest.log").stat().st_mode & 0o777, 0o600)
+
+        # The next start begins new files.
+        self.start()
+        self.console("list", "Nobody is online")
+        deadline = time.monotonic() + 5
+        while len(old := sorted(logs.glob("*-*-*-*.log.gz"))) < 2 and time.monotonic() < deadline:
+            time.sleep(0.05)
+        old = [gzip.decompress(path.read_bytes()).decode().splitlines() for path in old]
+        self.assertEqual(old, [["From before"], said])
+        self.stop()
+
+        # Whatever ends the server is in there as well.
+        with socket.create_server((HOST, PORT)):
+            self.run_cli("--bind", f"{HOST}:{PORT}", "--metrics-bind", f"{HOST}:{METRICS}", success=False)
+        self.assertTrue(any("ERROR panic: " in l for l in lines("latest.log")))
+
     def test_the_network_has_a_message_of_its_own(self):
         self.install_network(survival='motd = "Entry"\n', lobby="")
         self.start()
@@ -521,6 +606,26 @@ class LayoutTest(ServerTest):
         self.command(self.connect(), "execute if block 1 100 1 diamond_block", "commands.execute.conditional.pass")
         self.console("save-all", "region files)")
         self.assertIn("r.0.0.mca", [f.name for f in self.root.rglob("*.mca")])
+
+    @unittest.skipIf(os.name == "nt", "Windows ends processes without a signal")
+    def test_signals_to_stop_save_like_stop(self):
+        (self.root / "server.toml").write_text('[gameplay]\nlevel_type = "flat"\n', encoding="utf-8")
+        self.start()
+        self.console(f"rank grant {ADMIN} admin", "admin")
+        # `systemctl stop` and `docker stop`, a terminal that closes, and Ctrl+C.
+        for x, sent in enumerate((signal.SIGTERM, signal.SIGHUP, signal.SIGINT)):
+            if x:
+                self.start()
+            player = self.connect()
+            if x:
+                self.command(player, f"execute if block {x - 1} 100 1 diamond_block", "commands.execute.conditional.pass")
+            self.command(player, f"setblock {x} 100 1 diamond_block", "commands.setblock.success")
+            self.server.send_signal(sent)
+            self.assertEqual(self.server.wait(timeout=20), 0, sent)
+            self.assertIn("Shutdown complete", (self.root / "test-console.log").read_text(encoding="utf-8"))
+            self.stop()
+        self.start()
+        self.command(self.connect(), "execute if block 2 100 1 diamond_block", "commands.execute.conditional.pass")
 
     def test_reloads_while_players_hop(self):
         """Instances come, go and get other names while players move between them. Nothing hangs, and nothing is lost."""
@@ -590,7 +695,9 @@ class LayoutTest(ServerTest):
         self.wait_until_asleep()
         self.assertFalse((self.root / "state/removed").exists())
         log = (self.root / "test-console.log").read_text(encoding="utf-8")
-        self.assertNotIn("ERROR", log)
+        # Who hops to an Instance after its folder has moved and before the reload is told so, and that is right.
+        errors = [line for line in log.splitlines() if "ERROR" in line and "is gone, so its Instance stays asleep" not in line]
+        self.assertEqual(errors, [])
         self.assertNotIn("panicked", log)
 
     def test_saves_are_complete_when_a_world_wakes(self):
@@ -666,7 +773,7 @@ class LayoutTest(ServerTest):
         self.assertFalse((self.root / "services").exists())
         for folder in ("plugins", "scripts", "worlds/survival", "state", "logs"):
             self.assertTrue((self.root / folder).is_dir())
-        self.assertIn("ready", (self.root / "logs/atomic-server.log").read_text(encoding="utf-8"))
+        self.assertIn("ready", (self.root / "logs/latest.log").read_text(encoding="utf-8"))
         self.assertIn("Stop the server", self.run_cli("upgrade", success=False))
         self.stop()
 

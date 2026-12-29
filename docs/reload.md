@@ -27,7 +27,7 @@ If you only work on a plugin, `plugins reload` is enough. See [Running plugins](
 | Change | While the server runs? |
 | --- | --- |
 | `motd`, `max_players`, `difficulty`, `whitelist`, `pvp`, `spawn_monsters`, `spawn_animals`, `allow_nether`, `spawn_protection`, `view_distance`, `gamemode` | Yes, at once. `gamemode` is for players who join for the first time |
-| `chat_format`, `tab_format_top`, `tab_format_bottom`, `spawn`, `always_spawn_on_join` | Yes, at once |
+| `chat_format`, `tab_format_top`, `tab_format_bottom`, `spawn`, `always_spawn_on_join`, `log_commands`, `log_chat` | Yes, at once |
 | [Worlds](worlds.md) and their `world.toml` | Yes. A folder that is new opens, and one that is gone closes. After another `type` or `seed`, players leave the World and new chunks are different |
 | `hardcore` | Yes. Players see the other hearts when they join again |
 | `entry_service`, `routing`, `private` | Yes, for the next time somebody joins or goes somewhere |
@@ -35,7 +35,7 @@ If you only work on a plugin, `plugins reload` is enough. See [Running plugins](
 | A new Service or Instance | Yes. It appears in `/instance` and starts when the first player comes |
 | A removed Service or Instance | Yes. Its players go to the entry Service first |
 | A renamed folder | Yes, even with players in it |
-| `bind`, `metrics_bind`, `online_mode` | No. They need a restart, and the command says so |
+| `bind`, `metrics_bind`, `online_mode`, [`logs`](logs.md) | No. They need a restart, and the command says so |
 | `seed`, `level_type` | Only for a world that does not exist yet |
 | `server.toml` into `network.toml` | No. [Stop the server and upgrade it](../server_architecture.md#running-phase-1) |
 

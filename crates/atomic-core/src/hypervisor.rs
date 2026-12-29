@@ -331,13 +331,13 @@ impl Hypervisor {
     }
 
     /// Save what commands changed. In a managed layout the configuration file has some of it.
-    fn keep_access(&self, tenant: &TenantRuntime, settings: &TenantSettings, access: &panel::AccessLists, gamemode: u8) {
+    pub(crate) fn keep_access(&self, tenant: &TenantRuntime, settings: &TenantSettings, access: &panel::AccessLists, gamemode: u8) {
         let (data_dir, host) = (tenant.data_dir(), &tenant.host);
         let _ = panel::save_settings(&data_dir, host, settings);
         if let Some(home) = &tenant.home {
             home.layout.keep_command_settings(&home.instance(), crate::layout::CommandSettings::of(settings, gamemode));
         }
-        let _ = panel::save_access_lists(&data_dir, host, access);
+        let _ = panel::save_ops_and_bans(&data_dir, host, access);
     }
 
     /// The Instance behind an address, for somebody who may go to those that are open to them.
@@ -753,7 +753,7 @@ impl Hypervisor {
             let root = panel::tenant_root_dir(&t.data_dir(), &t.host);
             match t.export_anvil(&root) {
                 Ok(n) => files += n,
-                Err(e) => tracing::warn!("anvil export failed for {}: {e}", t.host),
+                Err(e) => tracing::warn!(instance = t.whereabouts(), "anvil export failed: {e}"),
             }
         }
         files

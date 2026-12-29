@@ -147,12 +147,24 @@ pub struct AccessLists {
     pub banned_ips: Vec<BanEntry>,
 }
 
+/// Without a file, nobody is on the list.
+pub fn read_whitelist(data_dir: &Path, host: &str) -> std::io::Result<Vec<WhitelistEntry>> {
+    match fs::read_to_string(tenant_root_dir(data_dir, host).join("whitelist.json")) {
+        Ok(text) => Ok(serde_json::from_str(&text)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+pub fn save_whitelist(data_dir: &Path, host: &str, whitelist: &[WhitelistEntry]) -> std::io::Result<()> {
+    let root = tenant_root_dir(data_dir, host);
+    fs::create_dir_all(&root)?;
+    fs::write(root.join("whitelist.json"), serde_json::to_string_pretty(whitelist)?)
+}
+
 pub fn load_access_lists(data_dir: &Path, host: &str) -> AccessLists {
     let root = tenant_root_dir(data_dir, host);
-    let whitelist: Vec<WhitelistEntry> = fs::read_to_string(root.join("whitelist.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let whitelist = read_whitelist(data_dir, host).unwrap_or_default();
     let ops: Vec<OpEntry> = fs::read_to_string(root.join("ops.json"))
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -166,12 +178,14 @@ pub fn load_access_lists(data_dir: &Path, host: &str) -> AccessLists {
 }
 
 pub fn save_access_lists(data_dir: &Path, host: &str, lists: &AccessLists) -> std::io::Result<()> {
+    save_whitelist(data_dir, host, &lists.whitelist)?;
+    save_ops_and_bans(data_dir, host, lists)
+}
+
+/// All but the whitelist, which is saved when it changes: somebody may be editing it for `/whitelist reload`.
+pub fn save_ops_and_bans(data_dir: &Path, host: &str, lists: &AccessLists) -> std::io::Result<()> {
     let root = tenant_root_dir(data_dir, host);
     fs::create_dir_all(&root)?;
-    fs::write(
-        root.join("whitelist.json"),
-        serde_json::to_string_pretty(&lists.whitelist).unwrap_or_else(|_| "[]".into()),
-    )?;
     fs::write(
         root.join("ops.json"),
         serde_json::to_string_pretty(&lists.ops).unwrap_or_else(|_| "[]".into()),

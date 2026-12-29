@@ -5,6 +5,7 @@ use atomic_protocol::items::ItemStack;
 use atomic_protocol::packets::*;
 use atomic_protocol::text::Text;
 use atomic_world::Dimension;
+use rustc_hash::FxHashSet;
 
 use super::args::{parse_vec3, Source};
 use super::commands::syntax_error;
@@ -267,6 +268,24 @@ impl TenantRuntime {
         }
     }
 
+    /// The same for many: every list is only gone through once.
+    pub(crate) fn discard_entities_locked<'a>(&self, g: &mut TenantInner, all: impl Iterator<Item = &'a EntityView>) {
+        let (one_by_one, all): (Vec<_>, Vec<_>) =
+            all.partition(|e| matches!(e.kind, EntityKind::Generic | EntityKind::Player | EntityKind::Mob));
+        let gone: FxHashSet<i32> = all.iter().map(|e| e.eid).collect();
+        if !gone.is_empty() {
+            g.vehicles.retain(|v| !gone.contains(&v.entity_id));
+            g.dropped_items.retain(|v| !gone.contains(&v.entity_id));
+            g.primed_tnts.retain(|v| !gone.contains(&v.entity_id));
+            g.arrows.retain(|v| !gone.contains(&v.entity_id));
+            g.xp_orbs.retain(|v| !gone.contains(&v.entity_id));
+            g.falling_blocks.retain(|v| !gone.contains(&v.entity_id));
+        }
+        for e in one_by_one {
+            self.discard_entity_locked(g, e);
+        }
+    }
+
     /// Returns `true` if handled.
     pub fn vanilla_entity_command(
         &self,
@@ -444,9 +463,10 @@ impl TenantRuntime {
                         self.kill_mob_locked(g, idx, None, seed);
                     }
                 }
-                _ => self.discard_entity_locked(g, t),
+                _ => {}
             }
         }
+        self.discard_entities_locked(g, targets.iter().filter(|t| !matches!(t.kind, EntityKind::Player | EntityKind::Mob)));
         g.result = Some(n as i32);
         let msg = if n == 1 {
             Text::tr("commands.kill.success.single", vec![single_name])

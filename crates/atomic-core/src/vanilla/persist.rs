@@ -39,7 +39,8 @@ pub fn restore_entities(rt: &TenantRuntime, g: &mut TenantInner, saved: &[String
             Some(Tag::IntArray(a)) if a.len() == 4 => Uuid::from_u128(a.iter().fold(0u128, |u, v| u << 32 | *v as u32 as u128)),
             _ => Uuid::new_v4(),
         };
-        rt.load_entity(g, id.trim_start_matches("minecraft:"), uuid, dim, pos, &c);
+        // Nobody is there to see them yet, and looking who does takes longer with each of them.
+        rt.load_entity_quietly(g, id.trim_start_matches("minecraft:"), uuid, dim, pos, &c);
     }
 }
 

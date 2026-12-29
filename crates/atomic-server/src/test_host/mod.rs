@@ -365,6 +365,11 @@ impl Server {
             }
             Do::Leave { player } => {
                 drop(self.clients.remove(&player).ok_or_else(|| format!("{player} has not joined"))?);
+                // The connection ends on a thread of its own, which may be slower than any number of ticks.
+                let until = Instant::now() + Duration::from_secs(5);
+                while self.find(&player).is_some() && Instant::now() < until {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 self.tick(1);
                 Ok(Value::Null)
             }
@@ -490,7 +495,7 @@ pub fn run() -> crate::layout::Result<()> {
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "atomic_core=info".into()))
         .with_writer(std::io::stderr)
         .with_ansi(false)
-        .without_time()
+        .event_format(crate::log::Lines { time: false })
         .init();
     let mut server = None;
     let mut out = std::io::stdout();

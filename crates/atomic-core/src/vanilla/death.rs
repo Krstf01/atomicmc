@@ -191,6 +191,7 @@ impl TenantRuntime {
             screen.write_nbt(w);
         }));
         let name = p.username.clone();
+        tracing::info!(instance = self.whereabouts(), "{}", msg.to_plain());
         g.push_log("INFO", msg.to_plain());
         if !shown {
             return;
