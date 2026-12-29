@@ -140,6 +140,7 @@ jobs:
         run: |
           chmod +x dist/*
           PARITY_ATOMIC_BIN=$(echo dist/*) python -W ignore parity-tests/test_layout.py
+          PARITY_ATOMIC_BIN=$(echo dist/*) python -W ignore parity-tests/test_worlds.py
       - name: Play with the reference plugins and check the SDK documentation
         run: |
           rustup default stable

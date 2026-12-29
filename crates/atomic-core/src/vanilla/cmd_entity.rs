@@ -49,7 +49,7 @@ impl TenantRuntime {
                 eye_height: 1.62f32 as f64,
                 eyes: false,
             },
-            None => Source { entity: None, dim: Dimension::Overworld, pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0), eye_height: 0.0, eyes: false },
+            None => Source { entity: None, dim: Dimension::OVERWORLD, pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0), eye_height: 0.0, eyes: false },
         }
     }
 
@@ -483,7 +483,7 @@ impl TenantRuntime {
             if Some(t.eid) == src.entity {
                 self.cmd_success(g, src_eid, Text::tr("commands.gamemode.success.self", vec![mode_text.clone()]), true);
             } else {
-                if g.gamerules.get_bool(super::gamerules::rule::SEND_COMMAND_FEEDBACK) {
+                if g.rules(src.dim).get_bool(super::gamerules::rule::SEND_COMMAND_FEEDBACK) {
                     if let Some(p) = g.players.get(&t.eid) {
                         let _ = p.tx.try_send(encode_system_chat_text(
                             &Text::tr("gameMode.changed", vec![mode_text.clone()]),

@@ -482,14 +482,14 @@ impl Cx<'_> {
         self.dist2(e.pos())
     }
     pub fn difficulty(&self) -> u8 {
-        self.g.settings.difficulty
+        self.g.difficulty(self.dim)
     }
     pub fn mob_griefing(&self) -> bool {
-        self.g.gamerules.get_bool(crate::vanilla::gamerules::rule::MOB_GRIEFING)
+        self.g.rules(self.dim).get_bool(crate::vanilla::gamerules::rule::MOB_GRIEFING)
     }
     /// `Level.isBrightOutside`
     pub fn bright_outside(&self) -> bool {
-        self.dim == Dimension::Overworld && crate::tenant::sky_darken_and_angle(self.g).0 < 4
+        self.dim.is_overworld() && crate::tenant::sky_darken_and_angle(self.g, self.dim).0 < 4
     }
 
     pub fn ent(&self, id: i32) -> Option<Ent> {
@@ -725,7 +725,7 @@ impl TenantRuntime {
     pub(crate) fn tick_mobs(&self, g: &mut TenantInner, now: u64, interner: &SectionInterner) {
         self.tick_dying(g, now);
         if now % 20 == 0 {
-            for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+            for dim in g.dimensions() {
                 if g.world_for(dim).is_some_and(|w| w.mobs_listen) {
                     let any = g.mobs.iter().any(|m| m.dimension == dim && listens(m));
                     g.world_for_mut(dim).mobs_listen = any;

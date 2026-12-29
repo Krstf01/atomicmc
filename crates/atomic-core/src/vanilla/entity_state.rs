@@ -1276,9 +1276,10 @@ pub fn load_mob(mob: &mut WorldMob, nbt: &Compound) {
         }
     }
     if crate::mob::minds::has_mind(kind) {
+        let dim = mob.dimension;
         if let Some(k) = mob.keep.as_mut() {
             if let (Some(b), Some(t)) = (k.brain.as_mut(), nbt.get("Brain")) {
-                b.load(t);
+                b.load(t, dim);
             }
             if let Some(w) = k.warden.as_mut() {
                 w.load(nbt.get("anger"), nbt.get("listener"));

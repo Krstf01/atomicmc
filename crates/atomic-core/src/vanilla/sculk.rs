@@ -177,7 +177,7 @@ impl TenantInner {
 
     /// `Entity.gameEvent(event, by)`: at the feet of `id`.
     pub fn entity_event(&mut self, event: Event, id: i32, by: i32) {
-        if !self.world.listening() && !self.listening(Dimension::TheNether) && !self.listening(Dimension::TheEnd) {
+        if !self.worlds.all().any(|w| w.listening()) {
             return;
         }
         if let Some((dim, at)) = self.place_of(id) {
@@ -200,7 +200,7 @@ impl TenantInner {
 
     /// Nothing arrives at a block that has been replaced.
     pub fn forget_deafened(&mut self) {
-        for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+        for dim in self.dimensions() {
             if self.world_for(dim).is_some_and(|w| !w.deafened.is_empty()) {
                 for p in std::mem::take(&mut self.world_for_mut(dim).deafened) {
                     self.sculk.ears.remove(&(dim, p));
@@ -357,12 +357,12 @@ impl TenantRuntime {
         }
         let now = g.meta.world_age.max(0) as u64;
         let mut l: Vec<_> = g.sculk.ears.keys().copied().collect();
-        l.sort_by_key(|(d, p)| (*d as u8, p.x, p.y, p.z));
+        l.sort_by_key(|(d, p)| (*d, p.x, p.y, p.z));
         for (dim, pos) in l {
             self.tick_ears(g, dim, pos, now);
         }
         let mut l: Vec<_> = g.sculk.spreading.keys().copied().collect();
-        l.sort_by_key(|(d, p)| (*d as u8, p.x, p.y, p.z));
+        l.sort_by_key(|(d, p)| (*d, p.x, p.y, p.z));
         for (dim, pos) in l {
             if !super::block_entities::ticks_here(g, dim, pos) {
                 continue;
@@ -442,10 +442,10 @@ impl TenantRuntime {
         self.try_shriek(g, dim, pos, by);
     }
 
-    fn can_respond(&self, g: &TenantInner, st: u16) -> bool {
+    fn can_respond(&self, g: &TenantInner, dim: Dimension, st: u16) -> bool {
         flag(st, "can_summon")
-            && g.settings.difficulty != 0
-            && super::gamerules::GameRules::index_of("doWardenSpawning").is_none_or(|i| g.gamerules.get_bool(i))
+            && g.difficulty(dim) != 0
+            && super::gamerules::GameRules::index_of("doWardenSpawning").is_none_or(|i| g.rules(dim).get_bool(i))
     }
 
     /// `SculkShriekerBlockEntity.tryShriek`
@@ -455,7 +455,7 @@ impl TenantRuntime {
         if bname(st) != "sculk_shrieker" || flag(st, "shrieking") {
             return;
         }
-        let warned = if self.can_respond(g, st) { self.try_warn(g, dim, pos, by) } else { Some(0) };
+        let warned = if self.can_respond(g, dim, st) { self.try_warn(g, dim, pos, by) } else { Some(0) };
         g.block_entity_extra.entry((dim, pos)).or_default().put("warning_level", Tag::Int(warned.unwrap_or(0)));
         g.block_entities.entry((dim, pos)).or_insert(crate::inventory::BlockEntityState::Generic);
         g.survival_dirty = true;
@@ -496,7 +496,7 @@ impl TenantRuntime {
     /// `SculkShriekerBlockEntity.tryRespond`, when the shriek is over or the block gone.
     pub(crate) fn shriek_over(&self, g: &mut TenantInner, dim: Dimension, pos: BlockPos, st: u16) {
         let level = g.block_entity_extra.get(&(dim, pos)).and_then(|e| e.get("warning_level")).and_then(Tag::as_f64).unwrap_or(0.0) as i32;
-        if level <= 0 || !self.can_respond(g, st) {
+        if level <= 0 || !self.can_respond(g, dim, st) {
             return;
         }
         if level < 4 || !crate::mob::warden::emerge(self, g, dim, pos) {

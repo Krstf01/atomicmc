@@ -11,7 +11,7 @@ use crate::mob_ai::{ArrowProjectile, DroppedItemEntity, ExperienceOrbEntity, Fal
 pub const WATER_PUSH: f64 = 0.014;
 
 pub fn lava_push(dim: Dimension) -> f64 {
-    if dim == Dimension::TheNether { 0.007 } else { 0.002_333_333_333_333_333_5 }
+    if dim.is_nether() { 0.007 } else { 0.002_333_333_333_333_333_5 }
 }
 
 /// Result of an `Entity.move` call.
@@ -296,7 +296,7 @@ fn projectile_in_water(world: &TenantWorld, pos: [f64; 3], dims: (f64, f64)) -> 
 }
 
 fn min_build_y(dim: Dimension) -> f64 {
-    if dim == Dimension::Overworld {
+    if dim.is_overworld() {
         -64.0
     } else {
         0.0

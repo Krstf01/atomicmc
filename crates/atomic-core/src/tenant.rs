@@ -17,6 +17,8 @@ use crate::combat::{
 };
 use crate::inventory::PlayerInventory;
 use crate::vanilla::drops::Drop;
+use crate::worlds::Worlds;
+use crate::worlds::config::Spot;
 use crate::mob_ai::{
     ArrowProjectile, DroppedItemEntity, MobExtra, PrimedTntEntity,
     ProjectileKind, VehicleEntity, VehicleKind, WorldMob,
@@ -47,7 +49,7 @@ use atomic_world::overlay::{
     WorldMutationEvents,
 };
 use atomic_world::section::SectionInterner;
-use atomic_world::{ChunkPos, Dimension};
+use atomic_world::{ChunkPos, Dimension, DimensionKind, World};
 use bytes::Bytes;
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -164,6 +166,8 @@ pub struct ConnectedPlayer {
     pub leaves_to: Option<String>,
     /// The sidebar of a plugin.
     pub sidebar: Option<Box<Sidebar>>,
+    /// What the client knows about the space above and below the list of players.
+    pub tab: Option<Box<[String; 2]>>,
     pub compression: Option<usize>,
     pub dimension: Dimension,
     pub x: f64,
@@ -414,9 +418,7 @@ pub struct TenantInner {
     /// Worlds that are found by hostname have none.
     pub(crate) home: Option<Arc<Home>>,
     pub(crate) plugins: Option<Box<Copies>>,
-    pub world: TenantWorld,
-    pub nether_world: Option<Box<TenantWorld>>,
-    pub end_world: Option<Box<TenantWorld>>,
+    pub worlds: Worlds,
     pub block_entities: crate::vanilla::block_entities::BlockEntities,
     pub players: FxHashMap<i32, ConnectedPlayer>,
     pub offline_players: FxHashMap<Uuid, PersistedPlayerState>,
@@ -428,25 +430,25 @@ pub struct TenantInner {
     pub xp_orbs: Vec<crate::mob_ai::ExperienceOrbEntity>,
     pub falling_blocks: Vec<crate::mob_ai::FallingBlockEntity>,
     /// Weather (`rainLevel`/`thunderLevel` targets set by `/weather`).
-    pub raining: bool,
-    /// `/setworldspawn`; the generated spawn otherwise.
+    pub first_raining: bool,
+    pub first_thundering: bool,
+    /// `/setworldspawn` in the first World; the generated spawn otherwise.
     pub world_spawn: Option<(i32, i32, i32, f32)>,
-    pub sleep_status: crate::vanilla::respawn::SleepStatus,
-    pub thundering: bool,
+    pub first_sleep: crate::vanilla::respawn::SleepStatus,
     /// Delayed destroys completed during the tick, broken once the lock is released.
     pub pending_player_breaks: Vec<(i32, BlockPos)>,
     pub arrows: Vec<ArrowProjectile>,
     /// Whom clouds leave alone for how long, by cloud.
     pub cloud_victims: rustc_hash::FxHashMap<i32, Vec<(i32, i32)>>,
     /// When phantoms, patrols, cats and traders come next.
-    pub visits: crate::mob::wanderers::Visits,
+    pub first_visits: crate::mob::wanderers::Visits,
     pub console_logs: VecDeque<ConsoleLine>,
     pub empty_since_tick: Option<u64>,
     pub last_flush_tick: u64,
     pub survival_dirty: bool,
     /// Tenant-scoped vanilla tick rate / freeze / step / sprint state (`/tick`).
     pub tick_rate: crate::vanilla::tick_rate::TickRateState,
-    /// Tenant-scoped vanilla game rules (`/gamerule`).
+    /// Game rules of the Instance (`/gamerule`). A World can have some of its own, see [`TenantInner::rules`].
     pub gamerules: crate::vanilla::gamerules::GameRules,
     /// `/execute` source override for the command currently executing (vanilla `CommandSourceStack`).
     pub exec_source: Option<crate::vanilla::args::Source>,
@@ -501,7 +503,7 @@ pub struct TenantInner {
     pub portals: crate::vanilla::portals::Portals,
     pub riding: crate::vanilla::riding::Riding,
     /// Positions of the players when their waypoints were last checked.
-    pub waypoint_ends: Vec<(i32, ([u64; 3], bool))>,
+    pub waypoint_ends: Vec<(i32, ([u64; 3], bool, Dimension))>,
     pub sculk: Box<crate::vanilla::sculk::Sculk>,
     /// What pistons moved lately.
     pub piston_moved: Vec<crate::vanilla::pistons::Moved>,
@@ -562,35 +564,20 @@ impl TenantInner {
         });
     }
 
+    #[inline]
     pub fn world_for(&self, dim: Dimension) -> Option<&TenantWorld> {
-        match dim {
-            Dimension::Overworld => Some(&self.world),
-            Dimension::TheNether => self.nether_world.as_deref(),
-            Dimension::TheEnd => self.end_world.as_deref(),
-        }
+        self.worlds.get(dim)
     }
 
     /// The shared generated world of a dimension.
     pub fn source_for(&self, dim: Dimension) -> Arc<WorldSource> {
-        match self.world_for(dim) {
-            Some(w) => w.source.clone(),
-            None => WorldSource::get(dim, self.meta.seed, LevelType::from_u8(self.meta.level_type)),
-        }
+        self.worlds.source(dim)
     }
 
     /// Unpin chunks no player of a dimension sees any more.
-    /// `Level.getSharedSpawnPos`.
-    pub fn spawn_point(&self) -> BlockPos {
-        self.world_spawn.map_or_else(|| self.world.source.spawn(), |s| BlockPos::new(s.0, s.1, s.2))
-    }
-
-    pub fn spawn_angle(&self) -> f32 {
-        self.world_spawn.map_or(0.0, |s| s.3)
-    }
-
     pub fn unpin_unseen(&mut self) {
-        let TenantInner { players, world, nether_world, end_world, .. } = self;
-        for w in [Some(world), nether_world.as_deref_mut(), end_world.as_deref_mut()].into_iter().flatten() {
+        let TenantInner { players, worlds, .. } = self;
+        for w in worlds.all_mut() {
             let dim = w.dimension;
             w.pinned.retain(|c, _| players.values().any(|p| p.dimension == dim && p.loaded_chunks.contains(c)));
             w.forget_light();
@@ -600,28 +587,14 @@ impl TenantInner {
         }
     }
 
+    #[inline]
     pub fn world_for_mut(&mut self, dim: Dimension) -> &mut TenantWorld {
-        let (seed, level) = (self.meta.seed, LevelType::from_u8(self.meta.level_type));
-        let other = match dim {
-            Dimension::Overworld => return &mut self.world,
-            Dimension::TheNether => &mut self.nether_world,
-            Dimension::TheEnd => &mut self.end_world,
-        };
-        other.get_or_insert_with(|| {
-            let mut w = TenantWorld::with_source(WorldSource::get(dim, seed, level)).with_loot(self.world.loot.clone());
-            w.painted = crate::vanilla::cmd_more::painted(&self.state.painted, dim);
-            Box::new(w)
-        })
+        self.worlds.get_mut(dim)
     }
 
     /// Split borrow: dropped items (mutable) + a world (shared) for physics.
     pub fn dropped_items_and_world(&mut self, dim: Dimension) -> (&mut Vec<DroppedItemEntity>, &TenantWorld) {
-        let w: &TenantWorld = match dim {
-            Dimension::Overworld => &self.world,
-            Dimension::TheNether => self.nether_world.as_deref().unwrap_or(&self.world),
-            Dimension::TheEnd => self.end_world.as_deref().unwrap_or(&self.world),
-        };
-        (&mut self.dropped_items, w)
+        (&mut self.dropped_items, self.worlds.get(dim).unwrap_or(&self.worlds.first))
     }
 
     /// `Level.playSound(except, x, y, z, sound, source, volume, pitch)`: heard within
@@ -673,7 +646,7 @@ impl TenantInner {
 
     /// Copies what has to be saved. The world is locked meanwhile, so whatever can wait is left to
     /// [`SurvivalSnapshot::into_save`].
-    pub fn survival_snapshot(&self) -> SurvivalSnapshot {
+    pub fn survival_snapshot(&mut self) -> SurvivalSnapshot {
         let online: FxHashSet<Uuid> = self.players.values().map(|p| p.uuid).collect();
         let offline = self.offline_survival.iter().filter(|(uuid, _)| !online.contains(*uuid)).map(|(_, p)| Arc::clone(p));
         let players = offline
@@ -681,46 +654,24 @@ impl TenantInner {
                 Arc::new(build_player_survival_record(p.uuid, p.dimension, &p.vitals, &p.inventory, &p.attributes, p.respawn, &p.tags, &p.adv, p.warned, p.shoulders.as_deref()))
             }))
             .collect();
-        let mut nether_deltas = Vec::new();
-        if let Some(nw) = &self.nether_world {
-            for (&cpos, ov) in &nw.chunks {
-                let min_y = Dimension::TheNether.min_y();
-                let map = match ov {
-                    atomic_world::overlay::ChunkOverlay::Sparse(m) => m,
-                    atomic_world::overlay::ChunkOverlay::Materialized { deltas, .. } => deltas,
-                };
-                for (&k, &st) in map {
-                    let (lx, y, lz) = atomic_world::overlay::unpack_local_pos(k, min_y);
-                    nether_deltas.push((cpos.x * 16 + lx as i32, y, cpos.z * 16 + lz as i32, st));
-                }
-            }
-        }
-        let mut end_deltas = Vec::new();
-        if let Some(ew) = &self.end_world {
-            for (&cpos, ov) in &ew.chunks {
-                let min_y = Dimension::TheEnd.min_y();
-                let map = match ov {
-                    atomic_world::overlay::ChunkOverlay::Sparse(m) => m,
-                    atomic_world::overlay::ChunkOverlay::Materialized { deltas, .. } => deltas,
-                };
-                for (&k, &st) in map {
-                    let (lx, y, lz) = atomic_world::overlay::unpack_local_pos(k, min_y);
-                    end_deltas.push((cpos.x * 16 + lx as i32, y, cpos.z * 16 + lz as i32, st));
-                }
-            }
-        }
+        let old = |w: Option<&TenantWorld>| crate::worlds::save::deltas(w).into_iter().map(|(p, st)| (p.x, p.y, p.z, st)).collect();
+        let (nether_deltas, end_deltas) = (old(self.worlds.nether.as_deref()), old(self.worlds.end.as_deref()));
+        let mut entities = crate::vanilla::persist::snapshot_entities(self);
+        let more = self.home.as_ref().map(|home| home.instance().more_worlds.clone());
+        let more_worlds = more.map_or_else(Vec::new, |folder| self.world_snapshots(&folder, &mut entities));
         SurvivalSnapshot {
             players,
             block_entities: self.block_entities.snapshot(),
-            entities: crate::vanilla::persist::snapshot_entities(self),
+            entities: entities.into_iter().map(|e| e.1).collect(),
+            more_worlds,
             block_entity_extra: self.block_entity_extra.iter().map(|(&k, c)| (k, c.clone())).collect(),
             rest: TenantSurvivalSave {
                 nether_deltas,
                 end_deltas,
                 gamerules: self.gamerules.non_default(),
                 world_spawn: self.world_spawn,
-                populated: self.populated.save(),
-                sequences: self.world.loot.save(),
+                populated: self.populated.save(World::FIRST),
+                sequences: self.worlds.first.loot.save(),
                 state: {
                     let mut s = self.state.clone();
                     s.board = self.scoreboard.clone();
@@ -822,19 +773,13 @@ impl TenantRuntime {
         saver: (Arc<Saver>, PathBuf),
     ) -> Arc<Self> {
         let level = LevelType::from_u8(meta.level_type);
-        let mut world = TenantWorld::with_source(WorldSource::get(Dimension::Overworld, meta.seed, level));
-        world.load_deltas(deltas);
-        let state = survival_save.as_ref().and_then(|s| s.state.as_ref());
-        let painted = |dim| state.map_or_else(Default::default, |s| crate::vanilla::cmd_more::painted(&s.painted, dim));
-        world.painted = painted(Dimension::Overworld);
-        let (nether_paint, end_paint) = (painted(Dimension::TheNether), painted(Dimension::TheEnd));
+        let mut worlds = Worlds::new(TenantWorld::with_source(WorldSource::get(DimensionKind::Overworld, meta.seed, level)));
+        worlds.first.load_deltas(deltas);
         let (saved_entities, saved_be_extra, saved_rules) = survival_save
             .as_ref()
             .map(|sv| (sv.entities.clone(), sv.block_entity_extra.clone(), sv.gamerules.clone()))
             .unwrap_or_default();
 
-        let mut nether_world = None;
-        let mut end_world = None;
         let mut block_entities = crate::vanilla::block_entities::BlockEntities::default();
         let mut offline_survival = FxHashMap::default();
         let world_spawn = survival_save.as_ref().and_then(|s| s.world_spawn);
@@ -847,42 +792,29 @@ impl TenantRuntime {
         );
 
         if let Some(sv) = survival_save {
-            block_entities = hydrate_block_entities(&sv.block_entities);
+            block_entities = hydrate_block_entities(&sv.block_entities, World::FIRST).into();
             for p in sv.players {
                 if let Ok(u) = Uuid::parse_str(&p.uuid) {
                     offline_survival.insert(u, Arc::new(p));
                 }
             }
-            if !sv.nether_deltas.is_empty() {
-                let mut nw = TenantWorld::with_source(WorldSource::get(Dimension::TheNether, meta.seed, level));
-                let ds: Vec<(BlockPos, u16)> = sv
-                    .nether_deltas
-                    .iter()
-                    .map(|&(x, y, z, s)| (BlockPos::new(x, y, z), s))
-                    .collect();
-                nw.load_deltas(&ds);
-                nw.painted = nether_paint;
-                nether_world = Some(Box::new(nw));
+            for (dim, deltas) in [(Dimension::THE_NETHER, sv.nether_deltas), (Dimension::THE_END, sv.end_deltas)] {
+                if !deltas.is_empty() {
+                    let deltas: Vec<(BlockPos, u16)> = deltas.into_iter().map(|(x, y, z, s)| (BlockPos::new(x, y, z), s)).collect();
+                    worlds.get_mut(dim).load_deltas(&deltas);
+                }
             }
-            if !sv.end_deltas.is_empty() {
-                let mut ew = TenantWorld::with_source(WorldSource::get(Dimension::TheEnd, meta.seed, level));
-                let ds: Vec<(BlockPos, u16)> = sv
-                    .end_deltas
-                    .iter()
-                    .map(|&(x, y, z, s)| (BlockPos::new(x, y, z), s))
-                    .collect();
-                ew.load_deltas(&ds);
-                ew.painted = end_paint;
-                end_world = Some(Box::new(ew));
+        }
+        for dim in World::FIRST.dimensions() {
+            let painted = crate::vanilla::cmd_more::painted(&state.painted, dim.kind);
+            if !painted.is_empty() {
+                worlds.get_mut(dim).painted = painted;
             }
         }
 
         let mobs = Vec::new();
         let loot = Arc::new(atomic_world::loot::Sequences::new(meta.seed as i64, &sequences));
-        world.loot = loot.clone();
-        for w in [&mut nether_world, &mut end_world].into_iter().flatten() {
-            w.loot = loot.clone();
-        }
+        worlds.all_mut().for_each(|w| w.loot = loot.clone());
 
         let host = meta.host.clone();
         let mut console_logs = VecDeque::with_capacity(64);
@@ -917,9 +849,7 @@ impl TenantRuntime {
                 access,
                 home,
                 plugins: None,
-                world,
-                nether_world,
-                end_world,
+                worlds,
                 block_entities,
                 players: FxHashMap::default(),
                 offline_players,
@@ -930,14 +860,14 @@ impl TenantRuntime {
                 primed_tnts: Vec::new(),
                 xp_orbs: Vec::new(),
                 falling_blocks: Vec::new(),
-                raining: state.weather.raining(),
+                first_raining: state.weather.raining(),
+                first_thundering: state.weather.thundering(),
                 world_spawn,
-                sleep_status: Default::default(),
-                thundering: state.weather.thundering(),
+                first_sleep: Default::default(),
                 pending_player_breaks: Vec::new(),
                 arrows: Vec::new(),
                 cloud_victims: Default::default(),
-                visits: Default::default(),
+                first_visits: Default::default(),
                 console_logs,
                 empty_since_tick: None,
                 last_flush_tick: current_tick,
@@ -983,9 +913,11 @@ impl TenantRuntime {
         });
         if !saved_entities.is_empty() || !saved_be_extra.is_empty() || !saved_rules.is_empty() {
             let mut g = rt.inner.lock();
-            crate::vanilla::persist::restore_entities(&rt, &mut g, &saved_entities);
-            crate::vanilla::persist::restore_world_extras(&mut g, &saved_be_extra, &saved_rules);
+            crate::vanilla::persist::restore_entities(&rt, &mut g, &saved_entities, World::FIRST);
+            crate::vanilla::persist::restore_block_extras(&mut g, &saved_be_extra, World::FIRST);
+            g.gamerules.apply_saved(&saved_rules);
         }
+        rt.wake_worlds(&mut rt.inner.lock());
         rt
     }
 
@@ -1009,20 +941,26 @@ impl TenantRuntime {
     /// Generate the terrain a joining player lands on. Runs without the tenant lock, so nobody
     /// already playing waits for it.
     pub fn prepare_join(&self, uuid: Uuid) {
-        let (source, saved) = {
+        let (dim, source, at) = {
             let guard = self.inner.lock();
-            let dim = guard.offline_survival.get(&uuid).map_or(Dimension::Overworld, |s| Dimension::from_u8(s.dimension));
-            (guard.source_for(dim), guard.offline_players.get(&uuid).copied())
+            let landing = guard.landing(uuid);
+            (landing.dim, guard.source_for(landing.dim), landing.at)
         };
-        let overworld = { self.inner.lock().source_for(Dimension::Overworld) };
-        let spawn = overworld.spawn();
-        let (x, z) = saved.map_or((spawn.x, spawn.z), |p| (p.x.floor() as i32, p.z.floor() as i32));
+        let (x, z) = match at {
+            Some(p) => (p.x.floor() as i32, p.z.floor() as i32),
+            None => {
+                // The search for the spawn of a new world goes through its terrain.
+                source.spawn();
+                let spawn = self.inner.lock().spawn_point(dim);
+                (spawn.x, spawn.z)
+            }
+        };
         let center = ChunkPos::from_block(x, z);
         let core: Vec<ChunkPos> =
             (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| ChunkPos::new(center.x + dx, center.z + dz))).collect();
         let bases = source.chunks(&core);
         let mut guard = self.inner.lock();
-        let w = guard.world_for_mut(source.dim);
+        let w = guard.world_for_mut(dim);
         for (c, b) in core.into_iter().zip(bases) {
             w.pinned.insert(c, b);
         }
@@ -1055,12 +993,10 @@ impl TenantRuntime {
         let first_time = !guard.offline_players.contains_key(&uuid);
 
         let entity_id = self.alloc_entity_id();
-        let eff_max_vd = max_vd.min(guard.settings.view_distance.max(2));
+        let landing = guard.landing(uuid);
+        let dimension = landing.dim;
+        let eff_max_vd = max_vd.min(guard.view_distance(dimension).max(2));
         let vd = requested_vd.clamp(2, eff_max_vd);
-        // Known since `prepare_join`.
-        let spawn = guard.spawn_point();
-
-        let mut dimension = Dimension::Overworld;
         let mut inventory = PlayerInventory::new_empty();
         let mut vitals = PlayerVitals::default();
         let mut restored_attributes = Vec::new();
@@ -1071,7 +1007,6 @@ impl TenantRuntime {
         let mut adv = crate::vanilla::advancements::Progress::default();
 
         if let Some(sv) = guard.offline_survival.get(&uuid).cloned() {
-            dimension = Dimension::from_u8(sv.dimension);
             inventory = PlayerInventory::from_sparse_vec(&sv.inventory);
             for (idx, it) in &sv.ender_chest {
                 if (*idx as usize) < 27 {
@@ -1103,23 +1038,17 @@ impl TenantRuntime {
             restored_respawn = sv.respawn;
         }
 
-        let (x, y, z, yaw, pitch, held_slot, gamemode) =
-            if let Some(saved) = guard.offline_players.get(&uuid).copied() {
-                (
-                    saved.x,
-                    saved.y,
-                    saved.z,
-                    saved.yaw,
-                    saved.pitch,
-                    saved.held_slot,
-                    saved.gamemode,
-                )
-            } else {
-                let radius = guard.gamerules.get_int(crate::vanilla::gamerules::rule::SPAWN_RADIUS);
+        let (held_slot, gamemode) = guard.offline_players.get(&uuid).map_or((0, guard.meta.gamemode), |p| (p.held_slot, p.gamemode));
+        let Spot { x, y, z, yaw, pitch } = match landing.at {
+            Some(at) => at,
+            // Known since `prepare_join`.
+            None => {
+                let spawn = guard.spawn_point(dimension);
+                let radius = guard.rules(dimension).get_int(crate::vanilla::gamerules::rule::SPAWN_RADIUS);
                 let adventure = guard.meta.gamemode == 2;
-                let p = crate::vanilla::respawn::adjust_spawn(&mut guard.world, spawn, radius, adventure);
-                (p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5, 0.0, 0.0, 0, guard.meta.gamemode)
-            };
+                Spot::on(crate::vanilla::respawn::adjust_spawn(guard.world_for_mut(dimension), spawn, radius, adventure))
+            }
+        };
 
         let center = ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
         let comp = self.compression;
@@ -1170,6 +1099,7 @@ impl TenantRuntime {
                 control,
                 leaves_to: None,
                 sidebar: None,
+                tab: None,
                 compression: comp,
                 dimension,
                 x,
@@ -1286,14 +1216,15 @@ impl TenantRuntime {
             hardcore: g.settings.hardcore,
             max_players: g.meta.max_players as i32,
             view_distance: p.view_distance,
-            simulation_distance: g.settings.view_distance.clamp(2, 10),
-            reduced_debug_info: g.gamerules.get_bool(rule::REDUCED_DEBUG_INFO),
-            respawn_screen: !g.gamerules.get_bool(rule::DO_IMMEDIATE_RESPAWN),
-            limited_crafting: g.gamerules.get_bool(rule::DO_LIMITED_CRAFTING),
+            simulation_distance: g.view_distance(dim).clamp(2, 10),
+            reduced_debug_info: g.rules(dim).get_bool(rule::REDUCED_DEBUG_INFO),
+            respawn_screen: !g.rules(dim).get_bool(rule::DO_IMMEDIATE_RESPAWN),
+            limited_crafting: g.rules(dim).get_bool(rule::DO_LIMITED_CRAFTING),
+            more_dimensions: g.dimensions().skip(3).map(Dimension::registry_name).collect(),
         };
         let mut out = vec![
             encode_login_play(&login, &spawn_info(g, dim, p.gamemode, p.prev_gamemode, p.last_death, 0), comp),
-            encode_change_difficulty(g.settings.difficulty, false, comp),
+            encode_change_difficulty(g.difficulty(dim), false, comp),
             encode_player_abilities(ability_flags(p.gamemode, p.flying), 0.05, 0.1, comp),
             encode_set_held_slot(p.held_slot as i8, comp),
             self.assets.recipes.clone(),
@@ -1328,6 +1259,13 @@ impl TenantRuntime {
     /// can never be overtaken by an earlier one.
     pub(crate) fn queue_save(&self, g: &mut TenantInner) {
         g.survival_dirty = false;
+        if let (Some(folder), false) = (self.worlds_folder(), g.worlds.more.is_empty()) {
+            for r in &mut g.worlds.more {
+                if self.saver.0.take_failed(&folder.join(r.world.name())) {
+                    r.saved = u64::MAX;
+                }
+            }
+        }
         let job = SaveJob { data_dir: self.data_dir(), host: self.host.clone(), snapshot: g.survival_snapshot() };
         self.saver.0.submit(self.tenant_hash, job);
     }
@@ -1605,25 +1543,28 @@ impl TenantRuntime {
     /// Copy game rules, weather and time of day into the per-dimension block engine state.
     fn refresh_level_env_locked(&self, guard: &mut TenantInner) {
         use crate::vanilla::gamerules::rule;
-        let (darken, celestial) = sky_darken_and_angle(guard);
-        let day = guard.meta.time_of_day.rem_euclid(24_000);
-        let r = &guard.gamerules;
-        let env = atomic_world::overlay::LevelEnv {
-            water_source_conversion: r.get_bool(rule::WATER_SOURCE_CONVERSION),
-            lava_source_conversion: r.get_bool(rule::LAVA_SOURCE_CONVERSION),
-            do_fire_tick: r.get_bool(rule::DO_FIRE_TICK),
-            do_vines_spread: r.get_bool(rule::DO_VINES_SPREAD),
-            do_mob_spawning: r.get_bool(rule::DO_MOB_SPAWNING),
-            raining: guard.raining,
-            thundering: guard.thundering,
-            difficulty: guard.settings.difficulty,
-            sky_darken: darken.clamp(0, 15) as u8,
-            natural_night: (12_600..=23_400).contains(&day),
-            turtle_egg_window: celestial > 0.65 && celestial < 0.69,
-        };
-        for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
-            if guard.world_for(dim).is_some_and(|w| w.env != env) {
-                guard.world_for_mut(dim).env = env;
+        for world in guard.world_list() {
+            let dim = world.dimension(DimensionKind::Overworld);
+            let (darken, celestial) = sky_darken_and_angle(guard, dim);
+            let day = guard.day_time(dim).rem_euclid(24_000);
+            let r = guard.rules(dim);
+            let env = atomic_world::overlay::LevelEnv {
+                water_source_conversion: r.get_bool(rule::WATER_SOURCE_CONVERSION),
+                lava_source_conversion: r.get_bool(rule::LAVA_SOURCE_CONVERSION),
+                do_fire_tick: r.get_bool(rule::DO_FIRE_TICK),
+                do_vines_spread: r.get_bool(rule::DO_VINES_SPREAD),
+                do_mob_spawning: r.get_bool(rule::DO_MOB_SPAWNING),
+                raining: guard.raining(dim),
+                thundering: guard.thundering(dim),
+                difficulty: guard.difficulty(dim),
+                sky_darken: darken.clamp(0, 15) as u8,
+                natural_night: (12_600..=23_400).contains(&day),
+                turtle_egg_window: celestial > 0.65 && celestial < 0.69,
+            };
+            for dim in world.dimensions() {
+                if let Some(w) = guard.worlds.existing_mut(dim).filter(|w| w.env != env) {
+                    w.env = env;
+                }
             }
         }
     }
@@ -1704,12 +1645,13 @@ impl TenantRuntime {
     /// position packet.
     pub(crate) fn change_dimension(&self, guard: &mut TenantInner, entity_id: i32, target_dim: Dimension, pos: [f64; 3], rot: (f32, f32), rel: u32) {
         let comp = self.compression;
-        let Some((old_dim, gm, vd, tx)) = guard.players.get(&entity_id).map(|p| (p.dimension, p.gamemode, p.view_distance, p.tx.clone())) else {
+        let Some((old_dim, gm, wanted, tx)) = guard.players.get(&entity_id).map(|p| (p.dimension, p.gamemode, p.wanted_view, p.tx.clone())) else {
             return;
         };
         if old_dim == target_dim {
             return;
         }
+        let vd = wanted.clamp(2, guard.view_distance(target_dim).max(2));
         let [nx, ny, nz] = pos;
         guard.world_for_mut(target_dim);
         self.close_menu(guard, entity_id, true, false);
@@ -1719,7 +1661,7 @@ impl TenantRuntime {
             crate::vanilla::player_sync::spawn_info(guard, target_dim, gm, p.prev_gamemode, p.last_death, p.portal_cooldown)
         };
         let _ = tx.try_send(encode_respawn(&info, 3, comp));
-        let _ = tx.try_send(encode_change_difficulty(guard.settings.difficulty, false, comp));
+        let _ = tx.try_send(encode_change_difficulty(guard.difficulty(target_dim), false, comp));
         for b in self.permission_packets(guard, &guard.players[&entity_id]) {
             let _ = tx.try_send(b);
         }
@@ -1743,6 +1685,7 @@ impl TenantRuntime {
             p.chunk_sender.pending.clear();
             p.chunk_sender.waiting = coords;
             p.dimension = target_dim;
+            p.view_distance = vd;
             p.x = nx;
             p.y = ny;
             p.z = nz;
@@ -1759,6 +1702,9 @@ impl TenantRuntime {
 
         let _ = tx.try_send(encode_set_center_chunk(nc.x, nc.z, comp));
         let _ = tx.try_send(encode_set_render_distance(vd, comp));
+        for b in guard.other_world_packets(old_dim, target_dim, comp) {
+            let _ = tx.try_send(b);
+        }
         if let Some(p) = guard.players.get_mut(&entity_id) {
             crate::vanilla::player_move::send_teleport(p, [nx, ny, nz], rot, rel, comp);
         }
@@ -2219,15 +2165,10 @@ impl TenantRuntime {
         use crate::vanilla::entity_tick::{tick_falling_block, FallOutcome};
         let (mut outcomes, mut landed, mut flying) = (Vec::new(), Vec::new(), Vec::new());
         {
-            let TenantInner { falling_blocks, world, nether_world, end_world, .. } = &mut *guard;
+            let TenantInner { falling_blocks, worlds, .. } = &mut *guard;
             let mut i = 0;
             while i < falling_blocks.len() {
-                let w = match falling_blocks[i].dimension {
-                    Dimension::Overworld => Some(&*world),
-                    Dimension::TheNether => nether_world.as_deref(),
-                    Dimension::TheEnd => end_world.as_deref(),
-                };
-                let Some(w) = w else {
+                let Some(w) = worlds.get(falling_blocks[i].dimension) else {
                     i += 1;
                     continue;
                 };
@@ -2255,7 +2196,6 @@ impl TenantRuntime {
                 }
             }
         }
-        let drops = guard.gamerules.get_bool(crate::vanilla::gamerules::rule::DO_ENTITY_DROPS);
         for (dim, id, from, at) in flying {
             self.touch_blocks(guard, id, dim, from, at, (0.98f32 as f64, 0.98f32 as f64), false);
         }
@@ -2273,7 +2213,7 @@ impl TenantRuntime {
                     guard.block_changed(dim, pos);
                 }
                 FallOutcome::Drop => {
-                    if drop_item && drops {
+                    if drop_item && guard.rules(dim).get_bool(crate::vanilla::gamerules::rule::DO_ENTITY_DROPS) {
                         let item = atomic_data::block_def_for_state(state).name;
                         if let Some(id) = atomic_data::item_id_by_name(item) {
                             self.spawn_dropped_item_locked(guard, dim, ItemStack::new(id as i32, 1), x, y, z);
@@ -2300,15 +2240,10 @@ impl TenantRuntime {
             .collect();
         if runs_normally {
             let mut from: Vec<[f64; 3]> = Vec::with_capacity(guard.xp_orbs.len());
-            let TenantInner { xp_orbs, world, nether_world, end_world, .. } = &mut *guard;
+            let TenantInner { xp_orbs, worlds, .. } = &mut *guard;
             let mut i = 0;
             while i < xp_orbs.len() {
-                let w = match xp_orbs[i].dimension {
-                    Dimension::Overworld => Some(&*world),
-                    Dimension::TheNether => nether_world.as_deref(),
-                    Dimension::TheEnd => end_world.as_deref(),
-                };
-                let Some(w) = w else {
+                let Some(w) = worlds.get(xp_orbs[i].dimension) else {
                     from.push([xp_orbs[i].x, xp_orbs[i].y, xp_orbs[i].z]);
                     i += 1;
                     continue;
@@ -2430,6 +2365,14 @@ impl TenantRuntime {
         self.chatted(&mut guard, entity_id, msg);
         let guard = &mut *guard;
         guard.push_log("CHAT", format!("<{username}> {msg}"));
+        let line = guard.players.get(&entity_id).and_then(|p| self.chat_line(guard, p, msg));
+        if let Some(line) = line {
+            let line = encode_system_chat_text(&line, false, self.compression);
+            for p in guard.players.values().filter(|p| p.client.chat == 0) {
+                let _ = p.tx.try_send(line.clone());
+            }
+            return;
+        }
         let name = guard.players.get(&entity_id).and_then(|p| self.decorated_name(p)).unwrap_or(Text::lit(username));
         for p in guard.players.values_mut().filter(|p| p.client.chat == 0) {
             let _ = p.tx.try_send(encode_player_chat(p.chat_index, uuid, msg, (sent, salt), 0, &name, self.compression));
@@ -2510,12 +2453,11 @@ impl TenantRuntime {
         self.last_active_tick.store(global_tick, Ordering::Relaxed);
         self.tick_plugins(&mut guard);
         self.clear_out(&guard);
-        guard.world.source.touch();
-        if let Some(w) = guard.nether_world.as_deref() {
-            w.source.touch();
-        }
-        if let Some(w) = guard.end_world.as_deref() {
-            w.source.touch();
+        {
+            let g = &*guard;
+            // Worlds beside the first one only keep their working data while somebody is there.
+            let used = |w: &&TenantWorld| w.dimension.world.is_first() || g.players.values().any(|p| p.dimension == w.dimension);
+            g.worlds.all().filter(used).for_each(|w| w.source.touch());
         }
 
         if guard.players.is_empty() {
@@ -2534,7 +2476,7 @@ impl TenantRuntime {
             let since = *guard.empty_since_tick.get_or_insert(global_tick);
             if global_tick.saturating_sub(since) >= hibernate_grace_ticks {
                 self.retire_plugins(&mut guard);
-                let deltas = guard.world.take_dirty_deltas();
+                let deltas = guard.worlds.first.take_dirty_deltas();
                 let meta = guard.meta.clone();
                 if guard.survival_dirty {
                     self.queue_save(&mut guard);
@@ -2579,22 +2521,12 @@ impl TenantRuntime {
         let chunk_prepare = profile.then(Instant::now);
         {
             let mut fresh: Vec<(Dimension, ChunkPos)> = Vec::new();
-            let TenantInner { players, world, nether_world, end_world, populated, .. } = &mut *guard;
+            let TenantInner { players, worlds, populated, .. } = &mut *guard;
             for p in players.values_mut() {
                 if p.chunk_sender.pending.is_empty() && p.chunk_sender.waiting.is_empty() {
                     continue;
                 }
-                let w: &mut TenantWorld = match p.dimension {
-                    Dimension::Overworld => world,
-                    Dimension::TheNether => match nether_world.as_deref_mut() {
-                        Some(w) => w,
-                        None => continue,
-                    },
-                    Dimension::TheEnd => match end_world.as_deref_mut() {
-                        Some(w) => w,
-                        None => continue,
-                    },
-                };
+                let Some(w) = worlds.existing_mut(p.dimension) else { continue };
                 p.chunk_sender.poll_generation(p.center_chunk, w);
                 let Some(batch) = p.chunk_sender.next_batch(p.center_chunk) else { continue };
                 fresh.extend(batch.iter().filter(|c| !populated.has(p.dimension, **c)).map(|c| (p.dimension, *c)));
@@ -2613,24 +2545,29 @@ impl TenantRuntime {
         timings.chunk_prepare_ns += profile_elapsed(chunk_prepare);
         let environment = profile.then(Instant::now);
         let timer = profile.then(Instant::now);
-        if runs_normally {
-            self.tick_weather(&mut guard);
+        let worlds: Vec<World> = guard.world_list().filter(|w| guard.goes_on(*w)).collect();
+        for world in &worlds {
+            let dim = world.dimension(DimensionKind::Overworld);
+            if runs_normally {
+                self.tick_weather(&mut guard, dim);
+            }
+            self.tick_night_skip(&mut guard, dim, interner);
         }
-        self.tick_night_skip(&mut guard, interner);
-        let daylight = guard
-            .gamerules
-            .get_bool(crate::vanilla::gamerules::rule::DO_DAYLIGHT_CYCLE);
         if runs_normally {
             guard.meta.world_age += 1;
-            if daylight {
-                guard.meta.time_of_day += 1; // vanilla dayTime is unbounded
-            }
             self.game_time.store(guard.meta.world_age.max(0) as u64, Ordering::Relaxed);
         }
-        if server_tick % 20 == 0 {
-            let tpkt = encode_update_time(guard.meta.world_age, guard.meta.time_of_day, daylight, comp);
-            for p in guard.players.values() {
-                let _ = p.tx.try_send(tpkt.clone());
+        for world in worlds {
+            let dim = world.dimension(DimensionKind::Overworld);
+            let daylight = guard.rules(dim).get_bool(crate::vanilla::gamerules::rule::DO_DAYLIGHT_CYCLE);
+            if runs_normally && daylight {
+                *guard.day_time_mut(dim) += 1; // vanilla dayTime is unbounded
+            }
+            if server_tick % 20 == 0 {
+                let tpkt = encode_update_time(guard.meta.world_age, guard.day_time(dim), daylight, comp);
+                for p in guard.players.values().filter(|p| p.dimension.world == world) {
+                    let _ = p.tx.try_send(tpkt.clone());
+                }
             }
         }
         self.tick_sleepers(&mut guard, interner);
@@ -2643,7 +2580,7 @@ impl TenantRuntime {
         // 1. Scheduled block and fluid ticks across active dimensions
         let timer = profile.then(Instant::now);
         self.refresh_level_env_locked(&mut guard);
-        for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+        for dim in guard.dimensions() {
             let has_ticks = guard
                 .world_for(dim)
                 .map(|w| w.scheduled_tick_count() > 0)
@@ -2661,9 +2598,9 @@ impl TenantRuntime {
 
         // 1b. Random ticks (ServerLevel.tickChunk) in modified sections near players
         let timer = profile.then(Instant::now);
-        let tick_speed = guard.gamerules.get_int(crate::vanilla::gamerules::rule::RANDOM_TICK_SPEED).max(0) as u32;
-        if tick_speed > 0 {
-            for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+        for dim in guard.dimensions() {
+            let tick_speed = guard.rules(dim).get_int(crate::vanilla::gamerules::rule::RANDOM_TICK_SPEED).max(0) as u32;
+            if tick_speed > 0 {
                 let anchors: Vec<BlockPos> = guard
                     .players
                     .values()
@@ -2671,7 +2608,7 @@ impl TenantRuntime {
                     .map(|p| BlockPos::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32))
                     .collect();
                 if !anchors.is_empty() {
-                    let sim = guard.settings.view_distance.clamp(2, 10);
+                    let sim = guard.view_distance(dim).clamp(2, 10);
                     let ev = guard.world_for_mut(dim).process_random_ticks(global_tick, &anchors, sim, tick_speed, interner);
                     self.broadcast_world_events_locked(&mut guard, dim, ev);
                 }
@@ -2680,7 +2617,9 @@ impl TenantRuntime {
         timings.env_random_ns += profile_elapsed(timer);
 
         let timer = profile.then(Instant::now);
-        self.tick_sky(&mut guard, interner);
+        for world in guard.world_list() {
+            self.tick_sky(&mut guard, world.dimension(DimensionKind::Overworld), interner);
+        }
         timings.env_sky_ns += profile_elapsed(timer);
         // ServerChunkCache.tick: changes up to here go out before entities move.
         let timer = profile.then(Instant::now);
@@ -2693,13 +2632,17 @@ impl TenantRuntime {
         self.tick_spawning(&mut guard, global_tick);
         timings.env_spawning_ns += profile_elapsed(timer);
         let timer = profile.then(Instant::now);
-        self.tick_visitors(&mut guard);
+        for world in guard.world_list() {
+            self.tick_visitors(&mut guard, world.dimension(DimensionKind::Overworld));
+        }
         timings.env_visitors_ns += profile_elapsed(timer);
         let timer = profile.then(Instant::now);
         self.tick_raids(&mut guard, interner);
         timings.env_raids_ns += profile_elapsed(timer);
         let timer = profile.then(Instant::now);
-        self.tick_fight(&mut guard, interner);
+        for world in guard.world_list() {
+            self.tick_fight(&mut guard, world.dimension(DimensionKind::TheEnd), interner);
+        }
         timings.env_fight_ns += profile_elapsed(timer);
 
         let timer = profile.then(Instant::now);
@@ -2724,10 +2667,6 @@ impl TenantRuntime {
         // Players are never tick-frozen in vanilla, so this runs on every simulation run.
         {
             let t0 = Instant::now();
-            let diff = guard.settings.difficulty;
-            let natural_regen = guard
-                .gamerules
-                .get_bool(crate::vanilla::gamerules::rule::NATURAL_REGENERATION);
             let player_ids: Vec<i32> = guard.players.keys().copied().collect();
             let mut env_hits: Vec<(i32, f32, i32)> = Vec::new();
             let mut dig_checks: Vec<i32> = Vec::new();
@@ -2742,6 +2681,8 @@ impl TenantRuntime {
                 else {
                     continue;
                 };
+                let diff = guard.difficulty(dim);
+                let natural_regen = guard.rules(dim).get_bool(crate::vanilla::gamerules::rule::NATURAL_REGENERATION);
                 let at_eyes = |g: &TenantInner| {
                     let p = &g.players[&eid];
                     let y = y + crate::vanilla::player_move::dims(p).2;
@@ -2856,9 +2797,9 @@ impl TenantRuntime {
 
         // DaylightDetectorBlockEntity.tick: every 20 game ticks
         if runs_normally && guard.meta.world_age.rem_euclid(20) == 0 {
-            let (darken, celestial) = sky_darken_and_angle(&guard);
-            let angle = (celestial * std::f64::consts::TAU) as f32;
-            for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+            for dim in guard.dimensions() {
+                let (darken, celestial) = sky_darken_and_angle(&guard, dim);
+                let angle = (celestial * std::f64::consts::TAU) as f32;
                 let has = guard.world_for(dim).is_some_and(|w| !w.daylight_detectors.is_empty());
                 if has {
                     let now = guard.meta.world_age.max(0) as u64;
@@ -2885,15 +2826,10 @@ impl TenantRuntime {
         if !guard.primed_tnts.is_empty() {
             let mut exploded = Vec::new();
             {
-                let TenantInner { primed_tnts, world, nether_world, end_world, .. } = &mut *guard;
+                let TenantInner { primed_tnts, worlds, .. } = &mut *guard;
                 let mut i = 0;
                 while i < primed_tnts.len() {
-                    let w = match primed_tnts[i].dimension {
-                        Dimension::Overworld => Some(&*world),
-                        Dimension::TheNether => nether_world.as_deref(),
-                        Dimension::TheEnd => end_world.as_deref(),
-                    };
-                    let Some(w) = w else {
+                    let Some(w) = worlds.get(primed_tnts[i].dimension) else {
                         i += 1;
                         continue;
                     };
@@ -2981,12 +2917,7 @@ impl TenantRuntime {
                     if !boat || guard.driver(id).is_none() {
                         guard.world_for_mut(vdim);
                         let g = &mut *guard;
-                        let w = match vdim {
-                            Dimension::Overworld => Some(&g.world),
-                            Dimension::TheNether => g.nether_world.as_deref(),
-                            Dimension::TheEnd => g.end_world.as_deref(),
-                        };
-                        let Some(w) = w else { continue };
+                        let Some(w) = g.worlds.get(vdim) else { continue };
                         let v = &mut g.vehicles[vi];
                         let step = if boat { crate::vanilla::vehicle::tick_boat(w, v) } else { crate::vanilla::vehicle::tick_minecart(w, v) };
                         eject = step.eject;
@@ -3000,11 +2931,7 @@ impl TenantRuntime {
                     if boat && guard.vehicles.get(vi).is_some_and(|v| v.entity_id == id && (v.phys.paddles != [false; 2] || v.phys.strokes != [0.0; 2])) {
                         guard.world_for_mut(vdim);
                         let g = &mut *guard;
-                        let w = match vdim {
-                            Dimension::Overworld => Some(&g.world),
-                            Dimension::TheNether => g.nether_world.as_deref(),
-                            Dimension::TheEnd => g.end_world.as_deref(),
-                        };
+                        let w = g.worlds.get(vdim);
                         let v = &mut g.vehicles[vi];
                         let at = [v.x, v.y, v.z];
                         for (d, wet) in w.map(|w| crate::vanilla::vehicle::paddle(w, v)).unwrap_or_default() {
@@ -3173,7 +3100,7 @@ impl TenantRuntime {
 
         // 7. Block entities, after every entity
         let t0 = Instant::now();
-        for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
+        for dim in guard.dimensions() {
             if guard.world_for(dim).is_some_and(|w| w.has_moving_pistons()) {
                 let ev = guard.world_for_mut(dim).process_moving_pistons(global_tick, interner);
                 self.broadcast_world_events_locked(&mut guard, dim, ev);
@@ -3201,6 +3128,9 @@ impl TenantRuntime {
         self.tick_advancements(&mut guard);
         self.tick_scores(&mut guard);
         self.sync_players(&mut guard);
+        if server_tick % 20 == 0 || guard.players.values().any(|p| p.tab.is_none()) {
+            self.sync_tab(&mut guard);
+        }
         self.sync_waypoints(&mut guard);
         self.send_acks(&mut guard);
 
@@ -3215,13 +3145,16 @@ impl TenantRuntime {
         let global_tick = outer_global_tick;
 
         // Periodic durability flush every 200 ticks (10s)
+        if global_tick % 200 == 0 && guard.worlds.more.iter().any(|r| r.mutations() != r.saved) {
+            guard.survival_dirty = true;
+        }
         let save_snapshot = profile.then(Instant::now);
         let mut deltas_out = Vec::new();
         let mut meta_out = None;
         if global_tick.saturating_sub(guard.last_flush_tick) >= 200
-            && (!guard.world.dirty_deltas.is_empty() || guard.survival_dirty)
+            && (!guard.worlds.first.dirty_deltas.is_empty() || guard.survival_dirty)
         {
-            deltas_out = guard.world.take_dirty_deltas();
+            deltas_out = guard.worlds.first.take_dirty_deltas();
             meta_out = Some(guard.meta.clone());
             if guard.survival_dirty {
                 self.queue_save(&mut guard);
@@ -3287,19 +3220,8 @@ impl TenantRuntime {
 
     pub fn estimated_ram_bytes(&self) -> usize {
         let guard = self.inner.lock();
-        let extra_dims = guard
-            .nether_world
-            .as_ref()
-            .map(|w| w.estimated_ram_bytes())
-            .unwrap_or(0)
-            + guard
-                .end_world
-                .as_ref()
-                .map(|w| w.estimated_ram_bytes())
-                .unwrap_or(0);
         std::mem::size_of::<Self>()
-            + guard.world.estimated_ram_bytes()
-            + extra_dims
+            + guard.worlds.all().map(|w| w.estimated_ram_bytes()).sum::<usize>()
             + guard.players.len() * (std::mem::size_of::<ConnectedPlayer>() + 512)
             + guard.mobs.len() * std::mem::size_of::<WorldMob>()
             + guard.dropped_items.len() * std::mem::size_of::<DroppedItemEntity>()
@@ -3321,8 +3243,8 @@ impl TenantRuntime {
             world_age: guard.meta.world_age,
             time_of_day: guard.meta.time_of_day,
             motd: guard.meta.motd.clone(),
-            modified_chunks: guard.world.chunks.len(),
-            total_mutations: guard.world.total_mutations,
+            modified_chunks: guard.worlds.first.chunks.len(),
+            total_mutations: guard.worlds.first.total_mutations,
             est_ram_bytes: est_ram,
         }
     }
@@ -3356,14 +3278,14 @@ impl TenantRuntime {
                 world_age: guard.meta.world_age,
                 time_of_day: guard.meta.time_of_day,
                 motd: guard.meta.motd.clone(),
-                modified_chunks: guard.world.chunks.len(),
-                total_mutations: guard.world.total_mutations,
+                modified_chunks: guard.worlds.first.chunks.len(),
+                total_mutations: guard.worlds.first.total_mutations,
                 est_ram_bytes: est_ram,
             },
             players,
             offline_players_count: guard.offline_players.len(),
             mobs_count: guard.mobs.len(),
-            scheduled_ticks: guard.world.scheduled_tick_count(),
+            scheduled_ticks: guard.worlds.first.scheduled_tick_count(),
         }
     }
 
@@ -3433,7 +3355,7 @@ impl TenantRuntime {
                     parts[2].parse::<i32>(),
                     parts[3].parse::<i32>(),
                 ) {
-                    let st = guard.world.get_block(BlockPos::new(x, y, z));
+                    let st = guard.worlds.first.get_block(BlockPos::new(x, y, z));
                     format!("({x}, {y}, {z}) = state_id {st}")
                 } else {
                     "Usage: getblock <x> <y> <z>".into()
@@ -3453,10 +3375,11 @@ impl TenantRuntime {
                         let pos = BlockPos::new(x, y, z);
                         if let Some((_, ev)) =
                             guard
-                                .world
+                                .worlds
+                                .first
                                 .set_block_with_events(pos, block_id, current_tick, interner)
                         {
-                            self.broadcast_world_events_locked(&mut guard, Dimension::Overworld, ev);
+                            self.broadcast_world_events_locked(&mut guard, Dimension::OVERWORLD, ev);
                         }
                         format!("Set ({x}, {y}, {z}) = {} (state {block_id})", parts[4])
                     } else {
@@ -3553,9 +3476,9 @@ impl TenantRuntime {
                     guard.mobs.len(),
                     guard.dropped_items.len(),
                     guard.block_entities.len(),
-                    guard.world.scheduled_tick_count(),
-                    guard.nether_world.is_some(),
-                    guard.end_world.is_some()
+                    guard.worlds.first.scheduled_tick_count(),
+                    guard.worlds.nether.is_some(),
+                    guard.worlds.end.is_some()
                 )
             }
             _ => {
@@ -3644,12 +3567,13 @@ pub(crate) fn player_destroy_progress(g: &TenantInner, p: &ConnectedPlayer, stat
 }
 
 /// `Level.updateSkyBrightness` skyDarken and `getTimeOfDay(1.0)` (celestial angle, 0..1).
-pub(crate) fn sky_darken_and_angle(g: &TenantInner) -> (i32, f64) {
-    let day = g.meta.time_of_day.rem_euclid(24_000) as f64;
+pub(crate) fn sky_darken_and_angle(g: &TenantInner, dim: Dimension) -> (i32, f64) {
+    let day = g.day_time(dim).rem_euclid(24_000) as f64;
     let d = (day / 24000.0 - 0.25).rem_euclid(1.0);
     let celestial = (d * 2.0 + (0.5 - (d * std::f64::consts::PI).cos() / 2.0)) / 3.0;
-    let rain = g.state.weather.rain_level as f64;
-    let thunder = g.state.weather.thunder_level as f64 * rain;
+    let weather = g.weather(dim);
+    let rain = weather.rain_level as f64;
+    let thunder = weather.thunder_level as f64 * rain;
     let d2 = 0.5 + 2.0 * ((celestial * std::f64::consts::TAU).cos()).clamp(-0.25, 0.25);
     let sky_darken = ((1.0 - d2 * (1.0 - rain * 5.0 / 16.0) * (1.0 - thunder * 5.0 / 16.0)) * 11.0) as i32;
     (sky_darken, celestial)

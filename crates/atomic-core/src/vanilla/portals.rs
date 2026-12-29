@@ -18,7 +18,7 @@ use atomic_world::physics::{block_collisions, Aabb};
 use atomic_world::worldgen::level::HeightmapKind;
 use atomic_world::overlay::TenantWorld;
 use atomic_world::section::SectionInterner;
-use atomic_world::{blocks, ChunkPos, Dimension};
+use atomic_world::{blocks, ChunkPos, Dimension, DimensionKind};
 use rustc_hash::FxHashMap;
 use std::sync::LazyLock;
 
@@ -301,8 +301,8 @@ fn ready(w: &TenantWorld, p: BlockPos, r: i32) -> bool {
 struct Bounds([f64; 4]);
 
 impl Bounds {
-    fn of(g: &TenantInner) -> Self {
-        let b = g.state.border.unwrap_or_default();
+    fn of(g: &TenantInner, dim: Dimension) -> Self {
+        let b = g.border(dim).unwrap_or_default();
         let h = b.size() / 2.0;
         Bounds([(b.x - h).max(-2.9999984e7), (b.x + h).min(2.9999984e7), (b.z - h).max(-2.9999984e7), (b.z + h).min(2.9999984e7)])
     }
@@ -428,7 +428,7 @@ impl TenantRuntime {
             }
             self.rest_gateway(g, dim, at);
         }
-        if gate == Gate::End && dim == Dimension::TheEnd && g.players.get(&id).is_some_and(|p| !p.adv.seen_credits) {
+        if gate == Gate::End && dim.is_end() && g.players.get(&id).is_some_and(|p| !p.adv.seen_credits) {
             return self.win_game(g, id);
         }
         let delay = self.portal_delay(g, id);
@@ -511,7 +511,7 @@ impl TenantRuntime {
         match g.players.get(&id).filter(|_| gate == Gate::Nether) {
             Some(p) => {
                 let creative = matches!(p.gamemode, 1 | 3);
-                g.gamerules.get_int(if creative { rule::PLAYERS_NETHER_PORTAL_CREATIVE_DELAY } else { rule::PLAYERS_NETHER_PORTAL_DEFAULT_DELAY }).max(0)
+                g.rules(p.dimension).get_int(if creative { rule::PLAYERS_NETHER_PORTAL_CREATIVE_DELAY } else { rule::PLAYERS_NETHER_PORTAL_DEFAULT_DELAY }).max(0)
             }
             None => 0,
         }
@@ -528,15 +528,15 @@ impl TenantRuntime {
 
     fn nether_exit(&self, g: &mut TenantInner, id: i32, at: BlockPos, interner: &SectionInterner) -> Exit {
         let Some((dim, pos, w, h)) = where_is(g, id) else { return Exit::Nowhere };
-        if !g.settings.allow_nether {
+        if !g.nether_allowed(dim) {
             return Exit::Nowhere;
         }
-        let to = if dim == Dimension::TheNether { Dimension::Overworld } else { Dimension::TheNether };
-        let scale = |d: Dimension| if d == Dimension::TheNether { 8.0 } else { 1.0 };
+        let to = dim.beside(if dim.is_nether() { DimensionKind::Overworld } else { DimensionKind::TheNether });
+        let scale = |d: Dimension| if d.is_nether() { 8.0 } else { 1.0 };
         let k = scale(dim) / scale(to);
-        let bounds = Bounds::of(g);
+        let bounds = Bounds::of(g, to);
         let exit = bounds.clamp(pos[0] * k, pos[1], pos[2] * k);
-        let radius = if to == Dimension::TheNether { 16 } else { 128 };
+        let radius = if to.is_nether() { 16 } else { 128 };
         let living = body(g, id).is_some_and(|b| b.living);
         let from = g.world_for_mut(dim);
         let here = from.get_block(at);
@@ -587,8 +587,8 @@ impl TenantRuntime {
     fn create_portal(&self, g: &mut TenantInner, dim: Dimension, at: BlockPos, x_axis: bool, bounds: Bounds, interner: &SectionInterner) -> Option<Rect> {
         let w = g.world_for_mut(dim);
         let min = w.dimension.min_y();
-        let logical = if dim == Dimension::Overworld { 384 } else { 256 };
-        let logical = if dim == Dimension::TheNether { 128 } else { logical };
+        let logical = if dim.is_overworld() { 384 } else { 256 };
+        let logical = if dim.is_nether() { 128 } else { logical };
         let top = w.dimension.max_y().min(min + logical - 1);
         let mut best: [Option<(i64, BlockPos)>; 2] = [None, None];
         for (x, z) in spiral(at, 16) {
@@ -664,21 +664,21 @@ impl TenantRuntime {
             Some(p) => (p.yaw, p.pitch),
             None => (body(g, id).map_or(0.0, |b| b.yaw), 0.0),
         };
-        if dim == Dimension::TheEnd {
+        if dim.is_end() {
             if g.players.contains_key(&id) {
                 let (dim, pos, yaw, _) = self.find_respawn(g, id, interner);
                 return Exit::To(Transition { dim, pos, rot: (yaw, 0.0), rel: 0, sound: false });
             }
-            let (p, turn) = (g.spawn_point(), g.spawn_angle());
-            let w = g.world_for_mut(Dimension::Overworld);
+            let (p, turn, out) = (g.spawn_point(dim), g.spawn_angle(dim), dim.beside(DimensionKind::Overworld));
+            let w = g.world_for_mut(out);
             if !ready(w, p, 1) {
                 return Exit::Later;
             }
             let y = w.height(HeightmapKind::MotionBlockingNoLeaves, p.x, p.z);
             let pos = [p.x as f64 + 0.5, y as f64, p.z as f64 + 0.5];
-            return Exit::To(Transition { dim: Dimension::Overworld, pos, rot: (yaw + turn, pitch), rel: DELTA, sound: true });
+            return Exit::To(Transition { dim: out, pos, rot: (yaw + turn, pitch), rel: DELTA, sound: true });
         }
-        let to = Dimension::TheEnd;
+        let to = dim.beside(DimensionKind::TheEnd);
         // ServerLevel.END_SPAWN_POINT
         let at = BlockPos::new(100, 50, 0);
         if !ready(g.world_for_mut(to), at, 4) {
@@ -712,7 +712,7 @@ impl TenantRuntime {
         };
         let exit = match exit {
             Some(p) => p,
-            None if dim == Dimension::TheEnd => match self.make_gateway(g, at, interner) {
+            None if dim.is_end() => match self.make_gateway(g, dim, at, interner) {
                 Some(p) => p,
                 None => return Exit::Later,
             },
@@ -735,8 +735,7 @@ impl TenantRuntime {
 
     /// The other end of a gateway the dragon left behind, a thousand blocks out
     /// (`findOrCreateValidTeleportPos`); `None` while that terrain is being made.
-    fn make_gateway(&self, g: &mut TenantInner, at: BlockPos, interner: &SectionInterner) -> Option<BlockPos> {
-        let dim = Dimension::TheEnd;
+    fn make_gateway(&self, g: &mut TenantInner, dim: Dimension, at: BlockPos, interner: &SectionInterner) -> Option<BlockPos> {
         let len = ((at.x as f64).powi(2) + (at.z as f64).powi(2)).sqrt();
         let d = if len < 1.0e-5 { [0.0; 2] } else { [at.x as f64 / len, at.z as f64 / len] };
         let mut p = [d[0] * 1024.0, d[1] * 1024.0];

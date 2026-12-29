@@ -81,6 +81,7 @@ Nobody without `spawn_protection.bypass` can build around the spawn, use or open
 | --- | --- | --- |
 | `radius` | `16` | Blocks around the spawn of the overworld, over the whole height. |
 | `area` | | A box instead: `{ from = [0, 60, 0], to = [31, 100, 31] }`. |
+| `world` | `"survival"` | The [World](worlds.md) of that box. |
 | `dimension` | `"overworld"` | The dimension of that box. |
 | `message` | `"The spawn is protected"` | |
 | `usable` | `[]` | Blocks everybody may use there, such as `["oak_door", "stone_button"]`. |

@@ -27,6 +27,8 @@ If you only work on a plugin, `plugins reload` is enough. See [Running plugins](
 | Change | While the server runs? |
 | --- | --- |
 | `motd`, `max_players`, `difficulty`, `whitelist`, `pvp`, `spawn_monsters`, `spawn_animals`, `allow_nether`, `view_distance`, `gamemode` | Yes, at once. `gamemode` is for players who join for the first time |
+| `chat_format`, `tab_format_top`, `tab_format_bottom`, `spawn`, `always_spawn_on_join` | Yes, at once |
+| [Worlds](worlds.md) and their `world.toml` | Yes. A folder that is new opens, and one that is gone closes. After another `type` or `seed`, players leave the World and new chunks are different |
 | `hardcore` | Yes. Players see the other hearts when they join again |
 | `entry_service`, `routing`, `private` | Yes, for the next time somebody joins or goes somewhere |
 | Plugins and their settings | Yes. If anything about plugins is different, all of them start anew, as with `plugins reload` |
@@ -41,7 +43,7 @@ If somebody lowers `max_players` below the number of players who are there, nobo
 
 ## Settings that commands change, too
 
-`/difficulty`, `/whitelist on` and `/defaultgamemode` write into the same files. If you edit one of these settings, your edit counts. If you edit something else, what the command did stays.
+`/difficulty`, `/whitelist on`, `/defaultgamemode`, `/setspawn` and `/world` write into the same files. If you edit one of these settings, your edit counts. If you edit something else, what the command did stays.
 
 ## Adding an Instance
 

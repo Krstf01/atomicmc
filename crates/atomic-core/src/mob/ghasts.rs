@@ -8,7 +8,6 @@ use crate::mob_ai::WorldMob;
 use crate::tenant::{TenantInner, TenantRuntime};
 use crate::vanilla::attributes::attr;
 use atomic_protocol::types::BlockPos;
-use atomic_world::Dimension;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Happy {
@@ -149,7 +148,7 @@ pub fn tick(c: &mut Cx) {
     let max = super::attribute(c.m(), attr::MAX_HEALTH) as f32;
     if c.m().health < max {
         let b = c.block();
-        let damp = c.dim == Dimension::Overworld && (c.g.raining && c.sky(b) || cloudy(c));
+        let damp = c.dim.is_overworld() && (c.g.raining(c.dim) && c.sky(b) || cloudy(c));
         if t % if damp { 20 } else { 600 } == 0 {
             c.mm().health = (c.m().health + 1.0).min(max);
         }

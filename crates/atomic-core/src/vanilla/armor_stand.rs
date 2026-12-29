@@ -213,7 +213,7 @@ impl TenantRuntime {
         let is = |t: u64| tags & t != 0;
         let now = g.meta.world_age;
         let player = by.and_then(|p| g.players.get(&p)).map(|p| p.gamemode);
-        if by.is_some() && player.is_none() && !g.gamerules.get_bool(super::gamerules::rule::MOB_GRIEFING) {
+        if by.is_some() && player.is_none() && !g.rules(g.mobs[i].dimension).get_bool(super::gamerules::rule::MOB_GRIEFING) {
             return MobHurt::default();
         }
         let m = &mut g.mobs[i];

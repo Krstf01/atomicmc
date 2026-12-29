@@ -167,7 +167,8 @@ pub fn piglin(c: &mut Cx) {
 impl TenantRuntime {
     /// `ServerPlayer.tellNeutralMobsThatIDied`
     pub(crate) fn forgive(&self, g: &mut TenantInner, eid: i32) {
-        if !g.gamerules.get_bool(rule::FORGIVE_DEAD_PLAYERS) {
+        let Some(dim) = g.players.get(&eid).map(|p| p.dimension) else { return };
+        if !g.rules(dim).get_bool(rule::FORGIVE_DEAD_PLAYERS) {
             return;
         }
         let Some((u, dim, p)) = g.players.get(&eid).map(|p| (p.uuid, p.dimension, [p.x, p.y, p.z])) else { return };

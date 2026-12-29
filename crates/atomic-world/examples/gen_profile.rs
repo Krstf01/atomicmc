@@ -11,7 +11,7 @@ fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let num = |i: usize, d: i64| a.get(i).map_or(d, |v| v.parse().unwrap());
     let (seed, n, depth) = (num(1, 42), num(2, 10) as i32, num(3, 2) as usize);
-    let g = Generator::new(atomic_world::Dimension::Overworld, seed);
+    let g = Generator::new(atomic_world::DimensionKind::Overworld, seed);
     let area: Vec<(i32, i32)> = (0..n).flat_map(|x| (0..n).map(move |z| (x, z))).collect();
     let decorate = a.first().is_some_and(|w| w == "decorated");
     let finish = a.first().is_some_and(|w| w == "finished");

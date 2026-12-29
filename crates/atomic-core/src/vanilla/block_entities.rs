@@ -13,7 +13,7 @@ use atomic_world::sculk::Event;
 use atomic_world::physics::Aabb;
 use atomic_world::vredstone::tagged;
 use atomic_world::worldgen::level::HeightmapKind;
-use atomic_world::{blocks, vdata, ChunkPos, Dimension};
+use atomic_world::{blocks, vdata, ChunkPos, Dimension, World};
 use rustc_hash::FxHashMap;
 use std::collections::hash_map::Entry;
 use std::ops::{Deref, DerefMut};
@@ -114,6 +114,22 @@ impl From<Vec<(Key, BlockEntityState)>> for BlockEntities {
 }
 
 impl BlockEntities {
+    /// Everything of a World that is not there any more.
+    pub fn forget(&mut self, world: World) {
+        let stays = |k: &Key| k.0.world != world;
+        self.map.retain(|k, _| stays(k));
+        self.tickers.retain(|t| stays(&t.0));
+        self.fresh.retain(stays);
+        self.crafting.retain(|c| stays(&c.0));
+        self.songs.retain(|s| stays(&s.0));
+        self.resting.retain(|k, _| stays(k));
+        self.brushing.retain(|k, _| stays(k));
+        self.conduits.retain(|k, _| stays(k));
+        self.vault_fails.retain(|k, _| stays(k));
+        self.hearts.retain(|k, _| stays(k));
+        self.hives.retain(|k, _| stays(k));
+    }
+
     pub fn insert(&mut self, k: Key, v: BlockEntityState) -> Option<BlockEntityState> {
         let old = self.map.insert(k, v);
         if old.is_none() {
@@ -342,32 +358,29 @@ impl BrewingStandState {
 /// Block entities tick where the world does: near players and in chunks that stay loaded.
 pub(crate) fn ticks_here(g: &TenantInner, dim: Dimension, pos: BlockPos) -> bool {
     let c = ChunkPos::from_block(pos.x, pos.z);
-    let far = g.settings.view_distance.clamp(2, 10);
+    let far = g.view_distance(dim).clamp(2, 10);
     let near = |x: f64, z: f64, r: i32| {
         let p = ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
         (p.x - c.x).abs().max((p.z - c.z).abs()) <= r
     };
-    if g.players.values().any(|p| p.dimension == dim && near(p.x, p.z, far)) || g.state.forced.contains(&(dim as u8, c.x, c.z)) {
+    if g.players.values().any(|p| p.dimension == dim && near(p.x, p.z, far)) || g.state.forced.contains(&(dim, c.x, c.z)) {
         return true;
     }
-    let s = g.spawn_point();
-    dim == Dimension::Overworld && near(s.x as f64, s.z as f64, 2)
+    let s = g.spawn_point(dim);
+    dim == Dimension::OVERWORLD && near(s.x as f64, s.z as f64, 2)
 }
 
 /// Tell the worlds where chunks tick, as [`ticks_here`] has it.
 pub(crate) fn find_ticking(g: &mut TenantInner) {
-    let far = g.settings.view_distance.clamp(2, 10);
+    let chunk = |x: f64, z: f64| ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
     let mut all: Vec<(Dimension, ChunkPos, i32)> =
-        g.players.values().map(|p| (p.dimension, ChunkPos::from_block(p.x.floor() as i32, p.z.floor() as i32), far)).collect();
-    all.extend(g.state.forced.iter().map(|(dim, x, z)| (Dimension::from_u8(*dim), ChunkPos::new(*x, *z), 0)));
-    let s = g.spawn_point();
-    all.push((Dimension::Overworld, ChunkPos::from_block(s.x, s.z), 2));
-    for dim in [Dimension::Overworld, Dimension::TheNether, Dimension::TheEnd] {
-        if g.world_for(dim).is_some() {
-            let w = g.world_for_mut(dim);
-            w.ticking.clear();
-            w.ticking.extend(all.iter().filter(|t| t.0 == dim).map(|t| (t.1, t.2)));
-        }
+        g.players.values().map(|p| (p.dimension, chunk(p.x, p.z), g.view_distance(p.dimension).clamp(2, 10))).collect();
+    all.extend(g.state.forced.iter().map(|(dim, x, z)| (*dim, ChunkPos::new(*x, *z), 0)));
+    let s = g.spawn_point(Dimension::OVERWORLD);
+    all.push((Dimension::OVERWORLD, ChunkPos::from_block(s.x, s.z), 2));
+    for w in g.worlds.all_mut() {
+        w.ticking.clear();
+        w.ticking.extend(all.iter().filter(|t| t.0 == w.dimension).map(|t| (t.1, t.2)));
     }
 }
 
@@ -837,11 +850,13 @@ impl TenantRuntime {
         g.world_for_mut(dim).find_listeners(c);
         let Some(w) = g.world_for(dim) else { return };
         let base = w.base(c);
+        // Whatever comes from a file is real from the start: signs, chests with things in them.
+        let all = w.source.in_map(c);
         let found: Vec<(BlockPos, String)> = base
             .block_entities
             .iter()
-            .filter(|b| ["mob_spawner", "beehive", "trial_spawner", "vault", "creaking_heart"].contains(&b.id.trim_start_matches("minecraft:")) && !g.block_entities.contains_key(&(dim, b.pos)))
-            .filter(|b| matches!(state_name(w.get_block(b.pos)), "spawner" | "beehive" | "bee_nest" | "trial_spawner" | "vault" | "creaking_heart"))
+            .filter(|b| all || ["mob_spawner", "beehive", "trial_spawner", "vault", "creaking_heart"].contains(&b.id.trim_start_matches("minecraft:")) && !g.block_entities.contains_key(&(dim, b.pos)))
+            .filter(|b| all || matches!(state_name(w.get_block(b.pos)), "spawner" | "beehive" | "bee_nest" | "trial_spawner" | "vault" | "creaking_heart"))
             .map(|b| (b.pos, b.nbt.clone()))
             .collect();
         for (pos, nbt) in found {

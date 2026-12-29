@@ -121,7 +121,7 @@ impl TenantRuntime {
 
     /// `CommandBlock.setPlacedBy`
     pub(crate) fn command_block_placed(&self, g: &mut TenantInner, dim: Dimension, pos: BlockPos, interner: &SectionInterner) {
-        let listens = g.gamerules.get_bool(super::gamerules::rule::SEND_COMMAND_FEEDBACK);
+        let listens = g.rules(dim).get_bool(super::gamerules::rule::SEND_COMMAND_FEEDBACK);
         g.block_data(dim, pos).put("TrackOutput", Tag::Byte(listens as i8));
         self.command_block_power(g, dim, pos, interner);
     }
@@ -192,7 +192,7 @@ impl TenantRuntime {
         }
         // executeChain
         let (mut at, mut d) = (pos, facing(st));
-        for _ in 0..g.gamerules.get_int(super::gamerules::rule::MAX_COMMAND_CHAIN_LENGTH).max(0) {
+        for _ in 0..g.rules(dim).get_int(super::gamerules::rule::MAX_COMMAND_CHAIN_LENGTH).max(0) {
             at = rel(at, d);
             let Some(st) = g.is_command_block(dim, at).filter(|s| mode_of(*s) == Mode::Sequence) else { break };
             let c = g.block_entity_extra.get(&(dim, at));
@@ -288,8 +288,9 @@ impl TenantRuntime {
     /// What a command answers goes into its block, and to operators.
     pub(crate) fn block_hears(&self, g: &mut TenantInner, msg: Text, failed: bool, broadcast: bool) {
         use super::gamerules::rule;
-        let feedback = g.gamerules.get_bool(rule::SEND_COMMAND_FEEDBACK);
-        let tell = broadcast && feedback && g.gamerules.get_bool(rule::COMMAND_BLOCK_OUTPUT);
+        let dim = g.command_dimension(BLOCK);
+        let feedback = g.rules(dim).get_bool(rule::SEND_COMMAND_FEEDBACK);
+        let tell = broadcast && feedback && g.rules(dim).get_bool(rule::COMMAND_BLOCK_OUTPUT);
         let Some(s) = &mut g.speaker else { return };
         let speaks = s.name.clone();
         if s.listens && (failed || feedback) {

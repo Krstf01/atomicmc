@@ -4,12 +4,13 @@
 use super::nbt::{parse_snbt_compound, Compound, Tag};
 use super::selector::EntityKind;
 use crate::tenant::{TenantInner, TenantRuntime};
-use atomic_world::Dimension;
+use atomic_world::{Dimension, DimensionKind, World};
 use uuid::Uuid;
 
 /// Serialize every non-player entity as vanilla SNBT (`id`, `saveWithoutId` without defaults,
 /// `Dimension`). Passengers are saved with their vehicle.
-pub fn snapshot_entities(g: &TenantInner) -> Vec<Compound> {
+/// `Dimension` is the one of the first World; where it really is stands next to it.
+pub fn snapshot_entities(g: &TenantInner) -> Vec<(Dimension, Compound)> {
     g.entity_views()
         .into_iter()
         .filter(|e| e.kind != EntityKind::Player && g.vehicle_of(e.eid).is_none_or(|v| g.players.contains_key(&v)))
@@ -17,18 +18,19 @@ pub fn snapshot_entities(g: &TenantInner) -> Vec<Compound> {
             let mut c = Compound::new();
             c.put("id", Tag::String(format!("minecraft:{}", e.type_name)));
             c.0.extend(g.entity_nbt(&e, true).0);
-            c.put("Dimension", Tag::String(e.dim.registry_name().to_string()));
-            c
+            c.put("Dimension", Tag::String(e.dim.kind.registry_name().to_string()));
+            (e.dim, c)
         })
         .collect()
 }
 
-/// Rebuild entities from a snapshot.
-pub fn restore_entities(rt: &TenantRuntime, g: &mut TenantInner, saved: &[String]) {
+/// Rebuild entities from a snapshot of one World.
+pub fn restore_entities(rt: &TenantRuntime, g: &mut TenantInner, saved: &[String], world: World) {
     for snbt in saved {
         let Ok(c) = parse_snbt_compound(snbt) else { continue };
         let Some(id) = c.get("id").and_then(Tag::as_str) else { continue };
-        let dim = c.get("Dimension").and_then(Tag::as_str).and_then(Dimension::from_name).unwrap_or(Dimension::Overworld);
+        let dim = c.get("Dimension").and_then(Tag::as_str).and_then(DimensionKind::from_name).unwrap_or_default();
+        let dim = world.dimension(dim);
         let pos = match c.get("Pos") {
             Some(Tag::List(l)) if l.len() == 3 => [0, 1, 2].map(|i| l[i].as_f64().unwrap_or(0.0)),
             _ => [0.0; 3],
@@ -41,13 +43,11 @@ pub fn restore_entities(rt: &TenantRuntime, g: &mut TenantInner, saved: &[String
     }
 }
 
-/// Restore extra block-entity NBT and game rules.
-pub fn restore_world_extras(g: &mut TenantInner, be_extra: &[(u8, i32, i32, i32, String)], rules: &[(String, i32)]) {
-    for (d, x, y, z, snbt) in be_extra {
+/// Restore the data of block entities that has no place of its own.
+pub fn restore_block_extras(g: &mut TenantInner, extra: &[(u8, i32, i32, i32, String)], world: World) {
+    for (d, x, y, z, snbt) in extra {
         if let Ok(c) = parse_snbt_compound(snbt) {
-            g.block_entity_extra
-                .insert((Dimension::from_u8(*d), atomic_protocol::types::BlockPos::new(*x, *y, *z)), c);
+            g.block_entity_extra.insert(crate::worlds::load::key(world, *d, *x, *y, *z), c);
         }
     }
-    g.gamerules.apply_saved(rules);
 }

@@ -28,6 +28,10 @@ pub const SWITCH: &str = "atomicmc.instance.use";
 pub const PLUGINS: &str = "atomicmc.plugins.manage";
 /// `/network reload`
 pub const NETWORK: &str = "atomicmc.network.manage";
+/// `/world` with everything in it
+pub const WORLDS: &str = "atomicmc.worlds.manage";
+/// `/setspawn` and `/unsetspawn`
+pub const SPAWN: &str = "atomicmc.spawn.manage";
 /// Joining although the whitelist does not have the player.
 pub const SKIP_WHITELIST: &str = "atomicmc.whitelist.bypass";
 /// What vanilla grants with permission level 2 and up apart from commands: command blocks, data tags of placed
@@ -59,6 +63,11 @@ pub fn of_command(root: &str) -> String {
 /// Going to a private Service or Instance.
 pub fn of_destination(service: &str, instance: &str) -> String {
     format!("atomicmc.join.{service}.{instance}")
+}
+
+/// Going to a World with `/world tp`.
+pub fn of_world(name: &str) -> String {
+    format!("atomicmc.worlds.tp.{name}")
 }
 
 fn now() -> u64 {

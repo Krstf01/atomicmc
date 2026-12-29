@@ -183,7 +183,7 @@ impl TenantRuntime {
         let easy = player_attribute(p, "movement_efficiency") as f32;
         let (sneaks, swims) = (p.vitals.is_sneaking, p.moves.swimming);
         let w = g.world_for(dim)?;
-        let hot = dim == atomic_world::Dimension::TheNether;
+        let hot = dim.is_nether();
         let mut lava = 0.0;
         if in_water {
             fluid_push(w, &b, &mut v, true, 0.014, !flying, true);

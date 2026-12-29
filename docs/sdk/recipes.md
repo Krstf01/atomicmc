@@ -164,13 +164,13 @@ fn page(player: &Player, items: std::rc::Rc<Vec<String>>, page: usize) -> Result
 ```rust,setup
 let arena = Area::new(BlockPos::new(100, 50, 100), BlockPos::new(150, 90, 150));
 app.before::<BlockBreak>(move |e| {
-    if e.dimension == Dimension::Overworld && arena.contains(e.pos) && !e.player.has("arena.build") {
+    if e.world.is_first() && e.dimension == Dimension::Overworld && arena.contains(e.pos) && !e.player.has("arena.build") {
         e.deny("Not in the arena");
     }
 });
 app.before::<EntityAttack>(move |e| {
     let at = e.entity.position;
-    if e.entity.player.is_some() && !(at.dimension == Dimension::Overworld && arena.contains_position(&at)) {
+    if e.entity.player.is_some() && !(at.world.is_first() && at.dimension == Dimension::Overworld && arena.contains_position(&at)) {
         e.deny("Fight in the arena");
     }
 });

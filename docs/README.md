@@ -4,6 +4,8 @@
 
 - [The example Network](example-network.md): a lobby and Survival with compass, shop and scoreboard, in five minutes.
 - [Ranks and permissions](permissions.md)
+- [Worlds](worlds.md): more than one in an Instance, from terrain, schematics or vanilla worlds. Also the spawn
+- [Chat and the list of players](chat-and-tab.md)
 - [Running plugins](plugins.md)
 - [Changing a server while it runs](reload.md): `network reload`
 - [Folders and configuration files](../server_architecture.md#running-phase-1)

@@ -5,7 +5,7 @@ use super::nav::bottom_center;
 use super::Cx;
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
-use atomic_world::{ChunkPos, Dimension};
+use atomic_world::ChunkPos;
 use std::f64::consts::{FRAC_PI_2, SQRT_2};
 
 impl Cx<'_> {
@@ -235,9 +235,9 @@ impl Cx<'_> {
     /// `level.getPathfindingCostFromLightLevels(pos)`: brightness of the block minus a half.
     pub fn light_cost(&self, p: BlockPos) -> f32 {
         let (sky, block) = self.w().light_at(p);
-        let dark = if self.dim == Dimension::Overworld { crate::tenant::sky_darken_and_angle(self.g).0 } else { 0 };
+        let dark = if self.dim.is_overworld() { crate::tenant::sky_darken_and_angle(self.g, self.dim).0 } else { 0 };
         let raw = (sky as i32 - dark).max(block as i32).max(0) as f32 / 15.0;
-        let ambient = if self.dim == Dimension::TheNether { 0.1 } else { 0.0 };
+        let ambient = if self.dim.is_nether() { 0.1 } else { 0.0 };
         let f = raw / (4.0 - 3.0 * raw);
         f + (1.0 - f) * ambient - 0.5
     }

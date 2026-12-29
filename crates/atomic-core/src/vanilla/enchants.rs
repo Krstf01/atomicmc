@@ -211,7 +211,7 @@ impl TenantRuntime {
     /// `ItemStack.hurtAndBreak` of something worn or held.
     pub(crate) fn wear_slot(&self, g: &mut TenantInner, id: i32, slot: usize, amount: u16) {
         let comp = self.compression();
-        let seed = g.world_for_mut(Dimension::Overworld).rand_u64();
+        let seed = g.world_for_mut(Dimension::OVERWORLD).rand_u64();
         if let Some(p) = g.players.get_mut(&id) {
             let i = [36 + p.held_slot as usize % 9, 45, 8, 7, 6, 5].get(slot).copied().unwrap_or(45);
             let s = &mut p.inventory.slots[i];
@@ -242,7 +242,7 @@ impl TenantRuntime {
             if l.is_empty() {
                 return value;
             }
-            let k = l[g.world_for_mut(Dimension::Overworld).rand_int(l.len() as u32) as usize];
+            let k = l[g.world_for_mut(Dimension::OVERWORLD).rand_int(l.len() as u32) as usize];
             let Some(p) = g.players.get_mut(&eid) else { return value };
             let i = [36 + p.held_slot as usize % 9, 45, 8, 7, 6, 5][k];
             let s = &mut p.inventory.slots[i];

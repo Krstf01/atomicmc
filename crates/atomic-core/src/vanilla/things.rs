@@ -691,7 +691,7 @@ impl TenantRuntime {
         let Some(i) = g.vehicles.iter().position(|v| v.entity_id == id) else { return };
         let num = |k: &str, d: f64| g.extras.get(&id).and_then(|n| n.get(k)).and_then(Tag::as_f64).unwrap_or(d);
         let (base, factor) = (num("explosion_power", 4.0), num("explosion_speed_factor", 1.0));
-        if !g.gamerules.get_bool(super::gamerules::rule::TNT_EXPLODES) {
+        if !g.rules(g.vehicles[i].dimension).get_bool(super::gamerules::rule::TNT_EXPLODES) {
             if num("fuse", -1.0) >= 0.0 {
                 g.vehicles.remove(i);
             }
@@ -708,7 +708,7 @@ impl TenantRuntime {
     pub(crate) fn prime_minecart(&self, g: &mut TenantInner, id: i32) {
         let lit = g.extras.get(&id).and_then(|n| n.get("fuse")).and_then(Tag::as_f64).unwrap_or(-1.0) >= 0.0;
         let Some(v) = g.vehicles.iter().find(|v| v.entity_id == id) else { return };
-        if lit || !g.gamerules.get_bool(super::gamerules::rule::TNT_EXPLODES) {
+        if lit || !g.rules(v.dimension).get_bool(super::gamerules::rule::TNT_EXPLODES) {
             return;
         }
         let (dim, at) = (v.dimension, (v.x, v.y, v.z));

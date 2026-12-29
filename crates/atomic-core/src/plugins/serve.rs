@@ -5,10 +5,13 @@ use super::{Letter, Map, Plugin, Return, gone, values};
 use crate::permissions::Place;
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime, TransferRequest};
 use crate::vanilla::args::Source;
+use crate::worlds::config::{TYPES, WorldConfig};
+use crate::worlds::make::{New, Tell};
 use atomic_plugin_api::{
     Area, CommandResult, Dimension, Error, ErrorCode, InstanceInfo, Item, Level, Located, PlayerId, PlayerInfo, Request, Scope, Stats,
-    TransferError,
+    TransferError, WorldSource,
 };
+use atomic_world::World;
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::encode_system_chat_text;
 use atomic_protocol::types::{BlockPos, build_packet};
@@ -174,8 +177,7 @@ impl InWorld<'_> {
         Ok((from, to))
     }
 
-    fn set_blocks(&mut self, dimension: Dimension, blocks: impl IntoIterator<Item = (BlockPos, u16)>) -> u32 {
-        let dim = values::dimension(dimension);
+    fn set_blocks(&mut self, dim: atomic_world::Dimension, blocks: impl IntoIterator<Item = (BlockPos, u16)>) -> u32 {
         let tick = self.rt.game_time.load(Ordering::Relaxed);
         let interner = self.rt.interner.clone();
         let mut changed = Vec::new();
@@ -194,6 +196,44 @@ impl InWorld<'_> {
             self.rt.finish_block_change_locked(self.g, dim, *pos, *old, *state, tick, &interner);
         }
         changed.len() as u32
+    }
+
+    /// A World beside the first one.
+    fn open_world(&self, world: atomic_plugin_api::World) -> Result<(Arc<crate::tenant::Home>, World), Error> {
+        let own = World::named(world.name());
+        if own.is_first() {
+            return Err(invalid("The first World is always there as it is"));
+        }
+        if !self.g.worlds.has(own) {
+            return Err(gone(&format!("There is no World {world}")));
+        }
+        Ok((self.rt.home.clone().ok_or_else(|| unavailable("There is no Network"))?, own))
+    }
+
+    fn make_world(&mut self, world: atomic_plugin_api::World, from: WorldSource) -> Answer {
+        let home = self.rt.home.clone().ok_or_else(|| unavailable("There is no Network"))?;
+        let from = match from {
+            WorldSource::Terrain { kind, seed } => {
+                let mut config = WorldConfig::of_type(&kind).ok_or_else(|| invalid(format!("There is no type {kind}. There are {}", TYPES.join(", "))))?;
+                config.seed = seed.unwrap_or_else(rand::random) as u64;
+                Ok(New::Terrain(config))
+            }
+            WorldSource::Schematic { file } => Ok(New::Schematic(file)),
+            WorldSource::World { world } => Err(values::dimension(self.g, world, Dimension::Overworld)?.world),
+        };
+        let (op, back) = self.operation()?;
+        let plugin = self.plugin().config.name.clone();
+        let say = Arc::new(move |line: &str| tracing::info!("{plugin}: {line}"));
+        let done = Box::new(move |result: Result<atomic_plugin_api::WorldInfo, String>| {
+            back.send(result.map_err(failed).and_then(|info| serde_json::to_value(info).map_err(|e| failed(e.to_string()))));
+        });
+        let how = Tell { say, done: Some(done) };
+        match from {
+            Ok(new) => self.rt.make_world(&home, world.name(), new, how),
+            Err(source) => self.rt.clone_world(self.g, &home, source, world.name(), how),
+        }
+        .map_err(failed)?;
+        ok(op)
     }
 
     fn run_command(&mut self, line: &str) -> Answer {
@@ -235,7 +275,7 @@ impl InWorld<'_> {
         }
         match request {
             Request::Stats => ok(self.rt.stats(self.g)),
-            Request::Spawn => ok(values::api_pos(self.g.spawn_point())),
+            Request::Spawn => ok(values::api_pos(self.g.spawn_point(atomic_world::Dimension::OVERWORLD))),
             Request::Players => ok(self.g.players.values().map(values::player).collect::<Vec<_>>()),
             Request::Player { player } => {
                 let eid = self.eid(player)?;
@@ -276,8 +316,8 @@ impl InWorld<'_> {
                 if ![to.x, to.y, to.z].iter().all(|v| v.is_finite() && v.abs() < 3.0e7) || !to.yaw.is_finite() || !to.pitch.is_finite() {
                     return Err(invalid("That place is outside the world"));
                 }
+                let (dim, rot) = (values::dimension(self.g, to.world, to.dimension)?, (to.yaw, to.pitch.clamp(-90.0, 90.0)));
                 self.rt.stop_riding(self.g, eid);
-                let (dim, rot) = (values::dimension(to.dimension), (to.yaw, to.pitch.clamp(-90.0, 90.0)));
                 let p = self.player(player)?;
                 if p.dimension == dim {
                     crate::vanilla::player_move::send_teleport(p, [to.x, to.y, to.z], rot, 0, comp);
@@ -368,25 +408,28 @@ impl InWorld<'_> {
                 self.rt.show_sidebar(self.g, eid, (!lines.is_empty()).then(|| (values::text(&title), lines)));
                 ok(())
             }
-            Request::Block { dimension, pos } => {
-                let (dim, pos) = (values::dimension(dimension), values::pos(pos));
+            Request::Block { world, dimension, pos } => {
+                let (dim, pos) = (values::dimension(self.g, world, dimension)?, values::pos(pos));
                 ok(values::block(self.g.world_for_mut(dim).get_block(pos)))
             }
-            Request::SetBlocks { dimension, blocks } => {
+            Request::SetBlocks { world, dimension, blocks } => {
+                let dim = values::dimension(self.g, world, dimension)?;
                 if blocks.len() as i64 > AREA_LIMIT {
                     return Err(invalid(format!("That is more than {AREA_LIMIT} blocks")));
                 }
                 let list = blocks.iter().map(|(p, b)| Ok((values::pos(*p), values::state(b)?))).collect::<Result<Vec<_>, Error>>()?;
-                ok(self.set_blocks(dimension, list) > 0)
+                ok(self.set_blocks(dim, list) > 0)
             }
-            Request::Fill { dimension, from, to, block } => {
+            Request::Fill { world, dimension, from, to, block } => {
+                let dim = values::dimension(self.g, world, dimension)?;
                 let (from, to) = self.area(from, to)?;
                 let state = values::state(&block)?;
-                ok(self.set_blocks(dimension, each(from, to).map(|p| (p, state))))
+                ok(self.set_blocks(dim, each(from, to).map(|p| (p, state))))
             }
-            Request::ReadArea { dimension, from, to } => {
+            Request::ReadArea { world, dimension, from, to } => {
+                let dim = values::dimension(self.g, world, dimension)?;
                 let (from, to) = self.area(from, to)?;
-                let world = self.g.world_for_mut(values::dimension(dimension));
+                let world = self.g.world_for_mut(dim);
                 let mut palette: Vec<u16> = Vec::new();
                 let mut last = (u16::MAX, 0);
                 let blocks = each(from, to).map(|p| {
@@ -405,6 +448,16 @@ impl InWorld<'_> {
                 ok(Area { from: values::api_pos(from), to: values::api_pos(to), palette, blocks })
             }
             Request::RunCommand { line } => self.run_command(&line),
+            Request::Worlds => ok(self.g.world_list().map(|w| values::world_info(self.g, w)).collect::<Vec<_>>()),
+            Request::MakeWorld { world, from } => self.make_world(world, from),
+            Request::ResetWorld { world } => {
+                let (home, own) = self.open_world(world)?;
+                self.rt.reset_world(self.g, &home, own).map_err(failed).and_then(|_| ok(()))
+            }
+            Request::DeleteWorld { world } => {
+                let (home, own) = self.open_world(world)?;
+                self.rt.delete_world(self.g, &home, own).map_err(failed).and_then(|_| ok(()))
+            }
             Request::Wait { ticks } => {
                 let plugin = self.plugin;
                 ok(self.g.plugins.as_mut().map(|c| c.wait(plugin, ticks)))
@@ -451,8 +504,12 @@ fn changes_the_game(request: &Request) -> bool {
     matches!(
         request,
         Teleport { .. } | SetGameMode { .. } | SetHealth { .. } | SetSlot { .. } | Give { .. } | Take { .. } | OpenMenu { .. }
-            | CloseMenu { .. } | SetBlocks { .. } | Fill { .. } | RunCommand { .. }
+            | CloseMenu { .. } | SetBlocks { .. } | Fill { .. } | RunCommand { .. } | MakeWorld { .. } | ResetWorld { .. } | DeleteWorld { .. }
     )
+}
+
+fn failed(why: String) -> Error {
+    Error::new(ErrorCode::Failed, why)
 }
 
 /// `TransferError` on its way through [`Error`].
@@ -481,9 +538,9 @@ impl TenantRuntime {
     pub(super) fn run_command_as(&self, g: &mut TenantInner, name: &str, line: &str) -> CommandResult {
         use crate::vanilla::command_blocks::{BLOCK, Speaker};
         let line = line.trim().trim_start_matches('/').to_string();
-        let spawn = g.spawn_point();
+        let dim = atomic_world::Dimension::OVERWORLD;
+        let spawn = g.spawn_point(dim);
         let pos = (f64::from(spawn.x) + 0.5, f64::from(spawn.y), f64::from(spawn.z) + 0.5);
-        let dim = atomic_world::Dimension::Overworld;
         let source = Source { entity: None, dim, pos, rot: (0.0, 0.0), eye_height: 0.0, eyes: false };
         let name = atomic_protocol::text::Text::lit(name);
         // This may run in the middle of another command.

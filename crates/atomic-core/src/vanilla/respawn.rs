@@ -12,7 +12,7 @@ use atomic_world::physics::{block_collisions, Aabb};
 use atomic_world::section::SectionInterner;
 use atomic_world::vredstone::{rel, Dir};
 use atomic_world::worldgen::level::HeightmapKind;
-use atomic_world::{blocks, ChunkPos, Dimension};
+use atomic_world::{blocks, ChunkPos, Dimension, DimensionKind, World};
 use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +23,7 @@ use crate::tenant::{sky_darken_and_angle, TenantInner, TenantRuntime};
 /// `ServerPlayer.RespawnConfig`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RespawnConfig {
-    pub dim: u8,
+    pub dim: Dimension,
     pub pos: (i32, i32, i32),
     pub angle: f32,
     pub forced: bool,
@@ -31,7 +31,7 @@ pub struct RespawnConfig {
 
 impl RespawnConfig {
     pub fn new(dim: Dimension, p: BlockPos, angle: f32, forced: bool) -> Self {
-        RespawnConfig { dim: dim as u8, pos: (p.x, p.y, p.z), angle, forced }
+        RespawnConfig { dim, pos: (p.x, p.y, p.z), angle, forced }
     }
 
     fn block(&self) -> BlockPos {
@@ -270,8 +270,8 @@ impl TenantRuntime {
     }
 
     /// `Level.isBrightOutside`.
-    fn bright_outside(g: &TenantInner) -> bool {
-        sky_darken_and_angle(g).0 < 4
+    fn bright_outside(g: &TenantInner, dim: Dimension) -> bool {
+        sky_darken_and_angle(g, dim).0 < 4
     }
 
     /// `ServerPlayer.setRespawnPosition`.
@@ -302,7 +302,7 @@ impl TenantRuntime {
                 return Use::Consume;
             }
         }
-        let works = c.dim == Dimension::Overworld;
+        let works = c.dim.is_overworld();
         if prop(st, "occupied") == Some("true") {
             if !works {
                 self.explode_bed(g, c.dim, pos, st, interner);
@@ -337,7 +337,7 @@ impl TenantRuntime {
             return Use::Success;
         }
         self.set_respawn(g, c.eid, Some(RespawnConfig::new(c.dim, pos, yaw, false)), true);
-        if Self::bright_outside(g) {
+        if Self::bright_outside(g, c.dim) {
             self.action_bar(g, c.eid, problem("no_sleep"));
             return Use::Success;
         }
@@ -370,7 +370,7 @@ impl TenantRuntime {
         self.reset_custom(g, c.eid, "time_since_rest");
         self.award_custom(g, c.eid, "sleep_in_bed", 1);
         self.criterion(g, c.eid, "slept_in_bed", &|_, _, _| true);
-        if g.gamerules.get_int(super::gamerules::rule::PLAYERS_SLEEPING_PERCENTAGE) > 100 {
+        if g.rules(c.dim).get_int(super::gamerules::rule::PLAYERS_SLEEPING_PERCENTAGE) > 100 {
             self.action_bar(g, c.eid, Text::tr("sleep.not_possible", vec![]));
         }
         self.update_sleeping_players(g);
@@ -396,7 +396,7 @@ impl TenantRuntime {
         if prop(st, "charges") == Some("0") {
             return Use::Pass;
         }
-        if c.dim != Dimension::TheNether {
+        if !c.dim.is_nether() {
             self.set_state(g, c.dim, interner, c.pos, blocks::AIR, 3);
             self.respawn_point_explosion(g, c.dim, c.pos, interner);
             return Use::Success;
@@ -413,15 +413,21 @@ impl TenantRuntime {
 
     /// `ServerLevel.updateSleepingPlayerList` and the announcement in the action bar.
     pub(crate) fn update_sleeping_players(&self, g: &mut TenantInner) {
-        let old = g.sleep_status;
+        for world in g.world_list() {
+            self.count_sleepers(g, world.dimension(DimensionKind::Overworld));
+        }
+    }
+
+    fn count_sleepers(&self, g: &mut TenantInner, dim: Dimension) {
+        let old = *g.sleep_mut(dim);
         let mut now = SleepStatus::default();
-        for p in g.players.values().filter(|p| p.dimension == Dimension::Overworld && p.gamemode != 3) {
+        for p in g.players.values().filter(|p| p.dimension == dim && p.gamemode != 3) {
             now.active += 1;
             now.sleeping += p.sleep.bed.is_some() as i32;
         }
-        g.sleep_status = now;
+        *g.sleep_mut(dim) = now;
         let changed = (old.active, old.sleeping) != (now.active, now.sleeping);
-        let pct = g.gamerules.get_int(super::gamerules::rule::PLAYERS_SLEEPING_PERCENTAGE);
+        let pct = g.rules(dim).get_int(super::gamerules::rule::PLAYERS_SLEEPING_PERCENTAGE);
         if now.sleeping == 0 || !changed || pct > 100 {
             return;
         }
@@ -432,48 +438,50 @@ impl TenantRuntime {
             Text::tr("sleep.players_sleeping", vec![n(now.sleeping), n(now.needed(pct))])
         };
         let pkt = encode_system_chat_text(&t, true, self.compression);
-        for p in g.players.values().filter(|p| p.dimension == Dimension::Overworld) {
+        for p in g.players.values().filter(|p| p.dimension == dim) {
             let _ = p.tx.try_send(pkt.clone());
         }
     }
 
     /// The sleeping part of `ServerLevel.tick`.
-    pub(crate) fn tick_night_skip(&self, g: &mut TenantInner, interner: &SectionInterner) {
-        if g.sleep_status.sleeping == 0 {
+    pub(crate) fn tick_night_skip(&self, g: &mut TenantInner, dim: Dimension, interner: &SectionInterner) {
+        let status = *g.sleep_mut(dim);
+        if status.sleeping == 0 {
             return;
         }
         use super::gamerules::rule;
-        let need = g.sleep_status.needed(g.gamerules.get_int(rule::PLAYERS_SLEEPING_PERCENTAGE));
-        let deep = g.players.values().filter(|p| p.sleep.bed.is_some() && p.sleep.counter >= 100).count() as i32;
-        if g.sleep_status.sleeping < need || deep < need.max(1) {
+        let need = status.needed(g.rules(dim).get_int(rule::PLAYERS_SLEEPING_PERCENTAGE));
+        let deep = g.players.values().filter(|p| p.dimension == dim && p.sleep.bed.is_some() && p.sleep.counter >= 100).count() as i32;
+        if status.sleeping < need || deep < need.max(1) {
             return;
         }
-        if g.gamerules.get_bool(rule::DO_DAYLIGHT_CYCLE) {
-            let next = g.meta.time_of_day + 24_000;
-            g.meta.time_of_day = next - next % 24_000;
+        if g.rules(dim).get_bool(rule::DO_DAYLIGHT_CYCLE) {
+            let next = g.day_time(dim) + 24_000;
+            *g.day_time_mut(dim) = next - next % 24_000;
         }
-        g.sleep_status.sleeping = 0;
-        let ids: Vec<i32> = g.players.values().filter(|p| p.sleep.bed.is_some()).map(|p| p.entity_id).collect();
+        g.sleep_mut(dim).sleeping = 0;
+        let ids: Vec<i32> = g.players.values().filter(|p| p.dimension == dim && p.sleep.bed.is_some()).map(|p| p.entity_id).collect();
         for id in ids {
             self.wake_up(g, id, false, false, interner);
         }
-        if g.gamerules.get_bool(rule::DO_WEATHER_CYCLE) && g.raining {
-            self.clear_weather(g);
+        if g.rules(dim).get_bool(rule::DO_WEATHER_CYCLE) && g.raining(dim) {
+            self.clear_weather(g, dim);
         }
     }
 
     /// `Player.tick` for sleepers: the deep sleep counter, waking by daylight or a missing bed.
     pub(crate) fn tick_sleepers(&self, g: &mut TenantInner, interner: &SectionInterner) {
         let mut wake = Vec::new();
-        let day = Self::bright_outside(g);
-        let TenantInner { players, world, .. } = &mut *g;
+        let bright: Vec<World> = g.world_list().filter(|w| Self::bright_outside(g, w.dimension(DimensionKind::Overworld))).collect();
+        let TenantInner { players, worlds, .. } = &mut *g;
         for p in players.values_mut() {
+            let day = bright.contains(&p.dimension.world);
             match p.sleep.bed {
                 Some(b) => {
                     p.sleep.counter = (p.sleep.counter + 1).min(100);
                     if day {
                         wake.push((p.entity_id, false));
-                    } else if !is_bed(world.get_block(b)) {
+                    } else if !worlds.get(p.dimension).is_some_and(|w| is_bed(w.get_block(b))) {
                         wake.push((p.entity_id, true));
                     }
                 }
@@ -531,7 +539,7 @@ impl TenantRuntime {
     pub(crate) fn find_respawn(&self, g: &mut TenantInner, eid: i32, interner: &SectionInterner) -> (Dimension, [f64; 3], f32, bool) {
         let config = g.players.get(&eid).and_then(|p| p.respawn);
         if let Some(c) = config {
-            let (dim, pos) = (Dimension::from_u8(c.dim), c.block());
+            let (dim, pos) = (c.dim, c.block());
             let w = g.world_for_mut(dim);
             let st = w.get_block(pos);
             let charges: i32 = prop(st, "charges").and_then(|v| v.parse().ok()).unwrap_or(0);
@@ -540,14 +548,14 @@ impl TenantRuntime {
                 let (dx, dz) = (pos.x as f64 + 0.5 - p[0], pos.z as f64 + 0.5 - p[2]);
                 wrap_degrees(crate::mob::atan2(dz, dx).to_degrees() - 90.0) as f32
             };
-            if is_instance(st, C::RespawnAnchorBlock) && (c.forced || charges > 0) && dim == Dimension::TheNether {
+            if is_instance(st, C::RespawnAnchorBlock) && (c.forced || charges > 0) && dim.is_nether() {
                 if let Some(p) = anchor_stand_up(w, pos) {
                     if !c.forced {
                         self.set_state(g, dim, interner, pos, with(st, "charges", &(charges - 1).to_string()), 3);
                     }
                     return (dim, p, toward(p), false);
                 }
-            } else if is_bed(st) && dim == Dimension::Overworld {
+            } else if is_bed(st) && dim.is_overworld() {
                 if let Some(p) = bed_stand_up(w, pos, facing(st), c.angle, PLAYER) {
                     return (dim, p, toward(p), false);
                 }
@@ -559,11 +567,21 @@ impl TenantRuntime {
                 }
             }
         }
-        let radius = g.gamerules.get_int(super::gamerules::rule::SPAWN_RADIUS);
-        let spawn = g.spawn_point();
+        // The spawn of the Instance, if somebody has set one.
+        if let Some(s) = g.instance_spawn() {
+            return (s.dim, [s.at.x, s.at.y, s.at.z], s.at.yaw, config.is_some());
+        }
+        // Who dies in a World comes back in the same one.
+        let dim = g.entry(g.players.get(&eid).map_or(World::FIRST, |p| p.dimension.world));
+        let radius = g.rules(dim).get_int(super::gamerules::rule::SPAWN_RADIUS);
+        let spawn = g.spawn_point(dim);
         let adventure = g.meta.gamemode == 2;
-        let p = adjust_spawn(&mut g.world, spawn, radius, adventure);
-        (Dimension::Overworld, [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5], g.spawn_angle(), config.is_some())
+        let p = match g.worlds.realm(dim.world) {
+            // There is not always ground around it.
+            Some(_) => spawn,
+            None => adjust_spawn(g.world_for_mut(dim), spawn, radius, adventure),
+        };
+        (dim, [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5], g.spawn_angle(dim), config.is_some())
     }
 
     /// `PlayerList.respawn` after a death or the end credits, which leave everything as it was.
@@ -587,9 +605,10 @@ impl TenantRuntime {
             }
         }
         self.forget_entities(g, eid, true);
-        let keep = g.gamerules.get_bool(super::gamerules::rule::KEEP_INVENTORY);
+        let keep = g.rules(left.map_or(dim, |l| l.0)).get_bool(super::gamerules::rule::KEEP_INVENTORY);
         self.forget_chunks(g, eid);
         let center = ChunkPos::from_block(at[0].floor() as i32, at[2].floor() as i32);
+        let sees = g.view_distance(dim).max(2);
         let Some(p) = g.players.get_mut(&eid) else { return };
         if !won {
             p.vitals.reset_for_respawn();
@@ -617,7 +636,8 @@ impl TenantRuntime {
         p.sleep = Sleep::default();
         p.client_wait = CLIENT_LOAD_TIMEOUT;
         p.center_chunk = center;
-        let vd = p.view_distance;
+        let vd = p.wanted_view.clamp(2, sees);
+        p.view_distance = vd;
         let coords: Vec<ChunkPos> =
             (-vd..=vd).flat_map(|dz| (-vd..=vd).map(move |dx| ChunkPos::new(center.x + dx, center.z + dz))).collect();
         p.chunk_sender.pending.clear();
@@ -632,11 +652,11 @@ impl TenantRuntime {
         let mut out = vec![
             encode_respawn(&info, won as u8, comp),
             encode_set_render_distance(vd, comp),
-            encode_set_simulation_distance(g.settings.view_distance.clamp(2, 10), comp),
+            encode_set_simulation_distance(g.view_distance(dim).clamp(2, 10), comp),
             encode_set_center_chunk(center.x, center.z, comp),
             sync,
-            encode_default_spawn_position(g.spawn_point(), g.spawn_angle(), comp),
-            encode_change_difficulty(g.settings.difficulty, false, comp),
+            encode_default_spawn_position(g.spawn_point(dim), g.spawn_angle(dim), comp),
+            encode_change_difficulty(g.difficulty(dim), false, comp),
             encode_set_experience(p.vitals.xp_progress, p.vitals.xp_level, p.vitals.xp_total, comp),
         ];
         out.extend(self.level_info(g, dim));
@@ -647,7 +667,7 @@ impl TenantRuntime {
             let _ = p.tx.try_send(b);
         }
         // A respawn anchor gives up one of its charges.
-        if let Some((d, b)) = g.players.get(&eid).filter(|_| !won).and_then(|p| p.respawn.as_ref()).map(|r| (Dimension::from_u8(r.dim), r.block())) {
+        if let Some((d, b)) = g.players.get(&eid).filter(|_| !won).and_then(|p| p.respawn.as_ref()).map(|r| (r.dim, r.block())) {
             let anchor = g.world_for(d).is_some_and(|w| atomic_data::block_def_for_state(w.get_block(b)).name == "respawn_anchor");
             if let (true, Some(id)) = (anchor, atomic_data::sound_event_id("block.respawn_anchor.deplete")) {
                 let at = (b.x as f64, b.y as f64, b.z as f64);
@@ -671,19 +691,19 @@ impl TenantRuntime {
     pub(crate) fn level_info(&self, g: &TenantInner, dim: Dimension) -> Vec<bytes::Bytes> {
         let comp = self.compression;
         let mut out = vec![
-            g.state.border.unwrap_or_default().initialize(comp),
+            g.border(dim).unwrap_or_default().initialize(comp),
             encode_update_time(
                 g.meta.world_age,
-                g.meta.time_of_day,
-                g.gamerules.get_bool(super::gamerules::rule::DO_DAYLIGHT_CYCLE),
+                g.day_time(dim),
+                g.rules(dim).get_bool(super::gamerules::rule::DO_DAYLIGHT_CYCLE),
                 comp,
             ),
-            encode_default_spawn_position(g.spawn_point(), g.spawn_angle(), comp),
+            encode_default_spawn_position(g.spawn_point(dim), g.spawn_angle(dim), comp),
         ];
-        if dim == Dimension::Overworld && g.raining {
+        if dim.is_overworld() && g.raining(dim) {
             out.push(encode_game_event(1, 0.0, comp));
-            out.push(encode_game_event(7, g.state.weather.rain_level, comp));
-            out.push(encode_game_event(8, g.state.weather.thunder_level, comp));
+            out.push(encode_game_event(7, g.weather(dim).rain_level, comp));
+            out.push(encode_game_event(8, g.weather(dim).thunder_level, comp));
         }
         out.push(self.assets.game_event_start_chunks.clone());
         // ServerTickRateManager.updateJoiningPlayer
@@ -699,9 +719,9 @@ impl TenantRuntime {
         let mut out = p.own.content(&p.inventory, comp);
         out.extend(super::player_sync::own_data(p, all, comp));
         out.push(encode_set_held_slot(p.held_slot as i8, comp));
-        let reduced = g.gamerules.get_bool(rule::REDUCED_DEBUG_INFO);
+        let reduced = g.rules(p.dimension).get_bool(rule::REDUCED_DEBUG_INFO);
         out.push(encode_entity_event(p.entity_id, if reduced { 22 } else { 23 }, comp));
-        out.push(encode_game_event(11, g.gamerules.get_bool(rule::DO_IMMEDIATE_RESPAWN) as u8 as f32, comp));
+        out.push(encode_game_event(11, g.rules(p.dimension).get_bool(rule::DO_IMMEDIATE_RESPAWN) as u8 as f32, comp));
         out.extend(p.vitals.effects.list.iter().map(|e| crate::combat::EffectSyncEvent::Add(*e).packet(p.entity_id, comp)));
         out
     }

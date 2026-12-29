@@ -2,7 +2,8 @@
 
 use super::builtin::{self, Do};
 use super::typed::{self, Needs, Next, Owner, Value, World, Wrong};
-use crate::permissions::{Actor, Permissions, of_command};
+use crate::permissions::{Actor, Permissions, WORLDS, of_command, of_world};
+use crate::worlds::commands::Who;
 use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime, TransferRequest};
 use crate::vanilla::brigadier;
 use crate::vanilla::commands::syntax_error;
@@ -32,7 +33,19 @@ impl World for Here<'_> {
             Needs::Nothing => true,
             Needs::Permission(p) => permissions.has(self.p.uuid, p, Some(&self.home.place())),
             Needs::Managing => permissions.manages_something(&actor(self.p)),
+            Needs::SomeWorld => {
+                let may = |p: &str| permissions.has(self.p.uuid, p, Some(&self.home.place()));
+                may(WORLDS) || self.g.world_list().any(|w| may(&of_world(w.name())))
+            }
         }
+    }
+
+    fn worlds(&self) -> Vec<String> {
+        crate::worlds::commands::known(self.home, self.g, Some(self.p.uuid))
+    }
+
+    fn files(&self, folder: &str) -> Vec<String> {
+        crate::worlds::commands::files(&self.home.layout.root, folder)
     }
 
     fn players(&self) -> Vec<(Uuid, String)> {
@@ -156,6 +169,16 @@ impl TenantRuntime {
         match parsed {
             (Some(Owner::Plugin(plugin, handler)), values) => self.plugin_command(g, eid, plugin, handler, api(values)),
             (Some(Owner::Server(Do::Switch)), values) => self.switch_command(g, eid, &values),
+            (Some(Owner::Server(Do::World(what))), values) => {
+                let say = self.say_later(here.p);
+                match self.world_command(g, Who::Player(eid), what, &values, say) {
+                    Ok(lines) => {
+                        g.outcome = (true, 1);
+                        lines.iter().for_each(|l| self.say(g, eid, &Text::lit(l.clone())));
+                    }
+                    Err(why) => self.cmd_failure(g, eid, Text::lit(why)),
+                }
+            }
             (Some(Owner::Server(what)), values) => {
                 let result = match what {
                     Do::Plugins => Ok(self.describe_plugins(g)),

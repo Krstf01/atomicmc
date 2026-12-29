@@ -133,7 +133,7 @@ END
 | `messages` | `player` | list of `kind` and `text` |
 | `console` | `line` | list of lines |
 | `run` | `instance`, `line` | `success`, `result` |
-| `block` | `instance`, `pos`, `dimension` (`overworld`) | the block |
+| `block` | `instance`, `pos`, `world` (`survival`), `dimension` (`overworld`) | the block |
 | `entities` | `instance` | list of entities |
 | `stats` | `instance` | |
 | `trace` | | list of messages to plugins |

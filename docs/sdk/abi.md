@@ -2,7 +2,7 @@
 
 How a plugin and the server talk, below the SDK. You need this to write an SDK for another language, not to write a plugin.
 
-This is **ABI 1**. The exact shape of every message is in [`schema/1.0.json`](schema/1.0.json) as JSON Schema, generated from [`crates/atomic-plugin-api`](../../crates/atomic-plugin-api/src). The changes between versions are in the [changelog](changelog.md).
+This is **ABI 1**. The exact shape of every message is in [`schema/1.1.json`](schema/1.1.json) as JSON Schema, generated from [`crates/atomic-plugin-api`](../../crates/atomic-plugin-api/src). The changes between versions are in the [changelog](changelog.md).
 
 ## The module
 
@@ -66,6 +66,8 @@ A request the server does not know fails with the code `unsupported`.
 - With `"background": true` in `setup`, the copy only gets `job` or `export`, or nothing at all when the server only checks the plugin.
 
 ## Compatibility
+
+Something about the first World of an Instance has no `world`; everything else names it, such as `"world": "farms"`.
 
 Within ABI 1, the server may add message types, events, operations and optional fields. It does not remove, rename or change any. A plugin that was built for 1.0 keeps running on every server that speaks ABI 1.
 

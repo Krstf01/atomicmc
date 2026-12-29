@@ -196,7 +196,7 @@ impl TenantRuntime {
         let mut r = Rng(m.uuid.as_u128() as u64 ^ (g.meta.world_age as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ kind as u64);
         r.f32();
         let trading = g.players.values().any(|p| p.trading_with() == Some(m.entity_id));
-        let bright = crate::tenant::sky_darken_and_angle(g).0 < 4;
+        let bright = crate::tenant::sky_darken_and_angle(g, m.dimension).0 < 4;
         if let Some(s) = sound(m, kind, &mut r, bright, trading) {
             let (v, p) = (volume(m), pitch(m, &mut r));
             g.play_sound(m.dimension, (m.x, m.y, m.z), &s, source(m), v, p, None, self.compression());
