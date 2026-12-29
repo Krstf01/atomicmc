@@ -16,7 +16,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-use xxhash_rust::xxh3::{xxh3_64, xxh3_64_with_seed};
+use xxhash_rust::xxh3::xxh3_64;
 
 const SIDE: i32 = 8;
 const HEADER: usize = 8 + (SIDE * SIDE) as usize * 8;
@@ -29,9 +29,15 @@ struct Store {
     cleaning: AtomicBool,
     /// Files being written, by a part of their name.
     locks: [Mutex<()>; 64],
-    /// What generates the chunks: another program may make others.
+    /// What generates the chunks: another generator may make others.
     version: u64,
 }
+
+/// The generator this program was built with, see `build.rs`.
+const VERSION: u64 = match u64::from_str_radix(env!("ATOMIC_TERRAIN"), 16) {
+    Ok(v) => v,
+    Err(_) => panic!("ATOMIC_TERRAIN is not a number"),
+};
 
 static STORE: OnceLock<Store> = OnceLock::new();
 
@@ -40,18 +46,13 @@ pub fn enable(root: &Path, limit: u64) {
     if limit == 0 {
         return;
     }
-    let exe = std::env::current_exe().ok().and_then(|p| fs::metadata(p).ok());
-    let stamp = exe.map_or(0, |m| {
-        let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos() as u64);
-        xxh3_64_with_seed(&m.len().to_le_bytes(), t)
-    });
     let s = Store {
         root: root.to_path_buf(),
         limit,
         used: AtomicU64::new(0),
         cleaning: AtomicBool::new(false),
         locks: std::array::from_fn(|_| Mutex::new(())),
-        version: stamp,
+        version: VERSION,
     };
     if STORE.set(s).is_ok() && root.exists() {
         std::thread::spawn(clean);
