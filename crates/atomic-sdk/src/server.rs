@@ -1,7 +1,7 @@
 //! The Instance this copy of the plugin runs in.
 
 use crate::rt::{ask, tell};
-use crate::{BlockPos, CommandResult, Level, Player, Registry, Result, Snapshot, Stats, Text, Timings};
+use crate::{BlockPos, CommandResult, Level, Player, Registry, Result, Snapshot, Stats, Text, Timings, Usage};
 use atomic_plugin_api::Request;
 
 /// Everybody in this Instance.
@@ -28,6 +28,23 @@ pub fn stats() -> Stats {
 /// `Unavailable`, and so does the next one after two seconds without any.
 pub fn timings() -> Result<Timings> {
     ask(&Request::Timings)
+}
+
+/// What the server uses of its machine: processor, memory and network, with all of its Instances. Since 1.3.
+///
+/// ```
+/// # use atomic_sdk::prelude::*;
+/// # async fn f() -> Result<()> {
+/// let before = server::usage()?;
+/// wait(20).await;
+/// if let Some(load) = server::usage()?.since(&before) {
+///     info!("{:.0}% of the processor", load.cpu * 100.0);
+/// }
+/// # Ok(())
+/// # }
+/// ```
+pub fn usage() -> Result<Usage> {
+    ask(&Request::Usage)
 }
 
 /// Where players appear for the first time in the first World. `/setworldspawn` can move it. Not known in a

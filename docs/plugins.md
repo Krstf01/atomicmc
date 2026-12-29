@@ -112,13 +112,21 @@ Lines can have `{player}`, `{rank}`, `{balance}`, `{online}`, `{max}`, `{network
 
 ### profiler
 
-Tells how the server keeps up, and what its time goes into. It needs a server with SDK 1.2.
+Tells how the server keeps up, what its time goes into, and what it uses of its machine. It needs a server with SDK 1.3.
 
 - `/tps`: ticks per second over the last 1, 5 and 15 minutes. 20 is full speed.
 - `/mspt`: average, shortest and longest tick of the last 5 seconds, 10 seconds and minute. 50 ms is the limit.
-- `/profiler [seconds]`: the parts of a tick by time, the slowest tick, and which entities there are. It looks back 60 seconds, or up to 300.
+- `/profiler [seconds]`: the parts of a tick by time, CPU, RAM and network, the slowest tick, and which entities there are. It looks back 60 seconds, or up to 300.
+- `/usagebar [player]`: shows three boss bars with CPU, RAM and network, or hides them. They come back when the player does.
 
-Permissions: `profiler.tps` for the first two, `profiler.use` for the last. The rank `admin` has both.
+| Setting | Default | |
+| --- | --- | --- |
+| `interval` | `20` | Ticks between two updates of the bars, from 1 to 1200. 20 are a second. |
+| `bandwidth` | `100` | Mbit/s of your connection. The bar of the network is full at that. |
+
+CPU and RAM are there twice. `server` is AtomicMC with all of its Instances, compared with what it may use: the limits of its container or service, or the whole machine without any. `whole system` is everything that runs on the machine. Network is the traffic of players only.
+
+Permissions: `profiler.tps` for `/tps` and `/mspt`, `profiler.use` for `/profiler`, `profiler.usagebar` for the bars, and `profiler.usagebar.others` for those of somebody else. The rank `admin` has all of them.
 
 ### tpsbar
 

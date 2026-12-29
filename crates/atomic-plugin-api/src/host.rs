@@ -18,6 +18,8 @@ pub enum Request {
     Stats,
     /// Where the time of the latest tick went. The server only measures it while somebody asks → [`Timings`](crate::Timings)
     Timings,
+    /// What the server uses of its machine, with all of its Instances → [`Usage`](crate::Usage). Since 1.3.
+    Usage,
     /// Where players appear for the first time, in the overworld → [`BlockPos`]
     Spawn,
 

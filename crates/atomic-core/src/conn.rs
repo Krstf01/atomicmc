@@ -59,10 +59,12 @@ async fn write_encrypted(
     if let Some(c) = cipher.as_mut() {
         let mut enc = data.to_vec();
         c.encrypt_in_place(&mut enc);
-        stream.write_all(&enc).await
+        stream.write_all(&enc).await?;
     } else {
-        stream.write_all(data).await
+        stream.write_all(data).await?;
     }
+    crate::usage::sent(data.len());
+    Ok(())
 }
 
 async fn read_decrypted(
@@ -72,6 +74,7 @@ async fn read_decrypted(
 ) -> std::io::Result<usize> {
     let prev_len = buf.len();
     let n = stream.read_buf(buf).await?;
+    crate::usage::received(n);
     if n > 0 {
         if let Some(c) = cipher.as_mut() {
             c.decrypt_in_place(&mut buf[prev_len..prev_len + n]);
@@ -424,17 +427,17 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                         let kp = hv.shared_keypair();
                         let Ok(secret_vec) = kp.decrypt_pkcs1v15(&resp.shared_secret) else {
                             let disc = encode_login_disconnect("Invalid encryption secret", None);
-                            let _ = stream.write_all(&disc).await;
+                            let _ = write_encrypted(&mut stream, &mut cipher, &disc).await;
                             return;
                         };
                         let Ok(token_vec) = kp.decrypt_pkcs1v15(&resp.verify_token) else {
                             let disc = encode_login_disconnect("Invalid verify token", None);
-                            let _ = stream.write_all(&disc).await;
+                            let _ = write_encrypted(&mut stream, &mut cipher, &disc).await;
                             return;
                         };
                         if secret_vec.len() != 16 || token_vec.as_slice() != expected_token {
                             let disc = encode_login_disconnect("Encryption verification failed", None);
-                            let _ = stream.write_all(&disc).await;
+                            let _ = write_encrypted(&mut stream, &mut cipher, &disc).await;
                             return;
                         }
                         let mut secret = [0u8; 16];

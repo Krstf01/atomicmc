@@ -10,7 +10,7 @@ Small, complete plugins that only use the public [SDK](../docs/sdk/README.md). R
 | [spawn-protection](spawn-protection/src/lib.rs) | Denying events, permissions |
 | [lobby-compass](lobby-compass/src/lib.rs) | An item that does something, transfers to other Instances |
 | [scoreboard](scoreboard/src/lib.rs) | Background jobs, the sidebar, a configuration for each Instance |
-| [profiler](profiler/src/lib.rs) | Timings of the server, a command that goes on over several ticks |
+| [profiler](profiler/src/lib.rs) | Timings and usage of the server, a command that goes on over several ticks, boss bars |
 | [tpsbar](tpsbar/src/lib.rs) | A boss bar through vanilla commands, remembering what a player chose |
 | [worldedit](worldedit/src/lib.rs) | Large edits, tools in the hand, a table of a hundred commands that complete what is typed |
 | [worldedit-api](worldedit-api/src/lib.rs) | What it offers to others: selections, edits in the name of a player, and fences |

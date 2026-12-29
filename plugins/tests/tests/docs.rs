@@ -183,7 +183,7 @@ fn the_reference_is_complete() {
         let part = part(&types, &format!("impl {kind} {{"), "\n}\n");
         check(kind, names(part, " fn "), &["new"], &method);
     }
-    for kind in ["PlayerInfo", "Stats", "Timings", "Snapshot", "InstanceInfo", "RankInfo", "Entity", "Position"] {
+    for kind in ["PlayerInfo", "Stats", "Timings", "Usage", "Load", "Snapshot", "InstanceInfo", "RankInfo", "Entity", "Position"] {
         let fields = part(&types, &format!("pub struct {kind} {{"), "\n}\n");
         check(kind, names(&fields[1..], "    pub "), &[], &|n| vec![format!("`{n}`"), format!("`{n}:"), format!(".{n}`")]);
     }
