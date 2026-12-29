@@ -17,5 +17,8 @@ xxhash-rust.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 
+[build-dependencies]
+xxhash-rust.workspace = true
+
 [dev-dependencies]
 backtrace = "0.3"

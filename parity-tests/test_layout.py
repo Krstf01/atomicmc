@@ -61,6 +61,8 @@ class Client(mc.ProtocolClient):
 class ServerTest(unittest.TestCase):
     """A server in an empty folder, and clients for it."""
 
+    binary = BIN
+
     def setUp(self):
         work = tempfile.TemporaryDirectory(prefix="atomic-layout-")
         self.addCleanup(work.cleanup)
@@ -70,7 +72,7 @@ class ServerTest(unittest.TestCase):
         self.addCleanup(self.stop)
 
     def cmd(self, *args):
-        return [str(BIN), "--root", str(self.root), *args]
+        return [str(self.binary), "--root", str(self.root), *args]
 
     def run_cli(self, *args, success=True):
         result = subprocess.run(self.cmd(*args), capture_output=True, text=True, timeout=15)
@@ -216,6 +218,27 @@ class ServerTest(unittest.TestCase):
 
 
 class LayoutTest(ServerTest):
+    def test_terrain_outlives_an_update(self):
+        """Another program file with the same generator goes on with the chunks on disk."""
+        def spawns():
+            # The spawn of a world is a file of its own, named after the generator.
+            return {f.name for d in self.root.rglob("chunks") for f in d.rglob("*") if f.is_file() and f.stat().st_size == 12}
+
+        self.start()
+        self.wait(self.connect(), lambda c: len(c.chunks) >= 1, "A chunk")
+        self.stop()
+        before = spawns()
+        self.assertTrue(before)
+
+        self.binary = self.root / f"updated{BIN.suffix}"
+        # What follows the program in its file is ignored, but its size and date change.
+        self.binary.write_bytes(BIN.read_bytes() + bytes(16))
+        self.binary.chmod(0o755)
+        self.start()
+        self.wait(self.connect(), lambda c: len(c.chunks) >= 1, "A chunk")
+        self.stop()
+        self.assertEqual(spawns(), before)
+
     def test_legacy_hostname_alias_resolves_once(self):
         data = self.root / "legacy"
         data.mkdir()
