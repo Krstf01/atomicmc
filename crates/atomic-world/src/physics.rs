@@ -205,6 +205,13 @@ pub fn in_line(world: &TenantWorld, from: [f64; 3], to: [f64; 3], is: impl Fn(u1
     traverse_blocks(from, to, |p| is(world.get_block(p)).then_some(BlockHit { pos: p, loc: to, face: 0 })).is_some()
 }
 
+/// `Mth.floor`, without the call that `f64::floor` is where SSE4.1 is not a given.
+#[inline(always)]
+pub(crate) fn floor(x: f64) -> i32 {
+    let i = x as i32;
+    i.saturating_sub((x < i as f64) as i32)
+}
+
 /// `BlockGetter.traverseBlocks`.
 fn traverse_blocks(from: [f64; 3], to: [f64; 3], mut test: impl FnMut(BlockPos) -> Option<BlockHit>) -> Option<BlockHit> {
     if from == to {
@@ -213,7 +220,7 @@ fn traverse_blocks(from: [f64; 3], to: [f64; 3], mut test: impl FnMut(BlockPos) 
     let lerp = |t: f64, a: [f64; 3], b: [f64; 3]| [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
     let end = lerp(-1.0e-7, to, from);
     let start = lerp(-1.0e-7, from, to);
-    let mut c = [start[0].floor() as i32, start[1].floor() as i32, start[2].floor() as i32];
+    let mut c = start.map(floor);
     let mut check = |c: [i32; 3]| test(BlockPos::new(c[0], c[1], c[2]));
     if let Some(h) = check(c) {
         return Some(h);
@@ -226,7 +233,7 @@ fn traverse_blocks(from: [f64; 3], to: [f64; 3], mut test: impl FnMut(BlockPos) 
         step[a] = if d[a] > 0.0 { 1 } else if d[a] < 0.0 { -1 } else { 0 };
         if step[a] != 0 {
             delta[a] = step[a] as f64 / d[a];
-            let frac = start[a] - start[a].floor();
+            let frac = start[a] - c[a] as f64;
             next[a] = delta[a] * if step[a] > 0 { 1.0 - frac } else { frac };
         }
     }

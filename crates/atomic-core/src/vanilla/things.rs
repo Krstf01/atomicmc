@@ -211,9 +211,12 @@ pub fn thing_data(kind: &str, n: Option<&Compound>) -> Vec<(u8, Vec<u8>)> {
         "eye_of_ender" => d.item(8, d.stack("Item")),
         "ominous_item_spawner" => d.item(8, d.stack("item")),
         "tnt" => {
-            let st = d.get("block_state").and_then(Tag::as_compound).and_then(super::entity_nbt::block_state_from_nbt).unwrap_or(0);
-            if Some(st) != atomic_data::default_state_by_name("tnt") {
-                d.put(9, BLOCK_STATE, |w| w.write_varint(st as i32));
+            // Most look like TNT, and there can be thousands: nothing is read for them.
+            if let Some(b) = n.and_then(|n| n.get("block_state")) {
+                let st = b.as_compound().and_then(super::entity_nbt::block_state_from_nbt).unwrap_or(0);
+                if Some(st) != atomic_data::default_state_by_name("tnt") {
+                    d.put(9, BLOCK_STATE, |w| w.write_varint(st as i32));
+                }
             }
         }
         "spectral_arrow" | "arrow" | "trident" => {

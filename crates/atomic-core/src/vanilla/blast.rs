@@ -9,7 +9,7 @@ use atomic_protocol::packets::*;
 use atomic_protocol::types::BlockPos;
 use atomic_world::behavior;
 use atomic_world::blocks;
-use atomic_world::explosion::{exploded_positions, Sight};
+use atomic_world::explosion::Sight;
 use atomic_world::physics::Aabb;
 use atomic_world::section::SectionInterner;
 use atomic_world::vredstone::{self as eng, rel, Dir, UPDATE_ALL, UPDATE_LIMIT};
@@ -98,10 +98,12 @@ impl TenantRuntime {
             Interaction::Tnt => (true, g.rules(dim).get_bool(rule::TNT_EXPLOSION_DROP_DECAY)),
             Interaction::Trigger => (true, false),
         };
-        let positions = exploded_positions(g.world_for_mut(dim), center, b.radius, b.fire, b.resistance_cap);
+        let mut sight = Sight::new(center, b.resistance_cap);
+        let positions = sight.exploded_positions(g.world_for_mut(dim), b.radius, b.fire);
         let mut positions = if breaks { self.may_blow_up(g, dim, center, positions, b.source) } else { positions };
         g.game_event(dim, Event::Explode, center, b.source.unwrap_or(-1), 0);
-        let knock = self.blast_entities(g, dim, center, &b, interner);
+        let knock = self.blast_entities(g, dim, center, &b, &mut sight, interner);
+        drop(sight);
 
         if breaks {
             // Util.shuffle
@@ -149,7 +151,7 @@ impl TenantRuntime {
     }
 
     /// `hurtEntities`; returns the knockback of each hit player.
-    fn blast_entities(&self, g: &mut TenantInner, dim: Dimension, center: [f64; 3], b: &Blast, interner: &SectionInterner) -> Vec<(i32, [f64; 3])> {
+    fn blast_entities(&self, g: &mut TenantInner, dim: Dimension, center: [f64; 3], b: &Blast, sight: &mut Sight, interner: &SectionInterner) -> Vec<(i32, [f64; 3])> {
         let f = (b.radius * 2.0) as f64;
         let wind = b.interaction == Interaction::Trigger;
         let mult = b.lift.map_or(if wind { 1.22f32 as f64 } else { 1.0 }, |l| l as f64);
@@ -168,7 +170,6 @@ impl TenantRuntime {
             ((d1 * d1 + d1) / 2.0 * 7.0 * f + 1.0) as f32
         };
         let dtype = super::living::damage_id(if b.attacker.is_some() { "player_explosion" } else { "explosion" });
-        let mut sight = Sight::new(center, f);
         let mut knock = Vec::new();
 
         let players: Vec<(i32, f64, f64, f64, f64, bool)> = g
@@ -219,7 +220,7 @@ impl TenantRuntime {
             }
             if crate::mob::dragon::is_dragon(&g.mobs[i]) {
                 if !wind {
-                    self.blows_on_dragon(g, i, center, &b, (&reach, &damage), &mut sight, dtype);
+                    self.blows_on_dragon(g, i, center, &b, (&reach, &damage), sight, dtype);
                 }
                 continue;
             }
