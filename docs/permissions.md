@@ -118,6 +118,24 @@ They can then use `/rank grant`, `/rank revoke` and `/perm user` there, for thos
 
 Bans, the whitelist and the number of places are checked for every transfer, whether a command or a plugin asks for it.
 
+## The whitelist
+
+Every Instance has its own. While it is on, only players on the list and those with `atomicmc.whitelist.bypass` can join. In the game, `/whitelist` is about the Instance you are in. In the console, say for which one, unless there is only one:
+
+```text
+whitelist on --instance survival/main
+whitelist add Alice --instance survival/main
+```
+
+| Command | |
+| --- | --- |
+| `whitelist on`, `whitelist off` | Also in `instance.toml` or `server.toml`, as `whitelist` |
+| `whitelist add <player>`, `whitelist remove <player>` | The player need not have joined before. Upper and lower case are the same. Nobody who is there has to go |
+| `whitelist list` | |
+| `whitelist reload` | Read `whitelist.json` again after you edited it. If it has a mistake, the list stays as it is |
+
+The list is in `tenants/<storage_id>/whitelist.json` in the folder of the worlds, once somebody was added. If you edit it while the Instance is awake, reload before you add or remove somebody, because these commands write the whole file.
+
 ## All commands
 
 They work in the console without the slash.

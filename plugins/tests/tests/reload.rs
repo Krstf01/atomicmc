@@ -82,6 +82,16 @@ impl Folder {
         patiently(|| fs::remove_dir_all(self.0.join(path)));
     }
 
+    /// Put a folder in the place of another. A save that comes late makes the old one again, so it may have to go twice.
+    fn replace(&self, from: &str, to: &str) {
+        patiently(|| {
+            if self.has(to) {
+                fs::remove_dir_all(self.0.join(to))?;
+            }
+            fs::rename(self.0.join(from), self.0.join(to))
+        });
+    }
+
     fn has(&self, path: &str) -> bool {
         self.0.join(path).exists()
     }
@@ -252,8 +262,7 @@ fn instances_come_and_go() {
     alice.command("instance lobby");
     server.settle();
     server.tick(40);
-    folder.remove("services/games");
-    folder.rename("away/games", "services/games");
+    folder.replace("away/games", "services/games");
     let said = reload(&server);
     assert!(said.contains("New Instance games/arena") && said.contains("Removed Instance games/arena"), "{said}");
     alice.command("instance games/arena");

@@ -8,7 +8,8 @@ use super::nbt::{parse_snbt, Tag};
 use super::respawn::RespawnConfig;
 use super::selector::{EntityKind, EntityView};
 use super::server_state::{component, fastutil_order, location_order, now_ms, BossBar, Comp, Team, BAR_COLORS, BAR_STYLES, COLLISION, FORMATS, MAX_BORDER, VISIBILITY};
-use crate::panel::{BanEntry, OpEntry, WhitelistEntry};
+use crate::panel::{BanEntry, OpEntry};
+use crate::whitelist;
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::*;
@@ -1166,6 +1167,14 @@ impl Cmd<'_> {
         self.ok("commands.rotate.success", vec![e.display_name()], true)
     }
 
+    fn whitelist(&mut self, what: whitelist::Do, all: bool) -> Done {
+        match self.rt.whitelist(self.g, what) {
+            Ok(said) => said.iter().for_each(|one| self.rt.cmd_success(self.g, self.eid, one.text(), all)),
+            Err(why) => self.rt.cmd_failure(self.g, self.eid, why.text()),
+        }
+        Some(())
+    }
+
     fn access(&mut self, root: &str, a: &[&str]) -> Done {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let names = |c: &mut Cmd, tok: &str| -> Option<Vec<String>> {
@@ -1175,41 +1184,12 @@ impl Cmd<'_> {
             Some(c.targets(tok, Want::Players)?.into_iter().filter_map(|e| e.name).collect())
         };
         match (root, a) {
-            ("whitelist", ["on" | "off"]) => {
-                let on = a[0] == "on";
-                if self.g.settings.whitelist_enabled == on {
-                    return self.fail(if on { "commands.whitelist.alreadyOn" } else { "commands.whitelist.alreadyOff" }, vec![]);
-                }
-                self.g.settings.whitelist_enabled = on;
-                self.g.access_dirty = true;
-                self.ok(if on { "commands.whitelist.enabled" } else { "commands.whitelist.disabled" }, vec![], true)
-            }
-            ("whitelist", ["reload"]) => self.ok("commands.whitelist.reloaded", vec![], true),
-            ("whitelist", ["list"]) => {
-                let l: Vec<String> = self.g.access.whitelist.iter().map(|w| w.name.clone()).collect();
-                if l.is_empty() {
-                    return self.ok("commands.whitelist.none", vec![], false);
-                }
-                self.ok("commands.whitelist.list", vec![n(l.len()), Text::lit(l.join(", "))], false)
-            }
+            ("whitelist", ["on" | "off"]) => self.whitelist(whitelist::Do::Turn(a[0] == "on"), true),
+            ("whitelist", ["reload"]) => self.whitelist(whitelist::Do::Reload, true),
+            ("whitelist", ["list"]) => self.whitelist(whitelist::Do::List, false),
             ("whitelist", [op @ ("add" | "remove"), who]) => {
                 let Some(l) = names(self, who) else { return Some(()) };
-                let mut any = false;
-                for name in l {
-                    let has = self.g.access.whitelist.iter().any(|w| w.name.eq_ignore_ascii_case(&name));
-                    if has == (*op == "add") {
-                        continue;
-                    }
-                    if has {
-                        self.g.access.whitelist.retain(|w| !w.name.eq_ignore_ascii_case(&name));
-                    } else {
-                        self.g.access.whitelist.push(WhitelistEntry { name: name.clone(), added_at: now });
-                    }
-                    any = true;
-                    self.ok(&format!("commands.whitelist.{op}.success"), vec![Text::lit(name)], true);
-                }
-                self.g.access_dirty |= any;
-                if any { Some(()) } else { self.fail(&format!("commands.whitelist.{op}.failed"), vec![]) }
+                self.whitelist(if *op == "add" { whitelist::Do::Add(&l) } else { whitelist::Do::Remove(&l) }, true)
             }
             ("op" | "deop", [who]) => {
                 let Some(l) = names(self, who) else { return Some(()) };

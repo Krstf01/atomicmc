@@ -18,6 +18,7 @@ pub mod reload;
 pub mod survival_persist;
 pub mod tenant;
 pub mod vanilla;
+mod whitelist;
 pub mod worlds;
 
 pub use hypervisor::{Hypervisor, HypervisorConfig, HypervisorMetrics};
