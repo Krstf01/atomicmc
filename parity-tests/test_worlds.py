@@ -394,6 +394,33 @@ class WorldsTest(layout.ServerTest):
         path.write_text(path.read_text(encoding="utf-8").replace("[gameplay]", '[gameplay]\nspawn = { world = "lobby", x = 1, y = 2 }'), encoding="utf-8")
         self.console("network reload", "Nothing changed")
 
+    def test_spawn_and_border_guard_their_own_world(self):
+        admin = self.begin(gameplay='gamemode = "creative"\nspawn_protection = 4\n')
+        self.make("world create farms flat", "farms")
+        self.command(admin, "setworldspawn 0 -60 0", "commands.setworldspawn.success")
+        self.command(admin, "worldborder center 0 0", "commands.worldborder.center.success")
+        self.command(admin, "worldborder set 24", "commands.worldborder.set")
+        self.console("perm user allow Guest atomicmc.worlds.tp.farms", "Guest")
+        self.console("perm user allow Guest atomicmc.worlds.tp.survival", "Guest")
+        guest = self.connect("Guest")
+
+        def digs(world, x):
+            place = "minecraft:overworld" if world == "survival" else f"atomicmc:{world}"
+            self.command(admin, f"execute in {place} run tp Guest {x + 0.5} -60 1.5", "commands.teleport.success")
+            self.wait(guest, lambda c: c.dimension == place and (x // 16, 0) in c.chunks, f"In {world}")
+            guest.drain(0.3)
+            guest.send_move(x + 0.5, -60.0, 1.5, 0.0, 0.0, True)
+            guest.send_dig(x, -61, 0, 0)
+            guest.drain(0.3)
+            admin.clear_capture()
+            admin.send_command(f"execute in {place} if block {x} -61 0 air")
+            self.wait(admin, lambda c: any("execute.conditional" in m for m in c.chat_log), "Looked at the block")
+            return any("conditional.pass" in m for m in admin.chat_log)
+
+        # At the spawn, beside it, and behind the border
+        self.assertEqual([digs("survival", x) for x in (2, 8, 13)], [False, True, False])
+        self.assertEqual([digs("farms", x) for x in (2, 8, 13)], [True, True, True])
+
     def test_chat_and_tab(self):
         admin = self.begin()
         friend = self.connect("Friend")

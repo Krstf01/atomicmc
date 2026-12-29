@@ -1,0 +1,376 @@
+{
+  "category": "protection",
+  "checks": {
+    "beyond_bottles": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:potion\", count: 1, components: {\"minecraft:potion_contents\": {potion: \"minecraft:water\"}}})"
+        ]
+      ]
+    },
+    "beyond_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:air",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "beyond_digs_creative": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:air",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "beyond_hatched": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass_count(1)"
+      ]
+    },
+    "beyond_hatches": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:air",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "beyond_hits_armor_stand": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "beyond_hits_item_frame": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "beyond_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:dirt",
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:dirt\", count: 2})"
+        ]
+      ]
+    },
+    "beyond_pours": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:water[level=0]",
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:bucket\", count: 1})"
+        ]
+      ]
+    },
+    "beyond_pulls": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:lever[face=floor,facing=north,powered=true]",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "beyond_scoops": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:air",
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:water_bucket\", count: 1})"
+        ]
+      ]
+    },
+    "beyond_shoots_campfire": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "beyond_shoots_decorated_pot": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "beyond_shoots_tnt": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "beyond_west_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:air",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "beyond_west_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:dirt",
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:dirt\", count: 2})"
+        ]
+      ]
+    },
+    "edge_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:slime_block",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "edge_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:air",
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:dirt\", count: 3})"
+        ]
+      ]
+    },
+    "near_bottles": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:glass_bottle\", count: 1})"
+        ]
+      ]
+    },
+    "near_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:slime_block",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "near_digs_creative": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:stone",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "near_hatched": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "near_hatches": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:air",
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:cow_spawn_egg\", count: 1})"
+        ]
+      ]
+    },
+    "near_hits_armor_stand": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass_count(1)"
+      ]
+    },
+    "near_hits_item_frame": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass_count(1)"
+      ]
+    },
+    "near_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:air",
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:dirt\", count: 3})"
+        ]
+      ]
+    },
+    "near_pours": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:water_bucket\", count: 1})"
+        ]
+      ]
+    },
+    "near_pulls": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:lever[face=floor,facing=north,powered=false]",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "near_scoops": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:bucket\", count: 1})"
+        ]
+      ]
+    },
+    "near_shoots_campfire": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "near_shoots_decorated_pot": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "near_shoots_tnt": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "nobody_digs": {
+      "kind": "exact",
+      "value": "minecraft:air"
+    },
+    "operator_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:air",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "operator_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:dirt",
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:dirt\", count: 2})"
+        ]
+      ]
+    },
+    "west_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:slime_block",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "west_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:air",
+        [
+          "commands.data.entity.query(OracleB, {id: \"minecraft:dirt\", count: 3})"
+        ]
+      ]
+    }
+  },
+  "content_sha256": "94141631d38c3e97766b67a2805626c646def54f9f2798e225a2aa227e39c01a",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-28T16:29:49.768410+00:00",
+  "scenario_id": "protect_spawn",
+  "scenario_sha256": "cce647eb207d5674512d6ab9a9982119666be92a7ba30907367cc9a6ff4e7eca",
+  "schema_version": 1
+}

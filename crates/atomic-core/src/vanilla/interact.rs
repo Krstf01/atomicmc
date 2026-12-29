@@ -1791,7 +1791,7 @@ impl TenantRuntime {
                 }
                 let Some(h) = self.player_pick(g, eid, ClipFluid::SourceOnly) else { return Some(Use::Pass) };
                 let f = Fluid::of(g.world_for_mut(dim).get_block(h.pos));
-                if f.kind != fluids::WATER {
+                if f.kind != fluids::WATER || !g.may_interact(eid, dim, h.pos) {
                     return Some(Use::Pass);
                 }
                 let at = g.players.get(&eid).map(|p| (p.x, p.y, p.z)).unwrap_or_default();
@@ -1827,6 +1827,9 @@ impl TenantRuntime {
     fn use_empty_bucket(&self, g: &mut TenantInner, eid: i32, hand: u8, dim: Dimension, interner: &SectionInterner) -> Use {
         let Some(h) = self.player_pick(g, eid, ClipFluid::SourceOnly) else { return Use::Pass };
         let pos = h.pos;
+        if !g.may_interact(eid, dim, pos) {
+            return Use::Fail;
+        }
         let st = g.world_for_mut(dim).get_block(pos);
         let fills = Fluid::of(st).source || block_class(st) == C::PowderSnowBlock;
         if fills && !self.may_break(g, eid, pos, st) {
@@ -1878,6 +1881,9 @@ impl TenantRuntime {
     #[allow(clippy::too_many_arguments)]
     fn use_full_bucket(&self, g: &mut TenantInner, eid: i32, hand: u8, dim: Dimension, kind: &str, mob: Option<&str>, interner: &SectionInterner) -> Use {
         let Some(h) = self.player_pick(g, eid, ClipFluid::None) else { return Use::Pass };
+        if !g.may_interact(eid, dim, h.pos) {
+            return Use::Fail;
+        }
         let water = kind == "water_bucket";
         let hit = g.world_for_mut(dim).get_block(h.pos);
         let side = rel(h.pos, dir_of(h.face as i32));

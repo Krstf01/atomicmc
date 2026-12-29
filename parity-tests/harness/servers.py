@@ -101,12 +101,14 @@ class ManagedServer:
         level_type: str = "flat",
         difficulty: str = "normal",
         run_dir: str | None = None,
+        spawn_protection: int = 0,
     ) -> None:
         self.target = target
         self.port = port
         self.seed = seed
         self.level_type = level_type
         self.difficulty = difficulty
+        self.spawn_protection = spawn_protection
         self.own_dir = run_dir is None
         self.run_dir = run_dir or tempfile.mkdtemp(prefix=f"parity_{target}_{port}_")
         self.proc: subprocess.Popen | None = None
@@ -174,7 +176,7 @@ class ManagedServer:
                     "gamemode=survival\n"
                     f"difficulty={self.difficulty}\n"
                     "pvp=true\n"
-                    "spawn-protection=0\n"
+                    f"spawn-protection={self.spawn_protection}\n"
                     "view-distance=4\n"
                     "simulation-distance=4\n"
                     "max-players=20\n"
@@ -236,6 +238,20 @@ class ManagedServer:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(ops, f)
 
+    def _write_atomic_settings(self, root: str) -> None:
+        """What `server.properties` says for Paper. The file is only read when it is complete."""
+        settings = {
+            "difficulty": ["peaceful", "easy", "normal", "hard"].index(self.difficulty), "pvp": True, "hardcore": False,
+            "allow_flight": True, "whitelist_enabled": False, "spawn_protection": self.spawn_protection, "view_distance": 4,
+            "hibernate_after_secs": 2, "ambient_mobs": True, "online_mode": False, "enable_command_block": True,
+            "spawn_monsters": True, "spawn_animals": True, "allow_nether": True,
+        }
+        path = os.path.join(root, ".atomic", "settings.json")
+        if not os.path.exists(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(settings, f)
+
     def _start_atomic(self, timeout: float) -> None:
         if not os.path.exists(ATOMIC_BIN):
             raise FileNotFoundError(f"AtomicMC release binary not found: {ATOMIC_BIN}")
@@ -243,6 +259,8 @@ class ManagedServer:
         os.makedirs(root, exist_ok=True)
         if not os.path.exists(os.path.join(root, "ops.json")):
             self._write_ops(os.path.join(root, "ops.json"))
+        if self.spawn_protection:
+            self._write_atomic_settings(root)
         metrics_port = self.port + 1000
         if wait_tcp("127.0.0.1", self.port, timeout=0.05):
             raise RuntimeError(f"Port {self.port} is taken, likely by a server a killed run left behind")
