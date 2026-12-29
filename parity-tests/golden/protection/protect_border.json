@@ -1,0 +1,312 @@
+{
+  "category": "protection",
+  "checks": {
+    "beyond_east_bottles": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:glass_bottle\", count: 1})"
+        ]
+      ]
+    },
+    "beyond_east_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:slime_block",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "beyond_east_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:air",
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:dirt\", count: 3})"
+        ]
+      ]
+    },
+    "beyond_east_pours": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:water_bucket\", count: 1})"
+        ]
+      ]
+    },
+    "beyond_east_pulls": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:lever[face=floor,facing=north,powered=false]",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "beyond_east_scoops": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:bucket\", count: 1})"
+        ]
+      ]
+    },
+    "beyond_west_bottles": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:glass_bottle\", count: 1})"
+        ]
+      ]
+    },
+    "beyond_west_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:slime_block",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "beyond_west_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:air",
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:dirt\", count: 3})"
+        ]
+      ]
+    },
+    "beyond_west_pours": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:water_bucket\", count: 1})"
+        ]
+      ]
+    },
+    "beyond_west_pulls": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:lever[face=floor,facing=north,powered=false]",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "beyond_west_scoops": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:bucket\", count: 1})"
+        ]
+      ]
+    },
+    "center": {
+      "kind": "exact",
+      "value": [
+        "commands.worldborder.center.success(160.50, 0.50)"
+      ]
+    },
+    "last_east_bottles": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:potion\", count: 1, components: {\"minecraft:potion_contents\": {potion: \"minecraft:water\"}}})"
+        ]
+      ]
+    },
+    "last_east_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:air",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "last_east_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:dirt",
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:dirt\", count: 2})"
+        ]
+      ]
+    },
+    "last_east_pours": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:water[level=0]",
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:bucket\", count: 1})"
+        ]
+      ]
+    },
+    "last_east_pulls": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:lever[face=floor,facing=north,powered=true]",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "last_east_scoops": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:air",
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:water_bucket\", count: 1})"
+        ]
+      ]
+    },
+    "last_west_bottles": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        null,
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:potion\", count: 1, components: {\"minecraft:potion_contents\": {potion: \"minecraft:water\"}}})"
+        ]
+      ]
+    },
+    "last_west_digs": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:air",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "last_west_places": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:dirt",
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:dirt\", count: 2})"
+        ]
+      ]
+    },
+    "last_west_pours": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:water[level=0]",
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:bucket\", count: 1})"
+        ]
+      ]
+    },
+    "last_west_pulls": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass"
+        ],
+        "minecraft:lever[face=floor,facing=north,powered=true]",
+        [
+          "arguments.nbtpath.nothing_found(SelectedItem)"
+        ]
+      ]
+    },
+    "last_west_scoops": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.fail"
+        ],
+        "minecraft:air",
+        [
+          "commands.data.entity.query(OracleA, {id: \"minecraft:water_bucket\", count: 1})"
+        ]
+      ]
+    },
+    "size": {
+      "kind": "exact",
+      "value": [
+        "commands.worldborder.set.immediate(10.0)"
+      ]
+    }
+  },
+  "content_sha256": "898b531295d8ae84ae5ed09204cb1341ac6c15e1164875beed4019dd1448aff5",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-28T16:29:49.768907+00:00",
+  "scenario_id": "protect_border",
+  "scenario_sha256": "a82681854ac69cf8eef192007cccfd5d13e0cce94eaa2a281411a19cfe9b323b",
+  "schema_version": 1
+}

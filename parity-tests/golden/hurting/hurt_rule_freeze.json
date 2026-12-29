@@ -1,0 +1,126 @@
+{
+  "category": "hurting",
+  "checks": {
+    "cow_false": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(1.0, entity.minecraft.cow)"
+      ]
+    },
+    "cow_true": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(1.0, entity.minecraft.cow)"
+      ]
+    },
+    "freeze_false": {
+      "kind": "exact",
+      "value": []
+    },
+    "freeze_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.invulnerable"
+      ]
+    },
+    "freeze_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:freeze",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "freeze_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "freezes_false": {
+      "kind": "exact",
+      "value": false
+    },
+    "freezes_true": {
+      "kind": "exact",
+      "value": true
+    },
+    "magic_false": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:magic",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "magic_false_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    },
+    "magic_true": {
+      "kind": "exact",
+      "value": [
+        [
+          "damage",
+          "minecraft:magic",
+          null,
+          null
+        ],
+        [
+          "motion",
+          0.0,
+          -0.078,
+          0.0
+        ],
+        [
+          "health",
+          17.0,
+          20
+        ]
+      ]
+    },
+    "magic_true_says": {
+      "kind": "exact",
+      "value": [
+        "commands.damage.success(0.5, OracleA)"
+      ]
+    }
+  },
+  "content_sha256": "8619f291e73c97e2d930cb4501ee1dbd5605c7a7eaf1ed768e2b09960a6b8a47",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-28T16:26:50.690400+00:00",
+  "scenario_id": "hurt_rule_freeze",
+  "scenario_sha256": "402c19d0da0eb0ebf68129e884071d3dbeaf878f052bc81cb46306c92cbd0ff5",
+  "schema_version": 1
+}

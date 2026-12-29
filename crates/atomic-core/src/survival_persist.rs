@@ -58,6 +58,9 @@ pub struct SavedPlayerSurvival {
     pub recipes: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub seen_credits: bool,
+    /// `abilities.flying`
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flying: bool,
     #[serde(default)]
     pub warned: crate::vanilla::sculk::Warned,
     /// SNBT of who sits on the left and the right shoulder
@@ -550,6 +553,7 @@ pub fn build_player_survival_record(
     adv: &crate::vanilla::advancements::Progress,
     warned: crate::vanilla::sculk::Warned,
     shoulders: Option<&crate::vanilla::shoulders::Shoulders>,
+    flying: bool,
 ) -> SavedPlayerSurvival {
     let ender_chest = inv
         .ender_chest
@@ -582,6 +586,7 @@ pub fn build_player_survival_record(
         advancements: adv.save(),
         recipes: adv.recipes.iter().map(|r| r.to_string()).collect(),
         seen_credits: adv.seen_credits,
+        flying,
         warned,
         shoulders: shoulders.map(|s| s.save()).unwrap_or_default(),
         stats: adv.stats.save(),

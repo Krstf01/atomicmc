@@ -133,6 +133,7 @@ def _worker_run_batch(
     seed: int,
     level_type: str,
     difficulty: str,
+    spawn_protection: int = 0,
 ) -> list[dict[str, Any]]:
     """Run a batch of scenarios inside a dedicated fresh server instance."""
     results: list[dict[str, Any]] = []
@@ -142,6 +143,7 @@ def _worker_run_batch(
         seed=seed,
         level_type=level_type,
         difficulty=difficulty,
+        spawn_protection=spawn_protection,
     )
     bot: ProtocolClient | None = None
     bot2: ProtocolClient | None = None
@@ -238,6 +240,7 @@ def _run_fresh_scenario_group(
         seed=first.seed,
         level_type=first.level_type,
         difficulty=first.difficulty,
+        spawn_protection=first.meta.get("spawn_protection", 0),
     )
 
 

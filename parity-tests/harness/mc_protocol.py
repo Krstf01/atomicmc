@@ -58,6 +58,7 @@ CB_CONTAINER_SET_DATA = 0x13
 CB_CONTAINER_SET_SLOT = 0x14
 CB_DAMAGE_EVENT = 0x19
 CB_DISGUISED_CHAT = 0x1D
+CB_PLAYER_ABILITIES = 0x39
 CB_PLAYER_CHAT = 0x3A
 CB_ENTITY_EVENT = 0x1E
 CB_ENTITY_POSITION_SYNC = 0x1F
@@ -80,6 +81,7 @@ CB_REMOVE_MOB_EFFECT = 0x47
 CB_RESPAWN = 0x4B
 CB_SECTION_BLOCKS_UPDATE = 0x4D
 CB_SET_CHUNK_CACHE_RADIUS = 0x58
+CB_SET_CURSOR_ITEM = 0x59
 CB_SET_ENTITY_DATA = 0x5C
 CB_SET_ENTITY_MOTION = 0x5E
 CB_SET_EXPERIENCE = 0x60
@@ -124,6 +126,7 @@ SB_MOVE_PLAYER_POS_ROT = 0x1E
 SB_MOVE_PLAYER_ROT = 0x1F
 SB_MOVE_PLAYER_STATUS_ONLY = 0x20
 SB_MOVE_VEHICLE = 0x21
+SB_PLAYER_ABILITIES = 0x27
 SB_PLAYER_ACTION = 0x28
 SB_PLAYER_COMMAND = 0x29
 SB_PLAYER_INPUT = 0x2A
@@ -706,7 +709,8 @@ class ProtocolClient:
         self.open_window_title: str = ""
         self.open_window_slots: list[dict[str, Any] | None] = []
         self.cursor: dict[str, Any] | None = None
-        self.state_id: int = 0
+        # Every window counts its own states; clicks name the one they were made in.
+        self.state_ids: dict[int, int] = {}
         self.container_properties: dict[int, int] = {}
 
         # Tracked world/entity state
@@ -726,6 +730,7 @@ class ProtocolClient:
         # Counters as the server last told them, `type:name`.
         self.stats: dict[str, int] = {}
         self.held_slot = 0
+        self.abilities = 0
         self.touched_rules: set[str] = set()
         self._seq: int = 1
         self._closed: bool = False
@@ -1117,6 +1122,8 @@ class ProtocolClient:
             elif pid == CB_SET_HELD_SLOT:
                 self.held_slot = PacketReader(payload).read_varint()
                 self._emit("held_slot", slot=self.held_slot)
+            elif pid == CB_PLAYER_ABILITIES:
+                self.abilities = payload[0]
             elif pid == CB_SET_HEALTH:
                 r = PacketReader(payload)
                 self.health = r.read_f32()
@@ -1351,7 +1358,7 @@ class ProtocolClient:
             elif pid == CB_CONTAINER_SET_CONTENT:
                 r = PacketReader(payload)
                 wid = r.read_varint()
-                self.state_id = r.read_varint()
+                self.state_ids[wid] = r.read_varint()
                 cnt = max(0, r.read_varint())
                 slots = [read_slot(r) for _ in range(cnt)]
                 carried = read_slot(r) if r.remaining() > 0 else None
@@ -1365,7 +1372,7 @@ class ProtocolClient:
             elif pid == CB_CONTAINER_SET_SLOT:
                 r = PacketReader(payload)
                 wid = r.read_varint()
-                self.state_id = r.read_varint()
+                self.state_ids[wid] = r.read_varint()
                 slot_idx = r.read_i16()
                 item = read_slot(r)
                 if wid == -1 and slot_idx == -1:
@@ -1375,6 +1382,8 @@ class ProtocolClient:
                 elif wid == self.open_window_id and 0 <= slot_idx < len(self.open_window_slots):
                     self.open_window_slots[slot_idx] = item
                 self._emit("container_set_slot", window_id=wid, slot=slot_idx, item=item)
+            elif pid == CB_SET_CURSOR_ITEM:
+                self.cursor = read_slot(PacketReader(payload))
             elif pid == CB_CONTAINER_SET_DATA:
                 r = PacketReader(payload)
                 wid = r.read_varint()
@@ -1652,7 +1661,7 @@ class ProtocolClient:
     ) -> None:
         body = (
             pack_varint(window_id)
-            + pack_varint(self.state_id)
+            + pack_varint(self.state_ids.get(window_id, 0))
             + struct.pack(">hb", slot, button)
             + pack_varint(mode)
             + pack_varint(0)  # changed slots map (0)
@@ -1681,6 +1690,9 @@ class ProtocolClient:
     def send_player_command(self, action: int, jump_boost: int = 0) -> None:
         body = pack_varint(self.entity_id) + pack_varint(action) + pack_varint(jump_boost)
         self._send_packet(SB_PLAYER_COMMAND, body)
+
+    def send_abilities(self, flying: bool) -> None:
+        self._send_packet(SB_PLAYER_ABILITIES, b"\x02" if flying else b"\x00")
 
     def send_player_input(self, flags: int) -> None:
         self._send_packet(SB_PLAYER_INPUT, struct.pack(">B", flags))

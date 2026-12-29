@@ -53,6 +53,7 @@ from .redstone import get_scenarios as get_redstone
 from .villagers import get_scenarios as get_villagers
 from .vitals import get_scenarios as get_vitals
 from .weather import get_scenarios as get_weather
+from .protection import get_scenarios as get_protection
 from .worldgen import get_scenarios as get_worldgen
 
 
@@ -108,4 +109,5 @@ def get_handwritten_scenarios() -> list[Scenario]:
     out.extend(get_selectors())
     out.extend(get_sculk())
     out.extend(get_illagers())
+    out.extend(get_protection())
     return out

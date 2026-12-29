@@ -38,6 +38,8 @@ def _sc_craft_3x3_iron_pickaxe(ctx: ScenarioContext) -> None:
     ctx.bot.send_container_close(wid)
     ctx.step_ticks(1)
     ctx.record_check("inv_after_iron_pickaxe", ctx.snapshot_inventory(), kind="exact")
+    # The client is not told anew what it has once the table is closed.
+    ctx.record_check("has", ctx.ask(f"data get entity {ctx.bot.username} Inventory"), kind="exact")
 
 
 def _sc_craft_cake_bucket_remainder(ctx: ScenarioContext) -> None:
