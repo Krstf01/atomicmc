@@ -46,7 +46,7 @@ def _what_runs(ctx: ScenarioContext, sites: dict[str, tuple[int, int]]) -> None:
     ctx.bot.drain(6.0)
     for t, (x, z) in sites.items():
         now, was = age(t), before[t]
-        # Paper does not find entities in chunks that are not loaded. We do, but they stand still.
+        # Entities in chunks that are not loaded are not found, and stand still.
         ctx.record_check(f"{t}_ages", 0.0 if now is None or was is None else now - was)
         y = _number(ask(f"data get entity @e[tag=stand_{t},limit=1] Pos[1]"))
         ctx.record_check(f"{t}_falls", y is not None and y < 249)
