@@ -7,7 +7,7 @@
 use super::{Map, Plugin, PluginConfig, PluginHost, Set};
 use crate::layout::{Configured, Edited, Layout};
 use crate::permissions::{At, PLUGINS, Place};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -187,7 +187,9 @@ impl Layout {
     /// Write the changes into the files as they are at this moment, all of them or none.
     fn keep_plugin_edits(&self, name: &str, edits: &[Edit]) -> Result<(), String> {
         // Commands such as /difficulty write into the file of an Instance, too. They wait until this is over.
-        let instances: Vec<_> = edits.iter().filter_map(|e| if let At::Instance(id) = &e.at { self.instance(id) } else { None }).collect();
+        // Two edits can be for the same file, whose lock must be taken only once.
+        let ids: BTreeSet<_> = edits.iter().filter_map(|e| if let At::Instance(id) = &e.at { Some(id) } else { None }).collect();
+        let instances: Vec<_> = ids.into_iter().filter_map(|id| self.instance(id)).collect();
         let _alone: Vec<_> = instances.iter().map(|i| i.commanded.lock()).collect();
         let write = |path: &Path, text: &str| crate::disk::replace(path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()));
         let mut before: Vec<(PathBuf, String)> = Vec::new();
@@ -264,7 +266,10 @@ impl Layout {
                     continue;
                 }
                 // The files may say more by now, but that is for a reload.
-                off.retain(|o| !self.permissions.within(&at, o));
+                // One that is in no list any more does not come back: what the files have now is loaded instead.
+                if found.plugins.iter().any(|c| c.same_place(&plugin.config)) {
+                    off.retain(|o| !self.permissions.within(&at, o));
+                }
             } else if self.permissions.within(&at, &plugin.config.at()) {
                 continue;
             } else {

@@ -778,3 +778,39 @@ fn figures_stay_with_their_plugin() {
     server.tick(6);
     assert_eq!(alice.figures().len(), 0);
 }
+
+#[test]
+fn a_plugin_can_be_loaded_after_it_was_taken_out_of_the_list() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    server.console("rank grant Alice admin");
+    alice.command("instance survival");
+    server.settle();
+    change(&server, &alice, "plugins unload probe", "Unloaded probe from Instance survival/main");
+    folder.edit("network.toml", "\"probe\", ", "");
+    // Both lists of the same file change.
+    change(&server, &alice, "plugins load probe", "Loaded probe for Instance survival/main");
+    let file = folder.read(MAIN);
+    assert!(file.contains("plugins = [\"probe\"]") && !file.contains("plugins_off"), "{file}");
+    // It runs there once, though the one of the Network goes on elsewhere until a reload.
+    server.trace();
+    assert!(said(&alice, "probe remember").contains("seen 1"));
+    let plugins = server.console("plugins");
+    assert_eq!(plugins.iter().filter(|l| l.starts_with("probe")).count(), 2, "{plugins:?}");
+    assert!(bob.state().commands.contains(&"probe".into()));
+    server.console("plugins unload probe --instance survival/main");
+    server.tick(2);
+    assert!(!alice.state().commands.contains(&"probe".into()), "there was only one");
+    assert_eq!(stopped(&server), ["probe"]);
+
+    // The locks are free: a reload works, and commands are saved.
+    server.console("plugins load probe --instance survival/main");
+    server.console("plugins reload");
+    server.tick(2);
+    assert!(!bob.state().commands.contains(&"probe".into()) && alice.state().commands.contains(&"probe".into()));
+    alice.command("difficulty hard");
+    server.settle();
+    folder.wait_for(MAIN);
+    assert!(folder.read(MAIN).contains("difficulty = \"hard\""));
+}
