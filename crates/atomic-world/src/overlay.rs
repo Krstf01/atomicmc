@@ -192,6 +192,8 @@ pub struct LevelEnv {
     pub natural_night: bool,
     /// Time of day in which turtle eggs always advance.
     pub turtle_egg_window: bool,
+    /// What plugins want to be asked about.
+    pub asks: crate::asks::Asks,
 }
 
 impl Default for LevelEnv {
@@ -208,6 +210,7 @@ impl Default for LevelEnv {
             sky_darken: 0,
             natural_night: false,
             turtle_egg_window: false,
+            asks: Default::default(),
         }
     }
 }
@@ -250,6 +253,7 @@ impl WorldMutationEvents {
         self.items.extend(o.items);
         self.heard.extend(o.heard);
         self.shrieked.extend(o.shrieked);
+        self.asks.extend(o.asks);
         self.fluids_ns += o.fluids_ns;
         self.redstone_ns += o.redstone_ns;
     }
@@ -300,6 +304,8 @@ pub struct WorldMutationEvents {
     pub heard: Vec<crate::sculk::Heard>,
     /// Shriekers that are done shrieking, as they were.
     pub shrieked: Vec<(BlockPos, u16)>,
+    /// Changes that wait for the word of a plugin.
+    pub asks: Vec<crate::asks::Ask>,
     pub fluids_ns: u64,
     pub redstone_ns: u64,
 }

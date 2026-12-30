@@ -1430,6 +1430,9 @@ impl TenantRuntime {
                     if !behavior::can_survive(w, relative, fire) && !portal {
                         return Use::Fail;
                     }
+                    if !self.may_light(g, dim, relative, atomic_plugin_api::FireCause::Player, Some(eid)) {
+                        return Use::Fail;
+                    }
                     let pitch = self.rand_pitch(g, dim, 0.8, 0.4);
                     self.block_sound(g, dim, relative, snd, 1.0, pitch, if steel { Some(eid) } else { None });
                     self.set_state(g, dim, interner, relative, fire, 11);

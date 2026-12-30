@@ -1,6 +1,6 @@
 # Plugin SDK reference
 
-Everything the SDK can do, in one file. It describes **SDK version 1.4** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
+Everything the SDK can do, in one file. It describes **SDK version 1.5** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
 
 People may prefer to start with the [tutorial](tutorial.md). Coding agents can work from this file alone.
 
@@ -320,7 +320,7 @@ Handlers run in order, and each sees the changes of those before it. The `after`
 
 If a handler crashes, or runs into its [time limit](#22-limits), what it was asked about **does not happen**. A plugin that protects something does not let everything through because of a bug.
 
-While `PlayerDamage` and `Explosion` are being decided, the game is in the middle of its own work. The handler can look at everything, tell players something, use storage and start operations, but requests that change the game fail with `Unavailable`. Do them a tick later:
+While `PlayerDamage`, `Explosion`, and `BlockFire` caused by `Lightning`, `Explosion`, `Fireball` or `Dispenser` are being decided, the game is in the middle of its own work. The handler can look at everything, tell players something, use storage and start operations, but requests that change the game fail with `Unavailable`. Do them a tick later:
 
 ```rust,setup
 app.before::<PlayerDamage>(|e| {
@@ -359,10 +359,16 @@ app.before::<PlayerDamage>(|e| {
 | `Explosion` | before | Something explodes and would break blocks. Denied, it breaks none, but still hurts. | `world`, `dimension`, `x`, `y`, `z`, `blocks: Vec<BlockPos>` (*can be changed*: take out what is to stay), `source: Option<Entity>` |
 | `NpcClick` | before, after | A player clicks an [NPC](#npcs-and-holograms) of a World: one of `/npc`, or one a plugin saved. Denied, its actions do not happen. Since 1.4. | `player`, `world`, `name`, `click`: `Click::Left`, `Right`, `ShiftLeft` or `ShiftRight` |
 | `HologramClick` | before, after | The same for a hologram that has actions or is `clickable`. Since 1.4. | `player`, `world`, `name`, `page` (from 1), `click` |
+| `PlayerMove` | before, after | A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Denied, they are put back. Not for turning the head or moving within a block, nor for teleports, minecarts and whatever else the server moves. Since 1.5. | `player`, `world`, `dimension`, `from`, `to`: the blocks their feet leave and get into |
+| `PistonMove` | before | A piston extends or retracts, with blocks or without. Denied, it stays as it is until something next to it changes. Since 1.5. | `world`, `dimension`, `pos`, `block` (the piston), `extends: bool`, `blocks: Vec<BlockPos>` (those that move, where they are now), `to: Vec<BlockPos>` (where they go, in the same order), `breaks: Vec<BlockPos>` (those that break because they are in the way) |
+| `LiquidFlow` | before | Water or lava flows into another block. Denied, it stays out until something next to it changes. Since 1.5. | `world`, `dimension`, `from`, `to`, `block` (what is there now), `liquid: Block` (as it will be there) |
+| `BlockFire` | before | Fire starts, spreads, or burns a block. Not for the fire under end crystals in the End. Since 1.5. | `world`, `dimension`, `pos`, `block` (what is there now), `burns: bool` (the fire consumes `block`; otherwise it appears in the air), `cause`: `FireCause::Fire`, `Lava`, `Lightning`, `Explosion`, `Fireball`, `Dispenser` or `Player`, `from: Option<BlockPos>` (the fire or lava it comes from), `player: Option<Player>` (who lit it) |
 
 An `Entity` has `id` (a number, while it is loaded), `uuid`, `kind` such as `minecraft:zombie`, `position`, and `player: Option<Player>` when it is one. `entity.is("zombie")` compares the kind.
 
-What plugins do themselves fires no block events. Commands they run have the usual consequences: `/damage` asks about the damage.
+`PlayerMove`, `PistonMove`, `LiquidFlow` and `BlockFire` come far more often than the others. A server without a handler for them does not notice them, but every handler runs each time: many players, a flood or a forest fire mean hundreds of calls in a tick. Decide by position first, and do not ask the server for anything before that.
+
+What plugins do themselves fires no block events, though water they place flows, and fire they light spreads, like any other. Commands they run have the usual consequences: `/damage` asks about the damage.
 
 ## 7. Players
 

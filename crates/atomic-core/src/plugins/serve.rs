@@ -272,7 +272,7 @@ impl InWorld<'_> {
         let comp = self.rt.compression;
         if self.g.plugins.as_ref().is_some_and(|c| c.deciding) && changes_the_game(&request) {
             return Err(unavailable(
-                "The game cannot be changed while damage or an explosion is being decided. \
+                "The game cannot be changed while damage, an explosion or some kinds of fire are being decided. \
                  Do it a tick later: spawn(async { wait(1).await; ... })",
             ));
         }
