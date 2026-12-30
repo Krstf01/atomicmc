@@ -85,6 +85,12 @@ impl TenantRuntime {
             if g.world_for(dim).is_some_and(|w| !w.awake(g.arrows[i].x, g.arrows[i].z)) {
                 continue;
             }
+            if matches!(g.arrows[i].kind, ProjectileKind::EnderPearl)
+                && g.players.get(&g.arrows[i].shooter_id).is_some_and(|p| p.vitals.is_dead && g.rules(p.dimension).get_bool(super::gamerules::rule::ENDER_PEARLS_VANISH_ON_DEATH))
+            {
+                g.arrows.remove(i);
+                continue;
+            }
             self.trident_return(g, i);
             if let ProjectileKind::ShulkerBullet { .. } = g.arrows[i].kind {
                 if g.difficulty(dim) == 0 {

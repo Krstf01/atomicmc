@@ -1,0 +1,36 @@
+{
+  "category": "rules",
+  "checks": {
+    "built": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass_count(1)"
+      ]
+    },
+    "charged": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(entity.minecraft.wither, 0)"
+      ]
+    },
+    "full": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass_count(1)"
+      ]
+    },
+    "hurt": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    }
+  },
+  "content_sha256": "bcc81353448a42a1b1161a2a3e4f44cc777905d5433273197f1a71cba3798c41",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T19:46:03.955774+00:00",
+  "scenario_id": "rules_wither_built",
+  "scenario_sha256": "0f43a079ed31c7d9a74137a6999579a1ce12e263ad36f45faa4c167244693527",
+  "schema_version": 1
+}

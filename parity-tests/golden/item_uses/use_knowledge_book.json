@@ -1,0 +1,68 @@
+{
+  "category": "item_uses",
+  "checks": {
+    "creative": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:knowledge_book\", count: 1, components: {\"minecraft:recipes\": [\"minecraft:stick\"]}}])"
+        ],
+        [
+          "commands.recipe.take.success.single(1, OracleA)"
+        ],
+        [
+          "commands.recipe.take.failed"
+        ]
+      ]
+    },
+    "empty": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.data.entity.query(OracleA, [])"
+        ],
+        [
+          "commands.recipe.take.failed"
+        ],
+        [
+          "commands.recipe.take.failed"
+        ]
+      ]
+    },
+    "one_is_wrong": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.data.entity.query(OracleA, [])"
+        ],
+        [
+          "commands.recipe.take.failed"
+        ],
+        [
+          "commands.recipe.take.failed"
+        ]
+      ]
+    },
+    "two": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.data.entity.query(OracleA, [])"
+        ],
+        [
+          "commands.recipe.take.success.single(1, OracleA)"
+        ],
+        [
+          "commands.recipe.take.success.single(1, OracleA)"
+        ]
+      ]
+    }
+  },
+  "content_sha256": "0886e5f4e203d85c7c6ee39139d4dd1c11f05a9d237599bf722c5122a7573c8e",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T19:46:03.955095+00:00",
+  "scenario_id": "use_knowledge_book",
+  "scenario_sha256": "c647fe2032bae98713bcdaa226e6b07231b6af7e10f75375799fa2cc33ef65ae",
+  "schema_version": 1
+}
