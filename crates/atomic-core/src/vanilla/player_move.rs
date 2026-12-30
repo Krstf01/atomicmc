@@ -467,6 +467,18 @@ impl TenantRuntime {
                 return false;
             }
         }
+        let cell = |v: [f64; 3]| BlockPos::new(v[0].floor() as i32, v[1].floor() as i32, v[2].floor() as i32);
+        let teleports = p.moves.teleport_id;
+        let may = self.may_move(g, eid, cell(from), cell(d));
+        // A plugin may have sent it elsewhere.
+        let still = |p: &&mut ConnectedPlayer| p.moves.teleport_id == teleports && p.dimension == dim && [p.x, p.y, p.z] == from;
+        let Some(p) = g.players.get_mut(&eid).filter(still) else { return false };
+        if !may {
+            send_teleport(p, from, (yaw, pitch), 0, comp);
+            p.on_ground = on_ground;
+            self.player_fell(g, eid, 0.0, on_ground);
+            return false;
+        }
         (p.x, p.y, p.z, p.yaw, p.pitch) = (d[0], d[1], d[2], yaw, pitch);
         p.on_ground = on_ground;
         let dy = d[1] - from[1];
@@ -503,6 +515,7 @@ impl TenantRuntime {
                 p.moves.let_go();
             }
         }
+        self.player_moved(g, eid, cell(from), cell(d));
         self.moved(g, eid, [d[0] - from[0], dy, d[2] - from[2]]);
         true
     }

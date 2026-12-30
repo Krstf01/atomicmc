@@ -6,6 +6,7 @@
 
 use super::block_sync::has_chunk;
 use super::entity_data::VANILLA_ENTITY_TYPES;
+use super::gamerules::rule;
 use super::player_sync::player_spawn_packets;
 use super::things::thing_data;
 use crate::mob::meta::{move_packets, Now};
@@ -431,6 +432,24 @@ impl TenantInner {
             }
         } else {
             self.broadcast_near(dim, at, 64.0, -1, pkt);
+        }
+    }
+}
+
+impl TenantInner {
+    /// A sound everybody hears from its side of the world, or without the game rule
+    /// `globalSoundEvents` only who is near.
+    pub fn global_event(&self, dim: Dimension, id: i32, p: [f64; 3], comp: Option<usize>) {
+        let all = self.rules(dim).get_bool(rule::GLOBAL_SOUND_EVENTS);
+        let far = self.view_distance(dim) as f64 * 16.0;
+        for q in self.players.values() {
+            let (dx, dz) = (p[0] - q.x, p[2] - q.z);
+            let l = dx * dx + dz * dz;
+            if !all && (q.dimension != dim || l > 4096.0) {
+                continue;
+            }
+            let (x, z) = if l > far * far { (q.x + dx / l.sqrt() * far, q.z + dz / l.sqrt() * far) } else { (p[0], p[2]) };
+            let _ = q.tx.try_send(encode_level_event(id, BlockPos::new(x as i32, p[1] as i32, z as i32), 0, true, comp));
         }
     }
 }

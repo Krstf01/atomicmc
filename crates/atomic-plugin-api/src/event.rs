@@ -30,6 +30,24 @@ pub struct EventReply {
     pub event: Option<Event>,
 }
 
+/// Where fire comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FireCause {
+    /// Other fire: it spreads, or burns a block.
+    Fire,
+    Lava,
+    Lightning,
+    Explosion,
+    /// A small fireball, as of a blaze or a dispenser.
+    Fireball,
+    /// A dispenser with flint and steel.
+    Dispenser,
+    /// A player with flint and steel or a fire charge.
+    Player,
+}
+
 macro_rules! events {
     ($($(#[$doc:meta])* $name:ident { $($(#[$field_doc:meta])* $field:ident: $type:ty),* $(,)? })*) => {
         $(
@@ -262,6 +280,76 @@ events! {
         page: u32,
         click: Click,
     }
+
+    /// A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before
+    /// and after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,
+    /// minecarts and whatever else the server moves. Since 1.6.
+    PlayerMove {
+        player: Player,
+        /// Not written for the first World.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
+        dimension: Dimension,
+        /// The block the feet were in.
+        from: BlockPos,
+        /// The block the feet get into.
+        to: BlockPos,
+    }
+
+    /// A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something
+    /// next to it changes. Since 1.6.
+    PistonMove {
+        /// Not written for the first World.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
+        dimension: Dimension,
+        /// Where the piston is.
+        pos: BlockPos,
+        /// The piston, whose `facing` tells its direction.
+        block: Block,
+        /// It pushes; otherwise it pulls back.
+        extends: bool,
+        /// The blocks that move, where they are now.
+        blocks: Vec<BlockPos>,
+        /// Where they go, in the same order.
+        to: Vec<BlockPos>,
+        /// Blocks that break because they are in the way.
+        breaks: Vec<BlockPos>,
+    }
+
+    /// Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.
+    /// Since 1.6.
+    LiquidFlow {
+        /// Not written for the first World.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
+        dimension: Dimension,
+        from: BlockPos,
+        to: BlockPos,
+        /// What is there now, and is washed away or filled.
+        block: Block,
+        /// The liquid as it will be there.
+        liquid: Block,
+    }
+
+    /// Fire starts, spreads, or burns a block. Before only. Since 1.6.
+    BlockFire {
+        /// Not written for the first World.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
+        dimension: Dimension,
+        /// Where the fire will be, or the block that burns.
+        pos: BlockPos,
+        /// What is there now.
+        block: Block,
+        /// The fire consumes `block`. Otherwise fire appears where there is air.
+        burns: bool,
+        cause: FireCause,
+        /// The fire or lava it comes from.
+        from: Option<BlockPos>,
+        /// Who lit it.
+        player: Option<Player>,
+    }
 }
 
 impl Event {
@@ -284,7 +372,9 @@ impl Event {
             Event::PlayerCommand(e) => e.player.id,
             Event::NpcClick(e) => e.player.id,
             Event::HologramClick(e) => e.player.id,
-            Event::EntityDeath(_) | Event::Explosion(_) => return None,
+            Event::PlayerMove(e) => e.player.id,
+            Event::BlockFire(e) => e.player.as_ref()?.id,
+            Event::EntityDeath(_) | Event::Explosion(_) | Event::PistonMove(_) | Event::LiquidFlow(_) => return None,
         })
     }
 }
@@ -294,8 +384,8 @@ impl EventKind {
     pub fn phases(self) -> (bool, bool) {
         use EventKind::*;
         match self {
-            BlockBreak | BlockPlace | BlockUse | ItemUse | ItemDrop | PlayerDamage | Chat | NpcClick | HologramClick => (true, true),
-            EntityUse | EntityAttack | PlayerCommand | Explosion => (true, false),
+            BlockBreak | BlockPlace | BlockUse | ItemUse | ItemDrop | PlayerDamage | Chat | NpcClick | HologramClick | PlayerMove => (true, true),
+            EntityUse | EntityAttack | PlayerCommand | Explosion | PistonMove | LiquidFlow | BlockFire => (true, false),
             EntityDeath | PlayerDeath | PlayerRespawn | PlayerJoin | PlayerLeave => (false, true),
         }
     }

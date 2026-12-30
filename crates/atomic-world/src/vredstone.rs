@@ -2237,18 +2237,24 @@ struct Resolver<'w> {
     facing: Dir,
     to_push: Vec<BlockPos>,
     to_destroy: Vec<BlockPos>,
+    /// The arm, where it is still there but will be gone when the blocks move.
+    arm: Option<BlockPos>,
 }
 
 impl<'w> Resolver<'w> {
     fn new(w: &'w TenantWorld, piston: BlockPos, facing: Dir, extending: bool) -> Self {
         let (push, start) = if extending { (facing, rel(piston, facing)) } else { (facing.opposite(), rel_n(piston, facing, 2)) };
-        Resolver { w, piston, extending, start, push, facing, to_push: Vec::new(), to_destroy: Vec::new() }
+        Resolver { w, piston, extending, start, push, facing, to_push: Vec::new(), to_destroy: Vec::new(), arm: None }
+    }
+
+    fn block(&self, p: BlockPos) -> u16 {
+        if self.arm == Some(p) { blocks::AIR } else { self.w.get_block(p) }
     }
 
     fn resolve(&mut self) -> bool {
         self.to_push.clear();
         self.to_destroy.clear();
-        let st = self.w.get_block(self.start);
+        let st = self.block(self.start);
         if !is_pushable(self.w, st, self.start, self.push, false, self.facing) {
             if self.extending && atomic_data::state_props::push_reaction(st) == atomic_data::state_props::PUSH_DESTROY {
                 self.to_destroy.push(self.start);
@@ -2262,7 +2268,7 @@ impl<'w> Resolver<'w> {
         let mut i = 0;
         while i < self.to_push.len() {
             let p = self.to_push[i];
-            if is_sticky(self.w.get_block(p)) && !self.add_branching_blocks(p) {
+            if is_sticky(self.block(p)) && !self.add_branching_blocks(p) {
                 return false;
             }
             i += 1;
@@ -2271,7 +2277,7 @@ impl<'w> Resolver<'w> {
     }
 
     fn add_block_line(&mut self, origin: BlockPos, dir: Dir) -> bool {
-        let mut st = self.w.get_block(origin);
+        let mut st = self.block(origin);
         if blocks::is_air(st) || !is_pushable(self.w, st, origin, self.push, false, dir) || origin == self.piston || self.to_push.contains(&origin) {
             return true;
         }
@@ -2282,7 +2288,7 @@ impl<'w> Resolver<'w> {
         while is_sticky(st) {
             let bp = rel_n(origin, self.push.opposite(), i as i32);
             let prev = st;
-            st = self.w.get_block(bp);
+            st = self.block(bp);
             if blocks::is_air(st) || !can_stick_to_each_other(prev, st) || !is_pushable(self.w, st, bp, self.push, false, self.push.opposite()) || bp == self.piston {
                 break;
             }
@@ -2303,13 +2309,13 @@ impl<'w> Resolver<'w> {
                 self.reorder_list_at_collision(i1, index);
                 for i3 in 0..=(index + i1) {
                     let p = self.to_push[i3];
-                    if is_sticky(self.w.get_block(p)) && !self.add_branching_blocks(p) {
+                    if is_sticky(self.block(p)) && !self.add_branching_blocks(p) {
                         return false;
                     }
                 }
                 return true;
             }
-            st = self.w.get_block(bp1);
+            st = self.block(bp1);
             if blocks::is_air(st) {
                 return true;
             }
@@ -2339,11 +2345,11 @@ impl<'w> Resolver<'w> {
     }
 
     fn add_branching_blocks(&mut self, from: BlockPos) -> bool {
-        let st = self.w.get_block(from);
+        let st = self.block(from);
         for d in Dir::ALL {
             if d.axis() != self.push.axis() {
                 let bp = rel(from, d);
-                let bs = self.w.get_block(bp);
+                let bs = self.block(bp);
                 if can_stick_to_each_other(bs, st) && !self.add_block_line(bp, d) {
                     return false;
                 }
@@ -2574,6 +2580,48 @@ fn piston_trigger_event(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16
     true
 }
 
+/// See [`crate::asks::plan`].
+pub(crate) fn piston_plan(w: &TenantWorld, cx: &Cx, pos: BlockPos, id: u8, param: u8) -> Option<crate::asks::PistonPlan> {
+    let st = w.get_block(pos);
+    if kind(st) != Kind::Piston || facing(st) as u8 != (param & 7) {
+        return None;
+    }
+    let pf = facing(st);
+    let signal = piston_neighbor_signal(w, cx, pos, pf);
+    let extends = id == 0;
+    if signal != extends {
+        return None;
+    }
+    let mut r = Resolver::new(w, pos, pf, extends);
+    let moves = if extends {
+        if !r.resolve() {
+            return None;
+        }
+        true
+    } else {
+        let p2 = rel_n(pos, pf, 2);
+        let s2 = w.get_block(p2);
+        r.arm = Some(rel(pos, pf));
+        id == 1
+            && block_named(st, "sticky_piston")
+            && !blocks::is_air(s2)
+            && is_pushable(w, s2, p2, pf.opposite(), false, pf)
+            && (atomic_data::state_props::push_reaction(s2) == atomic_data::state_props::PUSH_NORMAL || is_piston_base(s2))
+            && r.resolve()
+    };
+    let (blocks, breaks) = if moves { (r.to_push, r.to_destroy) } else { Default::default() };
+    let moves = blocks.into_iter().map(|p| (p, rel(p, r.push))).collect();
+    Some(crate::asks::PistonPlan { state: st, extends, moves, breaks })
+}
+
+/// A block event of a piston that may happen.
+pub(crate) fn piston_event(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, block: u16, id: u8, param: u8) {
+    let st = w.get_block(pos);
+    if bid(st) == block && piston_trigger_event(w, cx, pos, st, id, param) {
+        cx.out.block_events.push((pos, id, param, block));
+    }
+}
+
 /// `ServerLevel.runBlockEvents`: events whose block still matches fire (and are sent to clients).
 pub fn run_block_events(w: &mut TenantWorld, cx: &mut Cx) {
     let mut guard = 0;
@@ -2589,6 +2637,10 @@ pub fn run_block_events(w: &mut TenantWorld, cx: &mut Cx) {
             continue;
         }
         let fired = match kind(st) {
+            Kind::Piston if w.env.asks.pistons => {
+                cx.out.asks.push(crate::asks::Ask::Piston { pos, block, id, param });
+                false
+            }
             Kind::Piston => piston_trigger_event(w, cx, pos, st, id, param),
             // Block.triggerEvent and BlockEntity.triggerEvent of the others
             _ => {
@@ -2644,6 +2696,10 @@ pub fn tick_moving_pistons(w: &mut TenantWorld, cx: &mut Cx) {
         }
         let _ = mp.push_direction();
     }
+}
+
+pub fn has_block_events(w: &TenantWorld) -> bool {
+    w.vr.as_ref().is_some_and(|v| !v.block_events.is_empty())
 }
 
 /// Whether block events or moving pistons are pending (keeps the world ticking).

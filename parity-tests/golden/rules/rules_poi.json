@@ -1,0 +1,114 @@
+{
+  "category": "rules",
+  "checks": {
+    "beehive": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(minecraft:beehive, chat.square_brackets(chat.coordinates(165, ~, 2)), 5)"
+      ]
+    },
+    "far": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(minecraft:meeting, chat.square_brackets(chat.coordinates(164, ~, 2)), 249)"
+      ]
+    },
+    "farmer": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(minecraft:farmer, chat.square_brackets(chat.coordinates(163, ~, 2)), 3)"
+      ]
+    },
+    "gone": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.not_found(minecraft:farmer)"
+      ]
+    },
+    "home": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(minecraft:home, chat.square_brackets(chat.coordinates(163, ~, 5)), 5)"
+      ]
+    },
+    "leatherworker": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(minecraft:leatherworker, chat.square_brackets(chat.coordinates(168, ~, 2)), 8)"
+      ]
+    },
+    "lightning_rod": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(minecraft:lightning_rod, chat.square_brackets(chat.coordinates(167, ~, 2)), 7)"
+      ]
+    },
+    "lodestone": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(minecraft:lodestone, chat.square_brackets(chat.coordinates(166, ~, 2)), 6)"
+      ]
+    },
+    "mason": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.not_found(minecraft:mason)"
+      ]
+    },
+    "minecraft:meeting": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(minecraft:meeting, chat.square_brackets(chat.coordinates(164, ~, 2)), 4)"
+      ]
+    },
+    "nether_portal": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.not_found(minecraft:nether_portal)"
+      ]
+    },
+    "tag_acquirable_job_site": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(#minecraft:acquirable_job_site (minecraft:farmer), chat.square_brackets(chat.coordinates(163, ~, 2)), 3)"
+      ]
+    },
+    "tag_bee_home": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(#minecraft:bee_home (minecraft:beehive), chat.square_brackets(chat.coordinates(165, ~, 2)), 5)"
+      ]
+    },
+    "tag_village": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.success(#minecraft:village (minecraft:farmer), chat.square_brackets(chat.coordinates(163, ~, 2)), 3)"
+      ]
+    },
+    "too_far": {
+      "kind": "exact",
+      "value": [
+        "commands.locate.poi.not_found(minecraft:meeting)"
+      ]
+    },
+    "unknown": {
+      "kind": "exact",
+      "value": [
+        "argument.resource.not_found(minecraft:nothing, minecraft:point_of_interest_type)\n...oi nothingcommand.context.here"
+      ]
+    },
+    "unknown_tag": {
+      "kind": "exact",
+      "value": [
+        "argument.resource_tag.not_found(minecraft:nothing, minecraft:point_of_interest_type)\n...i #nothingcommand.context.here"
+      ]
+    }
+  },
+  "content_sha256": "703417f828fb4d9fb883ec1dacddab84c1c854e8ee147be7596b298735693ffb",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T19:46:03.955574+00:00",
+  "scenario_id": "rules_poi",
+  "scenario_sha256": "54e6eac8f639966bf70c22b6960ee054ba3f0d293e4bd480ac9cd7fb92ad5256",
+  "schema_version": 1
+}

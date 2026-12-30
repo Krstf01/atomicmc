@@ -1,4 +1,4 @@
-"""Compasses on lodestones, and spawn eggs on spawners."""
+"""Compasses on lodestones, spawn eggs on spawners, the debug stick and knowledge books."""
 
 from __future__ import annotations
 
@@ -123,6 +123,71 @@ def _makes_mobs(ctx: ScenarioContext) -> None:
     ctx.record_check("blazes", ask("execute if entity @e[type=blaze,limit=1]"))
 
 
+def _bar(ctx: ScenarioContext) -> list[str]:
+    said = [e["text"] for e in ctx.bot.events if e["type"] == "system_chat" and e["overlay"]]
+    ctx.bot.clear_capture()
+    return said
+
+
+def _stick(ctx: ScenarioContext) -> None:
+    ask, bot = ctx.ask, ctx.bot
+    x, y, z = ctx.abs_pos(2, 0, 2)
+    state = 'data get entity OracleA SelectedItem.components."minecraft:debug_stick_state"'
+    ask("gamemode creative OracleA")
+    _hold(ctx, "debug_stick")
+    ctx.record_check("new", ask(state))
+
+    def act(name: str, uses: bool, sneaking: bool = False) -> None:
+        bot.clear_capture()
+        if sneaking:
+            bot.send_player_input(0x20)
+        if uses:
+            _use(ctx, x, y, z)
+        else:
+            bot.send_dig(x, y, z, 0)
+            bot.drain(0.3)
+        if sneaking:
+            bot.send_player_input(0)
+        ctx.record_check(name, _bar(ctx))
+
+    ask(f"setblock {x} {y} {z} stone")
+    act("stone_use", True)
+    act("stone_dig", False)
+    ask(f"setblock {x} {y} {z} oak_stairs")
+    for i in range(3):
+        act(f"stairs_use_{i}", True)
+    for i in range(3):
+        act(f"stairs_dig_{i}", False)
+        act(f"stairs_then_{i}", True)
+    act("back_dig", False, True)
+    act("back_use", True, True)
+    ctx.record_check("state", ask(state))
+    ask(f"setblock {x} {y} {z} wheat[age=7]")
+    act("wheat_use", True)
+    act("wheat_dig", False)
+    ctx.record_check("both", ask(state))
+    ctx.record_check("not_broken", ask(f"execute if block {x} {y} {z} wheat"))
+    ask("gamemode survival OracleA")
+    act("survival", True)
+
+
+def _knowledge(ctx: ScenarioContext) -> None:
+    ask = ctx.ask
+    ask("recipe take OracleA *")
+
+    def read(name: str, item: str) -> None:
+        _hold(ctx, item)
+        ctx.bot.send_use_item()
+        ctx.bot.drain(0.3)
+        ctx.record_check(name, [_inventory(ctx), ask("recipe take OracleA stick"), ask("recipe take OracleA oak_planks")])
+
+    read("empty", "knowledge_book")
+    read("two", 'knowledge_book[recipes=["minecraft:stick","minecraft:oak_planks"]]')
+    read("one_is_wrong", 'knowledge_book[recipes=["minecraft:stick","minecraft:nothing"]]')
+    ask("gamemode creative OracleA")
+    read("creative", 'knowledge_book[recipes=["minecraft:stick"]]')
+
+
 def get_scenarios() -> list[Scenario]:
     def make(name: str, run: Any, **kw: Any) -> Scenario:
         return Scenario(id=f"use_{name}", category="item_uses", description=f"Using items: {name}", run_fn=run, use_tick_freeze=False, **kw)
@@ -133,4 +198,6 @@ def get_scenarios() -> list[Scenario]:
         make("egg_on_spawner", _spawner),
         make("egg_on_trial_spawner", _trial_spawner),
         make("egg_makes_mobs", _makes_mobs),
+        make("debug_stick", _stick),
+        make("knowledge_book", _knowledge),
     ]
