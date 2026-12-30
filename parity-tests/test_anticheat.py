@@ -3,6 +3,7 @@
 The honest ones move like the vanilla client: the same speed, friction, gravity and steps."""
 
 import math
+import select
 import shutil
 import subprocess
 import time
@@ -127,17 +128,30 @@ class Body:
         self.bot.send_tick_end()
 
     def hear(self):
-        self.bot.drain(0.001)
+        """Reads what is there. Only for a connection that has something."""
+        packet = self.bot._recv_packet(timeout=0.001)
+        while packet is not None:
+            self.bot._handle_play_packet(*packet)
+            packet = self.bot._try_pop_packet()
 
 
 def play(bodies, ticks, act):
+    """Lets everybody act once per tick. One wait is for all of them: on Windows even the shortest takes 15 ms."""
+    socks = {b.bot.sock: b for b in bodies}
     start = time.monotonic()
     for i in range(ticks):
         for b in bodies:
             act(b, i)
-            b.hear()
             b.highest = max(b.highest, b.y)
-        time.sleep(max(0.0, start + (i + 1) * 0.05 - time.monotonic()))
+        left = 0.0
+        while True:
+            for sock in select.select(list(socks), [], [], left)[0]:
+                socks[sock].hear()
+            left = start + (i + 1) * 0.05 - time.monotonic()
+            if left <= 0:
+                break
+    took = (time.monotonic() - start) / ticks
+    assert took < 0.07, f"a tick took {took * 1000:.0f} ms instead of 50, so this says nothing about the plugin"
     for b in bodies:
         b.bot.drain(0.2)
 
@@ -322,7 +336,7 @@ class AnticheatTest(layout.ServerTest):
 
     def test_cheats_get_nowhere(self):
         admin = self.begin()
-        names = ["flight", "flight_rests", "speed", "speed_a_little", "climbs", "timer", "leaps", "glides_down", "horse", "boat", "boat_flies"]
+        names = ["flight", "flight_rests", "speed", "speed_a_little", "climbs", "timer", "leaps", "leaps_after_silence", "glides_down", "horse", "boat", "boat_flies"]
         bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
         for name, b in bodies.items():
             ride = {"horse": "horse", "boat": "oak_boat", "boat_flies": "oak_boat"}.get(name)
@@ -366,6 +380,11 @@ class AnticheatTest(layout.ServerTest):
                 b.z += 8 if i % 10 == 0 else 0
                 b.ground = True
                 b.send()
+            elif name == "leaps_after_silence":
+                # Seldom enough for whoever forgets the movement before, and for the kick of those who hover.
+                if i % 50 == 5:
+                    b.y, b.z = b.y + 2, b.z + 6
+                    b.send()
             elif name == "glides_down":
                 b.y += 0.4 if i < 8 else -0.05
                 b.y = max(b.y, FLOOR)
@@ -385,6 +404,7 @@ class AnticheatTest(layout.ServerTest):
                 # Six seconds of sprinting and jumping make 43 blocks.
                 self.assertLess(b.z, 45)
                 self.assertLess(far[name], 6)
+        self.assertLess(bodies["leaps_after_silence"].z, 5)
 
     def test_it_reports_and_kicks(self):
         admin = self.begin(pull_back=False, kick_after=3)

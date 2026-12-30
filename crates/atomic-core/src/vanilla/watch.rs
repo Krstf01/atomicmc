@@ -30,8 +30,6 @@ const PUSHED_FOR: i64 = 40;
 /// Movements a client may be ahead of time, and those it may catch up on after a break.
 const AHEAD: i64 = 10;
 const BEHIND: i64 = -60;
-/// Ticks without a movement after which the one before says nothing any more
-const SILENT: i64 = 40;
 
 /// What is known about how a player moves.
 #[derive(Debug, Clone, Copy, Default)]
@@ -79,9 +77,6 @@ impl Watch {
     fn hurries(&mut self, now: i64) -> bool {
         let passed = if self.at == 0 { 0 } else { now - self.at };
         self.ahead = (self.ahead - passed).max(BEHIND) + 1;
-        if passed > SILENT {
-            self.last = None;
-        }
         self.at = now;
         self.ahead > AHEAD
     }
@@ -134,10 +129,19 @@ fn odd_entities(g: &TenantInner, eid: i32, p: &ConnectedPlayer) -> (bool, bool) 
 }
 
 impl TenantRuntime {
+    /// Nobody listens, so what was last seen is old when somebody does again. However long a client
+    /// is silent in between, its next movement does follow from the one before.
+    fn unwatched(g: &mut TenantInner, eid: i32) {
+        if let Some(p) = g.players.get_mut(&eid).filter(|p| p.moves.watch.last.is_some()) {
+            p.moves.watch = Watch::default();
+        }
+    }
+
     /// Whether a player may move from where it is to `to`, which plugins decide when it cannot have
     /// done so. If not, it is sent back to where it last stood.
     pub(super) fn believes(&self, g: &mut TenantInner, eid: i32, to: [f64; 3]) -> bool {
         if !listens(g, EventKind::ImpossibleMove, Phase::Before) {
+            Self::unwatched(g, eid);
             return true;
         }
         let Some(p) = g.players.get(&eid) else { return true };
@@ -222,6 +226,7 @@ impl TenantRuntime {
     /// limit to their speed, and that they fall. Where it has to go back to, if it may not.
     pub(super) fn believes_ride(&self, g: &mut TenantInner, eid: i32, root: i32, to: [f64; 3], new: &Aabb) -> Option<[f64; 3]> {
         if !listens(g, EventKind::ImpossibleMove, Phase::Before) {
+            Self::unwatched(g, eid);
             return None;
         }
         let mut s = g.players.get(&eid).map(|p| p.moves.watch).unwrap_or_default();
