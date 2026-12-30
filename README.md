@@ -14,12 +14,12 @@ AtomicMC is in active development. You can try it with a vanilla Java client tod
 
 | Snapshot | Result |
 | --- | ---: |
-| Paper 1.21.8 behavioral checks | **12,626 / 12,680 (99.57%)** |
-| Scenarios passing every check | **1,076 / 1,101** |
+| Paper 1.21.8 behavioral checks | **13,137 / 13,164 (99.79%)** |
+| Scenarios passing every check | **1,146 / 1,160** |
 | Registry checks | **4,291 / 4,291** |
-| Paper self-test against the same goldens | **12,633 / 12,674 (99.68%)** |
+| Paper self-test against the same goldens | **13,127 / 13,164 (99.72%)** |
 
-These numbers come from the full suite at [checkpoint `b760ef1`](https://github.com/matyas-toth/atomicmc/commit/b760ef1). The suite samples gameplay and protocol behavior. The Paper self-test reproduced 28 of AtomicMC’s 54 check mismatches. Client movement, world generation, and the complete End fight and respawn sequence still need verification or fixes. See the [parity harness](parity-tests/README.md) to reproduce the run.
+These numbers come from the full suite at [checkpoint `d69b6d0`](https://github.com/matyas-toth/atomicmc/commit/d69b6d0). The suite samples gameplay and protocol behavior. The Paper self-test reproduced 13 of AtomicMC’s 27 check mismatches. The client movement and End fight scenarios pass in this run, but a fresh playthrough still needs verification. World generation still has small differences. See the [parity harness](parity-tests/README.md) to reproduce the run.
 
 ## Features
 
