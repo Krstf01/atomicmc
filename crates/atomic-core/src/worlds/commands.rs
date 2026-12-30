@@ -2,7 +2,7 @@
 
 use super::config::{SETTINGS, Spot, TYPES, WorldConfig, wrong_value};
 use super::make::{self, New, Say};
-use super::places::{SpawnPlace, describe};
+use super::places::{SpawnPlace, describe, on_ground};
 use crate::commands::builtin::Do;
 use crate::commands::typed::{self, Arg, Kind, Needs, Owner, Spec, Value};
 use crate::layout::Instance;
@@ -30,6 +30,7 @@ pub enum WorldDo {
     Load,
     Unload,
     Tp,
+    Spawn,
     SetSpawn,
     Set,
     Unset,
@@ -62,6 +63,7 @@ pub fn specs() -> &'static [Spec] {
             open(run("list", "All Worlds of this Instance", WorldDo::List, vec![])),
             open(run("info", "What is set for a World", WorldDo::Info, vec![maybe(world())])),
             open(run("tp", "Go to a World, or send somebody", WorldDo::Tp, vec![world(), maybe(arg("player", Kind::Api(ArgKind::Player)))])),
+            open(run("spawn", "Go to the spawn of the World you are in", WorldDo::Spawn, vec![])),
             run(
                 "create",
                 "Make a World: normal, flat, empty, nether or end",
@@ -262,6 +264,18 @@ impl TenantRuntime {
                 self.send_to(g, eid, to);
                 let name = g.players.get(&eid).map_or("", |p| p.username.as_str());
                 if who == Who::Player(eid) { one(format!("You are in {first} now")) } else { one(format!("{name} is in {first} now")) }
+            }
+            WorldDo::Spawn => {
+                let Who::Player(eid) = who else { return Err(nowhere()) };
+                let world = me(g).ok_or_else(nowhere)?.0.world;
+                let permission = of_world(world.name());
+                if !g.allows(eid, WORLDS) && !g.allows(eid, &permission) {
+                    return Err(format!("You need {permission} to go to the spawn of {}", world.name()));
+                }
+                let to = g.arrival(world);
+                let at = on_ground(g.world_for_mut(to.dim), to.at);
+                self.send_to(g, eid, SpawnPlace { at, ..to });
+                one(format!("You are at the spawn of {} now", world.name()))
             }
             WorldDo::Create => {
                 let mut config = WorldConfig::of_type(text(1).as_deref().unwrap_or("normal")).ok_or("There is no such type")?;

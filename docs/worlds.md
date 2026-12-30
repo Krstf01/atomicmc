@@ -105,6 +105,7 @@ The first World has no such file. Its settings are those in `server.toml` or `in
 | `/world list` | All Worlds, and how many players are there |
 | `/world info [world]` | Its seed, its spawn and what is set |
 | `/world tp <world> [player]` | Go there, or send somebody |
+| `/world spawn` | Go to the spawn of the World you are in, the one `/world info` shows. If it is in the air or inside blocks, you come in on the ground there |
 | `/world create <name> [type] [seed]` | `normal`, `flat`, `empty`, `nether` or `end` |
 | `/world schematic <name> <file>` | From a file in `schematics` |
 | `/world import <name> <folder>` | From a folder in `imports` |
@@ -122,7 +123,7 @@ Players in a World that is closed, reset or deleted go to the spawn of the Insta
 | Permission | |
 | --- | --- |
 | `atomicmc.worlds.manage` | Everything |
-| `atomicmc.worlds.tp.<world>` | `/world tp`, `list` and `info` for one World. `atomicmc.worlds.tp.*` for all |
+| `atomicmc.worlds.tp.<world>` | `/world tp`, `spawn`, `list` and `info` for one World. `atomicmc.worlds.tp.*` for all |
 | `atomicmc.spawn.manage` | `/setspawn` and `/unsetspawn` |
 
 `/perm rank allow default atomicmc.worlds.tp.*` lets everybody travel.
