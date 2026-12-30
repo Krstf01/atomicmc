@@ -30,7 +30,7 @@ If you only work on a plugin, `plugins reload <plugin>` is enough, and leaves th
 | `chat_format`, `tab_format_top`, `tab_format_bottom`, `spawn`, `always_spawn_on_join`, `log_commands`, `log_chat` | Yes, at once |
 | [Worlds](worlds.md) and their `world.toml` | Yes. A folder that is new opens, and one that is gone closes. After another `type` or `seed`, players leave the World and new chunks are different |
 | `npcs.toml` and `holograms.toml` of a World ([NPCs](npcs.md), [holograms](holograms.md)) | Yes, at once |
-| `hardcore` | Yes. Players see the other hearts when they join again |
+| `hardcore` | Yes. The difficulty is hard while it is on, and who dies can only look on. Players see the other hearts when they join again |
 | `entry_service`, `routing`, `private` | Yes, for the next time somebody joins or goes somewhere |
 | Plugins and their settings | Yes. If anything about plugins is different, all of them start anew, as with `plugins reload` |
 | A new Service or Instance | Yes. It appears in `/instance` and starts when the first player comes |

@@ -290,6 +290,51 @@ impl TenantRuntime {
         }
     }
 
+    /// `TrialSpawner.overrideEntityToSpawn`: a spawn egg was used on it, and it starts over.
+    pub(crate) fn set_trial_spawner(&self, g: &mut TenantInner, dim: Dimension, pos: BlockPos, kind: &str) {
+        let k = (dim, pos);
+        let mut c = data(g, k);
+        // The mob that turns inside stays the old one until the block is loaded again, and with one there it soon waits
+        // for players.
+        let turns = c.get("spawn_data").and_then(Tag::as_compound).and_then(|d| d.get("entity")).and_then(Tag::as_compound).is_some_and(|e| e.get("id").is_some());
+        for gone in ["spawn_data", "registered_players", "current_mobs", "cooldown_ends_at", "next_mob_spawns_at", "total_mobs_spawned"] {
+            c.remove(gone);
+        }
+        let mut entity = Compound::new();
+        entity.put("id", Tag::String(format!("minecraft:{kind}")));
+        let mut spawn = Compound::new();
+        spawn.put("entity", Tag::Compound(entity));
+        let mut only = Compound::new();
+        only.put("data", Tag::Compound(spawn));
+        only.put("weight", Tag::Int(1));
+        for key in ["normal_config", "ominous_config"] {
+            // One of the registry is written out, to be changed for this spawner alone.
+            let mut conf = match c.get(key) {
+                Some(Tag::Compound(own)) => own.clone(),
+                Some(_) => written_out(&config(&c, key == "ominous_config")),
+                None => Compound::new(),
+            };
+            conf.put("spawn_potentials", Tag::List(vec![Tag::Compound(only.clone())]));
+            // `TrialSpawnerConfig.DIRECT_CODEC`, which writes the last one first
+            const ORDER: [&str; 9] = [
+                "spawn_range", "total_mobs", "simultaneous_mobs", "total_mobs_added_per_player", "simultaneous_mobs_added_per_player",
+                "ticks_between_spawn", "spawn_potentials", "loot_tables_to_eject", "items_to_drop_when_ominous",
+            ];
+            let mut sorted = Compound::new();
+            for k in ORDER.into_iter().rev() {
+                if let Some(v) = conf.remove(k) {
+                    sorted.put(k, v);
+                }
+            }
+            c.put(key, Tag::Compound(sorted).copied());
+        }
+        g.block_entity_extra.insert(k, c);
+        g.block_entities.entry(k).or_insert(crate::inventory::BlockEntityState::Generic);
+        self.set_trial(g, k, "trial_spawner_state", if turns { "waiting_for_players" } else { "inactive" });
+        g.block_changed(dim, pos);
+        g.survival_dirty = true;
+    }
+
     /// `getOrCreateNextSpawnData`: whether there is anybody to spawn.
     fn next_spawn(&self, g: &mut TenantInner, (dim, pos): Key, c: &mut Compound, active: &Config) -> bool {
         if c.get("spawn_data").is_none() {
@@ -825,6 +870,36 @@ impl Vault {
     }
 }
 
+/// A `TrialSpawnerConfig` out of our data
+fn written_out(v: &Value) -> Compound {
+    let mut c = named(v).as_compound().cloned().unwrap_or_default();
+    let full = |t: &mut Tag| {
+        if let Tag::String(s) = t {
+            if !s.contains(':') {
+                s.insert_str(0, "minecraft:");
+            }
+        }
+    };
+    if let Some(mut t) = c.remove("items_to_drop_when_ominous") {
+        full(&mut t);
+        c.put("items_to_drop_when_ominous", t);
+    }
+    if let Some(Tag::List(l)) = c.remove("loot_tables_to_eject") {
+        let each = l.into_iter().map(|t| match t {
+            Tag::Compound(mut one) => {
+                if let Some(mut table) = one.remove("data") {
+                    full(&mut table);
+                    one.put("data", table);
+                }
+                Tag::Compound(one)
+            }
+            t => t,
+        });
+        c.put("loot_tables_to_eject", Tag::List(each.collect()));
+    }
+    c
+}
+
 /// `SpawnData` out of our data with its ids in full
 fn named(v: &Value) -> Tag {
     fn go(v: &Value, id: bool) -> Tag {
@@ -845,4 +920,22 @@ fn named(v: &Value) -> Tag {
         }
     }
     go(v, false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tables_of_the_registry_are_written_with_full_ids() {
+        let v = serde_json::json!({"loot_tables_to_eject": [{"weight": 3, "data": "spawners/key"}], "items_to_drop_when_ominous": "a:b", "total_mobs": 2});
+        let c = written_out(&v);
+        let table = match c.get("loot_tables_to_eject") {
+            Some(Tag::List(l)) => l[0].as_compound().and_then(|o| o.get("data")).and_then(Tag::as_str),
+            _ => None,
+        };
+        assert_eq!(table, Some("minecraft:spawners/key"));
+        assert_eq!(c.get("items_to_drop_when_ominous").and_then(Tag::as_str), Some("a:b"));
+        assert_eq!(c.get("total_mobs").and_then(Tag::as_f64), Some(2.0));
+    }
 }

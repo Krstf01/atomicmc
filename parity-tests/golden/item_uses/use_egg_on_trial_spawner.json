@@ -1,0 +1,90 @@
+{
+  "category": "item_uses",
+  "checks": {
+    "eggs": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:pig_spawn_egg\", count: 2}])"
+      ]
+    },
+    "empty_normal_config": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {spawn_potentials: [{weight: 1, data: {entity: {id: \"minecraft:pig\"}}}]})"
+      ]
+    },
+    "empty_ominous_config": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {spawn_potentials: [{weight: 1, data: {entity: {id: \"minecraft:pig\"}}}]})"
+      ]
+    },
+    "empty_spawn_data": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {entity: {id: \"minecraft:pig\"}})"
+      ]
+    },
+    "empty_state": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "named_normal_config": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {spawn_potentials: [{weight: 1, data: {entity: {id: \"minecraft:pig\"}}}], total_mobs_added_per_player: 1.0f, simultaneous_mobs: 1.0f, simultaneous_mobs_added_per_player: 0.5f, ticks_between_spawn: 20, total_mobs: 2.0f})"
+      ]
+    },
+    "named_ominous_config": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {spawn_potentials: [{weight: 1, data: {entity: {id: \"minecraft:pig\"}}}], total_mobs_added_per_player: 1.0f, simultaneous_mobs_added_per_player: 0.5f, ticks_between_spawn: 20, total_mobs: 4.0f, loot_tables_to_eject: [{weight: 3, data: \"minecraft:spawners/ominous/trial_chamber/key\"}, {weight: 7, data: \"minecraft:spawners/ominous/trial_chamber/consumables\"}]})"
+      ]
+    },
+    "named_spawn_data": {
+      "kind": "exact",
+      "value": [
+        "arguments.nbtpath.nothing_found(spawn_data)"
+      ]
+    },
+    "named_state": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "own_normal_config": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {total_mobs: 3.0f, spawn_potentials: [{weight: 1, data: {entity: {id: \"minecraft:pig\"}}}]})"
+      ]
+    },
+    "own_ominous_config": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {spawn_potentials: [{weight: 1, data: {entity: {id: \"minecraft:pig\"}}}]})"
+      ]
+    },
+    "own_spawn_data": {
+      "kind": "exact",
+      "value": [
+        "arguments.nbtpath.nothing_found(spawn_data)"
+      ]
+    },
+    "own_state": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    }
+  },
+  "content_sha256": "338b54c49a34c7edf519607d9bfdb6c1c5b5a90ed327c7f71215093cec6629eb",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T16:45:04.076242+00:00",
+  "scenario_id": "use_egg_on_trial_spawner",
+  "scenario_sha256": "fc2bd706085ce54afef7116baf8ba625c22eb789e452836bdc8338824317376d",
+  "schema_version": 1
+}

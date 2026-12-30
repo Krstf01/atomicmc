@@ -756,7 +756,7 @@ impl TenantInner {
     /// `Level.getCurrentDifficultyAt` and the rest of what a birth depends on.
     pub(crate) fn birth_at(&self, dim: Dimension, at: [f64; 3], reason: Reason) -> Birth {
         let p = BlockPos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
-        let id = self.settings.difficulty;
+        let id = self.difficulty(dim);
         let moon = moon_brightness(self.meta.time_of_day);
         let inhabited = self.inhabited.get(&(dim, atomic_world::ChunkPos::from_block(p.x, p.z))).copied().unwrap_or(0) as i64;
         let effective = effective_difficulty(id, self.meta.time_of_day, inhabited, moon);

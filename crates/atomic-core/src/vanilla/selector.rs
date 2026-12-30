@@ -127,6 +127,9 @@ pub fn item_name_key(s: &atomic_protocol::items::ItemStack) -> String {
     if let Some(c) = s.component("base_color").filter(|_| n == "shield") {
         return format!("{key}.{}", c.trim_matches('"'));
     }
+    if n == "compass" && s.component("lodestone_tracker").is_some() {
+        return "item.minecraft.lodestone_compass".into();
+    }
     if !matches!(n, "potion" | "splash_potion" | "lingering_potion" | "tipped_arrow") {
         return key;
     }

@@ -2164,7 +2164,12 @@ impl TenantRuntime {
             return;
         }
         let interner = self.interner.clone();
+        // Who died in hardcore can only look on from now on.
+        let over = guard.settings.hardcore && guard.players.get(&entity_id).is_some_and(|p| p.vitals.is_dead && !p.won);
         self.respawn_player(&mut guard, entity_id, &interner);
+        if over {
+            self.set_gamemode(&mut guard, entity_id, 3);
+        }
     }
 
     /// Handle `EDIT_BOOK (0x17)` — store written pages (and sign to `written_book`) via sparse `ItemExtra::book_pages`!
@@ -2940,6 +2945,7 @@ impl TenantRuntime {
             self.tick_player_moves(&mut guard);
             // ServerPlayer.tick: containerMenu.broadcastChanges()
             self.tick_maps(&mut guard);
+            self.tick_compasses(&mut guard);
             self.tick_menus(&mut guard);
             timings.vitals_ns += t0.elapsed().as_nanos() as u64;
         }
