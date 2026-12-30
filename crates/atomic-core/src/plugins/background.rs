@@ -5,11 +5,12 @@
 
 use super::copies::{SETUP_LIMIT, check, exporter, setup_message};
 use super::engine::{Copy, Desk};
-use super::serve::{anywhere, invalid, ok, unavailable};
+use super::serve::{anywhere, invalid, may_manage, ok, unavailable};
 use super::{Frozen, Map, Plugin, Return, Set, gone};
-use crate::layout::Layout;
+use crate::instances::wait;
+use crate::layout::{Layout, Routing};
 use crate::permissions::Place;
-use atomic_plugin_api::{Call, Caller, Error, ErrorCode, InstanceName, PermissionSpec, Registration, Request, Snapshot};
+use atomic_plugin_api::{Call, Caller, Error, ErrorCode, InstanceName, PermissionSpec, Registration, Request, Route, Snapshot};
 use parking_lot::{Condvar, Mutex};
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -21,6 +22,8 @@ const WORKERS: usize = 2;
 /// Jobs that can wait for a thread.
 const WAITING: usize = 256;
 const JOB_LIMIT: Duration = Duration::from_secs(30);
+/// Somebody stands at the door until a router has an answer.
+const ROUTER_LIMIT: Duration = Duration::from_secs(10);
 
 struct Task {
     layout: Arc<Layout>,
@@ -96,7 +99,7 @@ fn work(queue: &Weak<Queue>) {
 
 /// Copies that work together on one job: that of the plugin, and those of plugins it calls.
 struct Bench<'a> {
-    layout: &'a Layout,
+    layout: &'a Arc<Layout>,
     set: &'a Set,
     place: &'a Place,
     frozen: Frozen,
@@ -114,7 +117,7 @@ struct AtBench<'a, 'b> {
 }
 
 impl<'a> Bench<'a> {
-    fn new(layout: &'a Layout, set: &'a Set, place: &'a Place, frozen: Frozen) -> Self {
+    fn new(layout: &'a Arc<Layout>, set: &'a Set, place: &'a Place, frozen: Frozen) -> Self {
         Self { layout, set, place, frozen, copies: Vec::new(), trial: None, setup: false, until: Instant::now() + JOB_LIMIT }
     }
 
@@ -194,6 +197,21 @@ impl Desk for AtBench<'_, '_> {
                 ok(())
             }
             Request::CheckEdit { pattern, mask } => crate::edits::check(pattern.as_deref(), mask.as_deref()).and_then(ok),
+            Request::CreateInstance { .. } | Request::ResetInstance { .. } | Request::RetireInstance { .. } if bench.trial.is_some() => {
+                Err(unavailable("The setup of a plugin cannot do that"))
+            }
+            Request::CreateInstance { new, now: true } => {
+                may_manage(&plugin, &new.service)?;
+                wait(|then| bench.layout.make_instance_aside(new, then), bench.left()).and_then(ok)
+            }
+            Request::ResetInstance { instance, now: true } => {
+                may_manage(&plugin, &instance)?;
+                wait(|then| bench.layout.reset_instance_aside(instance, then), bench.left()).and_then(ok)
+            }
+            Request::RetireInstance { instance, now: true } => {
+                may_manage(&plugin, &instance)?;
+                wait(|then| bench.layout.retire_instance_aside(instance, then), bench.left()).and_then(ok)
+            }
             Request::StorageCommit { .. } if bench.trial.is_some() => ok(()),
             Request::StorageCommit { expect, write } => ok(plugin.storage.commit(&expect, write)?),
             Request::CallExport { plugin: name, name: export, input } => {
@@ -217,9 +235,15 @@ impl Desk for AtBench<'_, '_> {
 impl Layout {
     /// Run the setup of every plugin for every Instance it reaches, without any effect, and look whether all of it
     /// goes together in this Network. Gives back the permissions they have, each with its plugin.
-    pub(crate) fn check_plugins(&self, set: &Set, map: &Map) -> Result<Vec<(String, PermissionSpec)>, String> {
+    pub(crate) fn check_plugins(self: &Arc<Self>, set: &Set, map: &Map) -> Result<Vec<(String, PermissionSpec)>, String> {
         let mut permissions = Vec::new();
-        for place in map.places.iter() {
+        let services = &map.structure.services;
+        // What plugins made runs the same ones as the rest of its Service, so it is enough to look at that. A Service
+        // without Instances of its own stands for those it will get.
+        let configured = |p: &&Arc<Place>| services.get(&p.service).and_then(|s| s.instances.get(&p.instance)).is_none_or(|i| i.made.is_none());
+        let empty = services.iter().filter(|(_, s)| s.instances.values().all(|i| i.made.is_some())).map(|(name, _)| Arc::new(nowhere(name)));
+        for place in map.places.iter().filter(configured).cloned().chain(empty) {
+            let place = &*place;
             let mut commands = Vec::new();
             for (index, plugin) in set.plugins.iter().enumerate().filter(|(_, p)| p.config.reaches(place)) {
                 let bad = |e: String| format!("{} in {}: {e}", plugin.config.title(), place.address());
@@ -241,8 +265,35 @@ impl Layout {
                 }
             }
         }
+        for (name, service) in services {
+            let Routing::Plugin { plugin, handler } = &service.routing else { continue };
+            let place = nowhere(name);
+            let Some(index) = set.plugins.iter().position(|p| p.config.name == *plugin && p.config.reaches(&place)) else {
+                return Err(format!("Service {name}: the plugin {plugin} is not enabled for this Service or the Network, so it cannot route players"));
+            };
+            let mut bench = Bench::new(self, set, &place, Frozen::default());
+            bench.trial = Some(map.clone());
+            let registration = bench.start(index).map_err(|e| format!("Service {name}: {}: {}", set.plugins[index].config.title(), e.message))?;
+            if !registration.routers.contains(handler) {
+                return Err(format!("Service {name}: the plugin {plugin} has no router {handler}. It has {:?}", registration.routers));
+            }
+        }
         Ok(permissions)
     }
+
+    /// Ask a plugin which Instance of its Service players go to.
+    pub(crate) fn ask_router(self: &Arc<Self>, plugin: &str, handler: &str, ask: Route) -> Result<Option<String>, Error> {
+        let (set, place) = (self.plugins.set(), nowhere(&ask.service));
+        let index = set.plugins.iter().position(|p| p.config.name == plugin && p.config.reaches(&place)).ok_or_else(|| gone("The plugin is gone"))?;
+        let mut bench = Bench::new(self, &set, &place, Frozen::default());
+        bench.until = Instant::now() + ROUTER_LIMIT;
+        Ok(serde_json::from_value(bench.call(index, &Call::Route { name: handler.into(), ask })?)?)
+    }
+}
+
+/// For what a plugin does for a whole Service, which may have no Instance.
+fn nowhere(service: &str) -> Place {
+    Place { id: String::new(), service: service.into(), instance: String::new() }
 }
 
 /// Look at a plugin without a server: whether it can be loaded at all and, with `setup`, what it registers.
@@ -274,6 +325,7 @@ pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<V
         };
         let storage = Arc::new(Storage::open(&folder.join("storage.jsonl"), disk)?);
         let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage, print: 0 })] };
+        let layout = Arc::new(layout);
         let mut bench = Bench::new(&layout, &set, &place, Frozen::default());
         bench.trial = Some(layout.map());
         let registration = bench.start(0).map_err(|e| e.message)?;

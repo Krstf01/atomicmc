@@ -3,6 +3,7 @@
 use super::config::{FILE, WorldConfig};
 use super::save::{self, Blocks, WorldSave, there};
 use super::Realm;
+use crate::features::{Settled, terrain};
 use crate::survival_persist::hydrate_block_entities;
 use crate::tenant::{TenantInner, TenantRuntime};
 use crate::vanilla::persist::{restore_block_extras, restore_entities};
@@ -24,10 +25,12 @@ pub struct Found {
     maps: [Option<Arc<WorldMap>>; 3],
     save: Option<WorldSave>,
     blocks: Blocks,
+    settled: Option<Settled>,
 }
 
 impl Found {
-    pub fn read(folder: &Path, name: &str) -> Result<Self, String> {
+    /// `generates` says whether terrain is made for it, see [`crate::features`].
+    pub fn read(folder: &Path, name: &str, generates: bool) -> Result<Self, String> {
         let mut config = WorldConfig::read(&folder.join(FILE))?;
         let mut maps = [None, None, None];
         for (slot, file) in maps.iter_mut().zip(MAPS) {
@@ -39,11 +42,19 @@ impl Found {
             };
         }
         let (save, blocks) = save::read(folder)?;
+        let settled = (!generates).then(|| {
+            let kinds = [DimensionKind::Overworld, DimensionKind::TheNether, DimensionKind::TheEnd];
+            let changed = kinds.into_iter().zip(&blocks).flat_map(|(kind, b)| b.chunks().map(move |c| (kind, c)));
+            let (land, seen) = save.as_ref().map_or((None, &[][..]), |s: &WorldSave| (s.land.as_deref(), s.populated.as_slice()));
+            Settled::new(land, seen, changed)
+        });
         if config.spawn.is_none() && config.level == LevelType::Normal {
             // Looking for it takes a while. Better now than when everybody waits.
-            config.spawn = super::make::find_spawn(&config, World::named(name), folder);
+            let map = maps[config.entry as usize].as_ref();
+            let source = terrain(config.entry, config.seed, config.level, map, settled.as_ref());
+            config.spawn = super::make::find_spawn(&config, World::named(name), source);
         }
-        Ok(Self { world: World::named(name), config, maps, save, blocks })
+        Ok(Self { world: World::named(name), config, maps, save, blocks, settled })
     }
 }
 
@@ -102,7 +113,7 @@ impl TenantRuntime {
             }
         };
         for name in all.into_iter().filter(|(_, config)| config.loaded).map(|(name, _)| name) {
-            match Found::read(&folder.join(&name), &name) {
+            match Found::read(&folder.join(&name), &name, g.features().world_generation) {
                 Ok(found) => self.add_world(g, found),
                 Err(why) => tracing::error!("The World {name} stays closed. {why}"),
             }
@@ -110,7 +121,7 @@ impl TenantRuntime {
     }
 
     pub(crate) fn add_world(&self, g: &mut TenantInner, found: Found) {
-        let Found { world, config, maps, save, mut blocks } = found;
+        let Found { world, config, maps, save, mut blocks, settled } = found;
         if g.worlds.has(world) {
             return;
         }
@@ -119,8 +130,10 @@ impl TenantRuntime {
         (realm.day_time, realm.border, realm.weather, realm.fight) = (save.day_time, save.border, save.weather, save.fight);
         realm.weather.prepare();
         (realm.raining, realm.thundering) = (realm.weather.raining(), realm.weather.thundering());
+        (realm.settled, realm.time_chosen) = (settled, save.time_chosen);
         let at = g.worlds.more.partition_point(|r| r.world.name() < world.name());
         g.worlds.more.insert(at, realm);
+        g.settle_sky(world);
         for kind in [DimensionKind::Overworld, DimensionKind::TheNether, DimensionKind::TheEnd] {
             let changed = std::mem::take(&mut blocks[kind as usize]);
             let painted = crate::vanilla::cmd_more::painted(&save.painted, kind);

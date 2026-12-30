@@ -1,6 +1,6 @@
 # AtomicMC server architecture
 
-This design note records the direction for AtomicMC as a runtime for complete Minecraft networks. The two folder layouts, [ranks and permissions](docs/permissions.md), several [Worlds](docs/worlds.md) in an Instance, [reloading while everybody plays](docs/reload.md), and a first [plugin SDK](docs/sdk/README.md) exist today. The other names, APIs, and configuration examples are proposals for future work. The current engine already serves isolated, persistent worlds from one process and one listener, wakes worlds on join, and hibernates them when empty. See [current engine architecture](ARCHITECTURE.md) and the [project roadmap](ROADMAP.md) for what ships today and what is planned.
+This design note records the direction for AtomicMC as a runtime for complete Minecraft networks. The two folder layouts, [ranks and permissions](docs/permissions.md), several [Worlds](docs/worlds.md) in an Instance, [reloading while everybody plays](docs/reload.md), [Instances that plugins make from Templates](docs/instances.md), [switches for parts of the simulation](docs/features.md), and a first [plugin SDK](docs/sdk/README.md) exist today. The other names, APIs, and configuration examples are proposals for future work. The current engine already serves isolated, persistent worlds from one process and one listener, wakes worlds on join, and hibernates them when empty. See [current engine architecture](ARCHITECTURE.md) and the [project roadmap](ROADMAP.md) for what ships today and what is planned.
 
 ## One runtime for a Minecraft network
 
@@ -25,7 +25,7 @@ A standalone server is a Network with one Service and one Instance. A lobby Serv
 These concepts have their own lifecycles.
 
 - **Template** is the starting data for an Instance or World, such as a resettable arena map.
-- **Profile** specifies enabled simulation capabilities. A lobby could turn off ambient mobs, weather, or other systems it does not need. Start with a few well-defined Profiles, with documented capabilities that operators and plugins can inspect.
+- **Profile** specifies enabled simulation capabilities. A lobby could turn off ambient mobs, weather, or other systems it does not need. Today these are [five switches](docs/features.md) in the configuration of an Instance or a Template. Named Profiles that plugins can inspect may follow.
 - **Arena** and **Match** belong to the game’s vocabulary. An arena can be a regular Instance made from a Template. A Match is the game session running there.
 - **Node** is an AtomicMC process that hosts Instances. **Deployment** describes where Nodes run. Gameplay identity should survive changes in placement, so a Network can start on one Node and expand across processes or machines later.
 
@@ -132,7 +132,7 @@ my-network/
 
 `service.toml` chooses how the Service directs players to its Instances. Built-in policies can select a fixed Instance, pick randomly, or choose the Instance with the fewest players. A config can also name a routing handler registered by a plugin. `instance.toml` holds the settings and extension enablement for an individual gameplay runtime. AtomicMC owns the on-disk World and Dimension format beneath `worlds/`.
 
-Plugins can create Services and Instances through the runtime API. A disposable arena created from a Template lives under `runtime/`. A persistent island or Service created through the API is tracked under `state/managed/` and restored on boot. Runtime creation leaves the operator’s configuration files intact.
+Plugins can create [Instances](docs/instances.md) through the runtime API. A disposable arena created from a Template lives under `runtime/`. A persistent island created through the API is tracked under `state/managed/` and restored on boot. Runtime creation leaves the operator’s configuration files intact. Creating Services through the API is future work.
 
 ### Growing a standalone server into a Network
 
@@ -172,13 +172,13 @@ difficulty = "peaceful"
 
 The optional `motd` in `network.toml` is shown in the list of servers instead of the message of the entry Instance.
 
-Use `/instance` to list destinations, `/instance lobby` to use the Service's routing policy, or `/server survival/main` to choose an exact Instance. The server also supports `routing = "fewest_players"` and `routing = "random"`, which use the configured Instances in that Service. Remove the `instance` setting for either policy. `entry_service` controls where new connections start. A transfer restores the player's inventory and position for its destination. Changing `seed` or `level_type` applies when the Instance first generates its world.
+Use `/instance` to list destinations, `/instance lobby` to use the Service's routing policy, or `/server survival/main` to choose an exact Instance. The server also supports `routing = "fewest_players"` and `routing = "random"`, which use the configured Instances in that Service. With `routing = "plugin"`, [a plugin chooses](docs/instances.md#let-a-plugin-choose-the-instance). Remove the `instance` setting for all of these. `entry_service` controls where new connections start. A transfer restores the player's inventory and position for its destination. Changing `seed` or `level_type` applies when the Instance first generates its world.
 
 `/difficulty`, `/whitelist on|off`, `/defaultgamemode`, and [`/setspawn`](docs/worlds.md#the-spawn-of-an-instance) update `[gameplay]` in `server.toml` or the `instance.toml` of the Instance. Comments, formatting, and your other settings stay as they are. Edits you make to the files apply with [`network reload`](docs/reload.md) or at the next start. The names on the whitelist and the ban lists live next to the world.
 
 A player who logs in again replaces their previous connection. The server saves the old session first, whichever Instance it was in.
 
-[Plugins](docs/plugins.md) run from the `plugins` folders. Script folders are scaffolded, and their config entries are preserved; the script runtime and the dynamic Instance lifecycle are later phases. Use `--data-dir` for the legacy fleet control API. Managed layouts expose health, metrics, and save endpoints.
+[Plugins](docs/plugins.md) run from the `plugins` folders. Script folders are scaffolded, and their config entries are preserved; the script runtime is a later phase. Use `--data-dir` for the legacy fleet control API. Managed layouts expose health, metrics, and save endpoints.
 
 An existing `atomic_data/` directory selects legacy hostname routing when the server directory has neither layout file. Start in a fresh directory to scaffold a managed standalone server alongside an existing legacy deployment.
 

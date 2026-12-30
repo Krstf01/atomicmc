@@ -199,6 +199,9 @@ impl TenantRuntime {
         let attacker = from.by;
         let none = MobHurt::default();
         let tags = damage_tags(dtype);
+        if g.harmless(tags) {
+            return none;
+        }
         if armor_stand::is_stand(&g.mobs[idx]) {
             return self.hurt_stand(g, idx, tags, attacker);
         }

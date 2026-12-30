@@ -270,10 +270,10 @@ impl TenantRuntime {
                     Some(s) => s.parse::<i64>().unwrap_or_else(|_| i64::from(crate::vanilla::nbt::java_string_hash(&s))) as u64,
                     None => rand::random::<i64>() as u64,
                 };
-                self.make_world(&home, &first, New::Terrain(config), say.into())
+                self.make_world(g, &home, &first, New::Terrain(config), say.into())
             }
-            WorldDo::Schematic => self.make_world(&home, &first, New::Schematic(text(1).unwrap_or_default()), say.into()),
-            WorldDo::Import => self.make_world(&home, &first, New::Vanilla(text(1).unwrap_or_default()), say.into()),
+            WorldDo::Schematic => self.make_world(g, &home, &first, New::Schematic(text(1).unwrap_or_default()), say.into()),
+            WorldDo::Import => self.make_world(g, &home, &first, New::Vanilla(text(1).unwrap_or_default()), say.into()),
             WorldDo::Clone => {
                 open(g)?;
                 self.clone_world(g, &home, named, &text(1).unwrap_or_default(), say.into())

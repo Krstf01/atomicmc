@@ -154,7 +154,7 @@ fn check(file: &Path, config: &str) -> Result<()> {
 }
 
 /// Load the plugins again whenever one of their files is another one.
-pub fn watch(layout: &Layout) {
+pub fn watch(layout: &std::sync::Arc<Layout>) {
     type Stamp = Vec<(PathBuf, Option<(SystemTime, u64)>)>;
     let look = || -> Stamp {
         let stamp = |path: &PathBuf| fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));

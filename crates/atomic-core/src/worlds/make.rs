@@ -7,6 +7,7 @@ use super::places::safe_place;
 use super::save::{BLOCKS, STATE, WorldSave, WorldSnapshot};
 use super::schematic::Schematic;
 use super::vanilla;
+use crate::features::{NO_GENERATION, Settled, terrain};
 use crate::tenant::{Home, TenantInner, TenantRuntime};
 use atomic_protocol::packets::encode_system_chat;
 use atomic_protocol::types::BlockPos;
@@ -106,28 +107,30 @@ pub(crate) fn rename(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// The same file in two folders; it never changes, so it need not be there twice.
-fn link(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn link(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::hard_link(from, to).or_else(|_| std::fs::copy(from, to).map(drop)).map_err(|e| said(e, from))
 }
 
 /// Where players come into a World nobody has set a spawn for.
-pub(super) fn find_spawn(config: &WorldConfig, world: World, folder: &Path) -> Option<Spot> {
-    let from_file = folder.join(MAPS[config.entry as usize]).exists();
+pub(super) fn find_spawn(config: &WorldConfig, world: World, source: Arc<WorldSource>) -> Option<Spot> {
+    let from_file = source.has_map();
     if config.entry == DimensionKind::Overworld && !from_file {
         // As vanilla does it
-        return Some(Spot::on(WorldSource::get(config.entry, config.seed, config.level).spawn()));
+        return Some(Spot::on(source.spawn()));
     }
-    look_for_spawn(config, world, folder, if from_file { 160 } else { 64 })
+    look_for_spawn(config, world, source, if from_file { 160 } else { 64 })
+}
+
+/// The terrain of a World that was just made in `folder`, where players come in.
+fn fresh(config: &WorldConfig, folder: &Path, generates: bool) -> Arc<WorldSource> {
+    let map = WorldMap::open(&folder.join(MAPS[config.entry as usize])).ok();
+    let settled = (!generates).then(Settled::default);
+    terrain(config.entry, config.seed, config.level, map.as_ref(), settled.as_ref())
 }
 
 /// Somewhere to stand, nearest to the middle.
-fn look_for_spawn(config: &WorldConfig, world: World, folder: &Path, radius: i32) -> Option<Spot> {
-    let kind = config.entry;
-    let source = match WorldMap::open(&folder.join(MAPS[kind as usize])) {
-        Ok(map) => WorldSource::with_map(kind, config.seed, config.level, map),
-        Err(_) => WorldSource::get(kind, config.seed, config.level),
-    };
-    let w = TenantWorld::at(world.dimension(kind), source);
+fn look_for_spawn(config: &WorldConfig, world: World, source: Arc<WorldSource>, radius: i32) -> Option<Spot> {
+    let w = TenantWorld::at(world.dimension(config.entry), source);
     let mut size = 0;
     // Small circles first: every column has to be there to be looked at.
     loop {
@@ -142,13 +145,13 @@ fn look_for_spawn(config: &WorldConfig, world: World, folder: &Path, radius: i32
 }
 
 /// Fill the folder of a new World. Gives back what is good to know about it.
-fn build(root: &Path, folder: &Path, world: World, new: New) -> Result<Vec<String>, String> {
+fn build(root: &Path, folder: &Path, world: World, new: New, generates: bool) -> Result<Vec<String>, String> {
     let (mut config, mut notes) = (WorldConfig::default(), Vec::new());
     match new {
         New::Terrain(c) => {
             config = c;
             if config.level == LevelType::Normal {
-                config.spawn = find_spawn(&config, world, folder);
+                config.spawn = find_spawn(&config, world, fresh(&config, folder, generates));
             }
         }
         New::Schematic(name) => {
@@ -158,7 +161,7 @@ fn build(root: &Path, folder: &Path, world: World, new: New) -> Result<Vec<Strin
             let corner = s.corner(kind).map_err(|e| format!("{name}: {e}"))?;
             s.write_map(kind, corner, &folder.join(MAPS[kind as usize]))?;
             let [w, h, l] = s.size;
-            let found = look_for_spawn(&config, world, folder, (w.max(l) / 2).clamp(1, 160));
+            let found = look_for_spawn(&config, world, fresh(&config, folder, generates), (w.max(l) / 2).clamp(1, 160));
             config.spawn = Some(found.unwrap_or_else(|| {
                 notes.push("There is no safe place to stand in it, so players come in above it. `world setspawn` sets a better one".into());
                 Spot::on(BlockPos::new(0, corner[1] + h, 0))
@@ -172,7 +175,7 @@ fn build(root: &Path, folder: &Path, world: World, new: New) -> Result<Vec<Strin
             config = done.config;
             config.made_from = Some(name);
             if config.spawn.is_none() {
-                config.spawn = find_spawn(&config, world, folder);
+                config.spawn = find_spawn(&config, world, fresh(&config, folder, generates));
             }
             let state = serde_json::to_vec(&done.save).map_err(|e| e.to_string())?;
             std::fs::write(folder.join(STATE), state).map_err(|e| said(e, folder))?;
@@ -206,7 +209,11 @@ impl TenantRuntime {
         Ok((folder, busy))
     }
 
-    pub(crate) fn make_world(&self, home: &Arc<Home>, name: &str, new: New, tell: Tell) -> Result<Vec<String>, String> {
+    pub(crate) fn make_world(&self, g: &TenantInner, home: &Arc<Home>, name: &str, new: New, tell: Tell) -> Result<Vec<String>, String> {
+        let generates = g.features().world_generation;
+        if matches!(&new, New::Terrain(c) if c.level == LevelType::Normal && !generates) {
+            return Err(NO_GENERATION.into());
+        }
         let (folder, busy) = self.check_new(home, name)?;
         match &new {
             New::Schematic(file) => drop(below(&home.layout.root, SCHEMATICS, file)?),
@@ -219,13 +226,13 @@ impl TenantRuntime {
             New::Vanilla(file) => format!("Importing {file} as {name}. This can take some minutes …"),
         };
         let root = home.layout.root.clone();
-        self.finish_later(home, name, folder, busy, tell, move |temp, world| build(&root, temp, world, new));
+        self.finish_later(home, name, folder, busy, (tell, generates), move |temp, world| build(&root, temp, world, new, generates));
         Ok(vec![begun])
     }
 
     /// Make a World in a folder of its own beside the game, and open it once it is done.
     fn finish_later(
-        &self, home: &Arc<Home>, name: &str, folder: PathBuf, busy: Busy, tell: Tell,
+        &self, home: &Arc<Home>, name: &str, folder: PathBuf, busy: Busy, (tell, generates): (Tell, bool),
         work: impl FnOnce(&Path, World) -> Result<Vec<String>, String> + Send + 'static,
     ) {
         let (layout, id, name, hash) = (home.layout.clone(), self.host.clone(), name.to_string(), self.tenant_hash);
@@ -242,7 +249,7 @@ impl TenantRuntime {
                 rename(&temp, &folder)?;
                 let server = layout.server.get().and_then(Weak::upgrade);
                 let awake = server.and_then(|s| s.active_tenants.get(&hash).map(|t| t.value().clone())).filter(|t| t.host == id);
-                let found = Found::read(&folder, &name)?;
+                let found = Found::read(&folder, &name, generates)?;
                 let info = awake.map(|t| {
                     let g = &mut *t.inner.lock();
                     t.know_world(world, Some(found.config.clone()));
@@ -284,6 +291,7 @@ impl TenantRuntime {
         let begun = vec![format!("Copying {} to {name} …", from.name())];
         let scenes = self.scene_folder(from).into_iter().flat_map(|f| [crate::scene::config::NPCS, crate::scene::config::HOLOGRAMS].map(|n| (n, std::fs::read(f.join(n)).ok())));
         let scenes: Vec<_> = scenes.collect();
+        let tell = (tell, g.features().world_generation);
         if !from.is_first() {
             // Everything that counts is in the files then.
             self.queue_save(g);
@@ -313,6 +321,8 @@ impl TenantRuntime {
             border: g.state.border,
             fight: g.state.fight.clone(),
             populated: g.populated.save(from),
+            land: g.worlds.settled.as_ref().map(Settled::rows),
+            time_chosen: g.state.time_chosen,
             painted: crate::vanilla::cmd_more::keep_painted(own.into_iter().flatten()),
             ..WorldSave::default()
         };
@@ -357,7 +367,7 @@ impl TenantRuntime {
     pub(crate) fn load_world(&self, g: &mut TenantInner, home: &Home, world: World) -> Result<(), String> {
         let folder = home.instance().more_worlds.join(world.name());
         self.saver.0.forget(&folder);
-        let mut found = Found::read(&folder, world.name())?;
+        let mut found = Found::read(&folder, world.name(), g.features().world_generation)?;
         if !found.config.loaded {
             found.config.loaded = true;
             found.config.store(&folder.join(FILE))?;

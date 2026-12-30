@@ -729,14 +729,14 @@ impl TenantRuntime {
         }
         let missing = Live::misses();
         let light = self.light(g, dim);
-        let mobs = g.populated.enabled;
+        let mobs = g.populated.enabled && g.features().mob_ai;
         let animals = mobs && g.animals_spawn(dim) && g.rules(dim).get_bool(rule::DO_MOB_SPAWNING);
         let Some(w) = g.world_for(dim) else { return };
         let base = w.base(c);
         let mut out = Vec::new();
         // What comes from a file brings its own.
         let from_map = w.source.in_map(c);
-        if animals && !from_map && !dim.is_end() && w.source.generator().is_some() {
+        if animals && !from_map && !dim.is_end() && w.source.generator_at(c).is_some() {
             self.chunk_animals(g, w, c, &light, &mut out);
         }
         if Live::misses() != missing {
@@ -923,7 +923,7 @@ fn mobs_at(
     refs_cache: &mut FxHashMap<(i32, i32), Arc<References>>,
 ) -> Option<Cow<'static, [Entry]>> {
     let category = CATEGORIES[cat].0;
-    if let Some(g) = w.source.generator() {
+    if let Some(g) = w.source.generator_at(ChunkPos::from_block(p.x, p.z)) {
         let key = (p.x >> 4, p.z >> 4);
         let refs = refs_cache.entry(key).or_insert_with(|| g.spawn_references(key.0, key.1));
         for (def, starts) in refs.iter() {

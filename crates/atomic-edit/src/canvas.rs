@@ -264,7 +264,7 @@ impl WorldGenLevel for Canvas<'_> {
     }
 
     fn sea_level(&self) -> i32 {
-        self.r.world.source.generator().map_or(-63, |g| g.noise.sea_level)
+        self.r.world.source.sea_level()
     }
 
     fn can_write(&self, _: BlockPos) -> bool {

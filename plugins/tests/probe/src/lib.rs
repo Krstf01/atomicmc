@@ -272,6 +272,28 @@ fn setup(app: &mut App) -> Result<()> {
     app.on_stop(|| {
         let _ = storage::set("stopped", &true);
     });
+    // Two in each pit, and another pit when all are full. Nobody comes in while the storage says so.
+    app.router("pit", |ask| {
+        let who: Vec<&str> = ask.players.iter().map(|p| p.name.as_str()).collect();
+        storage::set("asked", &format!("{} from {:?}", who.join(" "), ask.from))?;
+        if storage::get("closed")?.unwrap_or(false) {
+            return Ok(None);
+        }
+        let fits = |i: &atomic_sdk::InstanceInfo| i.service == ask.service && i.players as usize + who.len() <= 2;
+        let pit = match network::instances()?.into_iter().find(fits) {
+            Some(pit) => pit,
+            None => instances::create_now(NewInstance::new(&ask.service, "pit"))?,
+        };
+        Ok(Some(pit.instance))
+    });
+    let brief = app.job("brief", |service: String| {
+        let made = instances::create_now(NewInstance::new(service, "pit").named("brief"))?;
+        let again = instances::reset_now(&made.address())?;
+        instances::retire_now(&again.address())?;
+        let late = instances::create(NewInstance::new("arena", "pit"));
+        drop(late);
+        Ok(format!("{} {:?}", made.address(), again.template))
+    });
 
     if let Some(name) = &config.extra_command {
         app.command(name).run(|cx, ()| cx.reply("extra"));
@@ -346,6 +368,51 @@ fn setup(app: &mut App) -> Result<()> {
             storage::set("went", &format!("{result:?}"))?;
             cx.reply(format!("transfer {result:?}"));
             Ok(())
+        });
+        p.command("new").arg(arg::word("service")).arg(arg::word("template")).arg(arg::word("name").optional()).run_async(
+            |cx, (service, template, name)| async move {
+                let new = NewInstance::new(service, template);
+                let made = instances::create(match name {
+                    Some(name) => new.named(name).persistent(),
+                    None => new,
+                });
+                cx.reply(format!("new {}", debug(made.await)));
+            },
+        );
+        p.command("anew").arg(arg::word("instance")).run_async(|cx, (instance,)| async move {
+            cx.reply(format!("anew {}", debug(instances::reset(&instance).await)));
+        });
+        p.command("retire").arg(arg::word("instance")).run_async(|cx, (instance,)| async move {
+            cx.reply(format!("retired {}", debug(instances::retire(&instance).await)));
+        });
+        p.command("brief").arg(arg::word("service")).run_async(move |cx, (service,)| {
+            let brief = brief.clone();
+            async move { cx.reply(format!("brief {}", debug(brief.run(service).await))) }
+        });
+        p.command("asked").run(|cx, ()| cx.reply(debug(storage::get::<String>("asked"))));
+        p.command("close").arg(arg::boolean("closed")).run(|_, (closed,)| storage::set("closed", &closed));
+        p.command("to").arg(arg::network_player("who")).run_async(|cx, (who,)| async move {
+            let result = cx.player.teleport_to(&who).await;
+            storage::set("went", &format!("{result:?}"))?;
+            cx.reply(format!("to {result:?}"));
+            Ok(())
+        });
+        p.command("place").arg(arg::word("to")).arg(arg::block_pos("pos")).arg(arg::word("world").optional()).run_async(
+            |cx, (to, pos, world)| async move {
+                let at = Position::new(Dimension::Overworld, f64::from(pos.x) + 0.5, f64::from(pos.y), f64::from(pos.z) + 0.5);
+                let at = at.in_world(World::named(world.as_deref().unwrap_or("survival"))?);
+                let result = cx.player.transfer_to(&to, at).await;
+                cx.reply(format!("place {result:?}"));
+                Ok(())
+            },
+        );
+        p.command("all").arg(arg::word("to")).run_async(|_, (to,)| async move {
+            let all = server::players();
+            let results = network::transfer_all(&all, &to).await?;
+            let name = |id| all.iter().find(|p| p.id == id).map_or("?", |p| p.name.as_str());
+            let mut said: Vec<String> = results.iter().map(|a| format!("{} {:?}", name(a.player), a.result.as_ref().map(|m| &m.to))).collect();
+            said.sort();
+            storage::set("went", &said.join(", "))
         });
         p.command("twice").arg(arg::word("a")).arg(arg::word("b")).run_async(|cx, (a, b)| async move {
             let _first = cx.player.transfer(&a);

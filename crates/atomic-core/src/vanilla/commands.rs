@@ -175,7 +175,7 @@ impl TenantRuntime {
 
     pub(crate) fn sync_time(&self, g: &TenantInner) {
         for p in g.players.values() {
-            let daylight = g.rules(p.dimension).get_bool(rule::DO_DAYLIGHT_CYCLE);
+            let daylight = g.sun_moves(p.dimension);
             let _ = p.tx.try_send(encode_update_time(g.meta.world_age, g.day_time(p.dimension), daylight, self.compression));
         }
     }
@@ -371,6 +371,7 @@ impl TenantRuntime {
                 match named.or_else(|| parse_time_argument(t, 0)) {
                     Some(v) => {
                         *g.day_time_mut(dim) = v as i64;
+                        *g.chosen_time(dim) = !g.features().time_cycle;
                         self.sync_time(g);
                         g.result = Some(day_time(g));
                         self.cmd_success(g, src, Text::tr("commands.time.set", vec![int(v)]), true);
@@ -381,6 +382,7 @@ impl TenantRuntime {
             ["add", t] => match parse_time_argument(t, 0) {
                 Some(v) => {
                     *g.day_time_mut(dim) += v as i64;
+                    *g.chosen_time(dim) = !g.features().time_cycle;
                     self.sync_time(g);
                     let dt = day_time(g);
                     g.result = Some(dt);
@@ -461,6 +463,10 @@ impl TenantRuntime {
             self.unknown_or_incomplete(g, src, line, line.len());
             return;
         };
+        if !g.features().weather {
+            self.cmd_failure(g, src, Text::lit(crate::features::NO_WEATHER));
+            return;
+        }
         let time = time.flatten();
         let (range, key) = match *kind {
             "clear" => (RAIN_DELAY, "commands.weather.set.clear"),

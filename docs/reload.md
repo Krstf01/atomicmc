@@ -28,10 +28,13 @@ If you only work on a plugin, `plugins reload` is enough. See [Running plugins](
 | --- | --- |
 | `motd`, `max_players`, `difficulty`, `whitelist`, `pvp`, `spawn_monsters`, `spawn_animals`, `allow_nether`, `spawn_protection`, `view_distance`, `gamemode` | Yes, at once. `gamemode` is for players who join for the first time |
 | `chat_format`, `tab_format_top`, `tab_format_bottom`, `spawn`, `always_spawn_on_join`, `log_commands`, `log_chat` | Yes, at once |
+| [`feature_combat`, `feature_weather`, `feature_time_cycle`, `feature_mob_ai`](features.md) | Yes, at once |
+| [`feature_world_generation`](features.md#feature_world_generation) | From the next time the Instance wakes up |
 | [Worlds](worlds.md) and their `world.toml` | Yes. A folder that is new opens, and one that is gone closes. After another `type` or `seed`, players leave the World and new chunks are different |
 | `npcs.toml` and `holograms.toml` of a World ([NPCs](npcs.md), [holograms](holograms.md)) | Yes, at once |
 | `hardcore` | Yes. Players see the other hearts when they join again |
 | `entry_service`, `routing`, `private` | Yes, for the next time somebody joins or goes somewhere |
+| [Templates](instances.md#templates) | They are read when a plugin makes an Instance, without a reload. Instances that exist stay as they are |
 | Plugins and their settings | Yes. If anything about plugins is different, all of them start anew, as with `plugins reload` |
 | A new Service or Instance | Yes. It appears in `/instance` and starts when the first player comes |
 | A removed Service or Instance | Yes. Its players go to the entry Service first |

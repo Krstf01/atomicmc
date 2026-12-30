@@ -26,6 +26,7 @@ pub(crate) struct Handlers {
     pub jobs: BTreeMap<String, Rc<dyn Fn(Value) -> Result<Value>>>,
     pub exports: BTreeMap<String, Rc<dyn Fn(&Caller, Value) -> Result<Value>>>,
     pub topics: BTreeMap<String, Rc<dyn Fn(&str, Value) -> Result<Value>>>,
+    pub routers: BTreeMap<String, Rc<dyn Fn(&crate::Route) -> Result<Option<String>>>>,
     pub menus: BTreeMap<u64, MenuHandlers>,
     pub figures: BTreeMap<u64, Rc<dyn Fn(Player, atomic_plugin_api::Click, u32)>>,
     pub stop: Vec<Rc<dyn Fn()>>,
@@ -183,6 +184,10 @@ fn answer(call: Call, setup: fn(&mut App) -> Result<()>, version: &str) -> Resul
                 result
             }
             None => crate::fail(format!("There is no export {name}")),
+        },
+        Call::Route { name, ask } => match handlers(|h| h.routers.get(&name).cloned()) {
+            Some(choose) => Ok(serde_json::to_value(choose(&ask)?)?),
+            None => crate::fail(format!("There is no router {name}")),
         },
         Call::Message { topic, from, payload } => match handlers(|h| h.topics.get(&topic).cloned()) {
             Some(hear) => {

@@ -61,7 +61,7 @@ fn the_shop_needs_money() {
 | --- | --- |
 | `server.join(name) -> Player` | Panics when the server refuses them; `try_join` gives back why. |
 | `server.tick(count)` | Lets time pass. 20 ticks are a second. |
-| `server.settle()` | Ticks until the transfers, jobs and messages between Instances that are under way are done. |
+| `server.settle()` | Ticks until the transfers, jobs, messages between Instances, and Instances being made or taken away that are under way are done. |
 | `server.wait_until(what, \|\| condition)` | Ticks until something is true. |
 | `server.run("survival/main", line) -> bool` | A vanilla command, to set a scene. Needs somebody in that Instance. |
 | `server.console(line) -> Vec<String>` | A line in the console, such as `rank grant Alice admin`. |

@@ -27,6 +27,8 @@ These numbers come from the full suite at [checkpoint `d69b6d0`](https://github.
 - **[Worlds](docs/worlds.md).** Any number in an Instance: normal, flat or empty, from a schematic (`.schem`, `.litematic`, `.schematic`, `.nbt`) or an imported vanilla world, each with its own rules, difficulty, time and weather.
 - **Standalone and Network layouts.** Run one server from `server.toml`, or configure multiple isolated Instances behind one listener with `network.toml`. `network reload` applies changes to settings, Services and Instances [while everybody plays](docs/reload.md).
 - **Instance transfers.** Players use `/instance` or `/server` to switch Instances on the same connection. Each Instance has its own worlds, inventory, and saved player positions.
+- **[Instances made by plugins](docs/instances.md).** An arena for each match or an island for each player, out of a Template and in milliseconds. A plugin can also choose where players of a Service go.
+- **[Switches for what you do not need](docs/features.md).** Terrain generation, combat, weather, the daylight cycle and the AI of mobs can be off in an Instance, and cost nothing then.
 - **Ranks and permissions.** Built in for every server, with inheritance, scopes, temporary grants, and `/perm why` to explain a decision. [Guide](docs/permissions.md).
 - **Plugins (experimental).** Sandboxed WebAssembly plugins with typed commands, events, menus, storage, transfers, and live reload. [SDK documentation](docs/sdk/README.md).
 - **Wake on join.** Empty worlds can hibernate. Chunk, packet, and storage resources are shared where the engine can safely reuse them.

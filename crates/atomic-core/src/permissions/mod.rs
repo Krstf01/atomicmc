@@ -296,6 +296,12 @@ impl Permissions {
         self.changed(&self.book.read());
     }
 
+    /// Instances came or went. Nobody has other permissions because of that, so no player has to hear of it.
+    pub(crate) fn keep_places(&self, places: Arc<Vec<Arc<Place>>>) {
+        *self.places.write() = places;
+        self.known.lock().clear();
+    }
+
     /// Replace what plugins say about their permissions.
     pub fn declare(&self, all: impl IntoIterator<Item = (String, PermissionSpec)>) {
         let all: BTreeMap<_, _> = all.into_iter().map(|(plugin, spec)| (spec.name.clone(), (spec, plugin))).collect();

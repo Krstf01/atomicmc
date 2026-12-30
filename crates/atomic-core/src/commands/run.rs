@@ -4,7 +4,8 @@ use super::builtin::{self, Do};
 use super::typed::{self, Needs, Next, Owner, Value, World, Wrong};
 use crate::permissions::{Actor, Permissions, WORLDS, of_command, of_world};
 use crate::worlds::commands::Who;
-use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime, TransferRequest};
+use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime};
+use crate::transfers::TransferRequest;
 use crate::vanilla::brigadier;
 use crate::vanilla::commands::syntax_error;
 use atomic_plugin_api::Suggestion;
@@ -245,7 +246,7 @@ impl TenantRuntime {
         let current = here.home.place().address();
         match values.first() {
             Some(Some(to)) => {
-                here.p.request_transfer(TransferRequest { destination: to.text().into(), answer: None, closing: false });
+                here.p.request_transfer(TransferRequest::to(to.text()));
                 g.outcome = (true, 1);
             }
             _ => {

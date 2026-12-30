@@ -386,6 +386,9 @@ impl Cx<'_> {
             return false;
         }
         if cond.combat {
+            if !self.g.features().combat {
+                return false;
+            }
             if t.player && self.difficulty() == 0 || t.invulnerable || !self.can_attack_type(t) || self.allied(t) {
                 return false;
             }

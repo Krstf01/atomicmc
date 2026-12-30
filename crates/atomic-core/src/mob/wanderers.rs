@@ -226,7 +226,7 @@ impl TenantRuntime {
             }
             false
         } else {
-            let inside = g.world_for(dim).and_then(|w| w.source.generator()).is_some_and(|s| {
+            let inside = g.world_for(dim).and_then(|w| w.source.generator_at(ChunkPos::from_block(p.x, p.z))).is_some_and(|s| {
                 let l = data::tag_entries("worldgen/structure", "cats_spawn_in");
                 s.references(p.x >> 4, p.z >> 4).iter().any(|(d, starts)| {
                     l.contains(&d.name) && starts.iter().any(|s| s.pieces.iter().any(|x| x.bb.contains(p)))

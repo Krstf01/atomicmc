@@ -455,7 +455,7 @@ impl TenantRuntime {
         if status.sleeping < need || deep < need.max(1) {
             return;
         }
-        if g.rules(dim).get_bool(rule::DO_DAYLIGHT_CYCLE) {
+        if g.sun_moves(dim) {
             let next = g.day_time(dim) + 24_000;
             *g.day_time_mut(dim) = next - next % 24_000;
         }
@@ -695,7 +695,7 @@ impl TenantRuntime {
             encode_update_time(
                 g.meta.world_age,
                 g.day_time(dim),
-                g.rules(dim).get_bool(super::gamerules::rule::DO_DAYLIGHT_CYCLE),
+                g.sun_moves(dim),
                 comp,
             ),
             encode_default_spawn_position(g.spawn_point(dim), g.spawn_angle(dim), comp),

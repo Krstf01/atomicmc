@@ -113,6 +113,13 @@ impl TenantRuntime {
             self.set_camera(g, eid, Some(target));
             return;
         }
+        if !g.features().combat {
+            // Buttons of map makers are no fight.
+            if g.generic_entities.iter().any(|e| e.entity_id == target && e.kind() == "interaction") {
+                self.note_interaction(g, eid, target, "attack");
+            }
+            return;
+        }
         if g.players.contains_key(&target) && !g.pvp(dim) {
             return;
         }
@@ -446,6 +453,9 @@ impl TenantRuntime {
 
     /// `VehicleEntity.hurtServer`
     pub(crate) fn hurt_vehicle(&self, g: &mut TenantInner, id: i32, amount: f32, tags: u64, by: Option<i32>, interner: &SectionInterner) -> bool {
+        if g.harmless(tags) {
+            return false;
+        }
         let creative = by.and_then(|b| g.players.get(&b)).is_some_and(|p| p.gamemode == 1);
         let safe = g.extras.get(&id).is_some_and(|n| super::entity_state::flag(n, "Invulnerable"));
         if safe && !creative && tags & tag::BYPASSES_INVULNERABILITY == 0 {
@@ -550,6 +560,9 @@ impl TenantRuntime {
 
     /// Damage to frames, paintings, knots and crystals.
     pub(crate) fn hurt_thing(&self, g: &mut TenantInner, id: i32, tags: u64, by: Option<i32>, interner: &SectionInterner) -> bool {
+        if g.harmless(tags) {
+            return false;
+        }
         let Some(e) = g.generic_entities.iter().find(|e| e.entity_id == id) else { return false };
         let kind = e.kind();
         let creative = by.and_then(|b| g.players.get(&b)).is_some_and(|p| p.gamemode == 1);

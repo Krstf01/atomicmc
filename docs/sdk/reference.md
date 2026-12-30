@@ -1,6 +1,6 @@
 # Plugin SDK reference
 
-Everything the SDK can do, in one file. It describes **SDK version 1.4** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
+Everything the SDK can do, in one file. It describes **SDK version 1.5** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
 
 People may prefer to start with the [tutorial](tutorial.md). Coding agents can work from this file alone.
 
@@ -26,7 +26,7 @@ Every Rust example here is compiled by the tests of AtomicMC. Unless it says oth
 16. [Transfers](#16-transfers)
 17. [Background jobs](#17-background-jobs)
 18. [Other plugins: exports](#18-other-plugins-exports)
-19. [Beyond the Instance: `network`](#19-beyond-the-instance-network)
+19. [Beyond the Instance: `network`](#19-beyond-the-instance-network), [Instances made by plugins](#instances-made-by-plugins), [choosing the Instance of a Service](#choosing-the-instance-of-a-service)
 20. [Permissions](#20-permissions)
 21. [Errors, crashes and logs](#21-errors-crashes-and-logs)
 22. [Limits](#22-limits)
@@ -179,6 +179,7 @@ The server runs `setup` once for every Instance before it opens its port, withou
 | `app.every(ticks, handler)` | Runs again and again while the Instance is awake. 20 ticks are a second. |
 | `app.job(name, work) -> Job<I, O>` | Work for the [background](#17-background-jobs). |
 | `app.export(&EXPORT, answer)` | Offers something to [other plugins](#18-other-plugins-exports). |
+| `app.router(name, choose)` | Chooses the Instance for everybody who goes to a [Service](#choosing-the-instance-of-a-service). Since 1.5. |
 | `app.on_message(topic, answer)` | Answers [messages](#19-beyond-the-instance-network) of the plugin's copies in other Instances. |
 | `app.on_stop(handler)` | The last chance to store something: the Instance falls asleep, the server stops, or the plugin is reloaded. It does not run after a crash. |
 
@@ -261,6 +262,7 @@ app.command("home").about("Your homes").alone(|cx| cx.reply("Try /home set")).gr
 | `arg::choice_by(name, all, key)` | a type of yours | the name of one of your things |
 | `arg::custom(name, resolve, suggest)` | a type of yours | one word you understand yourself |
 | `arg::player(name)` | `Player` | somebody who is in this Instance |
+| `arg::network_player(name)` | `Player` | anybody who is on the Network right now. A plugin of a Service finds those in its Service, one of an Instance those who are here. Since 1.5. |
 | `arg::known_player(name)` | `Player` | anybody who was ever on the Network, online or not |
 | `arg::destination(name)` | `String` | a Service or Instance the player may go to |
 | `arg::item(name)` | `String`, such as `minecraft:diamond` | `diamond` |
@@ -380,6 +382,8 @@ What needs the player themselves is asked of the server each time. When they are
 | `player.has(permission) -> bool` | Whether they have a [permission](#20-permissions) here. |
 | `player.teleport(position) -> Result<()>` | Within this Instance, also to another dimension or [World](#worlds). |
 | `player.transfer(destination)` | To another Instance, see [transfers](#16-transfers). |
+| `player.transfer_to(destination, position)` | To a certain place in another Instance. Since 1.5. |
+| `player.teleport_to(&other)` | To another player, [wherever they are](#to-a-place-or-to-somebody). Since 1.5. |
 | `player.kick(reason) -> Result<()>` | Off the server. |
 | `player.set_gamemode(GameMode::Creative) -> Result<()>` | `Survival`, `Creative`, `Adventure` or `Spectator`. |
 | `player.set_health(half_hearts) -> Result<()>` | Up to their maximum. 0 kills. |
@@ -830,11 +834,47 @@ spawn(async move {
 | `Banned`, `NotWhitelisted` | By the lists of the destination. |
 | `Busy` | Another transfer of this player is under way. |
 | `PlayerLeft` | The player left before it was done. |
-| `Unavailable` | The destination could not be loaded, or this is a standalone server. |
+| `TargetLeft` | Only of `teleport_to`: the other one is not on the Network any more. Since 1.5. |
+| `Unavailable` | The destination could not be loaded, its [router](#choosing-the-instance-of-a-service) has no place, the World of a position is not open there, or this is a standalone server. |
 
 All of them have a message for people. A transfer that fails leaves the player where they are. If the destination fills up at the last moment, the player is put back into the Instance they came from.
 
 The permission `atomicmc.instance.use` is for the command `/instance`. Transfers by plugins do not need it.
+
+### To a place or to somebody
+
+*Since 1.5.* `player.teleport_to(&other)` brings a player to another one with a single call, whether that one is in this Instance, in another World or in another Instance:
+
+```rust,setup
+app.command("goto").permission("news.goto").arg(arg::network_player("player")).run_async(|cx, (other,)| async move {
+    match cx.player.teleport_to(&other).await {
+        Ok(_) => {}
+        Err(why) => cx.reply(Text::new(why.to_string()).red()),
+    }
+});
+```
+
+- The place of the other one is looked up when the player arrives, not when the command was typed. If the other one goes to a further Instance meanwhile, a plugin of the Network follows them there; for other plugins it ends with `TargetLeft`.
+- Within the Instance it is done at once, and the result comes in the next tick. To another Instance everything counts that counts for `transfer`: bans, the whitelist, free places, private destinations, and `transfers` in the configuration.
+- The player changes the Instance once and appears at the right place, without seeing the spawn first.
+- If the other one leaves the Network before the player arrives, it fails with `TargetLeft`. The player stays where they were, or is put back there.
+
+`player.transfer_to(destination, position)` does the same for a place you know, such as a warp in another Instance. The World of the position has to be open there.
+
+### Several players at once
+
+*Since 1.5.* `network::transfer_all(&players, destination)` keeps players together. A Service chooses once for all of them, and if there is no room for everybody, nobody goes and all of them hear `Full`. The result is a list of `Arrived` with the `player: PlayerId` and the `result` of each, in the order of the players:
+
+```rust,setup
+app.command("everybody").permission("news.everybody").arg(arg::destination("to")).run_async(|cx, (to,)| async move {
+    let arrived = network::transfer_all(&server::players(), &to).await?;
+    let missing = arrived.iter().filter(|a| a.result.is_err()).count();
+    info!("{missing} of {} did not get there", arrived.len());
+    Ok(())
+});
+```
+
+Players who are not in this Instance any more get `PlayerLeft`, and the others go. A group has at most 1000 players.
 
 ## 17. Background jobs
 
@@ -859,7 +899,7 @@ app.command("count").run_async(move |cx, ()| {
 - It runs in a **fresh copy** of the plugin, after its own `setup`. It does not see what the plugin keeps in memory, and what it puts into memory is gone afterwards.
 - It cannot touch the game: blocks, inventories, messages and so on fail with `Unavailable`. Give back what is to be done, and do it when the result is there.
 - It can use `server::snapshot()`: the `instance`, its `stats`, and `players` as a list of `PlayerInfo`, all as they were when the job was handed over. `server::players()`, `player.info()`, `player.has(...)` and `server::stats()` answer from the same snapshot.
-- It can use [storage](#14-storage), [exports](#18-other-plugins-exports) of other plugins, `network::instances()`, `network::players()`, and `server::sleep_ms(ms)`.
+- It can use [storage](#14-storage), [exports](#18-other-plugins-exports) of other plugins, `network::instances()`, `network::players()`, and `server::sleep_ms(ms)`. It can also [make Instances](#instances-made-by-plugins).
 - The result arrives at the beginning of a later tick.
 
 One plugin can have 8 jobs under way per Instance; more fail with `Busy`. Two threads work on the jobs of all plugins. For something that repeats, start the next one only when the last one is done, as in the [reference scoreboard](../../plugins/scoreboard/src/lib.rs).
@@ -913,9 +953,10 @@ For plugins of the Network and of Services. A plugin of a Service only sees its 
 
 | Function | What it does |
 | --- | --- |
-| `network::instances() -> Result<Vec<InstanceInfo>>` | `service`, `instance`, `players`, `max_players`, `awake`. |
+| `network::instances() -> Result<Vec<InstanceInfo>>` | `service`, `instance`, `players`, `max_players`, `awake`, and since 1.5 `template` for those that [plugins made](#instances-made-by-plugins). `.address()` puts the names together. |
 | `network::players() -> Result<Vec<Located>>` | Everybody within reach: `player` and `instance`. |
 | `network::send(instance, topic, &payload)` | Sends a message to the copy of this plugin in another Instance. `.await` gives its answer. |
+| `network::transfer_all(&players, destination)` | Sends [several players](#several-players-at-once) to the same Instance. Plugins of an Instance can do this as well. Since 1.5. |
 
 To do something in another Instance, ask the copy there. It has all functions of this reference for its own Instance.
 
@@ -939,6 +980,92 @@ app.command("announce").permission("news.announce").arg(arg::text("text")).run_a
 A message arrives in the next tick of the other Instance, and the answer in the next tick here. An Instance that sleeps has no copy to talk to: `send` fails with `Unavailable`. Put what it has to know into [storage](#14-storage), and let its copy look there in `PlayerJoin`.
 
 Messages also go to the plugin's own Instance.
+
+### Instances made by plugins
+
+*Since 1.5.* The module `instances` makes an Instance for each match or each player, out of a [Template](../instances.md#templates) that the owner of the server put into `templates/`. For plugins of the Network, and for those of a Service within that Service.
+
+| Function | What it does |
+| --- | --- |
+| `instances::create(NewInstance::new(service, template))` | Makes one. `.await` gives its `InstanceInfo`. |
+| `instances::reset(address)` | Makes one of them anew. It has the same address, and nothing else of the old one. |
+| `instances::retire(address)` | Takes one of them away. Done once everybody has left. |
+| `instances::create_now(...)`, `instances::reset_now(...)`, `instances::retire_now(...)` | The same for [jobs](#17-background-jobs) and [routers](#choosing-the-instance-of-a-service), which wait for the result. |
+
+`NewInstance::new(service, template)` can have more:
+
+- `.named("alice")` gives it a name: up to 32 lower case letters, digits, `-` and `_`. Otherwise the server finds one, such as `lighthouse-12`.
+- `.persistent()` keeps it, with everything that happens in it, also when the server restarts. All others are gone then.
+
+```rust,setup
+app.command("match").permission("bedwars.start").run_async(|cx, ()| async move {
+    let players = server::players();
+    let arena = instances::create(NewInstance::new("bedwars", "lighthouse")).await?;
+    network::transfer_all(&players, &arena.address()).await?;
+    Ok(())
+});
+
+// The copy that runs in the arena ends the match.
+app.after::<PlayerDeath>(|_| {
+    if server::players().len() == 1 {
+        spawn(async {
+            server::broadcast("That was it");
+            wait(100).await;
+            if let Ok(here) = network::instances() {
+                let own = here.into_iter().find(|i| i.template.is_some() && i.players == 1);
+                own.into_iter().for_each(|i| drop(instances::retire(&i.address())));
+            }
+        });
+    }
+});
+```
+
+What to expect:
+
+- **A new Instance sleeps** until the first player comes, and then your plugin starts there like everywhere else. Put what its copy has to know into [storage](#14-storage) under the address before you send players.
+- Making one takes some milliseconds beside the game, however large the map is.
+- **From the moment you retire or reset one**, nobody can go there. Its players go to the entry Service, and those who cannot are disconnected with the reason. Blocks, players and memory of the old one are gone; `on_stop` runs before.
+- If the copy in an Instance retires that same Instance, it never hears the result, because it ends with it.
+- A persistent Instance you retire is moved to `state/removed/instances`. All others are deleted.
+- The plugins of the Service run in it. Those of the owner's other Instances do not.
+
+| Fails with | Why |
+| --- | --- |
+| `Gone` | No Service, Template or Instance has that name. |
+| `Invalid` | The name is taken, or cannot be one. |
+| `Forbidden` | The Instance is one of the configuration, which only the owner takes away, or the plugin has no such reach. |
+| `Busy` | 64 of them are under way already, or this one is being reset or retired. |
+| `Failed` | The Template has a mistake. The message says which. Nothing is left behind. |
+| `Unavailable` | A standalone server has only one Instance. Also if `create` is used in a job, or `create_now` in the game. |
+
+### Choosing the Instance of a Service
+
+*Since 1.5.* Somebody who goes to `bedwars` without naming an Instance goes where the `routing` of that Service says. `app.router` lets a plugin decide, if the `service.toml` names it:
+
+```toml
+routing = "plugin"
+handler = "bedwars/arena"
+```
+
+```rust,setup
+app.router("arena", |ask| {
+    // One that has not begun yet and has room for all of them.
+    let fits = |i: &atomic_sdk::InstanceInfo| i.service == ask.service && i.players as usize + ask.players.len() <= 8;
+    let open = network::instances()?.into_iter().filter(fits).find(|i| {
+        !storage::get::<bool>(&format!("running/{}", i.instance)).ok().flatten().unwrap_or(false)
+    });
+    Ok(Some(match open {
+        Some(arena) => arena.instance,
+        None => instances::create_now(NewInstance::new(&ask.service, "lighthouse"))?.instance,
+    }))
+});
+```
+
+`ask` is a `Route` with the `service`, the `players` (more than one for `network::transfer_all`), and `from`, the address they come from, or `None` when somebody joins the Network. Give back the name of an Instance of this Service, or `Ok(None)` when there is no place right now. The usual checks come afterwards: whether the Instance is full or private, and who is banned.
+
+A router runs like a [job](#17-background-jobs), in a fresh copy that cannot touch the game, because the Service may have no Instance at all. For the same reason `app.instance().instance` is empty there. It has ten seconds, and somebody is waiting all that time. Several can run at once, so use a [transaction](#14-storage) if two players must not get the same place.
+
+It is also asked by `/instance bedwars` and for the entry Service. An error or a crash counts as no place and goes to the log.
 
 ## 20. Permissions
 
@@ -986,6 +1113,9 @@ Handlers of `after` events and timers have no result. Deal with errors in them, 
 | Memory of a copy | 64 MiB |
 | Jobs under way per plugin and Instance | 8 |
 | Jobs waiting on the whole server | 256 |
+| A router, from beginning to end | 10 s |
+| Instances being made, reset or retired at once | 64 |
+| Players in one `transfer_all` | 1000 |
 | A key in the storage | 256 bytes |
 | A value in the storage | 1 MiB as JSON |
 | Blocks in one call | 32,768. [Large edits](edits.md#what-to-know) have limits of their own. |
@@ -997,7 +1127,7 @@ Handlers of `after` events and timers have no result. Deal with errors in them, 
 
 ## 23. What plugins cannot do yet
 
-- Create Instances.
+- Make Services, or Instances without a Template.
 - Change the settings and game rules of a World, or import one from vanilla. The [commands](../worlds.md) do that.
 - Open files or network connections.
 - Hold on to entities of the game other than players. Use `server::run_command` with selectors, or an [NPC](#npcs-and-holograms) if it only has to stand there.

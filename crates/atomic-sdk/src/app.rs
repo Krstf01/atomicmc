@@ -140,6 +140,24 @@ impl App {
         self.registration.exports.push(export.name.into());
     }
 
+    /// Choose the Instance for everybody who goes to a Service, whose `service.toml` says so:
+    ///
+    /// ```toml
+    /// routing = "plugin"
+    /// handler = "bedwars/arena"
+    /// ```
+    ///
+    /// The handler gives back the name of an Instance of that Service, or `None` when there is no place right now. Like a
+    /// [`job`](Self::job) it runs in a fresh copy of the plugin in the background, because the Service may have no
+    /// Instance yet. So it cannot touch the world, but it can look at [`network::instances`](crate::network::instances),
+    /// use the [`storage`](crate::storage), and make an Instance with
+    /// [`instances::create_now`](crate::instances::create_now). Somebody is waiting: it is stopped after ten seconds.
+    /// Since 1.5.
+    pub fn router(&mut self, name: &str, choose: impl Fn(&crate::Route) -> Result<Option<String>> + 'static) {
+        handlers(|h| h.routers.insert(name.into(), Rc::new(choose)));
+        self.registration.routers.push(name.into());
+    }
+
     /// Answer what [`network::send`](crate::network::send) sends from the copies of this plugin in other
     /// Instances. The handler gets the address of the sender and the payload.
     pub fn on_message<T, R>(&mut self, topic: &str, answer: impl Fn(&str, T) -> Result<R> + 'static)

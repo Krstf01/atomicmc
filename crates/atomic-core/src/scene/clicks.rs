@@ -5,7 +5,8 @@ use super::config::{Action, ORDERS, place, sound};
 use super::words::{See, Values, Words};
 use super::{Name, Npc, Scene, Sort};
 use crate::permissions::{NPCS, duration};
-use crate::tenant::{TenantInner, TenantRuntime, TransferRequest};
+use crate::tenant::{TenantInner, TenantRuntime};
+use crate::transfers::TransferRequest;
 use crate::vanilla::args::Source;
 use crate::vanilla::server_state::now_ms;
 use crate::worlds::places::SpawnPlace;
@@ -297,6 +298,7 @@ impl TenantRuntime {
             "connect" => {
                 if let Some(p) = g.players.get(&eid) {
                     p.request_transfer(TransferRequest {
+                        at: None,
                         destination: value.to_ascii_lowercase(),
                         answer: None,
                         closing: false,

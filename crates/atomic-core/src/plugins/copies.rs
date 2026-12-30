@@ -164,6 +164,7 @@ fn describe(call: &Call) -> String {
         Call::Job { name, .. } => format!("job {name}"),
         Call::Export { name, .. } => format!("export {name}"),
         Call::Message { topic, .. } => format!("message {topic}"),
+        Call::Route { name, .. } => format!("router {name}"),
         Call::MenuClick { .. } => "menu click".into(),
         Call::MenuClosed { .. } => "menu closed".into(),
         Call::FigureClick { .. } => "figure click".into(),
@@ -610,7 +611,7 @@ pub(super) fn exporter<'a>(
 
 impl Layout {
     /// Load the plugins of the configuration for the first time, and make sure that all of them work.
-    pub fn start_plugins(&self, configs: Vec<super::PluginConfig>) -> Result<(), String> {
+    pub fn start_plugins(self: &Arc<Self>, configs: Vec<super::PluginConfig>) -> Result<(), String> {
         let set = self.plugins.prepare(configs)?;
         self.permissions.declare(self.check_plugins(&set, &self.map())?);
         self.plugins.put(set);
@@ -618,7 +619,7 @@ impl Layout {
     }
 
     /// Load everything anew. If anything is wrong, the plugins that run stay.
-    pub fn reload_plugins(&self) -> Result<String, String> {
+    pub fn reload_plugins(self: &Arc<Self>) -> Result<String, String> {
         let _one = self.plugins.loading.lock();
         let found = self.source.as_ref().ok_or("There is no configuration to load plugins from")?()?;
         let map = self.map();

@@ -207,22 +207,21 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     let (view_distance, gamemode, shared_seed) = (args.view_distance, args.gamemode, args.shared_seed);
     let listeners = (args.online_mode, bind.parse().ok(), metrics_bind.parse().ok());
     let (own_bind, own_metrics) = (args.bind.is_some(), args.metrics_bind.is_some());
-    let adjust: layout::Adjust = Box::new(move |loaded| {
-        for instance in loaded.services.values_mut().flat_map(|service| service.instances.values_mut()) {
-            let instance = std::sync::Arc::get_mut(instance).expect("nobody else has it yet");
-            if let Some(vd) = view_distance {
-                instance.settings.view_distance = vd;
-            }
-            if let Some(mode) = gamemode {
-                instance.commanded.lock().override_gamemode(mode);
-            }
-            if let Some(level) = level_type {
-                instance.level_type = level;
-            }
-            if let Some(seed) = shared_seed {
-                instance.seed = Some(seed);
-            }
+    let instance = Box::new(move |instance: &mut atomic_core::layout::Instance| {
+        if let Some(vd) = view_distance {
+            instance.settings.view_distance = vd;
         }
+        if let Some(mode) = gamemode {
+            instance.commanded.lock().override_gamemode(mode);
+        }
+        if let Some(level) = level_type {
+            instance.level_type = level;
+        }
+        if let Some(seed) = shared_seed {
+            instance.seed = Some(seed);
+        }
+    });
+    let server = Box::new(move |loaded: &mut layout::Loaded| {
         loaded.online_mode |= listeners.0;
         if let Some(bind) = listeners.1.filter(|_| own_bind) {
             loaded.bind = bind;
@@ -231,6 +230,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             loaded.metrics_bind = bind;
         }
     });
+    let adjust = layout::Adjust { instance, server };
     // Instances of a Network have limits of their own, which can change while the server runs.
     let max_view_distance = if managed.is_some() { 32 } else { args.view_distance.unwrap_or(4) };
 
@@ -244,7 +244,7 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
     };
     let topology = managed
         .map(|mut loaded| {
-            adjust(&mut loaded);
+            adjust.apply(&mut loaded);
             loaded.open(&args.root, adjust)
         })
         .transpose()

@@ -16,6 +16,9 @@ use crate::combat::{
     PlayerVitals,
 };
 use crate::inventory::PlayerInventory;
+use crate::features::{Settled, terrain};
+use crate::transfers::{Arrival, TransferRequest};
+use crate::worlds::places::Landing;
 use crate::vanilla::drops::Drop;
 use crate::worlds::Worlds;
 use crate::worlds::config::Spot;
@@ -25,7 +28,7 @@ use crate::mob_ai::{
 };
 use crate::layout::{Instance, Layout};
 use crate::permissions::{Place, SKIP_WHITELIST};
-use crate::plugins::{Pace, Return, Room, Sidebar, Watch, copies::Copies};
+use crate::plugins::{Pace, Room, Sidebar, Watch, copies::Copies};
 use crate::panel::{now_epoch, AccessLists, ConsoleLine, TenantSettings};
 use crate::saver::{SaveJob, Saver};
 use crate::survival_persist::{
@@ -120,12 +123,17 @@ pub struct Home {
     pub watch: Watch,
     /// The configuration does not have it any more. Its players go to the entry Service, and then it falls asleep.
     pub(crate) closing: AtomicBool,
+    /// Nothing of it is saved any more.
+    pub(crate) discard: AtomicBool,
+    /// What to do once it sleeps, if that is for good.
+    pub(crate) after: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Home {
     pub(crate) fn new(layout: Arc<Layout>, instance: Arc<Instance>, place: Arc<Place>) -> Self {
         let (instance, room) = (RwLock::new(instance), Room::new(place));
-        Self { layout, instance, room, pace: Pace::default(), watch: Watch::default(), closing: AtomicBool::new(false) }
+        let (closing, discard) = (AtomicBool::new(false), AtomicBool::new(false));
+        Self { layout, instance, room, pace: Pace::default(), watch: Watch::default(), closing, discard, after: Mutex::default() }
     }
 
     pub fn place(&self) -> Arc<Place> {
@@ -134,25 +142,6 @@ impl Home {
 
     pub(crate) fn instance(&self) -> Arc<Instance> {
         self.instance.read().clone()
-    }
-}
-
-/// Somebody should go to another Instance. The connection of the player carries it out.
-pub struct TransferRequest {
-    /// A Service or an Instance.
-    pub destination: String,
-    /// The plugin that waits for the outcome; the player hears it otherwise.
-    pub answer: Option<Return>,
-    /// The Instance closes, so the player cannot stay.
-    pub closing: bool,
-}
-
-impl std::ops::Drop for TransferRequest {
-    /// The connection ended before anything came of it.
-    fn drop(&mut self) {
-        if let Some(answer) = self.answer.take() {
-            answer.send(Err(crate::plugins::refused(TransferError::PlayerLeft)));
-        }
     }
 }
 
@@ -427,7 +416,7 @@ impl ConnectedPlayer {
 
 fn request_refused(p: &ConnectedPlayer, mut request: TransferRequest, why: TransferError) {
     match request.answer.take() {
-        Some(answer) => answer.send(Err(crate::plugins::refused(why))),
+        Some(answer) => answer.send(Err(why)),
         None => {
             let text = Text::Concat(vec![Text::lit(why.to_string())]).color("red");
             let _ = p.tx.try_send(encode_system_chat_text(&text, false, p.compression));
@@ -730,6 +719,7 @@ impl TenantInner {
                 gamerules: self.gamerules.non_default(),
                 world_spawn: self.world_spawn,
                 populated: self.populated.save(World::FIRST),
+                land: self.worlds.settled.as_ref().map(Settled::rows),
                 sequences: self.worlds.first.loot.save(),
                 state: {
                     let mut s = self.state.clone();
@@ -834,12 +824,29 @@ impl TenantRuntime {
         saver: (Arc<Saver>, PathBuf),
     ) -> Arc<Self> {
         let level = LevelType::from_u8(meta.level_type);
-        let mut worlds = Worlds::new(TenantWorld::with_source(WorldSource::get(DimensionKind::Overworld, meta.seed, level)));
+        let sections: Vec<_> = sections.iter().map(|(older, bytes)| (*older, atomic_world::bulk::decode_sections(bytes))).collect();
+        let settled = (!settings.features.world_generation).then(|| {
+            let of = |kind, blocks: &mut dyn Iterator<Item = (i32, i32)>| blocks.map(|(x, z)| (kind, ChunkPos::from_block(x, z))).collect::<Vec<_>>();
+            let mut changed = of(DimensionKind::Overworld, &mut deltas.iter().map(|(p, _)| (p.x, p.z)));
+            changed.extend(sections.iter().flat_map(|s| &s.1).flatten().map(|s| (DimensionKind::Overworld, s.0)));
+            let sv = survival_save.as_ref();
+            changed.extend(sv.map_or(Vec::new(), |s| of(DimensionKind::TheNether, &mut s.nether_deltas.iter().map(|d| (d.0, d.2)))));
+            changed.extend(sv.map_or(Vec::new(), |s| of(DimensionKind::TheEnd, &mut s.end_deltas.iter().map(|d| (d.0, d.2)))));
+            for (kind, text) in sv.map_or(&[][..], |s| &s.sections) {
+                let there = crate::files::decode_base64(text).ok().and_then(|b| atomic_world::bulk::decode_sections(&b));
+                changed.extend(there.into_iter().flatten().map(|s| (DimensionKind::from_u8(*kind), s.0)));
+            }
+            Settled::new(sv.and_then(|s| s.land.as_deref()), sv.map_or(&[], |s| &s.populated), changed)
+        });
+        // Remembered at once: from now on people see and change chunks that are not part of it.
+        let ends_now = settled.is_some() && survival_save.as_ref().map_or(!deltas.is_empty(), |s| s.land.is_none());
+        let source = terrain(DimensionKind::Overworld, meta.seed, level, None, settled.as_ref());
+        let mut worlds = Worlds::new(TenantWorld::with_source(source), settled);
         let mut from = 0;
-        for (older, bytes) in sections {
-            worlds.first.load_deltas(&deltas[from..*older]);
-            from = *older;
-            match atomic_world::bulk::decode_sections(bytes) {
+        for (older, sections) in sections {
+            worlds.first.load_deltas(&deltas[from..older]);
+            from = older;
+            match sections {
                 Some(l) => worlds.first.load_sections(l),
                 None => tracing::error!("Some saved sections of {} are broken", meta.host),
             }
@@ -950,7 +957,7 @@ impl TenantRuntime {
                 console_logs,
                 empty_since_tick: None,
                 last_flush_tick: current_tick,
-                survival_dirty: false,
+                survival_dirty: ends_now,
                 tick_rate: Default::default(),
                 gamerules: Default::default(),
                 exec_source: None,
@@ -998,6 +1005,7 @@ impl TenantRuntime {
             crate::vanilla::persist::restore_block_extras(&mut g, &saved_be_extra, World::FIRST);
             g.gamerules.apply_saved(&saved_rules);
         }
+        rt.inner.lock().settle_sky(World::FIRST);
         rt.wake_worlds(&mut rt.inner.lock());
         rt
     }
@@ -1021,10 +1029,13 @@ impl TenantRuntime {
 
     /// Generate the terrain a joining player lands on. Runs without the tenant lock, so nobody
     /// already playing waits for it.
-    pub fn prepare_join(&self, uuid: Uuid) {
+    pub fn prepare_join(&self, uuid: Uuid, at: Option<&Arrival>) {
         let (dim, source, at) = {
             let guard = self.inner.lock();
-            let landing = guard.landing(uuid);
+            let landing = match at.and_then(|at| guard.arrival_at(at).ok()) {
+                Some(place) => Landing { dim: place.dim, at: Some(place.at) },
+                None => guard.landing(uuid),
+            };
             (landing.dim, guard.source_for(landing.dim), landing.at)
         };
         let (x, z) = match at {
@@ -1059,7 +1070,8 @@ impl TenantRuntime {
         tx: crate::net::PacketTx,
         control: Option<Control>,
         from: Option<String>,
-    ) -> Result<PlayerJoinPlan, &'static str> {
+        at: Option<&Arrival>,
+    ) -> Result<PlayerJoinPlan, (TransferError, &'static str)> {
         // Somebody who is still here from another connection leaves first (duplicate_login).
         let old: Vec<i32> = self.inner.lock().players.values().filter(|p| p.uuid == uuid).map(|p| p.entity_id).collect();
         for eid in old {
@@ -1069,12 +1081,16 @@ impl TenantRuntime {
             self.remove_player(eid, 0);
         }
         let mut guard = self.inner.lock();
-        guard.check_join(uuid, &username, client.address).map_err(|e| e.1)?;
+        guard.check_join(uuid, &username, client.address)?;
+        let arrives = at.map(|at| guard.arrival_at(at)).transpose().map_err(|why| (why, "The place to arrive at is gone"))?;
         self.ensure_plugins(&mut guard);
         let first_time = !guard.offline_players.contains_key(&uuid);
 
         let entity_id = self.alloc_entity_id();
-        let landing = guard.landing(uuid);
+        let landing = match arrives {
+            Some(place) => Landing { dim: place.dim, at: Some(place.at) },
+            None => guard.landing(uuid),
+        };
         let dimension = landing.dim;
         let eff_max_vd = max_vd.min(guard.view_distance(dimension).max(2));
         let vd = requested_vd.clamp(2, eff_max_vd);
@@ -1345,6 +1361,9 @@ impl TenantRuntime {
     /// can never be overtaken by an earlier one.
     pub(crate) fn queue_save(&self, g: &mut TenantInner) {
         g.survival_dirty = false;
+        if self.is_discarded() {
+            return;
+        }
         if let (Some(folder), false) = (self.worlds_folder(), g.worlds.more.is_empty()) {
             for r in &mut g.worlds.more {
                 if self.saver.0.take_failed(&folder.join(r.world.name())) {
@@ -2619,7 +2638,9 @@ impl TenantRuntime {
                 guard.empty_since_tick = None;
             }
             let since = *guard.empty_since_tick.get_or_insert(global_tick);
-            if global_tick.saturating_sub(since) >= hibernate_grace_ticks {
+            // Nobody comes back to an Instance that closes.
+            let closes = self.home.as_ref().is_some_and(|home| home.closing.load(Ordering::Relaxed)) && self.joining.load(Ordering::Relaxed) == 0;
+            if global_tick.saturating_sub(since) >= hibernate_grace_ticks || closes {
                 self.retire_plugins(&mut guard);
                 let deltas = guard.worlds.first.take_dirty_deltas();
                 let sections = guard.worlds.first.take_dirty_sections();
@@ -2694,9 +2715,10 @@ impl TenantRuntime {
         let environment = profile.then(Instant::now);
         let timer = profile.then(Instant::now);
         let worlds: Vec<World> = guard.world_list().filter(|w| guard.goes_on(*w)).collect();
+        let features = guard.features();
         for world in &worlds {
             let dim = world.dimension(DimensionKind::Overworld);
-            if runs_normally {
+            if runs_normally && features.weather {
                 self.tick_weather(&mut guard, dim);
             }
             self.tick_night_skip(&mut guard, dim, interner);
@@ -2706,6 +2728,10 @@ impl TenantRuntime {
             self.game_time.store(guard.meta.world_age.max(0) as u64, Ordering::Relaxed);
         }
         for world in worlds {
+            if !features.time_cycle {
+                // Clients know that the sun stands still since they came.
+                break;
+            }
             let dim = world.dimension(DimensionKind::Overworld);
             let daylight = guard.rules(dim).get_bool(crate::vanilla::gamerules::rule::DO_DAYLIGHT_CYCLE);
             if runs_normally && daylight {
@@ -2765,7 +2791,7 @@ impl TenantRuntime {
         timings.env_random_ns += profile_elapsed(timer);
 
         let timer = profile.then(Instant::now);
-        for world in guard.world_list() {
+        for world in guard.world_list().filter(|_| features.weather) {
             self.tick_sky(&mut guard, world.dimension(DimensionKind::Overworld), interner);
         }
         timings.env_sky_ns += profile_elapsed(timer);
@@ -2774,18 +2800,24 @@ impl TenantRuntime {
         self.flush_blocks(&mut guard);
         timings.env_flush_ns += profile_elapsed(timer);
         let timer = profile.then(Instant::now);
-        self.tick_border(&mut guard);
+        if features.combat {
+            self.tick_border(&mut guard);
+        }
         timings.env_border_ns += profile_elapsed(timer);
         let timer = profile.then(Instant::now);
-        self.tick_spawning(&mut guard, global_tick);
+        if features.mob_ai {
+            self.tick_spawning(&mut guard, global_tick);
+        }
         timings.env_spawning_ns += profile_elapsed(timer);
         let timer = profile.then(Instant::now);
-        for world in guard.world_list() {
+        for world in guard.world_list().filter(|_| features.mob_ai) {
             self.tick_visitors(&mut guard, world.dimension(DimensionKind::Overworld));
         }
         timings.env_visitors_ns += profile_elapsed(timer);
         let timer = profile.then(Instant::now);
-        self.tick_raids(&mut guard, interner);
+        if features.mob_ai {
+            self.tick_raids(&mut guard, interner);
+        }
         timings.env_raids_ns += profile_elapsed(timer);
         let timer = profile.then(Instant::now);
         for world in guard.world_list() {
@@ -2806,7 +2838,9 @@ impl TenantRuntime {
             timings.env_flush_ns += profile_elapsed(timer);
         } // end runs_normally (sections 1-2)
         timings.environment_ns += profile_elapsed(environment);
-        self.tick_omens(&mut guard);
+        if features.mob_ai {
+            self.tick_omens(&mut guard);
+        }
         // Neither what players use nor how they fly stands still when the world does.
         self.tick_using(&mut guard, interner);
         self.tick_gliding(&mut guard);
@@ -2845,7 +2879,7 @@ impl TenantRuntime {
                     p.moves.contact = [in_water, eyes, in_lava];
                 }
                 let eye_in_water = eyes && !blocks::is_bubble_column(at_eyes(&guard));
-                let in_wall = self.player_in_wall(&guard, &guard.players[&eid]);
+                let in_wall = features.combat && self.player_in_wall(&guard, &guard.players[&eid]);
                 let void_y = dim.min_y() as f64 - 64.0;
 
                 if let Some(p) = guard.players.get_mut(&eid) {
@@ -2978,7 +3012,7 @@ impl TenantRuntime {
         }
 
         // LivingEntity.baseTick: invulnerableTime counts down every tick for every mob (NoAI too).
-        for m in guard.mobs.iter_mut() {
+        for m in guard.mobs.iter_mut().filter(|_| features.combat) {
             if m.invulnerable_ticks > 0 {
                 m.invulnerable_ticks -= 1;
             }
@@ -3475,6 +3509,7 @@ impl TenantRuntime {
                 };
                 if let Some(t) = new_t {
                     guard.meta.time_of_day = t;
+                    guard.state.time_chosen = !guard.features().time_cycle;
                     let pkt = encode_update_time(guard.meta.world_age, t, true, comp);
                     for p in guard.players.values() {
                         let _ = p.tx.try_send(pkt.clone());
