@@ -865,6 +865,7 @@ impl TenantRuntime {
             }
             return;
         }
+        g.arrived(t.dim, t.pos[0], t.pos[2]);
         if let Some(i) = g.mobs.iter().position(|m| m.entity_id == id) {
             self.unleash(g, id, true);
             let m = &mut g.mobs[i];

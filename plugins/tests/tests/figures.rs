@@ -277,6 +277,9 @@ fn saved_ones_are_those_of_the_world() {
     let alice = server.join("Alice");
     let first = said(&alice, "probe save shop");
     assert_eq!(first, ["ok ()", "ok ()"]);
+    // The file follows in a moment, and what it had before does not come back.
+    let again = server.console("network reload").join(" ");
+    assert!(again.contains("Nothing has changed"), "{again}");
     server.tick(6);
     assert_eq!(alice.figure("shop").lines, ["Saved"]);
     answers(&alice, "probe saved", "shop Some(\"probe\") villager Some(\"&6Saved\")");

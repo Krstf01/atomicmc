@@ -490,6 +490,8 @@ pub struct TenantInner {
     pub naps: crate::mob::Naps,
     /// Chunks whose animals wait for the terrain next to them.
     pub unpopulated: Vec<(Dimension, ChunkPos)>,
+    /// Chunks that something was teleported to, and until when they stay loaded.
+    pub arrivals: Vec<(Dimension, ChunkPos, i64)>,
     /// Entities being read back are not shown to anybody.
     pub unseen: bool,
     /// The number of the command that is about to report success, unless it is one.
@@ -976,6 +978,7 @@ impl TenantRuntime {
                 outcome: (false, 0),
                 last_entity: -1,
                 no_save: false,
+                arrivals: Vec::new(),
                 unseen: false,
                 tickets: Default::default(),
                 naps: Default::default(),

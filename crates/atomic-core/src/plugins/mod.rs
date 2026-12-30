@@ -422,6 +422,10 @@ impl PluginHost {
         }
     }
 
+    pub(crate) fn disk(&self) -> &Disk {
+        &self.disk
+    }
+
     pub fn settle(&self) {
         self.disk.settle();
     }

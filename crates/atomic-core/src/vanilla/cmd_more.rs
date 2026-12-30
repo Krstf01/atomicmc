@@ -867,6 +867,26 @@ impl TenantInner {
         self.state.forced.contains(&(dim, c.x, c.z))
     }
 
+    /// Whether commands find what is in a chunk (`Visibility`).
+    pub fn entities_loaded(&self, dim: Dimension, c: ChunkPos) -> bool {
+        // Two chunks around a forced one are loaded with it.
+        let forced = |(d, x, z): &(Dimension, i32, i32)| *d == dim && (x - c.x).abs().max((z - c.z).abs()) <= 2;
+        self.chunk_loaded(dim, c)
+            || self.state.forced.iter().any(forced)
+            || self.arrivals.iter().any(|(d, at, until)| (*d, *at) == (dim, c) && self.meta.world_age <= *until)
+    }
+
+    /// Whatever arrives somewhere loads the chunk. `delay-chunk-unloads-by` of Paper: it stays for 10 seconds.
+    pub(crate) fn arrived(&mut self, dim: Dimension, x: f64, z: f64) {
+        let c = ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
+        if self.chunk_loaded(dim, c) {
+            return;
+        }
+        let now = self.meta.world_age;
+        self.arrivals.retain(|(d, at, until)| now <= *until && (*d, *at) != (dim, c));
+        self.arrivals.push((dim, c, now + 200));
+    }
+
     /// Painted biomes of the first World are kept with what commands set up.
     pub(crate) fn keep_painted(&mut self) {
         let first = [Some(&self.worlds.first), self.worlds.nether.as_deref(), self.worlds.end.as_deref()];

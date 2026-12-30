@@ -688,7 +688,7 @@ app.command("round").run(move |_, ()| board.set("rounds", "1"));
 - Show in `setup` what is always there. A job runs the setup, too, and only pretends to show something.
 - A click on what is only shown goes to its `on_click`. Clicks on saved ones are the events `NpcClick` and `HologramClick`.
 - Only this plugin can change what it shows. Of saved ones, it can change those it saved, and those somebody gave it with `/npc set plugin <plugin>`; others are `Forbidden`.
-- `npcs::save` writes a file. Do it when something is set up, not in every tick.
+- `npcs::save` writes a file. Do it when something is set up, not in every tick. The plugin does not wait for the disk: the figure is there at once, the file follows a moment later, and if it cannot be written, the log says so.
 
 ## 13. The Instance: `server`
 
@@ -1114,7 +1114,7 @@ Handlers of `after` events and timers have no result. Deal with errors in them, 
 
 | What | Limit |
 | --- | --- |
-| A handler in the game | 250 ms, then it is stopped like a crash. The log warns from 20 ms on. |
+| A handler in the game | 250 ms, then it is stopped like a crash. The log warns from 20 ms on. Up to 5 s in which the server waits for the disk, such as in `worlds::reset`, do not count. |
 | `setup` | 5 s |
 | A job, from beginning to end | 30 s |
 | Memory of a copy | 64 MiB |

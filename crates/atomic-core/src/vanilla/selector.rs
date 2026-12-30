@@ -5,7 +5,8 @@
 //! demand, so no extra per-entity storage is needed.
 
 use atomic_protocol::text::Text;
-use atomic_world::Dimension;
+use atomic_world::{ChunkPos, Dimension};
+use rustc_hash::FxHashMap;
 use uuid::Uuid;
 
 use super::args::{RangeF, RangeI, Source};
@@ -804,8 +805,16 @@ impl Selector {
                 .filter(|e| e.kind == EntityKind::Player && e.name.as_deref() == Some(n.as_str()))
                 .collect();
         }
+        // What is in land that is not loaded is not found, whatever its dimension.
+        let mut known: FxHashMap<(Dimension, ChunkPos), bool> = FxHashMap::default();
+        let mut here = |e: &EntityView| {
+            e.kind == EntityKind::Player || Some(e.eid) == src.entity || {
+                let c = ChunkPos::from_block(e.pos.0.floor() as i32, e.pos.2.floor() as i32);
+                *known.entry((e.dim, c)).or_insert_with(|| g.entities_loaded(e.dim, c))
+            }
+        };
         if let Some(u) = self.uuid {
-            return views.into_iter().filter(|e| e.uuid == u).take(1).collect();
+            return views.into_iter().filter(|e| e.uuid == u && here(e)).take(1).collect();
         }
         let pos = (self.x.unwrap_or(src.pos.0), self.y.unwrap_or(src.pos.1), self.z.unwrap_or(src.pos.2));
         let aabb = self.aabb(pos);
@@ -901,7 +910,7 @@ impl Selector {
                 .filter(|e| Some(e.eid) == src.entity && pred(e))
                 .collect();
         }
-        let mut list: Vec<EntityView> = views.into_iter().filter(|e| pred(e)).collect();
+        let mut list: Vec<EntityView> = views.into_iter().filter(|e| pred(e) && here(e)).collect();
         match self.order {
             Order::Arbitrary => {}
             Order::Nearest => list.sort_by(|a, b| a.dist_sqr(pos).total_cmp(&b.dist_sqr(pos))),
