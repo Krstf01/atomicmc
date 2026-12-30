@@ -4,7 +4,6 @@ use super::engine::{self, Crash};
 use super::serve::InWorld;
 use super::{Letter, Plugin, Set, Trace, gone};
 use crate::commands::typed::Spec;
-use crate::layout::Layout;
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_plugin_api::{
     ArgValue, Call, Caller, Error, ErrorCode, Event, EventKind, EventReply, Phase, Player, Registration, Setup, Suggestion,
@@ -108,8 +107,28 @@ impl Copies {
         op
     }
 
-    pub fn set_number(&self) -> u64 {
-        self.set.number
+    fn listeners(&self, kind: EventKind, phase: Phase) -> Vec<usize> {
+        let hears = |r: &Registration| r.events.iter().any(|s| s.event == kind && s.phase == phase);
+        self.installed.iter().enumerate().filter(|(_, p)| !p.off && hears(&p.registration)).map(|(i, _)| i).collect()
+    }
+
+    /// Plugins have other places in the list now: `moves` has the new one of each, or `None` if it is gone, and with it
+    /// whatever it waited for.
+    fn follow(&mut self, moves: &[Option<usize>]) {
+        let to = |index: &mut usize| match moves.get(*index).copied().flatten() {
+            Some(new) => {
+                *index = new;
+                true
+            }
+            None => false,
+        };
+        self.waits.retain_mut(|w| to(&mut w.1));
+        self.jobs.retain(|_, plugin| to(plugin));
+        self.menus.retain(|_, menu| to(&mut menu.plugin));
+        self.later.retain_mut(|l| match l {
+            Later::One(index, _) => to(index),
+            Later::Everybody(_) => true,
+        });
     }
 
     fn listen(&mut self) {
@@ -242,7 +261,7 @@ impl TenantRuntime {
         let again = one.crashes.len() < CRASHES;
         if !again {
             one.off = true;
-            tracing::error!(instance = self.whereabouts(), "[{name}] is off now, because it crashed {CRASHES} times within a minute. `plugins reload` starts it again");
+            tracing::error!(instance = self.whereabouts(), "[{name}] is off now, because it crashed {CRASHES} times within a minute. `plugins reload {name}` starts it again");
         } else if let Err(e) = self.start_copy(g, index) {
             tracing::error!(instance = self.whereabouts(), "[{name}] is off now: {e}");
         }
@@ -283,33 +302,47 @@ impl TenantRuntime {
         }
     }
 
-    /// Bring in the plugins of the current set, and let those of the last one go.
+    /// Bring in the plugins of the current set. Those that were in the last one already go on as if nothing happened,
+    /// with their memory, timers and menus.
     pub(crate) fn load_plugins(&self, g: &mut TenantInner) {
         let Some(home) = &self.home else { return };
-        self.stop_plugins(g);
-        let mut copies = Box::new(Copies::new(home.layout.network));
-        copies.set = home.layout.plugins.set();
-        if let Some(old) = &g.plugins {
-            // Results of what the old copies began must not be taken for those of the new ones.
-            (copies.next, copies.clock) = (old.next, old.clock);
-        }
+        let set = home.layout.plugins.set();
         let place = home.place();
-        let here = copies.set.plugins.iter().filter(|p| p.config.reaches(&place));
-        copies.installed = here
-            .map(|p| Installed {
-                plugin: p.clone(),
-                registration: Registration::default(),
-                copy: None,
-                timers: Vec::new(),
-                crashes: Vec::new(),
-                off: true,
-                warned: None,
-            })
-            .collect();
-        let count = copies.installed.len();
-        g.plugins = Some(copies);
-        for index in 0..count {
-            let mut problem = self.start_copy(g, index).err();
+        let here: Vec<Arc<Plugin>> = set.plugins.iter().filter(|p| p.config.reaches(&place)).cloned().collect();
+        // Where each of those that run is from now on.
+        let running = g.plugins.iter().flat_map(|c| &c.installed);
+        let moves: Vec<Option<usize>> = running.map(|p| here.iter().position(|n| n.is_same_load(&p.plugin))).collect();
+        self.stop_plugins(g, |index| moves[index].is_none());
+        self.settle_later(g);
+        let mut c = g.plugins.take().unwrap_or_else(|| Box::new(Copies::new(home.layout.network)));
+        c.set = set;
+        c.commands = crate::commands::builtin::commands(home.layout.network);
+        let mut kept: Vec<Option<Installed>> = here.iter().map(|_| None).collect();
+        for (one, to) in std::mem::take(&mut c.installed).into_iter().zip(&moves) {
+            if let Some(to) = to {
+                kept[*to] = Some(one);
+            }
+        }
+        let fresh: Vec<bool> = kept.iter().map(Option::is_none).collect();
+        let new = |plugin| Installed {
+            plugin,
+            registration: Registration::default(),
+            copy: None,
+            timers: Vec::new(),
+            crashes: Vec::new(),
+            off: true,
+            warned: None,
+        };
+        let all = here.into_iter().zip(kept).map(|(plugin, old)| match old {
+            Some(old) => Installed { plugin, ..old },
+            None => new(plugin),
+        });
+        c.installed = all.collect();
+        c.follow(&moves);
+        g.scene.follow(&moves);
+        g.plugins = Some(c);
+        for (index, fresh) in fresh.into_iter().enumerate() {
+            let mut problem = if fresh { self.start_copy(g, index).err() } else { None };
             let Some(c) = &mut g.plugins else { return };
             if problem.is_none() {
                 let before = c.commands.len();
@@ -331,18 +364,36 @@ impl TenantRuntime {
         }
     }
 
-    /// Tell every copy that it is over.
-    pub(crate) fn stop_plugins(&self, g: &mut TenantInner) {
+    /// Fix who hears what is still to be told. A plugin that comes now does not hear what was before it.
+    fn settle_later(&self, g: &mut TenantInner) {
+        let Some(c) = &mut g.plugins else { return };
+        let mut later = Vec::new();
+        for one in std::mem::take(&mut c.later) {
+            match one {
+                Later::Everybody(event) => {
+                    let call = |event| Call::Event { phase: Phase::After, event };
+                    let listeners = c.listeners(event.kind(), Phase::After);
+                    later.extend(listeners.into_iter().map(|index| Later::One(index, call(event.clone()))));
+                }
+                one => later.push(one),
+            }
+        }
+        c.later = later;
+    }
+
+    /// Tell copies that it is over, and take away what they show.
+    fn stop_plugins(&self, g: &mut TenantInner, which: impl Fn(usize) -> bool) {
         let count = g.plugins.as_ref().map_or(0, |c| c.installed.len());
-        for index in 0..count {
+        let mut names = Vec::new();
+        for index in (0..count).filter(|index| which(*index)) {
             self.close_menus_of(g, index);
             self.call(g, index, &Call::Stop, GAME_LIMIT);
             self.remove_figures_of(g, index);
+            names.extend(g.plugins.as_ref().map(|c| c.installed[index].plugin.config.name.clone()));
         }
-        if count > 0 {
-            let ids: Vec<i32> = g.players.keys().copied().collect();
-            ids.into_iter().for_each(|eid| self.show_sidebar(g, eid, None));
-        }
+        let theirs = |p: &crate::tenant::ConnectedPlayer| p.sidebar.as_ref().is_some_and(|s| names.contains(&s.plugin));
+        let ids: Vec<i32> = g.players.iter().filter(|(_, p)| theirs(p)).map(|(eid, _)| *eid).collect();
+        ids.into_iter().for_each(|eid| self.show_sidebar(g, eid, None));
     }
 
     /// Plugins start with the first player, not with the Instance.
@@ -354,7 +405,7 @@ impl TenantRuntime {
 
     /// The Instance falls asleep. If somebody comes after all, the plugins start anew.
     pub(crate) fn retire_plugins(&self, g: &mut TenantInner) {
-        self.stop_plugins(g);
+        self.stop_plugins(g, |_| true);
         g.plugins = None;
     }
 
@@ -432,13 +483,10 @@ impl TenantRuntime {
             g.plugins.as_ref().and_then(|c| c.installed.iter().position(|p| p.plugin.config.name == name))
         };
         match letter {
-            Letter::Complete { plugin, set, op, result } => {
+            Letter::Complete { plugin, number, op, result } => {
                 let Some(c) = &mut g.plugins else { return };
                 c.jobs.remove(&op);
-                if c.set.number != set {
-                    return;
-                }
-                if let Some(index) = find(g, &plugin) {
+                if let Some(index) = c.installed.iter().position(|p| p.plugin.config.name == plugin && p.plugin.number == number) {
                     self.tell_plugin(g, index, &Call::Complete { op, result });
                 }
             }
@@ -455,9 +503,7 @@ impl TenantRuntime {
     }
 
     fn listeners(&self, g: &TenantInner, kind: EventKind, phase: Phase) -> Vec<usize> {
-        let Some(c) = &g.plugins else { return Vec::new() };
-        let hears = |r: &Registration| r.events.iter().any(|s| s.event == kind && s.phase == phase);
-        c.installed.iter().enumerate().filter(|(_, p)| !p.off && hears(&p.registration)).map(|(i, _)| i).collect()
+        g.plugins.as_ref().map_or_else(Vec::new, |c| c.listeners(kind, phase))
     }
 
     /// Ask every plugin whether something may happen, in the order they are configured. `None` means no; otherwise it
@@ -578,9 +624,16 @@ impl TenantRuntime {
 
     /// Lines about the plugins here, for `/plugins`.
     pub(crate) fn describe_plugins(&self, g: &TenantInner) -> Vec<String> {
-        let Some(c) = g.plugins.as_ref().filter(|c| !c.installed.is_empty()) else {
+        let Some(home) = &self.home else { return Vec::new() };
+        let place = home.place();
+        let here: &[Installed] = g.plugins.as_ref().map_or(&[], |c| &c.installed);
+        let off = home.layout.plugins.switched_off().into_iter().filter(|(at, _)| at.covers(Some(&place)));
+        let mut off: Vec<String> = off.map(|(_, name)| name).collect();
+        off.sort();
+        off.dedup();
+        if here.is_empty() && off.is_empty() {
             return vec!["No plugins reach this Instance".into()];
-        };
+        }
         let line = |p: &Installed| {
             let state = match (&p.copy, p.off) {
                 (_, true) => "off, see the log".into(),
@@ -590,7 +643,7 @@ impl TenantRuntime {
             let scope = format!("{:?}", p.plugin.config.scope);
             format!("{} {} ({scope}, {state})", p.plugin.config.name, p.registration.version)
         };
-        c.installed.iter().map(line).collect()
+        here.iter().map(line).chain(off.into_iter().map(|name| format!("{name} (switched off)"))).collect()
     }
 }
 
@@ -607,31 +660,4 @@ pub(super) fn exporter<'a>(
     found.ok_or_else(|| {
         gone(&if there { format!("The plugin {plugin} exports no {name}") } else { format!("No plugin {plugin} reaches this Instance") })
     })
-}
-
-impl Layout {
-    /// Load the plugins of the configuration for the first time, and make sure that all of them work.
-    pub fn start_plugins(self: &Arc<Self>, configs: Vec<super::PluginConfig>) -> Result<(), String> {
-        let set = self.plugins.prepare(configs)?;
-        self.permissions.declare(self.check_plugins(&set, &self.map())?);
-        self.plugins.put(set);
-        Ok(())
-    }
-
-    /// Load everything anew. If anything is wrong, the plugins that run stay.
-    pub fn reload_plugins(self: &Arc<Self>) -> Result<String, String> {
-        let _one = self.plugins.loading.lock();
-        let found = self.source.as_ref().ok_or("There is no configuration to load plugins from")?()?;
-        let map = self.map();
-        if found.network != self.network || super::Map::of(Arc::new(found.structure)).places != map.places {
-            return Err("There are other Services or Instances in the files now. Use `network reload`, which loads the plugins as well".into());
-        }
-        let set = self.plugins.prepare(found.plugins)?;
-        self.permissions.declare(self.check_plugins(&set, &map)?);
-        let names: Vec<&str> = set.plugins.iter().map(|p| p.config.name.as_str()).collect();
-        let said = if names.is_empty() { "No plugins are configured".into() } else { format!("Loaded {}", names.join(", ")) };
-        self.plugins.put(set);
-        tracing::info!("{said}");
-        Ok(said)
-    }
 }

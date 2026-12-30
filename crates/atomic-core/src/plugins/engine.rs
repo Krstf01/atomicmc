@@ -23,6 +23,7 @@ pub trait Desk {
 }
 
 /// A plugin that can be started.
+#[derive(Clone)]
 pub struct Module(InstancePre<State>);
 
 struct State {

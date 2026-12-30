@@ -6,7 +6,7 @@
 
 use crate::hypervisor::Hypervisor;
 use crate::layout::{Instance, Layout, Structure, places};
-use crate::permissions::in_order;
+use crate::permissions::{At, in_order};
 use crate::scene::config::{HOLOGRAMS, NPCS};
 use crate::tenant::TenantRuntime;
 use crate::worlds::config::FILE as WORLD;
@@ -380,6 +380,7 @@ impl Layout {
         self.change(|s| {
             s.services.get_mut(&service).map(|s| s.instances.remove(&name));
         });
+        self.plugins.forget_place(&At::Instance(instance.storage_id.clone()));
         drop(one);
         let persistent = instance.made.as_ref().is_some_and(|m| m.persistent);
         let (layout, id) = (self.clone(), instance.storage_id.clone());

@@ -13,6 +13,7 @@ use crate::section::{ChunkSection, SectionBiomes, SectionInterner, SectionStorag
 use crate::worldgen::level::HeightmapKind;
 use crate::worldgen::pipeline::{is_crowded, Generator};
 use crate::worldgen::proto::{is_opaque, no_blocks, Blocks, Column, ProtoBlockEntity, ProtoEntity};
+use crate::worldgen::structure::References;
 use crate::{chunk_store, ChunkPos, DimensionKind, SECTION_VOLUME};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
@@ -21,7 +22,7 @@ use parking_lot::Mutex;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -199,6 +200,16 @@ pub struct BaseChunk {
     pub light: Arc<ChunkLight>,
     /// Sections with blocks that get random ticks, and how many of them.
     pub ticking: Box<[(u8, u16)]>,
+    pub(crate) spawning: Arc<Spawning>,
+}
+
+/// What natural spawning has to know about a chunk. It is found out in the background, because that can take long.
+#[derive(Default)]
+pub(crate) struct Spawning {
+    structures: OnceLock<Arc<References>>,
+    asked: AtomicBool,
+    /// One bit for each biome in the chunk.
+    biomes: OnceLock<u128>,
 }
 
 /// `LevelChunkSection.tickingBlockCount` of the sections that have any.
@@ -222,6 +233,15 @@ impl BaseChunk {
             Some(s) => s.get(lx, y_index & 15, lz),
             None => blocks::AIR,
         }
+    }
+
+    /// The biomes somewhere in the chunk, one bit each.
+    pub(crate) fn all_biomes(&self) -> u128 {
+        let of = |s: &Arc<ChunkSection>| match &s.biomes {
+            SectionBiomes::Uniform(b) => 1 << b,
+            SectionBiomes::Mixed(q) => q.iter().fold(0u128, |m, b| m | 1 << b),
+        };
+        *self.spawning.biomes.get_or_init(|| self.sections.iter().fold(0, |m, s| m | of(s)))
     }
 
     pub fn block_entity(&self, p: BlockPos) -> Option<&ProtoBlockEntity> {
@@ -264,6 +284,7 @@ impl BaseChunk {
         let map = |k: usize| -> [i16; 256] { std::array::from_fn(|i| c.heights[k][i] as i16 + min_y as i16) };
         let sections: Box<[Arc<ChunkSection>]> = c.sections.iter().enumerate().map(section).collect();
         BaseChunk {
+            spawning: Arc::default(),
             ticking: ticking_sections(&sections),
             sections,
             heights: Box::new(Heightmaps {
@@ -326,6 +347,7 @@ impl BaseChunk {
             }
         }
         Arc::new(BaseChunk {
+            spawning: Arc::default(),
             ticking: ticking_sections(&sections),
             sections: sections.into_boxed_slice(),
             heights,
@@ -357,6 +379,7 @@ impl BaseChunk {
         let light = Arc::new(ChunkLight::compute_alone(dim, &sections));
         let top = [(dim.min_y() + layers.len() as i32) as i16; 256];
         BaseChunk {
+            spawning: Arc::default(),
             ticking: ticking_sections(&sections),
             sections: sections.into_boxed_slice(),
             heights: Box::new(Heightmaps {
@@ -376,6 +399,7 @@ impl BaseChunk {
         let section = interner.intern(ChunkSection::new_uniform(atomic_data::default_state_by_name("bedrock").unwrap(), 0));
         let top = [dim.max_y() as i16 + 1; 256];
         BaseChunk {
+            spawning: Arc::default(),
             sections: vec![section; dim.num_sections()].into_boxed_slice(),
             heights: Box::new(Heightmaps { world_surface: top, ocean_floor: top, motion_blocking: top, motion_blocking_no_leaves: top }),
             block_entities: Box::default(),
@@ -407,6 +431,7 @@ impl BaseChunk {
         let sections = near[4].clone();
         BaseChunk {
             heights: Box::new(Heightmaps::compute(&sections, dim.min_y())),
+            spawning: Arc::default(),
             light: Arc::new(ChunkLight::compute(dim, &std::array::from_fn(|i| near[i].as_slice()), &[])),
             ticking: ticking_sections(&sections),
             sections: sections.into(),
@@ -540,6 +565,7 @@ fn nothing(dim: DimensionKind) -> Arc<BaseChunk> {
         let bottom = [dim.min_y() as i16; 256];
         let empty = vec![SectionInterner::global().intern(ChunkSection::new_empty(SectionBiomes::Uniform(0))); dim.num_sections()];
         Arc::new(BaseChunk {
+            spawning: Arc::default(),
             light: Arc::new(ChunkLight::compute_alone(dim, &empty)),
             ticking: Box::default(),
             sections: empty.clone().into(),
@@ -716,7 +742,8 @@ impl Drop for Busy {
 fn generate_next() {
     let Some((s, c)) = ({ schedule().lock().next() }) else { return };
     let done = Busy(s.id);
-    s.chunk(c);
+    let chunk = s.chunk(c);
+    s.spawn_structures(c, &chunk);
     s.in_flight.lock().remove(&c);
     drop(s);
     drop(done);
@@ -1022,6 +1049,39 @@ impl WorldSource {
                 }
             }
             pool().spawn(generate_next);
+        }
+        None
+    }
+
+    /// Structures with mobs of their own that touch a chunk. Waits for them, unlike [`Self::spawn_structures_now`].
+    fn spawn_structures(&self, p: ChunkPos, c: &BaseChunk) -> Option<Arc<References>> {
+        if let Some(before) = self.before(p) {
+            return before.spawn_structures(p, c);
+        }
+        let g = self.generator()?;
+        Some(c.spawning.structures.get_or_init(|| g.spawn_references(p.x, p.z)).clone())
+    }
+
+    /// The same for the simulation: `None` until they are known, see [`Live`].
+    pub(crate) fn spawn_structures_now(&self, p: ChunkPos, c: &Arc<BaseChunk>) -> Option<Arc<References>> {
+        if let Some(before) = self.before(p) {
+            return before.spawn_structures_now(p, c);
+        }
+        static NONE: OnceLock<Arc<References>> = OnceLock::new();
+        if let Some(s) = c.spawning.structures.get() {
+            return Some(s.clone());
+        }
+        // The stand-in for what a file does not give is the same everywhere.
+        if self.is_flat() || Arc::ptr_eq(c, &nothing(self.dim)) {
+            return Some(NONE.get_or_init(Arc::default).clone());
+        }
+        if !Live::is_on() {
+            return self.spawn_structures(p, c);
+        }
+        if !c.spawning.asked.swap(true, Ordering::Relaxed) {
+            if let (Some(me), c) = (self.me.upgrade(), c.clone()) {
+                pool().spawn(move || drop(me.spawn_structures(p, &c)));
+            }
         }
         None
     }

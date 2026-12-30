@@ -165,6 +165,12 @@ pub fn watch(layout: &std::sync::Arc<Layout>) {
     loop {
         std::thread::sleep(Duration::from_millis(300));
         let now = look();
+        // `plugins load` and `plugins unload` are no other files.
+        if now.iter().map(|f| &f.0).ne(last.iter().map(|f| &f.0)) {
+            loaded.clone_from(&now);
+            last = now;
+            continue;
+        }
         // Wait until whoever writes the file is done.
         if now != loaded && now == last {
             loaded = now.clone();

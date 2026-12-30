@@ -9,7 +9,7 @@ use super::serve::{anywhere, invalid, may_manage, ok, unavailable};
 use super::{Frozen, Map, Plugin, Return, Set, gone};
 use crate::instances::wait;
 use crate::layout::{Layout, Routing};
-use crate::permissions::Place;
+use crate::permissions::{At, Place};
 use atomic_plugin_api::{Call, Caller, Error, ErrorCode, InstanceName, PermissionSpec, Registration, Request, Route, Snapshot};
 use parking_lot::{Condvar, Mutex};
 use serde_json::Value;
@@ -238,9 +238,12 @@ impl Layout {
     pub(crate) fn check_plugins(self: &Arc<Self>, set: &Set, map: &Map) -> Result<Vec<(String, PermissionSpec)>, String> {
         let mut permissions = Vec::new();
         let services = &map.structure.services;
-        // What plugins made runs the same ones as the rest of its Service, so it is enough to look at that. A Service
-        // without Instances of its own stands for those it will get.
-        let configured = |p: &&Arc<Place>| services.get(&p.service).and_then(|s| s.instances.get(&p.instance)).is_none_or(|i| i.made.is_none());
+        // What plugins made runs the same ones as the rest of its Service, so it is enough to look at that, unless
+        // something is off there. A Service without Instances of its own stands for those it will get.
+        let special = |p: &Place| set.plugins.iter().any(|plugin| plugin.config.off.iter().any(|at| *at == At::Instance(p.id.clone())));
+        let configured = |p: &&Arc<Place>| {
+            services.get(&p.service).and_then(|s| s.instances.get(&p.instance)).is_none_or(|i| i.made.is_none()) || special(p)
+        };
         let empty = services.iter().filter(|(_, s)| s.instances.values().all(|i| i.made.is_some())).map(|(name, _)| Arc::new(nowhere(name)));
         for place in map.places.iter().filter(configured).cloned().chain(empty) {
             let place = &*place;
@@ -321,10 +324,11 @@ pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<V
             instance: None,
             file: Default::default(),
             config: config.clone(),
+            off: Vec::new(),
             transfers: Vec::new(),
         };
         let storage = Arc::new(Storage::open(&folder.join("storage.jsonl"), disk)?);
-        let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage, print: 0 })] };
+        let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage, print: 0, number: 1 })] };
         let layout = Arc::new(layout);
         let mut bench = Bench::new(&layout, &set, &place, Frozen::default());
         bench.trial = Some(layout.map());

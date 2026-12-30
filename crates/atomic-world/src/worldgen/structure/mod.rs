@@ -578,7 +578,7 @@ impl Structures {
 
     /// References restricted to structures that override natural spawns. Spawning only needs
     /// these, and skipping the rest avoids resolving unrelated structure placements (such as
-    /// concentric stronghold rings) from the tick thread.
+    /// concentric stronghold rings).
     pub fn spawn_references(&self, g: &Generator, cx: i32, cz: i32) -> References {
         if self.spawn_sets.is_empty() {
             return Vec::new();
