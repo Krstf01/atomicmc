@@ -171,6 +171,9 @@ fn plugin_differences(old: &Set, new: &Set) -> Vec<Message> {
                 if o.config.config != p.config.config || o.config.transfers != p.config.transfers {
                     what.push("other settings");
                 }
+                if o.config.off != p.config.off {
+                    what.push("other places");
+                }
                 if !what.is_empty() {
                     lines.push(say!("The {} has {}", Name(p.config.title()), what.join(" and ")));
                 }
@@ -304,7 +307,7 @@ impl Layout {
         // Commands may write to the files while they are read. That does not make it an edit of the owner.
         let known: BTreeMap<&str, CommandSettings> = before.iter().map(|(id, i)| (*id, i.0.commanded.lock().written)).collect();
 
-        let mut found = source()?;
+        let mut found = source(&Default::default())?;
         if found.network != self.network {
             return Err("A single server and a Network cannot turn into each other while the server runs. Restart it for that".into());
         }
@@ -413,6 +416,7 @@ impl Layout {
             }
             self.permissions.set_places(map.places.clone());
             self.put(new.clone());
+            self.plugins.know(found.lists);
             if restart_plugins {
                 self.permissions.declare(permissions);
                 self.plugins.put(set);

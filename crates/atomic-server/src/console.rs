@@ -12,12 +12,15 @@ pub struct Said {
     pub stop: bool,
 }
 
-const HELP: [&str; 14] = [
+const NO_PLUGINS: &str = "Plugins need server.toml or network.toml";
+
+const HELP: [&str; 15] = [
     "op <player>, deop <player> – make somebody an admin of the whole Network, or not any more",
     "rank ... – ranks: list, info, create, delete, grant, revoke, parent, prefix, suffix, weight",
     "perm ... – permissions: rank, user, why, restrict, delegate, history",
     "plugins – plugins and where they are installed",
-    "plugins reload – load all plugins and their configuration anew",
+    "plugins load <plugin>, plugins unload <plugin> – start or stop a single plugin. In a Network, end with --network, --service survival or --instance survival/main",
+    "plugins reload [plugin] – load a plugin and its configuration anew, or all of them",
     "network reload – read all configuration files again: settings, Services, Instances and plugins",
     "network reload --preview – only say what that would change",
     "world ... – Worlds: list, info, create, schematic, import, clone, tp, set, gamerule, reset, delete. In a Network, end with --instance survival/main",
@@ -34,13 +37,17 @@ fn plain(lines: Vec<Message>) -> Vec<String> {
     lines.iter().map(Message::to_string).collect()
 }
 
-fn plugins(hv: &Hypervisor, reload: bool) -> Vec<String> {
-    let Some(layout) = &hv.layout else { return vec!["Plugins need server.toml or network.toml".into()] };
-    if reload {
-        return vec![layout.reload_plugins().map_or_else(|why| format!("Nothing changed. {why}"), String::from)];
-    }
+/// Change one plugin, or load all of them anew.
+fn change_plugins(hv: &Hypervisor, line: &str) -> Vec<String> {
+    let Some(layout) = &hv.layout else { return vec![NO_PLUGINS.into()] };
+    plain(vec![atomic_core::commands::run::console_plugins(layout, line).unwrap_or_else(|why| why)])
+}
+
+fn plugins(hv: &Hypervisor) -> Vec<String> {
+    let Some(layout) = &hv.layout else { return vec![NO_PLUGINS.into()] };
     let set = layout.plugins.set();
-    if set.plugins.is_empty() {
+    let off = layout.plugins.switched_off();
+    if set.plugins.is_empty() && off.is_empty() {
         return vec!["No plugins are configured".into()];
     }
     let one = |p: &std::sync::Arc<atomic_core::plugins::Plugin>| {
@@ -52,7 +59,8 @@ fn plugins(hv: &Hypervisor, reload: bool) -> Vec<String> {
         };
         format!("{} for {place}, from {}", c.name, c.file.display())
     };
-    set.plugins.iter().map(one).collect()
+    let off = off.iter().map(|(at, name)| format!("{name} is switched off for {}", layout.permissions.shown(at)));
+    set.plugins.iter().map(one).chain(off).collect()
 }
 
 fn network(hv: &Hypervisor, preview: bool) -> Vec<String> {
@@ -137,8 +145,8 @@ pub fn run(hv: &Hypervisor, line: &str) -> Said {
     let lines = match line.split_whitespace().collect::<Vec<_>>()[..] {
         [] => Vec::new(),
         ["help"] => HELP.map(String::from).to_vec(),
-        ["plugins"] => plugins(hv, false),
-        ["plugins", "reload"] => plugins(hv, true),
+        ["plugins"] => plugins(hv),
+        ["plugins", ..] => change_plugins(hv, line),
         ["network", "reload"] => network(hv, false),
         ["network", "reload", "--preview"] => network(hv, true),
         ["network", ..] => vec!["Usage: network reload [--preview]".into()],

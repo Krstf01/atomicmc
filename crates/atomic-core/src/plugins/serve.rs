@@ -1,7 +1,7 @@
 //! Does what plugins ask for while they run in the game.
 
 use super::engine::Desk;
-use super::{Letter, Map, Plugin, Return, gone, values};
+use super::{Letter, Map, Plugin, Return, Sidebar, gone, values};
 use crate::messages::Message;
 use crate::permissions::Place;
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime, TransferRequest};
@@ -68,7 +68,7 @@ fn within<'a>(plugin: &'a Plugin, map: &'a Map) -> Result<impl Iterator<Item = &
         let message = "A plugin of an Instance cannot look beyond it. Install it on the Service or the Network for that";
         return Err(Error::new(ErrorCode::Forbidden, message));
     }
-    Ok(map.places.iter().filter(|p| plugin.config.reaches(p)))
+    Ok(map.places.iter().filter(|p| plugin.config.may_see(p)))
 }
 
 /// Requests that are answered alike in the game and in the background. `map` is there when plugins are tried out for
@@ -143,8 +143,8 @@ impl InWorld<'_> {
         let home = self.rt.home.as_ref().ok_or_else(|| unavailable("There is no Network"))?;
         let c = self.g.plugins.as_mut().expect("a plugin is running");
         let op = c.number();
-        let (plugin, set) = (c.installed[self.plugin].plugin.config.name.clone(), c.set_number());
-        Ok((op, Return { room: Arc::downgrade(&home.room), plugin, set, op }))
+        let plugin = &c.installed[self.plugin].plugin;
+        Ok((op, Return { room: Arc::downgrade(&home.room), plugin: plugin.config.name.clone(), number: plugin.number, op }))
     }
 
     fn transfer(&mut self, player: PlayerId, destination: &str) -> Answer {
@@ -417,7 +417,9 @@ impl InWorld<'_> {
                     return Err(invalid("The sidebar has at most 15 lines"));
                 }
                 let lines: Vec<_> = lines.iter().map(values::text).collect();
-                self.rt.show_sidebar(self.g, eid, (!lines.is_empty()).then(|| (values::text(&title), lines)));
+                let plugin = self.plugin();
+                let new = (!lines.is_empty()).then(|| Sidebar::new(&plugin.config.name, values::text(&title), lines));
+                self.rt.show_sidebar(self.g, eid, new);
                 ok(())
             }
             Request::Block { world, dimension, pos } => {

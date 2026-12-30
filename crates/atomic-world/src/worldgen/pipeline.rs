@@ -48,7 +48,6 @@ pub struct Generator {
     corner_biomes: Mutex<FxHashMap<(i32, i32), u8>>,
     terrain_cache: Shared<Arc<Carved>>,
     reference_cache: Shared<Arc<References>>,
-    spawn_reference_cache: Shared<Arc<References>>,
     /// Decorations that ignore every other chunk's.
     first_cache: Shared<Arc<Decoration>>,
     decoration_cache: Shared<Arc<Decoration>>,
@@ -299,7 +298,6 @@ impl Generator {
             corner_biomes: Mutex::default(),
             terrain_cache: Shared::new(TERRAIN_CACHE, &TERRAIN),
             reference_cache: Shared::new(BIOME_CACHE, &REFERENCES),
-            spawn_reference_cache: Shared::new(BIOME_CACHE, &REFERENCES),
             first_cache: Shared::new(DECORATION_CACHE, &DECORATIONS),
             decoration_cache: Shared::new(DECORATION_CACHE, &DECORATIONS),
             raw_cache: Shared::new(TERRAIN_CACHE, &RAWS),
@@ -340,7 +338,6 @@ impl Generator {
     pub fn trim(&self) {
         self.trim_caches();
         self.reference_cache.clear();
-        self.spawn_reference_cache.clear();
         self.structures.trim();
     }
 
@@ -392,7 +389,7 @@ impl Generator {
 
     /// Structure starts touching a chunk that override natural spawns.
     pub fn spawn_references(&self, cx: i32, cz: i32) -> Arc<References> {
-        self.spawn_reference_cache.get((cx, cz), || Arc::new(self.structures.spawn_references(self, cx, cz)))
+        Arc::new(self.structures.spawn_references(self, cx, cz))
     }
 
     /// Order in which chunks decorate. Features read what earlier chunks wrote, so the order

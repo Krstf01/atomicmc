@@ -17,8 +17,16 @@ const OBJECTIVE: &str = "atomic sidebar";
 /// The sidebar a client shows at the moment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidebar {
+    /// Name of the plugin that shows it.
+    pub(super) plugin: String,
     title: Text,
     lines: Vec<Text>,
+}
+
+impl Sidebar {
+    pub(super) fn new(plugin: &str, title: Text, lines: Vec<Text>) -> Self {
+        Self { plugin: plugin.into(), title, lines }
+    }
 }
 
 fn show(item: Option<&Item>) -> Result<ItemStack, Error> {
@@ -100,11 +108,10 @@ impl TenantRuntime {
     }
 
     /// Show a list at the edge of the screen, or take it away. Only what is different is sent.
-    pub(crate) fn show_sidebar(&self, g: &mut TenantInner, eid: i32, new: Option<(Text, Vec<Text>)>) {
+    pub(crate) fn show_sidebar(&self, g: &mut TenantInner, eid: i32, new: Option<Sidebar>) {
         let comp = self.compression;
         let Some(p) = g.players.get_mut(&eid) else { return };
-        let new = new.map(|(title, lines)| Box::new(Sidebar { title, lines }));
-        let old = std::mem::replace(&mut p.sidebar, new);
+        let old = std::mem::replace(&mut p.sidebar, new.map(Box::new));
         let tx = p.tx.clone();
         let send = |packet: Bytes| {
             let _ = tx.try_send(packet);

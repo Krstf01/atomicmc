@@ -20,7 +20,7 @@ Everything is read and checked first: settings, folders and plugins. **If there 
 This was a preview. /network reload does it
 ```
 
-If you only work on a plugin, `plugins reload` is enough. See [Running plugins](plugins.md#reload).
+If you only work on a plugin, `plugins reload <plugin>` is enough, and leaves the others alone. See [Running plugins](plugins.md#reload).
 
 ## What can change
 

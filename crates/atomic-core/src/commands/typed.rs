@@ -21,6 +21,8 @@ pub enum Kind {
     Options { time: bool },
     /// A World of the Instance, also one that is not loaded.
     World,
+    /// A plugin that runs here, or one that could. Whether it exists is found out when something is done with it.
+    Plugin { running: bool },
     /// Something in this folder of the server.
     File(&'static str),
     Npc,
@@ -172,6 +174,10 @@ pub trait World {
     fn worlds(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Plugins that run here, or those that could and do not.
+    fn plugins(&self, _running: bool) -> Vec<String> {
+        Vec::new()
+    }
     /// What there is in a folder of the server.
     fn files(&self, _folder: &str) -> Vec<String> {
         Vec::new()
@@ -320,6 +326,13 @@ impl<W: World> Line<'_, W> {
                 let (name, end) = word(line, from)?;
                 if !self.world.worlds().contains(&name) {
                     return wrong(from, say!("There is no World {}", Name(name)));
+                }
+                return Ok((text(name), end));
+            }
+            Kind::Plugin { .. } => {
+                let (name, end) = word(line, from)?;
+                if name.starts_with('-') {
+                    return wrong(from, "The name of the plugin comes first");
                 }
                 return Ok((text(name), end));
             }
@@ -499,6 +512,7 @@ impl<W: World> Line<'_, W> {
                 return (start, words.into_iter().map(Into::into).collect());
             }
             Kind::World => self.world.worlds().into_iter().map(Into::into).collect(),
+            Kind::Plugin { running } => self.world.plugins(*running).into_iter().map(Into::into).collect(),
             Kind::Npc => self.world.npcs().into_iter().map(Into::into).collect(),
             Kind::Hologram { .. } => self.world.holograms().into_iter().map(Into::into).collect(),
             Kind::File(folder) => self.world.files(folder).into_iter().map(Into::into).collect(),

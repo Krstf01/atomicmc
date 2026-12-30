@@ -1,10 +1,11 @@
 use crate::migrate::{self, Operators};
 use atomic_core::disk::Disk;
-use atomic_core::layout::{self, Commanded, CommandSettings, Configured, Instance, Layout, Routing, Service, Structure};
+use atomic_core::layout::{self, Commanded, CommandSettings, Configured, Edited, Instance, Layout, Routing, Service, Structure};
 use atomic_core::looks::{DEFAULT_CHAT, Format};
 use atomic_core::panel::TenantSettings;
 use atomic_core::permissions::Permissions;
-use atomic_core::plugins::{PluginConfig, PluginHost};
+use atomic_core::permissions::At;
+use atomic_core::plugins::{AllLists, Lists, PluginConfig, PluginHost};
 use atomic_core::worlds::config::{Spot, put};
 use atomic_core::worlds::places::SpawnPlace;
 use atomic_plugin_api::Scope;
@@ -208,6 +209,9 @@ struct Standalone {
     metrics_bind: SocketAddrV4,
     online_mode: bool,
     plugins: Vec<String>,
+    /// Those that do not run here, wherever they are installed. `plugins unload` writes it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    plugins_off: Vec<String>,
     scripts: Vec<String>,
     logs: crate::log::Settings,
     gameplay: Gameplay,
@@ -222,6 +226,7 @@ impl Default for Standalone {
             metrics_bind: SocketAddrV4::new(Ipv4Addr::LOCALHOST, 25580),
             online_mode: false,
             plugins: Vec::new(),
+            plugins_off: Vec::new(),
             scripts: Vec::new(),
             logs: Default::default(),
             gameplay: Gameplay::default(),
@@ -246,6 +251,8 @@ struct Network {
     operators: Vec<String>,
     #[serde(default)]
     plugins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    plugins_off: Vec<String>,
     #[serde(default)]
     scripts: Vec<String>,
     #[serde(default)]
@@ -264,6 +271,8 @@ struct ServiceFile {
     private: bool,
     #[serde(default)]
     plugins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    plugins_off: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     plugin: PluginTables,
 }
@@ -284,6 +293,9 @@ struct InstanceFile {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     private: bool,
     plugins: Vec<String>,
+    /// Those that do not run here, wherever they are installed. `plugins unload` writes it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    plugins_off: Vec<String>,
     scripts: Vec<String>,
     gameplay: Gameplay,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -297,6 +309,7 @@ pub struct Loaded {
     pub motd: Option<String>,
     pub services: BTreeMap<String, Service>,
     pub plugins: Vec<PluginConfig>,
+    pub lists: AllLists,
     pub operators: Operators,
     pub bind: SocketAddrV4,
     pub metrics_bind: SocketAddrV4,
@@ -347,11 +360,12 @@ impl Loaded {
         let now = self.at_start();
         let restart = started.iter().zip(&now).filter(|(old, new)| old != new);
         let restart = restart.map(|((name, old), (_, new))| format!("{name} {old} → {new}")).collect();
-        let Self { network, entry_service, motd, services, plugins, operators, missing, .. } = self;
+        let Self { network, entry_service, motd, services, plugins, lists, operators, missing, .. } = self;
         Configured {
             network,
             structure: Structure { entry_service, motd, services },
             plugins,
+            lists,
             restart,
             settle: Box::new(|| missing.add().map_err(|e| e.to_string())),
             carry_over: Box::new(move |permissions, preview| {
@@ -377,15 +391,15 @@ impl Loaded {
             tracing::info!("{line}");
         }
         let (again, started) = (root.to_owned(), self.at_start());
-        let source = Box::new(move || {
-            let mut loaded = read_all(&again).map_err(|e| e.to_string())?;
+        let source = Box::new(move |files: &Edited| {
+            let mut loaded = read_all(&again, files).map_err(|e| e.to_string())?;
             adjust(&mut loaded);
             Ok(loaded.configured(again.clone(), &started))
         });
         let structure = Structure { entry_service: self.entry_service, motd: self.motd, services: self.services };
         let plugins = PluginHost::new(&root.join("state"), disk);
         let layout = Arc::new(Layout::new(self.network, root.to_owned(), structure, store_settings, permissions, plugins, Some(source)));
-        layout.start_plugins(self.plugins)?;
+        layout.start_plugins(self.plugins, self.lists)?;
         Ok(layout)
     }
 }
@@ -399,6 +413,8 @@ struct Site<'a> {
     folders: Vec<PathBuf>,
     /// The file that enables it.
     config: &'a Path,
+    /// What does not run in all of this place, so its file need not be there either.
+    off: &'a [&'a [String]],
 }
 
 impl Site<'_> {
@@ -426,10 +442,11 @@ impl Site<'_> {
                 instance: self.instance.map(Into::into),
                 file,
                 config: table.config.into(),
+                off: Vec::new(),
                 transfers: table.transfers,
             })
         };
-        enabled.iter().map(one).collect()
+        enabled.iter().filter(|n| !self.off.iter().any(|off| off.contains(n))).map(one).collect()
     }
 }
 
@@ -509,7 +526,15 @@ fn store_settings(path: &Path, before: &CommandSettings, now: &CommandSettings) 
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    let source = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    read_edited(path, &Edited::new())
+}
+
+/// The file, or what it would be.
+fn read_edited<T: DeserializeOwned>(path: &Path, files: &Edited) -> Result<T> {
+    let source = match files.get(path) {
+        Some(text) => text.clone(),
+        None => fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?,
+    };
     toml::from_str(&source).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
@@ -575,13 +600,13 @@ pub fn load(root: &Path) -> Result<Loaded> {
     if !any {
         begin(root)?;
     }
-    let mut loaded = read_all(root)?;
+    let mut loaded = read_all(root, &Edited::new())?;
     std::mem::take(&mut loaded.missing).add()?;
     Ok(loaded)
 }
 
 /// Read the configuration and change nothing.
-fn read_all(root: &Path) -> Result<Loaded> {
+fn read_all(root: &Path, files: &Edited) -> Result<Loaded> {
     let server = root.join("server.toml");
     let network = root.join("network.toml");
     if root.join(UPGRADE_MARKER).try_exists()? {
@@ -596,12 +621,12 @@ fn read_all(root: &Path) -> Result<Loaded> {
         );
     }
     if network_exists {
-        return load_network(root, read(&network)?);
+        return load_network(root, read_edited(&network, files)?, files);
     }
     if !standalone {
         return Err("There is neither a server.toml nor a network.toml".into());
     }
-    load_standalone(root, &server)
+    load_standalone(root, &server, files)
 }
 
 /// The configuration of a new server.
@@ -620,8 +645,8 @@ fn begin(root: &Path) -> Result<()> {
     write_new(&root.join("server.toml"), &Standalone::default())
 }
 
-fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
-    let config: Standalone = read(server)?;
+fn load_standalone(root: &Path, server: &Path, files: &Edited) -> Result<Loaded> {
+    let config: Standalone = read_edited(server, files)?;
     let server = server.to_owned();
     let site = Site {
         scope: Scope::Instance,
@@ -629,8 +654,10 @@ fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
         instance: Some(STANDALONE_ID),
         folders: vec![root.join("plugins")],
         config: &server,
+        off: &[&config.plugins_off],
     };
     let plugins = site.plugins(&config.plugins, &config.plugin)?;
+    let lists = AllLists::from([(At::Instance(STANDALONE_ID.into()), Lists { on: config.plugins, off: config.plugins_off })]);
     let mut operators = Operators::default();
     operators.found(STANDALONE_ID, &server, &root.join("worlds/survival"), config.gameplay.operators.as_deref())?;
     let instance = config
@@ -646,6 +673,7 @@ fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
         motd: None,
         services: BTreeMap::from([("survival".into(), service)]),
         plugins,
+        lists,
         operators,
         bind: config.bind,
         metrics_bind: config.metrics_bind,
@@ -679,21 +707,24 @@ fn unused_storage_id(ids: &BTreeSet<String>, name: &str) -> String {
         .expect("unbounded candidates")
 }
 
-fn load_network(root: &Path, config: Network) -> Result<Loaded> {
+fn load_network(root: &Path, config: Network, files: &Edited) -> Result<Loaded> {
     let network_file = root.join("network.toml");
     let shared = root.join("plugins");
-    let site = Site { scope: Scope::Network, service: None, instance: None, folders: vec![shared.clone()], config: &network_file };
+    let site = Site { scope: Scope::Network, service: None, instance: None, folders: vec![shared.clone()], config: &network_file, off: &[&config.plugins_off] };
     let mut plugins = site.plugins(&config.plugins, &config.plugin)?;
+    let mut lists = AllLists::new();
+    // Where plugins are off: the place, its Service and the names.
+    let mut switched: Vec<(At, String, Vec<String>)> = Vec::new();
     let mut operators = Operators { switchers: config.operators, ..Operators::default() };
     let mut services = BTreeMap::new();
     let mut found = Vec::new();
     let mut ids = BTreeSet::new();
     for (name, path) in configured_directories(&root.join("services"), "service.toml")? {
-        let service: ServiceFile = read(&path.join("service.toml"))?;
+        let service: ServiceFile = read_edited(&path.join("service.toml"), files)?;
         let mut instances = Vec::new();
         for (instance_name, instance_path) in configured_directories(&path.join("instances"), "instance.toml")? {
             let instance_file = instance_path.join("instance.toml");
-            let file: InstanceFile = read(&instance_file)?;
+            let file: InstanceFile = read_edited(&instance_file, files)?;
             if let Some(id) = &file.storage_id {
                 validate_storage_id(id)?;
                 if !ids.insert(id.clone()) {
@@ -720,8 +751,11 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
         let service_path = root.join("services").join(&name);
         let service_file = service_path.join("service.toml");
         let near = vec![service_path.join("plugins"), shared.clone()];
-        let site = Site { scope: Scope::Service, service: Some(&name), instance: None, folders: near.clone(), config: &service_file };
+        let site = Site { scope: Scope::Service, service: Some(&name), instance: None, folders: near.clone(), config: &service_file, off: &[&config.plugins_off, &file.plugins_off] };
         plugins.extend(site.plugins(&file.plugins, &file.plugin)?);
+        let service_off = file.plugins_off;
+        switched.push((At::Service(name.clone()), name.clone(), service_off.clone()));
+        lists.insert(At::Service(name.clone()), Lists { on: file.plugins, off: service_off.clone() });
         let private = file.private;
         for (instance_name, instance_path, file) in configured {
             let instance_file = instance_path.join("instance.toml");
@@ -748,8 +782,11 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
                 instance: Some(&id),
                 folders: nearest,
                 config: &instance_file,
+                off: &[&config.plugins_off, &service_off, &file.plugins_off],
             };
             plugins.extend(site.plugins(&file.plugins, &file.plugin)?);
+            switched.push((At::Instance(id.clone()), name.clone(), file.plugins_off.clone()));
+            lists.insert(At::Instance(id.clone()), Lists { on: file.plugins, off: file.plugins_off });
             let worlds = instance_path.join("worlds/survival");
             operators.found(&id, &instance_file, &worlds, file.gameplay.operators.as_deref())?;
             let instance = file
@@ -774,6 +811,17 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
         missing.folders.push(service_path.join("plugins"));
         services.insert(name, Service { routing, instances });
     }
+    lists.insert(At::Network, Lists { on: config.plugins, off: config.plugins_off });
+    for plugin in &mut plugins {
+        let inside = |at: &At, service: &str| match plugin.scope {
+            Scope::Network => true,
+            Scope::Service => plugin.service.as_deref() == Some(service) && matches!(at, At::Instance(_)),
+            Scope::Instance => false,
+        };
+        let off = switched.iter().filter(|(at, service, names)| inside(at, service) && names.contains(&plugin.name));
+        plugin.off = off.map(|s| s.0.clone()).collect();
+        plugin.off.sort();
+    }
     if !services.contains_key(&config.entry_service) {
         return Err(format!("entry_service {:?} does not name a configured Service", config.entry_service).into());
     }
@@ -788,6 +836,7 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
         motd: config.motd,
         services,
         plugins,
+        lists,
         operators,
         bind: config.bind,
         metrics_bind: config.metrics_bind,
@@ -810,7 +859,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
     }
     if !backup.try_exists()? {
         // Operators keep their rights, whatever happens to the files.
-        let loaded = load(root).or_else(|e| if resuming { load_standalone(root, &from) } else { Err(e) })?;
+        let loaded = load(root).or_else(|e| if resuming { load_standalone(root, &from, &Edited::new()) } else { Err(e) })?;
         let disk = Arc::new(Disk::start()?);
         let permissions = loaded.permissions(root, &disk)?;
         let plan = if preview { migrate::plan(&loaded.operators, &permissions) } else { migrate::apply(root, &loaded.operators, &permissions)? };
@@ -829,7 +878,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
                     .into(),
             );
         }
-        load_network(root, read(&to)?)?;
+        load_network(root, read(&to)?, &Edited::new())?;
         fs::remove_file(marker)?;
         return Ok(());
     }
@@ -846,6 +895,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
                 instance: Some("main".into()),
                 private: false,
                 plugins: Vec::new(),
+                plugins_off: Vec::new(),
                 plugin: PluginTables::new(),
             },
         )?;
@@ -858,6 +908,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
         motd: None,
         operators: Vec::new(),
         plugins: Vec::new(),
+        plugins_off: Vec::new(),
         scripts: Vec::new(),
         logs: config.logs,
         plugin: PluginTables::new(),
@@ -870,6 +921,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
                 storage_id: Some(STANDALONE_ID.into()),
                 private: false,
                 plugins: config.plugins,
+                plugins_off: config.plugins_off,
                 scripts: config.scripts,
                 gameplay: config.gameplay,
                 plugin: config.plugin,
@@ -895,7 +947,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
         fs::rename(from, backup)?;
     }
     write_new(&to, &network)?;
-    load_network(root, network)?;
+    load_network(root, network, &Edited::new())?;
     fs::remove_file(marker)?;
     println!("Network layout is ready. Original settings are in {BACKUP_CONFIG}.");
     Ok(())

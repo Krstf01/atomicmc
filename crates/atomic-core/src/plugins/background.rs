@@ -270,10 +270,11 @@ pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<V
             instance: None,
             file: Default::default(),
             config: config.clone(),
+            off: Vec::new(),
             transfers: Vec::new(),
         };
         let storage = Arc::new(Storage::open(&folder.join("storage.jsonl"), disk)?);
-        let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage, print: 0 })] };
+        let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage, print: 0, number: 1 })] };
         let mut bench = Bench::new(&layout, &set, &place, Frozen::default());
         bench.trial = Some(layout.map());
         let registration = bench.start(0).map_err(|e| e.message)?;

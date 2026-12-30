@@ -53,6 +53,7 @@ use atomic_world::section::SectionInterner;
 use atomic_world::{ChunkPos, Dimension, DimensionKind, World};
 use bytes::Bytes;
 use parking_lot::{Mutex, RwLock};
+use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -3300,6 +3301,9 @@ impl TenantRuntime {
         // A portal can replace the player's world during this tick. Take snapshots
         // after simulation so the batch includes the latest world changes.
         let chunk_snapshot = profile.then(Instant::now);
+        // Players who get the same chunk share one snapshot of it: nothing changes in between.
+        let mut snaps = Vec::new();
+        let mut known: FxHashMap<(Dimension, ChunkPos), usize> = FxHashMap::default();
         let chunk_jobs: Vec<_> = chunk_jobs
             .into_iter()
             .filter_map(|(eid, epoch, mut batch)| {
@@ -3311,8 +3315,14 @@ impl TenantRuntime {
                 let dim = p.dimension;
                 let extra = crate::vanilla::block_sync::chunk_block_entities(&guard, dim, &batch, comp);
                 let w = guard.world_for_mut(dim);
-                let snaps: Vec<_> = batch.into_iter().map(|c| (c, w.snapshot(c))).collect();
-                Some((eid, epoch, w.source.clone(), snaps, extra))
+                let of = |c: ChunkPos| {
+                    *known.entry((dim, c)).or_insert_with(|| {
+                        snaps.push((w.source.clone(), c, w.snapshot(c)));
+                        snaps.len() - 1
+                    })
+                };
+                let wanted: Vec<usize> = batch.into_iter().map(of).collect();
+                Some((eid, epoch, wanted, extra))
             })
             .collect();
         timings.chunk_snapshot_ns += profile_elapsed(chunk_snapshot);
@@ -3323,12 +3333,21 @@ impl TenantRuntime {
             let act = PlayerActionPacket { status: 255, location: pos, face: 1, sequence: -1 };
             self.handle_dig(eid, &act, self.game_time.load(Ordering::Relaxed), interner);
         }
-        // Chunk encoding happens off the tenant lock.
-        for (eid, epoch, source, snaps, extra) in chunk_jobs {
-            let count = snaps.len() as i32;
-            let chunk_encode = profile.then(Instant::now);
-            let chunks = snaps.iter().map(|(c, snap)| encode_chunk_from_snapshot(&source, *c, snap, comp, interner, wire_cache)).collect::<Vec<_>>();
-            timings.chunk_encode_ns += profile_elapsed(chunk_encode);
+        // Chunk encoding happens off the tenant lock, on every tick thread that has nothing to do.
+        let chunk_encode = profile.then(Instant::now);
+        let encode = |(source, c, snap): &(Arc<WorldSource>, ChunkPos, ChunkSnapshot)| {
+            // Which thread waits for terrain is noted for each thread.
+            let _live = atomic_world::source::Live::enter();
+            encode_chunk_from_snapshot(source, *c, snap, comp, interner, wire_cache)
+        };
+        let encoded: Vec<Bytes> = if snaps.len() > 1 {
+            snaps.par_iter().with_max_len(1).map(encode).collect()
+        } else {
+            snaps.iter().map(encode).collect()
+        };
+        timings.chunk_encode_ns += profile_elapsed(chunk_encode);
+        for (eid, epoch, wanted, extra) in chunk_jobs {
+            let count = wanted.len() as i32;
             // Serialize enqueueing with respawn and dimension changes, which can
             // also happen from a connection task while the batch is encoding.
             let chunk_enqueue = profile.then(Instant::now);
@@ -3336,7 +3355,7 @@ impl TenantRuntime {
             if let Some(p) = g.players.get_mut(&eid).filter(|p| p.chunk_sender.epoch == epoch) {
                 p.chunk_sender.unacked += 1;
                 let _ = p.tx.try_send(encode_chunk_batch_start(comp));
-                for pkt in chunks.into_iter().chain(extra) {
+                for pkt in wanted.into_iter().map(|i| encoded[i].clone()).chain(extra) {
                     let _ = p.tx.try_send(pkt);
                 }
                 let _ = p.tx.try_send(encode_chunk_batch_finished(count, comp));

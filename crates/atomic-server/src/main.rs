@@ -66,8 +66,8 @@ struct Args {
     #[arg(long, default_value_t = 2)]
     io_threads: usize,
 
-    /// Dedicated 20 TPS simulation tick worker threads (isolated from chunk gen!)
-    #[arg(long, default_value_t = 2)]
+    /// Threads for the ticks of worlds and the chunks they send (0 = half of the CPU, from 2 to 8)
+    #[arg(long, default_value_t = 0)]
     tick_threads: usize,
 
     /// Minimum number of active worlds before using the parallel tick worker pool.
@@ -273,7 +273,11 @@ fn run(args: Args) -> Result<(), Box<dyn std::error::Error>> {
             },
             hibernate_grace_ticks: args.hibernate_ticks,
             wire_cache_entries: args.wire_cache,
-            tick_threads: args.tick_threads,
+            tick_threads: if args.tick_threads == 0 {
+                std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(2, 8))
+            } else {
+                args.tick_threads
+            },
             parallel_tick_min: args.parallel_tick_min.max(1),
             profile_ticks: args.profile_ticks,
             chunk_threads: if args.chunk_threads == 0 {

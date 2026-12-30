@@ -106,7 +106,7 @@ impl Permissions {
         book.delegations.iter().filter(mine).cloned().collect()
     }
 
-    fn within(&self, outer: &At, inner: &At) -> bool {
+    pub(crate) fn within(&self, outer: &At, inner: &At) -> bool {
         match (outer, inner) {
             (At::Network, _) => true,
             (At::Service(a), At::Service(b)) => a == b,
@@ -460,7 +460,7 @@ impl Permissions {
     }
 
     /// `Instance survival/main`
-    fn placed(&self, at: &At) -> Message {
+    pub(crate) fn placed(&self, at: &At) -> Message {
         let shown = self.shown(at);
         match shown.split_once(' ') {
             Some((kind, name)) if *at != At::Network => say!("{} {}", kind, Name(name)),

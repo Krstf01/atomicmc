@@ -10,6 +10,9 @@ use std::sync::OnceLock;
 pub enum Do {
     Switch,
     Plugins,
+    LoadPlugin,
+    UnloadPlugin,
+    /// One of them, or all.
     ReloadPlugins,
     ReloadNetwork,
     RankList,
@@ -172,6 +175,22 @@ pub fn managing() -> &'static [Spec] {
     })
 }
 
+/// `/plugins`, also for the console.
+pub fn plugins() -> &'static [Spec] {
+    static L: OnceLock<Vec<Spec>> = OnceLock::new();
+    L.get_or_init(|| {
+        let plugin = |running| arg("plugin", Kind::Plugin { running });
+        let one = Arg { optional: true, ..plugin(true) };
+        let changes = vec![
+            run("load", "Start a plugin, here unless you name a place", Do::LoadPlugin, vec![plugin(false), options(false)]),
+            run("unload", "Stop a plugin, here unless you name a place", Do::UnloadPlugin, vec![plugin(true), options(false)]),
+            run("reload", "Load a plugin and its configuration anew, or all of them", Do::ReloadPlugins, vec![one, options(false)]),
+        ];
+        let all = group("plugins", "Plugins of this Instance", changes);
+        vec![Spec { run: Some(Owner::Server(Do::Plugins)), needs: Needs::Permission(PLUGINS.into()), ..all }]
+    })
+}
+
 /// Everything an Instance has before plugins come. Only a Network has Instances to switch.
 pub fn commands(network: bool) -> Vec<Spec> {
     let mut all = managing().to_vec();
@@ -183,11 +202,7 @@ pub fn commands(network: bool) -> Vec<Spec> {
             all.push(spec);
         }
     }
-    let reload = run("reload", "Load the plugins and their configuration anew", Do::ReloadPlugins, vec![]);
-    let mut plugins = group("plugins", "Plugins of this Instance", vec![reload]);
-    plugins.run = Some(Owner::Server(Do::Plugins));
-    plugins.needs = Needs::Permission(PLUGINS.into());
-    all.push(plugins);
+    all.extend_from_slice(plugins());
     let preview = Arg { optional: true, ..arg("preview", Kind::Api(ArgKind::Choice { values: vec!["--preview".into()] })) };
     let reload = run("reload", "Read all configuration files again. --preview only says what would change", Do::ReloadNetwork, vec![preview]);
     all.extend_from_slice(crate::worlds::commands::specs());
@@ -303,7 +318,7 @@ pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>]
         Do::UndelegateRank | Do::UndelegateUser => {
             Change::Undelegate { to: holder(what == Do::UndelegateRank)?, permission: text(1), at: at(2) }
         }
-        Do::Switch | Do::Plugins | Do::ReloadPlugins | Do::ReloadNetwork | Do::World(_) | Do::Scene(_) => return Err("Not here".into()),
+        Do::Switch | Do::Plugins | Do::LoadPlugin | Do::UnloadPlugin | Do::ReloadPlugins | Do::ReloadNetwork | Do::World(_) | Do::Scene(_) => return Err("Not here".into()),
     };
     p.change(actor, change).map(|did| vec![did])
 }

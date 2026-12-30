@@ -6,10 +6,12 @@
 //!
 //! - [`engine`] runs WebAssembly and carries messages.
 //! - [`copies`] has the copies of one Instance and hands events, commands and timers to them.
+//! - [`change`] loads and unloads them while the server runs.
 //! - [`serve`] does what they ask for.
 //! - [`background`] runs jobs, and checks plugins before the server starts.
 
 pub mod background;
+mod change;
 pub mod copies;
 pub mod engine;
 mod events;
@@ -18,13 +20,14 @@ mod serve;
 pub mod storage;
 pub mod values;
 
+pub use change::{AllLists, Change, Lists};
 pub use events::listens;
 pub use screen::Sidebar;
 pub(crate) use serve::refused;
 
 use crate::disk::Disk;
 use crate::layout::{Layout, Structure};
-use crate::permissions::{Place, in_order};
+use crate::permissions::{At, Place, in_order};
 use atomic_plugin_api::{Error, ErrorCode, PlayerInfo, Scope, Stats, Timings};
 use background::Pool;
 use parking_lot::{Mutex, RwLock};
@@ -48,17 +51,39 @@ pub struct PluginConfig {
     pub file: PathBuf,
     /// `[plugin.<name>.config]`
     pub config: Value,
+    /// Places where it does not run, although it is installed for them. In order.
+    pub off: Vec<At>,
     /// Where it may send players. A plugin of the Network needs no such list.
     pub transfers: Vec<String>,
 }
 
 impl PluginConfig {
+    /// Whether it runs in an Instance.
     pub fn reaches(&self, place: &Place) -> bool {
+        self.may_see(place) && !self.off.iter().any(|at| at.covers(Some(place)))
+    }
+
+    /// Whether an Instance is within the place it is installed on, also if it is switched off there.
+    pub(crate) fn may_see(&self, place: &Place) -> bool {
         match self.scope {
             Scope::Network => true,
             Scope::Service => self.service.as_ref() == Some(&place.service),
             Scope::Instance => self.instance.as_ref() == Some(&place.id),
         }
+    }
+
+    /// Where it is installed.
+    pub(crate) fn at(&self) -> At {
+        match (&self.scope, &self.service, &self.instance) {
+            (Scope::Service, Some(service), _) => At::Service(service.clone()),
+            (Scope::Instance, _, Some(id)) => At::Instance(id.clone()),
+            _ => At::Network,
+        }
+    }
+
+    /// Whether this is the same plugin at the same place, whatever its settings are.
+    pub(crate) fn same_place(&self, other: &Self) -> bool {
+        self.name == other.name && self.scope == other.scope && self.service == other.service && self.instance == other.instance
     }
 
     /// `state/plugins/...`
@@ -82,12 +107,22 @@ impl PluginConfig {
     }
 }
 
+#[derive(Clone)]
 pub struct Plugin {
     pub config: PluginConfig,
     module: engine::Module,
     storage: Arc<Storage>,
     /// Tells whether the file is still the same.
     pub(crate) print: u64,
+    /// The set it was loaded for. It stays the same while later sets keep the plugin.
+    pub(crate) number: u64,
+}
+
+impl Plugin {
+    /// Whether copies of the other one can go on as copies of this one.
+    fn is_same_load(&self, other: &Self) -> bool {
+        self.number == other.number && self.config.same_place(&other.config)
+    }
 }
 
 /// The Services and Instances as plugins get to see them.
@@ -109,7 +144,7 @@ impl Layout {
     }
 }
 
-/// All plugins as they were loaded together. Another load makes another set.
+/// All plugins that run. Another load makes another set, which may keep some of them as they are.
 #[derive(Default)]
 pub struct Set {
     pub number: u64,
@@ -118,7 +153,7 @@ pub struct Set {
 
 /// Something for a copy of a plugin, which it gets in the next tick of its Instance.
 pub enum Letter {
-    Complete { plugin: String, set: u64, op: u64, result: Result<Value, Error> },
+    Complete { plugin: String, number: u64, op: u64, result: Result<Value, Error> },
     Message { plugin: String, topic: String, from: String, payload: Value, answer: Option<Return> },
 }
 
@@ -127,14 +162,15 @@ pub enum Letter {
 pub struct Return {
     pub room: Weak<Room>,
     pub plugin: String,
-    pub set: u64,
+    /// [`Plugin::number`], so that a plugin loaded anew does not get what the last one waited for.
+    pub number: u64,
     pub op: u64,
 }
 
 impl Return {
     pub fn send(self, result: Result<Value, Error>) {
         if let Some(room) = self.room.upgrade() {
-            room.letters.lock().push(Letter::Complete { plugin: self.plugin, set: self.set, op: self.op, result });
+            room.letters.lock().push(Letter::Complete { plugin: self.plugin, number: self.number, op: self.op, result });
         }
     }
 }
@@ -251,6 +287,8 @@ pub struct PluginHost {
     storages: Mutex<BTreeMap<PathBuf, Arc<Storage>>>,
     rooms: Mutex<BTreeMap<String, Weak<Room>>>,
     pool: Pool,
+    /// What the configuration files said when they were read last.
+    lists: Mutex<AllLists>,
     /// One load at a time, of plugins or of everything.
     pub(crate) loading: Mutex<()>,
     trace: Mutex<Option<Vec<Trace>>>,
@@ -281,6 +319,7 @@ impl PluginHost {
             storages: Mutex::default(),
             rooms: Mutex::default(),
             pool: Pool::default(),
+            lists: Mutex::default(),
             loading: Mutex::new(()),
             trace: Mutex::new(None),
         }
@@ -308,6 +347,7 @@ impl PluginHost {
 
     /// Everything in order, or the first thing that is not. Nothing changes until [`Self::put`].
     pub(crate) fn prepare(&self, configs: Vec<PluginConfig>) -> Result<Set, String> {
+        let number = self.number() + 1;
         let mut plugins: Vec<Arc<Plugin>> = Vec::with_capacity(configs.len());
         let mut modules: Vec<(PathBuf, Arc<Vec<u8>>)> = Vec::new();
         for config in configs {
@@ -328,9 +368,9 @@ impl PluginHost {
                 wasm.hash(&mut h);
                 h.finish()
             };
-            plugins.push(Arc::new(Plugin { module, storage, config, print }));
+            plugins.push(Arc::new(Plugin { module, storage, config, print, number }));
         }
-        Ok(Set { number: self.number() + 1, plugins })
+        Ok(Set { number, plugins })
     }
 
     pub(crate) fn put(&self, set: Set) {
