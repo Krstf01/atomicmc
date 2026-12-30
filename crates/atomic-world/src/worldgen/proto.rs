@@ -1,6 +1,7 @@
 //! `ProtoChunk`: dense chunk under construction with the generator's heightmaps.
 
 use super::level::HeightmapKind;
+use crate::section::{ChunkSection, SectionBiomes, SectionStorage};
 use crate::{DimensionKind, SECTION_VOLUME};
 use atomic_data::state_bits;
 use atomic_protocol::types::BlockPos;
@@ -244,13 +245,6 @@ pub struct Column {
 }
 
 impl Column {
-    fn new(p: &Proto) -> Self {
-        let section = |b: &[u16]| {
-            if b.iter().all(|s| *s == 0) { no_blocks().clone() } else { Arc::new(<[u16; SECTION_VOLUME]>::try_from(b).unwrap()) }
-        };
-        Column { sections: p.blocks.chunks_exact(SECTION_VOLUME).map(section).collect(), heights: p.heights }
-    }
-
     /// Block by its index in the whole chunk (`[y][z][x]`).
     #[inline]
     pub fn get(&self, i: usize) -> u16 {
@@ -284,13 +278,25 @@ impl Column {
     }
 }
 
+/// [`Column`] in little room, for keeping. Before decoration few sections have more than four kinds
+/// of blocks, which makes this about a tenth.
+#[derive(Clone)]
+struct Packed {
+    sections: Box<[ChunkSection]>,
+    heights: [[u16; 256]; HEIGHTMAPS],
+}
+
+fn pack(b: &[u16; SECTION_VOLUME]) -> ChunkSection {
+    ChunkSection::from_dense(b, SectionBiomes::Uniform(0))
+}
+
 /// A chunk before its decoration, as its neighbours see it.
 #[derive(Clone)]
 pub struct Carved {
     pub cx: i32,
     pub cz: i32,
     pub min_y: i32,
-    pub column: Column,
+    column: Packed,
     pub post_process: Vec<BlockPos>,
     pub fluid_ticks: Vec<(BlockPos, u16)>,
     pub block_ticks: Vec<(BlockPos, u16, u32)>,
@@ -298,7 +304,7 @@ pub struct Carved {
 
 impl Carved {
     pub fn new(p: Proto) -> Self {
-        let column = Column::new(&p);
+        let column = Packed { sections: p.blocks.chunks_exact(SECTION_VOLUME).map(|b| pack(b.try_into().unwrap())).collect(), heights: p.heights };
         Carved { cx: p.cx, cz: p.cz, min_y: p.min_y, column, post_process: p.post_process, fluid_ticks: p.fluid_ticks, block_ticks: p.block_ticks }
     }
 
@@ -307,8 +313,44 @@ impl Carved {
         self.column.heights[kind as usize][(((z & 15) << 4) | (x & 15)) as usize] as i32 + self.min_y
     }
 
+    /// Blocks and heightmaps to work with.
+    pub fn column(&self) -> Column {
+        let unpack = |s: &ChunkSection| match s.storage {
+            SectionStorage::Uniform(0) => no_blocks().clone(),
+            _ => Arc::new(s.to_dense()),
+        };
+        Column { sections: self.column.sections.iter().map(unpack).collect(), heights: self.column.heights }
+    }
+
+    pub fn set_column(&mut self, c: &Column) {
+        self.column = Packed { sections: c.sections.iter().map(|b| pack(b)).collect(), heights: c.heights };
+    }
+
     /// All blocks in one piece.
     pub fn dense(&self) -> Vec<u16> {
-        self.column.sections.iter().flat_map(|s| s.iter().copied()).collect()
+        self.column.sections.iter().flat_map(|s| s.to_dense()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_packed_chunk_is_still_the_same() {
+        let mut p = Proto::new(DimensionKind::Overworld, 3, -4);
+        // Sections with one kind of block, with a few and with thousands.
+        for (i, b) in p.blocks.iter_mut().enumerate() {
+            *b = [0, 1, i as u16 % 3, i as u16 % 40, i as u16][(i / SECTION_VOLUME) % 5];
+        }
+        p.heights[2][7] = 99;
+        let (blocks, heights) = (p.blocks.clone(), p.heights);
+        let mut c = Carved::new(p);
+        assert_eq!(c.dense(), *blocks);
+        let mut column = c.column();
+        assert!(column.heights == heights && (0..blocks.len()).all(|i| column.get(i) == blocks[i]));
+        column.set(5000, 77);
+        c.set_column(&column);
+        assert_eq!(c.column().get(5000), 77);
     }
 }
