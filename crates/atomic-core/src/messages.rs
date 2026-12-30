@@ -5,6 +5,7 @@
 //! A [`Message`] knows what its parts mean, not what they look like. The console and the log get it as plain text with
 //! `to_string`, players get it from [`shown`].
 
+use crate::vanilla::english::english;
 use atomic_protocol::text::Text;
 use std::fmt;
 
@@ -99,9 +100,13 @@ impl Message {
         Self { mood: Mood::Error, ..self }
     }
 
-    /// Without the space in front of rows, for the log.
+    /// Without the space in front of rows, for the log. Translations are in English.
     pub fn plain(&self) -> String {
-        self.parts.iter().map(|(_, c)| c.plain()).collect()
+        let words = |c: &Content| match c {
+            Content::Text(s) => s.clone(),
+            Content::Translated(key) => english(&Text::tr(*key, vec![])),
+        };
+        self.parts.iter().map(|(_, c)| words(c)).collect()
     }
 
     /// Without any look of its own.
