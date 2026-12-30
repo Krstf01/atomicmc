@@ -1,5 +1,5 @@
 use crate::rt::{ask, tell};
-use crate::{GameMode, Item, Moved, Operation, Player, PlayerInfo, Position, Result, Text, TransferError};
+use crate::{GameMode, Item, Moved, Operation, Player, PlayerInfo, Position, Result, Target, Text, TransferError};
 use atomic_plugin_api::Request;
 
 /// What can be done with a [`Player`] who is in this Instance.
@@ -52,6 +52,9 @@ pub trait PlayerExt {
 
     /// What is in the main hand.
     fn held_item(&self) -> Result<Option<Item>>;
+
+    /// The block the player looks at, up to `range` blocks away. `None` when there is only air. Since 1.3.
+    fn looks_at(&self, range: f64) -> Result<Option<Target>>;
 
     /// Put something into one of the slots of [`inventory`](Self::inventory).
     fn set_slot(&self, slot: u8, item: Option<Item>) -> Result<()>;
@@ -130,6 +133,10 @@ impl PlayerExt for Player {
     fn held_item(&self) -> Result<Option<Item>> {
         let slot = self.info()?.held_slot as usize;
         Ok(self.inventory()?.into_iter().nth(slot).flatten())
+    }
+
+    fn looks_at(&self, range: f64) -> Result<Option<Target>> {
+        ask(&Request::LookAt { player: self.id, range, fluids: false })
     }
 
     fn set_slot(&self, slot: u8, item: Option<Item>) -> Result<()> {

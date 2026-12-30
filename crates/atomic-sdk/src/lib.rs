@@ -28,6 +28,7 @@
 mod app;
 pub mod arg;
 mod commands;
+pub mod edit;
 mod events;
 mod menu;
 pub mod network;
@@ -43,8 +44,8 @@ pub use app::{App, Export, Job};
 pub use atomic_plugin_api as api;
 pub use atomic_plugin_api::{
     Access, Block, BlockPos, Caller, Click, CommandResult, Dimension, Entity, Error, ErrorCode, GameMode, Hand,
-    InstanceInfo, InstanceName, Item, Level, Moved, Player, PlayerId, PlayerInfo, Position, RankInfo, Scope, Snapshot,
-    Space, Stats, Text, Timings, TransferError, World, WorldInfo, WorldSource,
+    InstanceInfo, InstanceName, Item, Level, Load, Moved, Player, PlayerId, PlayerInfo, Position, RankInfo, Registry, Scope, Snapshot,
+    Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource,
 };
 pub use commands::{Command, CommandContext, Commands, Outcome};
 pub use events::{Before, CanBefore, HasAfter};
@@ -69,8 +70,8 @@ pub mod prelude {
     pub use crate::event::*;
     pub use crate::{
         Access, App, Area, Before, Block, BlockPos, Click, CommandContext, Dimension, DimensionExt, Error, ErrorCode,
-        Export, GameMode, Hand, Item, Job, Menu, MenuClick, OpenMenu, Player, PlayerExt, PlayerId, PlayerInfo, Position,
-        Result, Scope, Snapshot, Space, Stats, Text, Timings, TransferError, World, WorldInfo, WorldSource, arg, network, server, spawn,
+        Export, GameMode, Hand, Item, Job, Load, Menu, MenuClick, OpenMenu, Player, PlayerExt, PlayerId, PlayerInfo, Position,
+        Result, Scope, Snapshot, Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource, arg, edit, network, server, spawn,
         storage, wait, worlds,
     };
     pub use crate::{debug, error, info, warn};

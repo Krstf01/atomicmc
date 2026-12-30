@@ -79,7 +79,7 @@ pub fn is_world(folder: &Path) -> bool {
 }
 
 /// A file below a folder of the server, and nowhere else.
-fn below(root: &Path, folder: &str, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn below(root: &Path, folder: &str, name: &str) -> Result<PathBuf, String> {
     let path = Path::new(name);
     if name.is_empty() || !path.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(format!("{name:?} is not in {folder}/"));
@@ -313,7 +313,7 @@ impl TenantRuntime {
             painted: crate::vanilla::cmd_more::keep_painted(own.into_iter().flatten()),
             ..WorldSave::default()
         };
-        let blocks = own.map(super::save::deltas);
+        let blocks = own.map(super::save::Changes::of);
         let entities = crate::vanilla::persist::snapshot_entities(g).into_iter().filter(|(d, _)| d.world == from).map(|e| e.1).collect();
         let block_entities = g.block_entities.snapshot();
         let extra: Vec<_> = g.block_entity_extra.iter().map(|(k, c)| (*k, c.clone())).collect();

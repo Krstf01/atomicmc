@@ -1,0 +1,10 @@
+[package]
+name = "worldedit-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What the worldedit plugin offers to other plugins"
+
+[dependencies]
+atomic-sdk = { workspace = true }
+serde = { workspace = true }

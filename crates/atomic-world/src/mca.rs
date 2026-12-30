@@ -10,8 +10,8 @@
 //! - Uses MC 1.16+ non-spanning bit-packed `LongArray` (`bits = max(4, ceil(log2(palette.len())))`,
 //!   `per_long = 64 / bits`, index `y * 256 + z * 16 + x`).
 
-use crate::overlay::{unpack_local_pos, ChunkOverlay, TenantWorld};
-use crate::section::{ChunkSection, SectionInterner};
+use crate::overlay::TenantWorld;
+use crate::section::SectionInterner;
 use crate::{blocks, ChunkPos, SECTION_VOLUME};
 use atomic_protocol::types::BlockPos;
 use flate2::read::{GzDecoder, ZlibDecoder};
@@ -19,7 +19,6 @@ use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use rayon::prelude::*;
 use std::io::{Read, Write};
-use std::sync::Arc;
 
 /// Minecraft Java Edition 1.21.8 Anvil `DataVersion`.
 pub const MC_1_21_8_DATA_VERSION: i32 = 4440;
@@ -88,22 +87,7 @@ pub fn encode_chunk_anvil_nbt_with_extra(world: &TenantWorld, cpos: ChunkPos, ex
     let min_sec_y = min_y / 16;
 
     // The chunk is looked up once, not once per block.
-    let base;
-    let mut changes: Vec<Vec<(usize, u16)>> = vec![Vec::new(); num_sections];
-    let sections: &[Arc<ChunkSection>] = match world.chunks.get(&cpos) {
-        Some(ChunkOverlay::Materialized { sections, .. }) => sections,
-        sparse => {
-            if let Some(ChunkOverlay::Sparse(map)) = sparse {
-                for (&k, &st) in map {
-                    let (x, y, z) = unpack_local_pos(k, min_y);
-                    let i = (y - min_y) as usize;
-                    changes[i / 16].push((ChunkSection::block_index(x as usize, i % 16, z as usize), st));
-                }
-            }
-            base = world.base(cpos);
-            &base.sections
-        }
-    };
+    let sections = world.sections(cpos);
 
     let mut out = Vec::with_capacity(48 * 1024 + extra_root_fields.len());
     // Root Compound ""
@@ -125,10 +109,7 @@ pub fn encode_chunk_anvil_nbt_with_extra(world: &TenantWorld, cpos: ChunkPos, ex
     let mut palette: Vec<u16> = Vec::with_capacity(64);
     let mut indices = [0u16; SECTION_VOLUME];
     for si in 0..num_sections {
-        let mut states = sections.get(si).map_or([blocks::AIR; SECTION_VOLUME], |s| s.to_dense());
-        for &(i, st) in &changes[si] {
-            states[i] = st;
-        }
+        let states = sections.get(si).map_or([blocks::AIR; SECTION_VOLUME], |s| s.to_dense());
         for (i, &st) in indices.iter_mut().zip(&states) {
             let known = &mut index_of[st as usize];
             if *known == NONE {
@@ -623,6 +604,7 @@ pub fn import_mca_region_into_world(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::overlay::ChunkOverlay;
     use crate::DimensionKind;
 
     #[test]
@@ -702,7 +684,7 @@ mod tests {
                 w.set_block_raw(BlockPos::new(16 + (i & 15), 32 + (i >> 8), i >> 4 & 15), 1 + (i % 700) as u16, &interner);
             }
             assert!(matches!(w.chunks[&ChunkPos::new(-1, 1)], ChunkOverlay::Sparse(_)));
-            assert!(matches!(w.chunks[&ChunkPos::new(1, 0)], ChunkOverlay::Materialized { .. }));
+            assert!(matches!(w.chunks[&ChunkPos::new(1, 0)], ChunkOverlay::Dense(_)));
 
             let list = [(0, 0), (-1, 1), (1, 0)].map(|(x, z)| (ChunkPos::new(x, z), Vec::new()));
             for (c, nbt) in encode_chunks(&w, list.to_vec()) {

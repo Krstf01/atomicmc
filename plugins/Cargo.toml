@@ -1,7 +1,7 @@
 # The reference plugins. They only use the public SDK, like any other plugin.
 [workspace]
 resolver = "3"
-members = ["economy", "economy-api", "lobby-compass", "profiler", "scoreboard", "shop", "spawn-protection", "tests", "tests/probe", "tpsbar"]
+members = ["economy", "economy-api", "lobby-compass", "profiler", "scoreboard", "shop", "spawn-protection", "tests", "tests/probe", "tpsbar", "worldedit", "worldedit-api"]
 
 [workspace.package]
 version = "1.0.0"
@@ -11,6 +11,7 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 atomic-sdk = { path = "../crates/atomic-sdk" }
 economy-api = { path = "economy-api" }
+worldedit-api = { path = "worldedit-api" }
 serde = { version = "1", features = ["derive"] }
 
 [profile.release]

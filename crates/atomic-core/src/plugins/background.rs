@@ -186,6 +186,7 @@ impl Desk for AtBench<'_, '_> {
                 std::thread::sleep(Duration::from_millis(ms).min(bench.left()));
                 ok(())
             }
+            Request::CheckEdit { pattern, mask } => crate::edits::check(pattern.as_deref(), mask.as_deref()).and_then(ok),
             Request::StorageCommit { .. } if bench.trial.is_some() => ok(()),
             Request::StorageCommit { expect, write } => ok(plugin.storage.commit(&expect, write)?),
             Request::CallExport { plugin: name, name: export, input } => {

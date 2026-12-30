@@ -270,13 +270,14 @@ impl Server {
         self.hv.active_tenants.iter().flat_map(|t| of(t.value())).collect()
     }
 
-    /// Whether messages or players are on their way.
+    /// Whether messages, players or large edits are on their way.
     fn busy(&self) -> bool {
         let here = self.hv.active_tenants.iter().any(|t| {
             let g = t.inner.lock();
             t.has_letters() || g.players.values().any(|p| p.control.as_ref().is_some_and(|c| c.busy.load(std::sync::atomic::Ordering::Acquire)))
         });
-        here || atomic_core::worlds::make::busy() || self.clients.iter().any(|(name, c)| c.travels() || !c.seen().closed && self.find(name).is_none())
+        let edits = self.hv.active_tenants.iter().any(|t| t.is_editing());
+        here || edits || atomic_core::worlds::make::busy() || self.clients.iter().any(|(name, c)| c.travels() || !c.seen().closed && self.find(name).is_none())
     }
 
     fn settle(&self) -> Answer {

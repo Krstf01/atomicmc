@@ -49,7 +49,7 @@ To change other settings, Services or Instances at the same time, use [`network 
 
 ## The reference plugins
 
-Their source is in [`plugins/`](../plugins). All but `profiler` and `tpsbar` come with the [example Network](example-network.md) in every release; [build](../plugins/README.md#build-and-test) those two yourself.
+Their source is in [`plugins/`](../plugins). All but `profiler`, `tpsbar` and `worldedit` come with the [example Network](example-network.md) in every release; [build](../plugins/README.md#build-and-test) those three yourself.
 
 ### economy
 
@@ -112,13 +112,21 @@ Lines can have `{player}`, `{rank}`, `{balance}`, `{online}`, `{max}`, `{network
 
 ### profiler
 
-Tells how the server keeps up, and what its time goes into. It needs a server with SDK 1.2.
+Tells how the server keeps up, what its time goes into, and what it uses of its machine. It needs a server with SDK 1.3.
 
 - `/tps`: ticks per second over the last 1, 5 and 15 minutes. 20 is full speed.
 - `/mspt`: average, shortest and longest tick of the last 5 seconds, 10 seconds and minute. 50 ms is the limit.
-- `/profiler [seconds]`: the parts of a tick by time, the slowest tick, and which entities there are. It looks back 60 seconds, or up to 300.
+- `/profiler [seconds]`: the parts of a tick by time, CPU, RAM and network, the slowest tick, and which entities there are. It looks back 60 seconds, or up to 300.
+- `/usagebar [player]`: shows three boss bars with CPU, RAM and network, or hides them. They come back when the player does.
 
-Permissions: `profiler.tps` for the first two, `profiler.use` for the last. The rank `admin` has both.
+| Setting | Default | |
+| --- | --- | --- |
+| `interval` | `20` | Ticks between two updates of the bars, from 1 to 1200. 20 are a second. |
+| `bandwidth` | `100` | Mbit/s of your connection. The bar of the network is full at that. |
+
+CPU and RAM are there twice. `server` is AtomicMC with all of its Instances, compared with what it may use: the limits of its container or service, or the whole machine without any. `whole system` is everything that runs on the machine. Network is the traffic of players only.
+
+Permissions: `profiler.tps` for `/tps` and `/mspt`, `profiler.use` for `/profiler`, `profiler.usagebar` for the bars, and `profiler.usagebar.others` for those of somebody else. The rank `admin` has all of them.
 
 ### tpsbar
 
@@ -130,6 +138,40 @@ Permissions: `profiler.tps` for the first two, `profiler.use` for the last. The 
 | `fill` | `"mspt"` | What the length and color of the bar show: `"mspt"` or `"tps"`. |
 
 Permissions: `tpsbar.use`, and `tpsbar.others` for the bar of somebody else. The rank `admin` has both.
+
+### worldedit
+
+Edits the world by the million, with the commands people know from WorldEdit and FastAsyncWorldEdit. The server works everything out beside the game, so players do not notice large edits. It needs a server with SDK 1.3.
+
+`//wand` gives the axe that selects, `/we [search]` lists all commands, `/brush` all brushes, and Tab completes blocks, patterns and masks. [Large edits](sdk/edits.md) explains patterns, masks and formulas.
+
+| | Commands |
+| --- | --- |
+| Selection | `//wand`, `//pos1`, `//pos2`, `//hpos1`, `//hpos2`, `//chunk`, `//sel`, `//expand`, `//contract`, `//shift`, `//outset`, `//inset`, `//trim`, `//size`, `//count`, `//distr` |
+| Region | `//set`, `//replace`, `//overlay`, `//lay`, `//walls`, `//faces`, `//center`, `//naturalize`, `//hollow`, `//line`, `//curve`, `//smooth`, `//move`, `//stack`, `//regen`, `//deform`, `//fall`, `//forest`, `//flora`, `//setbiome` |
+| Shapes | `//sphere`, `//hsphere`, `//cyl`, `//hcyl`, `//cone`, `//pyramid`, `//hpyramid`, `//generate`, `//generatebiome`, `//feature`, `/forestgen`, `/pumpkins`, `//caves`, `//ores`, `//ore` |
+| Clipboard | `//copy`, `//cut`, `//paste`, `//rotate`, `//flip`, `//schem save\|load\|list\|delete`, `/clearclipboard` |
+| History | `//undo [times] [player]`, `//redo`, `//clearhistory` |
+| Around you | `//fill`, `//fillr`, `//drain`, `/fixwater`, `/fixlava`, `/removeabove`, `/removebelow`, `/removenear`, `/replacenear`, `/snow`, `/thaw`, `/green`, `/ex`, `/butcher`, `/remove`, `//calc`, `/biomelist`, `/biomeinfo` |
+| Getting around | `/unstuck`, `/ascend`, `/descend`, `/ceil`, `/thru`, `/jumpto`, `/up` |
+| Tools | `/tool <name>`, `/brush <kind>`, `/mask`, `/material`, `/size`, `/range`, `/superpickaxe` |
+| Settings | `//gmask`, `//limit`, `//fast`, `/toggleplace`, `/toggleeditwand` |
+
+| Setting | Default | |
+| --- | --- | --- |
+| `wand` | `"wooden_axe"` | The item that selects. |
+| `navigation_wand` | `"compass"` | The item of `//wand -n`, which jumps and goes through walls. |
+| `limit` | `50000000` | Blocks one edit may change. |
+| `max_radius` | `500` | For commands with a radius. |
+| `max_brush_radius` | `50` | For brushes. |
+| `range` | `300` | How far tools reach. |
+
+Every command has a permission such as `worldedit.region.set`; the rank `admin` has all of them, and `/perm rank allow builder worldedit.*` gives them to another one. `worldedit.limit.unrestricted` lifts the limits. **`worldedit.brush.command` lets somebody run commands with the rights of the server**, so be careful with `*`.
+
+- A block breaks at once only in creative mode. In survival, sneak and right click where the left button would be used.
+- Edits do not make sand fall or water flow, and do not ask other plugins. Those can keep a player within a mask through [`worldedit-api`](../plugins/worldedit-api/src/lib.rs).
+- Clipboards and history are in memory, up to 64 edits for each player and 512 MB for all. They are gone when the Instance falls asleep or the server stops. `//schem save` keeps a clipboard.
+- Schematics are in `schematics/` in the folder of the server, which all Instances share. Pictures for `/brush height` and `/brush stencil` are in `heightmaps/`.
 
 ## When something goes wrong
 

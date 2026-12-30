@@ -135,6 +135,7 @@ name = "atomic-core"
 version = "0.1.0"
 dependencies = [
  "atomic-data",
+ "atomic-edit",
  "atomic-plugin-api",
  "atomic-protocol",
  "atomic-storage",
@@ -158,12 +159,27 @@ dependencies = [
  "uuid",
  "wasmtime",
  "wat",
+ "windows-sys 0.61.2",
  "xxhash-rust",
 ]
 
 [[package]]
 name = "atomic-data"
 version = "0.1.0"
+
+[[package]]
+name = "atomic-edit"
+version = "0.1.0"
+dependencies = [
+ "atomic-data",
+ "atomic-plugin-api",
+ "atomic-protocol",
+ "atomic-world",
+ "dashmap",
+ "flate2",
+ "rayon",
+ "rustc-hash",
+]
 
 [[package]]
 name = "atomic-plugin-api"

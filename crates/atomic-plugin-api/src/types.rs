@@ -124,6 +124,61 @@ pub struct Timings {
     pub parts: BTreeMap<String, f64>,
 }
 
+/// What the server uses of its machine, with all of its Instances. Times and bytes count up from its start, so compare
+/// two of these with [`since`](Usage::since). Since 1.3.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Usage {
+    /// When this was measured, in milliseconds. Only good for comparing: it does not begin at a certain time.
+    pub at: f64,
+    /// Processor time of the server in milliseconds. Two busy cores make two seconds of it in one second.
+    pub cpu: f64,
+    /// How many cores the server may use at most, by the limits of its container or service, or all there are. Can be
+    /// a part of one, such as 1.5.
+    pub cores: f64,
+    /// Bytes of memory the server has.
+    pub memory: u64,
+    /// Bytes of memory it may have at most, or all there are.
+    pub memory_limit: u64,
+    /// Bytes from players, and to them.
+    pub received: u64,
+    pub sent: u64,
+    /// Processor time of everything that runs on the machine, in milliseconds.
+    pub machine_cpu: f64,
+    pub machine_cores: u32,
+    /// Bytes of memory that are in use on the machine, and all it has.
+    pub machine_memory: u64,
+    pub machine_memory_total: u64,
+}
+
+impl Usage {
+    /// How busy the server was between an earlier measurement and this one. Nothing if no time went by: answers can be
+    /// up to 40 milliseconds old.
+    pub fn since(&self, before: &Usage) -> Option<Load> {
+        let ms = self.at - before.at;
+        let part = |used: f64, cores: f64| (used / (ms * cores)).clamp(0.0, 1.0);
+        let rate = |now: u64, then: u64| now.saturating_sub(then) as f64 * 1000.0 / ms;
+        (ms > 0.0).then(|| Load {
+            cpu: part(self.cpu - before.cpu, self.cores),
+            machine_cpu: part(self.machine_cpu - before.machine_cpu, f64::from(self.machine_cores)),
+            received: rate(self.received, before.received),
+            sent: rate(self.sent, before.sent),
+        })
+    }
+}
+
+/// How busy the server was for a while. From [`Usage::since`]. Since 1.3.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Load {
+    /// From 0 to 1, where 1 is all the server may use.
+    pub cpu: f64,
+    /// From 0 to 1, where 1 is every core of the machine.
+    pub machine_cpu: f64,
+    /// Bytes per second from players, and to them.
+    pub received: f64,
+    pub sent: f64,
+}
+
 /// What a background job sees of its Instance, as it was when the job was handed over.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
