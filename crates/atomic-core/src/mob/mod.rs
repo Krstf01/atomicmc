@@ -732,6 +732,35 @@ pub fn listens(m: &WorldMob) -> bool {
     m.def().name == "warden"
 }
 
+/// Armor stands have no mind that could be switched off, and the fight of a dragon has to end.
+fn has_no_mind(m: &WorldMob) -> bool {
+    crate::vanilla::armor_stand::is_stand(m) || dragon::is_dragon(m)
+}
+
+/// Give a mob what it needs to act, if it has not done so yet.
+fn wake_mind(m: &mut WorldMob, now: u64) {
+    if m.ai.is_none() {
+        let mut ai = kinds::create_ai(m, now);
+        // Clients have been shown the mob as it stands.
+        let at = meta::Now { pos: [m.x, m.y, m.z], vel: [0.0; 3], yaw: m.yaw, pitch: 0.0, head: m.yaw, on_ground: false };
+        ai.sent.rest_at(&at);
+        ai.sent.data = meta::meta(m);
+        ai.sent.attributes = meta::attribute_state(m);
+        ai.sent_gear = m.equipment.clone();
+        ai.sent_attributes = meta::synced_attributes(m);
+        if let Some(k) = m.keep.as_mut() {
+            if let Some(n) = k.nbt.as_mut() {
+                ai.adopt(n);
+            }
+            k.nbt.take_if(|n| n.is_empty());
+            if let special::Special::Creeper { ignited, .. } = &mut ai.special {
+                *ignited |= k.ignited;
+            }
+        }
+        m.ai = Some(Box::new(ai));
+    }
+}
+
 impl TenantRuntime {
     /// `ServerLevel.tick`: every mob near a player.
     pub(crate) fn tick_mobs(&self, g: &mut TenantInner, now: u64, interner: &SectionInterner) {
@@ -746,6 +775,14 @@ impl TenantRuntime {
         }
         if g.mobs.is_empty() {
             return;
+        }
+        let still = !g.features().mob_ai;
+        if still {
+            self.bury_doomed(g);
+            self.stand_still(g, now);
+            if !g.mobs.iter().any(has_no_mind) {
+                return;
+            }
         }
         if !g.mobs.is_sorted_by_key(|m| m.entity_id) {
             g.mobs.sort_by_key(|m| m.entity_id);
@@ -762,7 +799,7 @@ impl TenantRuntime {
             next = id.saturating_add(1);
             // Passengers tick with their vehicle.
             let flies = dragon::is_dragon(m);
-            if m.health <= 0.0 && !flies || m.vehicle.is_some() {
+            if m.health <= 0.0 && !flies || m.vehicle.is_some() || still && !has_no_mind(m) {
                 continue;
             }
             // Entities further away than the simulation distance do not tick at all.
@@ -790,12 +827,35 @@ impl TenantRuntime {
         }
     }
 
+    /// Without `feature_mob_ai` mobs do nothing at all. Players still name, dye and dress them, so every few ticks
+    /// clients hear what is new about those nearby.
+    fn stand_still(&self, g: &mut TenantInner, now: u64) {
+        const EVERY: u64 = 4;
+        for i in 0..g.mobs.len() {
+            let m = &g.mobs[i];
+            if (now + m.entity_id as u64) % EVERY != 0 || has_no_mind(m) || !near::player_within(g, m, 10.0 * 16.0) {
+                continue;
+            }
+            let m = &mut g.mobs[i];
+            (m.vx, m.vy, m.vz) = (0.0, 0.0, 0.0);
+            wake_mind(m, now);
+            if let Some(a) = &mut m.ai {
+                // The count decides what is sent again after a while.
+                a.tick_count = if a.tick_count == 0 { 1 } else { a.tick_count + EVERY as u32 };
+                a.unsent = true;
+            }
+        }
+    }
+
     /// One tick of a mob, unless it sleeps outside of its activation range.
     pub(crate) fn tick_mob(&self, g: &mut TenantInner, i: usize, now: u64, interner: &SectionInterner) {
         let m = &g.mobs[i];
+        if !g.features().mob_ai && !has_no_mind(m) {
+            return;
+        }
         let id = m.entity_id;
         if dragon::is_dragon(m) {
-            let (dim, no_ai) = (m.dimension, m.no_ai());
+            let (dim, no_ai) = (m.dimension, m.no_ai() || !g.features().mob_ai);
             if m.ai.is_none() {
                 let mut ai = kinds::create_ai(m, now);
                 ai.sent.rest_at(&meta::Now { pos: [m.x, m.y, m.z], vel: [0.0; 3], yaw: m.yaw, pitch: 0.0, head: m.yaw, on_ground: false });
@@ -828,26 +888,7 @@ impl TenantRuntime {
             }
             m.active_until = now + living::immunity(m);
         }
-        if m.ai.is_none() {
-            let mut ai = kinds::create_ai(m, now);
-            // Clients have been shown the mob as it stands.
-            let at = meta::Now { pos: [m.x, m.y, m.z], vel: [0.0; 3], yaw: m.yaw, pitch: 0.0, head: m.yaw, on_ground: false };
-            ai.sent.rest_at(&at);
-            ai.sent.data = meta::meta(m);
-            ai.sent.attributes = meta::attribute_state(m);
-            ai.sent_gear = m.equipment.clone();
-            ai.sent_attributes = meta::synced_attributes(m);
-            if let Some(k) = m.keep.as_mut() {
-                if let Some(n) = k.nbt.as_mut() {
-                    ai.adopt(n);
-                }
-                k.nbt.take_if(|n| n.is_empty());
-                if let special::Special::Creeper { ignited, .. } = &mut ai.special {
-                    *ignited |= k.ignited;
-                }
-            }
-            m.ai = Some(Box::new(ai));
-        }
+        wake_mind(m, now);
         if g.mobs[i].keep.is_some() {
             self.tick_kept(g, id);
             if g.mobs.get(i).is_some_and(|m| m.entity_id == id && crate::vanilla::villager::villager(m).is_some()) {

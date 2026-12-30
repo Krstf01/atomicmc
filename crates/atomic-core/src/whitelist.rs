@@ -3,6 +3,7 @@
 use atomic_protocol::text::Text;
 
 use crate::hypervisor::Hypervisor;
+use crate::messages::{Message, shown};
 use crate::panel::{self, WhitelistEntry};
 use crate::tenant::{TenantInner, TenantRuntime};
 use crate::vanilla::cmd_entity::Want;
@@ -68,7 +69,7 @@ impl Refused {
             Self::Already(false) => "alreadyOff",
             Self::Listed => "add.failed",
             Self::NotListed => "remove.failed",
-            Self::Unreadable(_) => return Text::lit(self.plain()),
+            Self::Unreadable(_) => return shown("whitelist", &Message::from(self.plain()).error()),
         };
         Text::tr(format!("commands.whitelist.{key}"), vec![])
     }

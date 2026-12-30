@@ -1,0 +1,60 @@
+{
+  "category": "item_uses",
+  "checks": {
+    "back_again": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {}}}])"
+      ]
+    },
+    "below_the_world": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {}}}])"
+      ]
+    },
+    "never_there": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {}}}])"
+      ]
+    },
+    "not_loaded": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {target: {pos: [I; 90000, 64, 90000], dimension: \"minecraft:overworld\"}}}}])"
+      ]
+    },
+    "not_tracked": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {tracked: 0b, target: {pos: [I; 161, 121, 2], dimension: \"minecraft:overworld\"}}}}])"
+      ]
+    },
+    "other_dimension": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {target: {pos: [I; 161, 121, 2], dimension: \"minecraft:the_nether\"}}}}])"
+      ]
+    },
+    "taken_away": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {}}}])"
+      ]
+    },
+    "there": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {target: {pos: [I; 161, 120, 2], dimension: \"minecraft:overworld\"}}}}])"
+      ]
+    }
+  },
+  "content_sha256": "1172321c67c2de308de0c50c8ecb0950d6705adceeac8510c3a936e77b6d6499",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T16:45:04.075920+00:00",
+  "scenario_id": "use_lodestone_gone",
+  "scenario_sha256": "3a204a3fbba7bbbb774902dad085d77b6b56173ca7a73c8f628b1b72c5eaebc8",
+  "schema_version": 1
+}

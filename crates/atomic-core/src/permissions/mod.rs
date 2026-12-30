@@ -14,7 +14,7 @@ use atomic_plugin_api::{Access, PermissionSpec, RankInfo};
 use book::{Assignment, Subject};
 use parking_lot::{Mutex, RwLock};
 use rustc_hash::FxHashMap;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -72,7 +72,7 @@ pub fn of_destination(service: &str, instance: &str) -> String {
     format!("atomicmc.join.{service}.{instance}")
 }
 
-/// Going to a World with `/world tp`.
+/// Going to a World with `/world tp`, or to its spawn.
 pub fn of_world(name: &str) -> String {
     format!("atomicmc.worlds.tp.{name}")
 }
@@ -135,6 +135,8 @@ pub struct Permissions {
     book: RwLock<Book>,
     /// In the order of their addresses.
     places: RwLock<Arc<Vec<Arc<Place>>>>,
+    /// Services that may have no Instance at the moment.
+    services: RwLock<BTreeSet<String>>,
     declared: RwLock<BTreeMap<String, (PermissionSpec, String)>>,
     /// Goes up with every change, so that Instances know when to look again.
     epoch: AtomicU64,
@@ -167,6 +169,7 @@ impl Permissions {
             next_expiry: AtomicU64::new(book.next_expiry()),
             book: RwLock::new(book),
             places: RwLock::new(in_order(places)),
+            services: RwLock::default(),
             declared: RwLock::default(),
             epoch: AtomicU64::new(1),
             known: Mutex::default(),
@@ -290,10 +293,25 @@ impl Permissions {
         self.places().find(|p| p.address() == address)
     }
 
+    pub(crate) fn know_services(&self, all: BTreeSet<String>) {
+        *self.services.write() = all;
+    }
+
+    /// Every Service by name, also those without Instances.
+    pub fn services(&self) -> BTreeSet<String> {
+        self.places().map(|p| p.service.clone()).chain(self.services.read().iter().cloned()).collect()
+    }
+
     /// There are other Instances now, or some have other names.
     pub(crate) fn set_places(&self, places: Arc<Vec<Arc<Place>>>) {
         *self.places.write() = places;
         self.changed(&self.book.read());
+    }
+
+    /// Instances came or went. Nobody has other permissions because of that, so no player has to hear of it.
+    pub(crate) fn keep_places(&self, places: Arc<Vec<Arc<Place>>>) {
+        *self.places.write() = places;
+        self.known.lock().clear();
     }
 
     /// Replace what plugins say about their permissions.

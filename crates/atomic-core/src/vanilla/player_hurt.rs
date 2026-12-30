@@ -165,6 +165,9 @@ impl TenantRuntime {
     pub(crate) fn hurt_player_by(&self, g: &mut TenantInner, eid: i32, amount: f32, dtype: i32, from: &Blame) -> bool {
         let comp = self.compression();
         let tags = damage_tags(dtype);
+        if g.harmless(tags) {
+            return false;
+        }
         let is = |t: u64| tags & t != 0;
         let now = g.meta.world_age.max(0) as u64;
         let Some(p) = g.players.get(&eid) else { return false };

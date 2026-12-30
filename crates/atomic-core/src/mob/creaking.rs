@@ -447,7 +447,7 @@ impl TenantRuntime {
             }
         }
         if !bound {
-            let spawns = g.rules(dim).get_bool(crate::vanilla::gamerules::rule::DO_MOB_SPAWNING);
+            let spawns = g.mobs_come(dim);
             let near = |p: &crate::tenant::ConnectedPlayer| {
                 let d = (p.x - pos.x as f64).powi(2) + (p.y - pos.y as f64).powi(2) + (p.z - pos.z as f64).powi(2);
                 p.dimension == dim && p.gamemode != 3 && d < 32.0 * 32.0

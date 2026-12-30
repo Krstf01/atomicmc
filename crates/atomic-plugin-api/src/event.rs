@@ -283,7 +283,7 @@ events! {
 
     /// A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before
     /// and after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,
-    /// minecarts and whatever else the server moves. Since 1.5.
+    /// minecarts and whatever else the server moves. Since 1.6.
     PlayerMove {
         player: Player,
         /// Not written for the first World.
@@ -297,7 +297,7 @@ events! {
     }
 
     /// A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something
-    /// next to it changes. Since 1.5.
+    /// next to it changes. Since 1.6.
     PistonMove {
         /// Not written for the first World.
         #[serde(default, skip_serializing_if = "World::is_first")]
@@ -318,7 +318,7 @@ events! {
     }
 
     /// Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.
-    /// Since 1.5.
+    /// Since 1.6.
     LiquidFlow {
         /// Not written for the first World.
         #[serde(default, skip_serializing_if = "World::is_first")]
@@ -332,7 +332,7 @@ events! {
         liquid: Block,
     }
 
-    /// Fire starts, spreads, or burns a block. Before only. Since 1.5.
+    /// Fire starts, spreads, or burns a block. Before only. Since 1.6.
     BlockFire {
         /// Not written for the first World.
         #[serde(default, skip_serializing_if = "World::is_first")]

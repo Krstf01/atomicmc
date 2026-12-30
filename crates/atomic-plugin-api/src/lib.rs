@@ -27,7 +27,7 @@ pub const ABI: i32 = 1;
 
 /// Version of the plugin interface, as `docs/sdk/changelog.md` describes it. The first number is [`ABI`]; the second
 /// goes up when something is added after a release. `docs/sdk/schema` keeps the schema of each version.
-pub const VERSION: &str = "1.5";
+pub const VERSION: &str = "1.6";
 
 /// What the server asks of a plugin.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -50,6 +50,9 @@ pub enum Call {
     Job { name: String, input: serde_json::Value },
     /// Another plugin calls something this one exports. Answered with the result.
     Export { name: String, caller: Caller, input: serde_json::Value },
+    /// Somebody goes to a Service that is routed by this plugin. Answered with the name of one of its Instances, or null.
+    /// Since 1.5.
+    Route { name: String, ask: Route },
     /// A copy of this plugin in another Instance sent something. Answered with the reply.
     Message { topic: String, from: String, payload: serde_json::Value },
     /// Somebody clicked in a menu of this plugin.
@@ -97,6 +100,9 @@ pub struct Registration {
     pub exports: Vec<String>,
     /// Topics this plugin listens to from its copies in other Instances.
     pub topics: Vec<String>,
+    /// Names of the routers a `service.toml` can use as `handler = "plugin/router"`. Since 1.5.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub routers: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

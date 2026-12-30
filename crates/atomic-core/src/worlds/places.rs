@@ -2,8 +2,10 @@
 
 use super::config::Spot;
 use crate::tenant::{TenantInner, TenantRuntime};
+use crate::vanilla::respawn::dangerous;
 use atomic_protocol::types::BlockPos;
 use atomic_world::overlay::TenantWorld;
+use atomic_world::physics::{Aabb, block_collisions};
 use atomic_world::vredstone::{Dir, face_sturdy};
 use atomic_world::{Dimension, DimensionKind, World, blocks};
 use uuid::Uuid;
@@ -92,6 +94,27 @@ impl TenantRuntime {
         self.update_sleeping_players(g);
         g.survival_dirty = true;
     }
+}
+
+/// A place without the fall below it or the blocks in it: straight down to the ground or water, or up to where there is
+/// room. If that would hurt or there is nothing below, somewhere safe nearby. The place itself if there is no such thing.
+pub fn on_ground(w: &TenantWorld, at: Spot) -> Spot {
+    let (min, max) = (f64::from(w.dimension.min_y()), f64::from(w.dimension.max_y()) + 1.0);
+    let block = |y: f64| Spot { y, ..at }.block();
+    let blocked = |y: f64| !block_collisions(w, &Aabb::of_entity(at.x, y, at.z, 0.6, 1.8)).is_empty();
+    let wet = |y: f64| atomic_data::state_bits::fluid_kind(w.get_block(block(y))) != 0;
+    let mut y = at.y.clamp(min, max);
+    while y < max && blocked(y) {
+        y = y.floor() + 1.0;
+    }
+    while y > min && !wet(y) && !wet(y - 1.0) && !blocked(y - 1.0) {
+        y -= 1.0;
+    }
+    let harms = |y: f64| dangerous(w.get_block(block(y)));
+    if y > min && !harms(y) && !harms(y - 1.0) {
+        return Spot { y, ..at };
+    }
+    safe_place(w, at.block(), 8).map_or(at, |p| Spot { yaw: at.yaw, pitch: at.pitch, ..Spot::on(p) })
 }
 
 /// Somewhere to stand near a block: solid ground below that does no harm, and room for two blocks above it. The highest

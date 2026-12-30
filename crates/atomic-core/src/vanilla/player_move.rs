@@ -597,7 +597,7 @@ impl TenantRuntime {
                 let n = (150.0 * (0.2f32 as f64 + power / 15.0).min(2.5)) as i32;
                 self.block_particles(g, dim, at, st, n, 0.15);
             }
-            let dmg = if matches!(p.gamemode, 0 | 2) { super::living::player_fall_damage(p, fall as f64, st) } else { 0.0 };
+            let dmg = if matches!(p.gamemode, 0 | 2) && g.features().combat { super::living::player_fall_damage(p, fall as f64, st) } else { 0.0 };
             if dmg >= 1.0 && self.damage_player_locked(g, eid, dmg, damage_id("fall"), None) {
                 if let Some(p) = g.players.get_mut(&eid) {
                     p.moves.forget_impulse();

@@ -13,13 +13,17 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::new(ErrorCode::Invalid, message)
 }
 
-/// A dimension of a World that is there.
-pub fn dimension(g: &TenantInner, world: api::World, d: api::Dimension) -> Result<Dimension, Error> {
-    let kind = match d {
+pub fn kind(d: api::Dimension) -> DimensionKind {
+    match d {
         api::Dimension::Overworld => DimensionKind::Overworld,
         api::Dimension::TheNether => DimensionKind::TheNether,
         api::Dimension::TheEnd => DimensionKind::TheEnd,
-    };
+    }
+}
+
+/// A dimension of a World that is there.
+pub fn dimension(g: &TenantInner, world: api::World, d: api::Dimension) -> Result<Dimension, Error> {
+    let kind = kind(d);
     let own = World::named(world.name());
     if g.worlds.has(own) { Ok(own.dimension(kind)) } else { Err(Error::new(ErrorCode::Gone, format!("There is no World {world}"))) }
 }

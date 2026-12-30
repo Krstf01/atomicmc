@@ -1396,6 +1396,10 @@ impl TenantRuntime {
                 self.starts_brushing(g, eid, hand);
                 Use::Success
             }
+            "compass" if name == "lodestone" => {
+                self.lock_compass(g, eid, hand, dim, pos);
+                Use::Success
+            }
             "honeycomb" => {
                 let Some(ns) = atomic_data::wax_copper_state(st) else { return Use::Pass };
                 self.consume_hand(g, eid, hand);
@@ -1596,7 +1600,14 @@ impl TenantRuntime {
                 let p = if atomic_data::collision_boxes(st).is_empty() { pos } else { relative };
                 let own = super::be_nbt::egg_kind(&stack);
                 let etype = own.as_deref().unwrap_or(n.trim_end_matches("_spawn_egg"));
-                if name == "spawner" {
+                if matches!(name, "spawner" | "trial_spawner") {
+                    if name == "spawner" {
+                        self.set_spawner(g, dim, pos, etype);
+                    } else {
+                        self.set_trial_spawner(g, dim, pos, etype);
+                    }
+                    g.block_event(dim, Event::BlockChange, pos, eid);
+                    self.consume_hand(g, eid, hand);
                     return Use::Success;
                 }
                 // EntityType.getYOffset: rest on the shapes below when placed on top of a block

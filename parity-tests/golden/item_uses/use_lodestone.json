@@ -1,0 +1,48 @@
+{
+  "category": "item_uses",
+  "checks": {
+    "creative_1": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1}, {Slot: 1b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {target: {pos: [I; 161, 120, 2], dimension: \"minecraft:overworld\"}}}}])"
+      ]
+    },
+    "creative_3": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 3}, {Slot: 1b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {target: {pos: [I; 161, 120, 2], dimension: \"minecraft:overworld\"}}}}])"
+      ]
+    },
+    "keeps_the_rest": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lore\": [\"a\"], \"minecraft:lodestone_tracker\": {target: {pos: [I; 161, 120, 2], dimension: \"minecraft:overworld\"}}, \"minecraft:custom_name\": \"North\"}}])"
+      ]
+    },
+    "other_block": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1}])"
+      ]
+    },
+    "survival_1": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {target: {pos: [I; 161, 120, 2], dimension: \"minecraft:overworld\"}}}}])"
+      ]
+    },
+    "survival_3": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:compass\", count: 2}, {Slot: 1b, id: \"minecraft:compass\", count: 1, components: {\"minecraft:lodestone_tracker\": {target: {pos: [I; 161, 120, 2], dimension: \"minecraft:overworld\"}}}}])"
+      ]
+    }
+  },
+  "content_sha256": "4a3b31a3fb138603e066445f6e134ace06dc37e34c9a0bba6dece9e044e17563",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T16:45:04.075573+00:00",
+  "scenario_id": "use_lodestone",
+  "scenario_sha256": "228156d83068e3f1cb0fce613bafb06b72bc155fab979332915f9bd3f05e71b9",
+  "schema_version": 1
+}

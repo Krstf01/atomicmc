@@ -1,15 +1,17 @@
 //! A Network: its Services, their Instances, and what all of them share.
 
 use crate::hypervisor::Hypervisor;
+use crate::instances::{Made, OpenInstance};
 use crate::panel::TenantSettings;
 use crate::permissions::{Permissions, Place, of_destination};
 use crate::plugins::{AllLists, PluginConfig, PluginHost};
 use crate::looks::Format;
+use crate::messages::Message;
 use crate::worlds::config::WorldConfig;
 use crate::worlds::places::SpawnPlace;
 use atomic_world::source::LevelType;
 use parking_lot::{Mutex, RwLock};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
 use uuid::Uuid;
@@ -95,6 +97,18 @@ pub struct Instance {
     pub settings: TenantSettings,
     /// Stays the same when the configuration is read again.
     pub commanded: Arc<Mutex<Commanded>>,
+    /// A plugin made it. There is nothing for those of the configuration.
+    pub made: Option<Made>,
+}
+
+impl Instance {
+    /// What its first World is made as. Without terrain that is generated there is only a place to stand.
+    pub(crate) fn first_level(&self) -> LevelType {
+        match self.level_type {
+            LevelType::Normal if !self.settings.features.world_generation => LevelType::Empty,
+            level => level,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,15 +116,20 @@ pub enum Routing {
     Fixed(String),
     FewestPlayers,
     Random,
+    /// A plugin chooses, see [`Hypervisor::route`].
+    Plugin { plugin: String, handler: String },
 }
 
+#[derive(Clone)]
 pub struct Service {
     pub routing: Routing,
+    /// Only for those who may go to one of its Instances.
+    pub private: bool,
     pub instances: BTreeMap<String, Arc<Instance>>,
 }
 
 /// What `network reload` can change while the server runs.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Structure {
     pub entry_service: String,
     /// Shown in the list of servers instead of the message of an Instance.
@@ -130,7 +149,7 @@ pub struct Configured {
     /// Makes the files ready for this, such as the folders of a new Instance. Nothing is touched before.
     pub settle: Box<dyn FnOnce() -> Result<(), String>>,
     /// Makes ranks out of old lists of operators, or only says how.
-    pub carry_over: Box<dyn FnOnce(&Permissions, bool) -> Result<Vec<String>, String>>,
+    pub carry_over: Box<dyn FnOnce(&Permissions, bool) -> Result<Vec<Message>, String>>,
 }
 
 /// Files as they would be after a change, to try it out before anything is written.
@@ -148,6 +167,12 @@ pub struct Layout {
     pub permissions: Permissions,
     pub plugins: PluginHost,
     pub(crate) source: Option<Source>,
+    /// For Instances that plugins make. Without it they cannot.
+    pub open_instance: Option<OpenInstance>,
+    /// Service and name of Instances that are being made or taken away.
+    pub(crate) making: Mutex<BTreeSet<(String, String)>>,
+    /// Ids of Instances that ended with the last run of the server.
+    pub ended: Vec<String>,
     /// Instances wake up behind this, so that none does while everything changes.
     pub(crate) gate: RwLock<()>,
     pub(crate) server: OnceLock<Weak<Hypervisor>>,
@@ -170,8 +195,22 @@ impl Layout {
         network: bool, root: PathBuf, structure: Structure, store_settings: StoreSettings, permissions: Permissions, plugins: PluginHost,
         source: Option<Source>,
     ) -> Self {
+        permissions.know_services(structure.services.keys().cloned().collect());
         let structure = RwLock::new(Arc::new(structure));
-        Self { network, root, structure, store_settings, permissions, plugins, source, gate: RwLock::new(()), server: OnceLock::new() }
+        Self {
+            network,
+            root,
+            structure,
+            store_settings,
+            permissions,
+            plugins,
+            source,
+            open_instance: None,
+            making: Mutex::default(),
+            ended: Vec::new(),
+            gate: RwLock::new(()),
+            server: OnceLock::new(),
+        }
     }
 
     /// The Services and Instances as they are at this moment.
@@ -180,6 +219,7 @@ impl Layout {
     }
 
     pub(crate) fn put(&self, structure: Arc<Structure>) {
+        self.permissions.know_services(structure.services.keys().cloned().collect());
         *self.structure.write() = structure;
     }
 
@@ -226,7 +266,9 @@ impl Layout {
         for (name, service) in &self.now().services {
             let open = service.instances.iter().filter(|(i, instance)| self.open_to(player, name, i, instance));
             let open: Vec<String> = open.map(|(i, _)| format!("{name}/{i}")).collect();
-            if !open.is_empty() {
+            // Its plugin may make an Instance for whoever comes.
+            let makes_some = matches!(service.routing, Routing::Plugin { .. }) && !service.private;
+            if !open.is_empty() || makes_some {
                 all.push(name.clone());
                 all.extend(open);
             }
@@ -234,7 +276,8 @@ impl Layout {
         all
     }
 
-    /// The Instance behind an address: an exact one, or the one its Service picks among those that are open.
+    /// The Instance behind an address: an exact one, or the one its Service picks among those that are open. Plugins are
+    /// not asked here.
     pub fn route(
         &self,
         address: &str,
@@ -255,6 +298,7 @@ impl Layout {
                 use rand::seq::IteratorRandom;
                 choice.choose(&mut rand::thread_rng())
             }
+            Routing::Plugin { .. } => None,
         };
         chosen.cloned()
     }

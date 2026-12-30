@@ -628,7 +628,9 @@ fn a_plugin_of_the_network_hears_events_like_one_of_the_instance() {
         assert!(mine.iter().all(|t| t.instance == "lobby/main"));
         let mut us: Vec<u64> = mine.iter().map(|t| t.us).collect();
         us.sort_unstable();
-        let mut threads: Vec<_> = mine.iter().map(|t| t.thread.clone()).collect();
+        // Which thread of a pool takes a tick is chance, so their numbers do not count.
+        let pool = |name: &str| name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-').to_string();
+        let mut threads: Vec<_> = mine.iter().map(|t| pool(&t.thread)).collect();
         threads.sort();
         threads.dedup();
         (mine[0].scope.clone(), us[us.len() / 2], threads)
@@ -638,7 +640,7 @@ fn a_plugin_of_the_network_hears_events_like_one_of_the_instance() {
     let wide = breaks(probe().config(crash_on));
     println!("installed on the Instance: {local:?}; on the Network: {wide:?}");
     assert_eq!((local.0.as_str(), wide.0.as_str()), ("instance", "network"));
-    // The same function on the same threads; how long it takes only differs by chance.
+    // The same function on the same kinds of threads; how long it takes only differs by chance.
     assert_eq!(local.2, wide.2);
     assert!(wide.1 < local.1 * 4 + 200, "{} µs instead of {}", wide.1, local.1);
 }

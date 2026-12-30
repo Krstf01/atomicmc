@@ -7,8 +7,10 @@ use super::places::safe_place;
 use super::save::{BLOCKS, STATE, WorldSave, WorldSnapshot};
 use super::schematic::Schematic;
 use super::vanilla;
+use crate::features::{Settled, no_generation, terrain};
+use crate::messages::{Message, Name, joined, say, shown};
 use crate::tenant::{Home, TenantInner, TenantRuntime};
-use atomic_protocol::packets::encode_system_chat;
+use atomic_protocol::packets::encode_system_chat_text;
 use atomic_protocol::types::BlockPos;
 use atomic_world::overlay::TenantWorld;
 use atomic_world::source::{LevelType, WorldSource};
@@ -25,7 +27,7 @@ pub const SCHEMATICS: &str = "schematics";
 pub const IMPORTS: &str = "imports";
 
 /// Tells whoever gave a command how it goes on.
-pub type Say = Arc<dyn Fn(&str) + Send + Sync>;
+pub type Say = Arc<dyn Fn(Message) + Send + Sync>;
 
 /// Who waits for a new World.
 pub struct Tell {
@@ -106,28 +108,30 @@ pub(crate) fn rename(from: &Path, to: &Path) -> Result<(), String> {
 }
 
 /// The same file in two folders; it never changes, so it need not be there twice.
-fn link(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn link(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::hard_link(from, to).or_else(|_| std::fs::copy(from, to).map(drop)).map_err(|e| said(e, from))
 }
 
 /// Where players come into a World nobody has set a spawn for.
-pub(super) fn find_spawn(config: &WorldConfig, world: World, folder: &Path) -> Option<Spot> {
-    let from_file = folder.join(MAPS[config.entry as usize]).exists();
+pub(super) fn find_spawn(config: &WorldConfig, world: World, source: Arc<WorldSource>) -> Option<Spot> {
+    let from_file = source.has_map();
     if config.entry == DimensionKind::Overworld && !from_file {
         // As vanilla does it
-        return Some(Spot::on(WorldSource::get(config.entry, config.seed, config.level).spawn()));
+        return Some(Spot::on(source.spawn()));
     }
-    look_for_spawn(config, world, folder, if from_file { 160 } else { 64 })
+    look_for_spawn(config, world, source, if from_file { 160 } else { 64 })
+}
+
+/// The terrain of a World that was just made in `folder`, where players come in.
+fn fresh(config: &WorldConfig, folder: &Path, generates: bool) -> Arc<WorldSource> {
+    let map = WorldMap::open(&folder.join(MAPS[config.entry as usize])).ok();
+    let settled = (!generates).then(Settled::default);
+    terrain(config.entry, config.seed, config.level, map.as_ref(), settled.as_ref())
 }
 
 /// Somewhere to stand, nearest to the middle.
-fn look_for_spawn(config: &WorldConfig, world: World, folder: &Path, radius: i32) -> Option<Spot> {
-    let kind = config.entry;
-    let source = match WorldMap::open(&folder.join(MAPS[kind as usize])) {
-        Ok(map) => WorldSource::with_map(kind, config.seed, config.level, map),
-        Err(_) => WorldSource::get(kind, config.seed, config.level),
-    };
-    let w = TenantWorld::at(world.dimension(kind), source);
+fn look_for_spawn(config: &WorldConfig, world: World, source: Arc<WorldSource>, radius: i32) -> Option<Spot> {
+    let w = TenantWorld::at(world.dimension(config.entry), source);
     let mut size = 0;
     // Small circles first: every column has to be there to be looked at.
     loop {
@@ -142,13 +146,13 @@ fn look_for_spawn(config: &WorldConfig, world: World, folder: &Path, radius: i32
 }
 
 /// Fill the folder of a new World. Gives back what is good to know about it.
-fn build(root: &Path, folder: &Path, world: World, new: New) -> Result<Vec<String>, String> {
+fn build(root: &Path, folder: &Path, world: World, new: New, generates: bool) -> Result<Vec<Message>, String> {
     let (mut config, mut notes) = (WorldConfig::default(), Vec::new());
     match new {
         New::Terrain(c) => {
             config = c;
             if config.level == LevelType::Normal {
-                config.spawn = find_spawn(&config, world, folder);
+                config.spawn = find_spawn(&config, world, fresh(&config, folder, generates));
             }
         }
         New::Schematic(name) => {
@@ -158,12 +162,12 @@ fn build(root: &Path, folder: &Path, world: World, new: New) -> Result<Vec<Strin
             let corner = s.corner(kind).map_err(|e| format!("{name}: {e}"))?;
             s.write_map(kind, corner, &folder.join(MAPS[kind as usize]))?;
             let [w, h, l] = s.size;
-            let found = look_for_spawn(&config, world, folder, (w.max(l) / 2).clamp(1, 160));
+            let found = look_for_spawn(&config, world, fresh(&config, folder, generates), (w.max(l) / 2).clamp(1, 160));
             config.spawn = Some(found.unwrap_or_else(|| {
-                notes.push("There is no safe place to stand in it, so players come in above it. `world setspawn` sets a better one".into());
+                notes.push(say!("There is no safe place to stand in it, so players come in above it. `/world setspawn` sets a better one").warning());
                 Spot::on(BlockPos::new(0, corner[1] + h, 0))
             }));
-            notes.insert(0, format!("{w} x {h} x {l} blocks, {} entities", s.entities()));
+            notes.insert(0, say!("{} blocks, {} entities", Name(format!("{w} x {h} x {l}")), Name(s.entities())));
             notes.extend(unknown(&s.unknown));
             config.made_from = Some(name);
         }
@@ -172,7 +176,7 @@ fn build(root: &Path, folder: &Path, world: World, new: New) -> Result<Vec<Strin
             config = done.config;
             config.made_from = Some(name);
             if config.spawn.is_none() {
-                config.spawn = find_spawn(&config, world, folder);
+                config.spawn = find_spawn(&config, world, fresh(&config, folder, generates));
             }
             let state = serde_json::to_vec(&done.save).map_err(|e| e.to_string())?;
             std::fs::write(folder.join(STATE), state).map_err(|e| said(e, folder))?;
@@ -185,28 +189,32 @@ fn build(root: &Path, folder: &Path, world: World, new: New) -> Result<Vec<Strin
 }
 
 /// Blocks that were left out, the most frequent ones first.
-fn unknown(all: &std::collections::BTreeMap<String, usize>) -> Option<String> {
+fn unknown(all: &std::collections::BTreeMap<String, usize>) -> Option<Message> {
     let mut l: Vec<(&String, &usize)> = all.iter().collect();
     l.sort_by_key(|(name, n)| (std::cmp::Reverse(**n), (*name).clone()));
-    let names: Vec<String> = l.iter().take(8).map(|(name, n)| format!("{name} ({n})")).collect();
+    let names = joined(l.iter().take(8).map(|(name, n)| Name(format!("{name} ({n})"))), ", ");
     let more = if l.len() > 8 { format!(" and {} more", l.len() - 8) } else { String::new() };
-    (!l.is_empty()).then(|| format!("Left out, because this version does not have them: {}{more}", names.join(", ")))
+    (!l.is_empty()).then(|| say!("Left out, because this version does not have them: {}{}", names, more).warning())
 }
 
 impl TenantRuntime {
-    fn check_new(&self, home: &Home, name: &str) -> Result<(PathBuf, Busy), String> {
+    fn check_new(&self, home: &Home, name: &str) -> Result<(PathBuf, Busy), Message> {
         if !World::valid_name(name) {
-            return Err(format!("{name:?} cannot be the name of a World. Use up to 32 lower case letters, digits, - and _"));
+            return Err(say!("{} cannot be the name of a World. Use up to 32 lower case letters, digits, - and _", Name(name)));
         }
         let folder = home.instance().more_worlds.join(name);
         if name == World::FIRST_NAME || folder.exists() {
-            return Err(format!("There is a World {name} already"));
+            return Err(say!("There is a World {} already", Name(name)));
         }
-        let busy = Busy::with(&folder).ok_or(format!("Somebody is making {name} already"))?;
+        let busy = Busy::with(&folder).ok_or_else(|| say!("Somebody is making {} already", Name(name)))?;
         Ok((folder, busy))
     }
 
-    pub(crate) fn make_world(&self, home: &Arc<Home>, name: &str, new: New, tell: Tell) -> Result<Vec<String>, String> {
+    pub(crate) fn make_world(&self, g: &TenantInner, home: &Arc<Home>, name: &str, new: New, tell: Tell) -> Result<Vec<Message>, Message> {
+        let generates = g.features().world_generation;
+        if matches!(&new, New::Terrain(c) if c.level == LevelType::Normal && !generates) {
+            return Err(no_generation());
+        }
         let (folder, busy) = self.check_new(home, name)?;
         match &new {
             New::Schematic(file) => drop(below(&home.layout.root, SCHEMATICS, file)?),
@@ -214,19 +222,19 @@ impl TenantRuntime {
             New::Terrain(_) => {}
         }
         let begun = match &new {
-            New::Terrain(c) => format!("Making {name} ({}) …", c.type_name()),
-            New::Schematic(file) => format!("Making {name} out of {file} …"),
-            New::Vanilla(file) => format!("Importing {file} as {name}. This can take some minutes …"),
+            New::Terrain(c) => say!("Making {} ({}) …", Name(name), c.type_name()),
+            New::Schematic(file) => say!("Making {} out of {} …", Name(name), Name(file)),
+            New::Vanilla(file) => say!("Importing {} as {}. This can take some minutes …", Name(file), Name(name)),
         };
         let root = home.layout.root.clone();
-        self.finish_later(home, name, folder, busy, tell, move |temp, world| build(&root, temp, world, new));
+        self.finish_later(home, name, folder, busy, (tell, generates), move |temp, world| build(&root, temp, world, new, generates));
         Ok(vec![begun])
     }
 
     /// Make a World in a folder of its own beside the game, and open it once it is done.
     fn finish_later(
-        &self, home: &Arc<Home>, name: &str, folder: PathBuf, busy: Busy, tell: Tell,
-        work: impl FnOnce(&Path, World) -> Result<Vec<String>, String> + Send + 'static,
+        &self, home: &Arc<Home>, name: &str, folder: PathBuf, busy: Busy, (tell, generates): (Tell, bool),
+        work: impl FnOnce(&Path, World) -> Result<Vec<Message>, String> + Send + 'static,
     ) {
         let (layout, id, name, hash) = (home.layout.clone(), self.host.clone(), name.to_string(), self.tenant_hash);
         let run = move || {
@@ -242,7 +250,7 @@ impl TenantRuntime {
                 rename(&temp, &folder)?;
                 let server = layout.server.get().and_then(Weak::upgrade);
                 let awake = server.and_then(|s| s.active_tenants.get(&hash).map(|t| t.value().clone())).filter(|t| t.host == id);
-                let found = Found::read(&folder, &name)?;
+                let found = Found::read(&folder, &name, generates)?;
                 let info = awake.map(|t| {
                     let g = &mut *t.inner.lock();
                     t.know_world(world, Some(found.config.clone()));
@@ -252,13 +260,13 @@ impl TenantRuntime {
                 Ok((notes, info))
             };
             let Tell { say, done } = tell;
-            type Made = (Vec<String>, Option<atomic_plugin_api::WorldInfo>);
+            type Made = (Vec<Message>, Option<atomic_plugin_api::WorldInfo>);
             let result: Result<Made, String> =
                 catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err("something in it cannot be read".into()));
             match result {
                 Ok((notes, info)) => {
-                    notes.iter().for_each(|line| say(line));
-                    say(&format!("{name} is ready. Go there with /world tp {name}"));
+                    say(say!("{} is ready. Go there with `/world tp {}`", Name(&name), &name));
+                    notes.into_iter().for_each(|line| say(line.row()));
                     tracing::info!("New World {name} in {}", folder.display());
                     if let Some(done) = done {
                         done(info.ok_or("The Instance fell asleep".into()));
@@ -266,7 +274,7 @@ impl TenantRuntime {
                 }
                 Err(why) => {
                     let _ = std::fs::remove_dir_all(&temp);
-                    say(&format!("There is no World {name}, because this went wrong: {why}"));
+                    say(say!("There is no World {}, because this went wrong: {}", Name(&name), &why).error());
                     if let Some(done) = done {
                         done(Err(why));
                     }
@@ -278,12 +286,13 @@ impl TenantRuntime {
         }
     }
 
-    pub(crate) fn clone_world(&self, g: &mut TenantInner, home: &Arc<Home>, from: World, name: &str, tell: Tell) -> Result<Vec<String>, String> {
+    pub(crate) fn clone_world(&self, g: &mut TenantInner, home: &Arc<Home>, from: World, name: &str, tell: Tell) -> Result<Vec<Message>, Message> {
         let (folder, busy) = self.check_new(home, name)?;
         let source = home.instance().more_worlds.join(from.name());
-        let begun = vec![format!("Copying {} to {name} …", from.name())];
+        let begun = vec![say!("Copying {} to {} …", Name(from.name()), Name(name))];
         let scenes = self.scene_folder(from).into_iter().flat_map(|f| [crate::scene::config::NPCS, crate::scene::config::HOLOGRAMS].map(|n| (n, std::fs::read(f.join(n)).ok())));
         let scenes: Vec<_> = scenes.collect();
+        let tell = (tell, g.features().world_generation);
         if !from.is_first() {
             // Everything that counts is in the files then.
             self.queue_save(g);
@@ -313,6 +322,8 @@ impl TenantRuntime {
             border: g.state.border,
             fight: g.state.fight.clone(),
             populated: g.populated.save(from),
+            land: g.worlds.settled.as_ref().map(Settled::rows),
+            time_chosen: g.state.time_chosen,
             painted: crate::vanilla::cmd_more::keep_painted(own.into_iter().flatten()),
             ..WorldSave::default()
         };
@@ -342,7 +353,8 @@ impl TenantRuntime {
         }
         let to = g.instance_spawn().filter(|s| s.dim.world != world).unwrap_or_else(|| g.arrival(World::FIRST));
         let there: Vec<i32> = g.players.values().filter(|p| p.dimension.world == world).map(|p| p.entity_id).collect();
-        let packet = encode_system_chat(&format!("{} was closed", world.name()), false, self.compression());
+        let closed = shown("world", &say!("{} was closed", Name(world.name())));
+        let packet = encode_system_chat_text(&closed, false, self.compression());
         for eid in there {
             self.send_to(g, eid, to);
             if let Some(p) = g.players.get(&eid) {
@@ -357,7 +369,7 @@ impl TenantRuntime {
     pub(crate) fn load_world(&self, g: &mut TenantInner, home: &Home, world: World) -> Result<(), String> {
         let folder = home.instance().more_worlds.join(world.name());
         self.saver.0.forget(&folder);
-        let mut found = Found::read(&folder, world.name())?;
+        let mut found = Found::read(&folder, world.name(), g.features().world_generation)?;
         if !found.config.loaded {
             found.config.loaded = true;
             found.config.store(&folder.join(FILE))?;
@@ -376,7 +388,7 @@ impl TenantRuntime {
         Ok(free.into_iter().find(|p| !p.exists()).unwrap_or(folder))
     }
 
-    pub(crate) fn reset_world(&self, g: &mut TenantInner, home: &Home, world: World) -> Result<Vec<String>, String> {
+    pub(crate) fn reset_world(&self, g: &mut TenantInner, home: &Home, world: World) -> Result<Vec<Message>, Message> {
         self.close_world(g, world);
         let folder = home.instance().more_worlds.join(world.name());
         let to = self.put_away(home, world)?;
@@ -387,11 +399,11 @@ impl TenantRuntime {
             moved = true;
         }
         self.load_world(g, home, world)?;
-        let kept = if moved { format!(". What it was is in {}", to.display()) } else { String::new() };
-        Ok(vec![format!("{} is as new{kept}", world.name())])
+        let kept = moved.then(|| say!(". What it was is in {}", Name(to.display())));
+        Ok(vec![say!("{} is as new{}", Name(world.name()), kept)])
     }
 
-    pub(crate) fn delete_world(&self, g: &mut TenantInner, home: &Home, world: World) -> Result<Vec<String>, String> {
+    pub(crate) fn delete_world(&self, g: &mut TenantInner, home: &Home, world: World) -> Result<Vec<Message>, Message> {
         self.close_world(g, world);
         let folder = home.instance().more_worlds.join(world.name());
         self.saver.0.forget(&folder);
@@ -399,16 +411,16 @@ impl TenantRuntime {
         if let Err(why) = rename(&folder, &to) {
             // It stays as it was.
             let _ = self.load_world(g, home, world);
-            return Err(format!("{} is still there: {why}", world.name()));
+            return Err(say!("{} is still there: {}", Name(world.name()), why));
         }
         self.know_world(world, None);
         self.end_figures_in(g, world);
         g.scene.forget_world(world);
-        let mut said = vec![format!("{} is gone. If somebody misses it, its folder is {}", world.name(), to.display())];
+        let mut said = vec![say!("{} is gone. If somebody misses it, its folder is {}", Name(world.name()), Name(to.display()))];
         if g.settings.spawn.is_some_and(|s| s.dim.world == world) {
             g.settings.spawn = None;
             g.access_dirty = true;
-            said.push("The spawn of the Instance was there, so it has none any more".into());
+            said.push(Message::from("The spawn of the Instance was there, so it has none any more").row().warning());
         }
         Ok(said)
     }

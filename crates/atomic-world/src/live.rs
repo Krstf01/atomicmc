@@ -72,10 +72,7 @@ impl WorldGenLevel for LiveLevel<'_, '_> {
         self.w.dimension.max_y()
     }
     fn sea_level(&self) -> i32 {
-        match self.w.source.generator() {
-            Some(g) => g.noise.sea_level,
-            None => -63,
-        }
+        self.w.source.sea_level()
     }
     fn can_write(&self, _pos: BlockPos) -> bool {
         true

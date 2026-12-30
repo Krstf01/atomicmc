@@ -203,6 +203,27 @@
         ]
       },
       {
+        "description": "Somebody goes to a Service that is routed by this plugin. Answered with the name of one of its Instances, or null.\nSince 1.5.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "route"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ask": {
+            "$ref": "#/$defs/Route"
+          }
+        },
+        "required": [
+          "type",
+          "name",
+          "ask"
+        ]
+      },
+      {
         "description": "A copy of this plugin in another Instance sent something. Answered with the reply.",
         "type": "object",
         "properties": {
@@ -669,62 +690,6 @@
               }
             },
             "$ref": "#/$defs/HologramClick",
-            "required": [
-              "event"
-            ]
-          },
-          {
-            "description": "A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before\nand after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,\nminecarts and whatever else the server moves. Since 1.5.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "player_move"
-              }
-            },
-            "$ref": "#/$defs/PlayerMove",
-            "required": [
-              "event"
-            ]
-          },
-          {
-            "description": "A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something\nnext to it changes. Since 1.5.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "piston_move"
-              }
-            },
-            "$ref": "#/$defs/PistonMove",
-            "required": [
-              "event"
-            ]
-          },
-          {
-            "description": "Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.\nSince 1.5.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "liquid_flow"
-              }
-            },
-            "$ref": "#/$defs/LiquidFlow",
-            "required": [
-              "event"
-            ]
-          },
-          {
-            "description": "Fire starts, spreads, or burns a block. Before only. Since 1.5.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "block_fire"
-              }
-            },
-            "$ref": "#/$defs/BlockFire",
             "required": [
               "event"
             ]
@@ -1402,215 +1367,6 @@
           "click"
         ]
       },
-      "PlayerMove": {
-        "description": "A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before\nand after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,\nminecarts and whatever else the server moves. Since 1.5.",
-        "type": "object",
-        "properties": {
-          "player": {
-            "$ref": "#/$defs/Player"
-          },
-          "world": {
-            "description": "Not written for the first World.",
-            "$ref": "#/$defs/World"
-          },
-          "dimension": {
-            "$ref": "#/$defs/Dimension"
-          },
-          "from": {
-            "description": "The block the feet were in.",
-            "$ref": "#/$defs/BlockPos"
-          },
-          "to": {
-            "description": "The block the feet get into.",
-            "$ref": "#/$defs/BlockPos"
-          }
-        },
-        "required": [
-          "player",
-          "dimension",
-          "from",
-          "to"
-        ]
-      },
-      "PistonMove": {
-        "description": "A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something\nnext to it changes. Since 1.5.",
-        "type": "object",
-        "properties": {
-          "world": {
-            "description": "Not written for the first World.",
-            "$ref": "#/$defs/World"
-          },
-          "dimension": {
-            "$ref": "#/$defs/Dimension"
-          },
-          "pos": {
-            "description": "Where the piston is.",
-            "$ref": "#/$defs/BlockPos"
-          },
-          "block": {
-            "description": "The piston, whose `facing` tells its direction.",
-            "$ref": "#/$defs/Block"
-          },
-          "extends": {
-            "description": "It pushes; otherwise it pulls back.",
-            "type": "boolean"
-          },
-          "blocks": {
-            "description": "The blocks that move, where they are now.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/BlockPos"
-            }
-          },
-          "to": {
-            "description": "Where they go, in the same order.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/BlockPos"
-            }
-          },
-          "breaks": {
-            "description": "Blocks that break because they are in the way.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/BlockPos"
-            }
-          }
-        },
-        "required": [
-          "dimension",
-          "pos",
-          "block",
-          "extends",
-          "blocks",
-          "to",
-          "breaks"
-        ]
-      },
-      "LiquidFlow": {
-        "description": "Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.\nSince 1.5.",
-        "type": "object",
-        "properties": {
-          "world": {
-            "description": "Not written for the first World.",
-            "$ref": "#/$defs/World"
-          },
-          "dimension": {
-            "$ref": "#/$defs/Dimension"
-          },
-          "from": {
-            "$ref": "#/$defs/BlockPos"
-          },
-          "to": {
-            "$ref": "#/$defs/BlockPos"
-          },
-          "block": {
-            "description": "What is there now, and is washed away or filled.",
-            "$ref": "#/$defs/Block"
-          },
-          "liquid": {
-            "description": "The liquid as it will be there.",
-            "$ref": "#/$defs/Block"
-          }
-        },
-        "required": [
-          "dimension",
-          "from",
-          "to",
-          "block",
-          "liquid"
-        ]
-      },
-      "FireCause": {
-        "description": "Where fire comes from.",
-        "oneOf": [
-          {
-            "type": "string",
-            "enum": [
-              "lava",
-              "lightning",
-              "explosion"
-            ]
-          },
-          {
-            "description": "Other fire: it spreads, or burns a block.",
-            "type": "string",
-            "const": "fire"
-          },
-          {
-            "description": "A small fireball, as of a blaze or a dispenser.",
-            "type": "string",
-            "const": "fireball"
-          },
-          {
-            "description": "A dispenser with flint and steel.",
-            "type": "string",
-            "const": "dispenser"
-          },
-          {
-            "description": "A player with flint and steel or a fire charge.",
-            "type": "string",
-            "const": "player"
-          }
-        ]
-      },
-      "BlockFire": {
-        "description": "Fire starts, spreads, or burns a block. Before only. Since 1.5.",
-        "type": "object",
-        "properties": {
-          "world": {
-            "description": "Not written for the first World.",
-            "$ref": "#/$defs/World"
-          },
-          "dimension": {
-            "$ref": "#/$defs/Dimension"
-          },
-          "pos": {
-            "description": "Where the fire will be, or the block that burns.",
-            "$ref": "#/$defs/BlockPos"
-          },
-          "block": {
-            "description": "What is there now.",
-            "$ref": "#/$defs/Block"
-          },
-          "burns": {
-            "description": "The fire consumes `block`. Otherwise fire appears where there is air.",
-            "type": "boolean"
-          },
-          "cause": {
-            "$ref": "#/$defs/FireCause"
-          },
-          "from": {
-            "description": "The fire or lava it comes from.",
-            "anyOf": [
-              {
-                "$ref": "#/$defs/BlockPos"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "player": {
-            "description": "Who lit it.",
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Player"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "dimension",
-          "pos",
-          "block",
-          "burns",
-          "cause"
-        ]
-      },
       "ArgValue": {
         "description": "An argument as the handler gets it.",
         "oneOf": [
@@ -1854,6 +1610,33 @@
           "scope",
           "instance"
         ]
+      },
+      "Route": {
+        "description": "Somebody is on the way to a Service. Since 1.5.",
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string"
+          },
+          "players": {
+            "description": "All of them go to the same Instance.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Player"
+            }
+          },
+          "from": {
+            "description": "Address of the Instance they come from. There is none when somebody joins the Network.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "service",
+          "players"
+        ]
       }
     }
   },
@@ -1924,6 +1707,13 @@
           "type": "string"
         },
         "default": []
+      },
+      "routers": {
+        "description": "Names of the routers a `service.toml` can use as `handler = \"plugin/router\"`. Since 1.5.",
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "$defs": {
@@ -2290,11 +2080,7 @@
           "player_command",
           "explosion",
           "npc_click",
-          "hologram_click",
-          "player_move",
-          "piston_move",
-          "liquid_flow",
-          "block_fire"
+          "hologram_click"
         ]
       },
       "Phase": {
@@ -2831,62 +2617,6 @@
             "required": [
               "event"
             ]
-          },
-          {
-            "description": "A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before\nand after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,\nminecarts and whatever else the server moves. Since 1.5.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "player_move"
-              }
-            },
-            "$ref": "#/$defs/PlayerMove",
-            "required": [
-              "event"
-            ]
-          },
-          {
-            "description": "A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something\nnext to it changes. Since 1.5.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "piston_move"
-              }
-            },
-            "$ref": "#/$defs/PistonMove",
-            "required": [
-              "event"
-            ]
-          },
-          {
-            "description": "Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.\nSince 1.5.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "liquid_flow"
-              }
-            },
-            "$ref": "#/$defs/LiquidFlow",
-            "required": [
-              "event"
-            ]
-          },
-          {
-            "description": "Fire starts, spreads, or burns a block. Before only. Since 1.5.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "block_fire"
-              }
-            },
-            "$ref": "#/$defs/BlockFire",
-            "required": [
-              "event"
-            ]
           }
         ]
       },
@@ -3560,215 +3290,6 @@
           "page",
           "click"
         ]
-      },
-      "PlayerMove": {
-        "description": "A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before\nand after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,\nminecarts and whatever else the server moves. Since 1.5.",
-        "type": "object",
-        "properties": {
-          "player": {
-            "$ref": "#/$defs/Player"
-          },
-          "world": {
-            "description": "Not written for the first World.",
-            "$ref": "#/$defs/World"
-          },
-          "dimension": {
-            "$ref": "#/$defs/Dimension"
-          },
-          "from": {
-            "description": "The block the feet were in.",
-            "$ref": "#/$defs/BlockPos"
-          },
-          "to": {
-            "description": "The block the feet get into.",
-            "$ref": "#/$defs/BlockPos"
-          }
-        },
-        "required": [
-          "player",
-          "dimension",
-          "from",
-          "to"
-        ]
-      },
-      "PistonMove": {
-        "description": "A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something\nnext to it changes. Since 1.5.",
-        "type": "object",
-        "properties": {
-          "world": {
-            "description": "Not written for the first World.",
-            "$ref": "#/$defs/World"
-          },
-          "dimension": {
-            "$ref": "#/$defs/Dimension"
-          },
-          "pos": {
-            "description": "Where the piston is.",
-            "$ref": "#/$defs/BlockPos"
-          },
-          "block": {
-            "description": "The piston, whose `facing` tells its direction.",
-            "$ref": "#/$defs/Block"
-          },
-          "extends": {
-            "description": "It pushes; otherwise it pulls back.",
-            "type": "boolean"
-          },
-          "blocks": {
-            "description": "The blocks that move, where they are now.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/BlockPos"
-            }
-          },
-          "to": {
-            "description": "Where they go, in the same order.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/BlockPos"
-            }
-          },
-          "breaks": {
-            "description": "Blocks that break because they are in the way.",
-            "type": "array",
-            "items": {
-              "$ref": "#/$defs/BlockPos"
-            }
-          }
-        },
-        "required": [
-          "dimension",
-          "pos",
-          "block",
-          "extends",
-          "blocks",
-          "to",
-          "breaks"
-        ]
-      },
-      "LiquidFlow": {
-        "description": "Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.\nSince 1.5.",
-        "type": "object",
-        "properties": {
-          "world": {
-            "description": "Not written for the first World.",
-            "$ref": "#/$defs/World"
-          },
-          "dimension": {
-            "$ref": "#/$defs/Dimension"
-          },
-          "from": {
-            "$ref": "#/$defs/BlockPos"
-          },
-          "to": {
-            "$ref": "#/$defs/BlockPos"
-          },
-          "block": {
-            "description": "What is there now, and is washed away or filled.",
-            "$ref": "#/$defs/Block"
-          },
-          "liquid": {
-            "description": "The liquid as it will be there.",
-            "$ref": "#/$defs/Block"
-          }
-        },
-        "required": [
-          "dimension",
-          "from",
-          "to",
-          "block",
-          "liquid"
-        ]
-      },
-      "FireCause": {
-        "description": "Where fire comes from.",
-        "oneOf": [
-          {
-            "type": "string",
-            "enum": [
-              "lava",
-              "lightning",
-              "explosion"
-            ]
-          },
-          {
-            "description": "Other fire: it spreads, or burns a block.",
-            "type": "string",
-            "const": "fire"
-          },
-          {
-            "description": "A small fireball, as of a blaze or a dispenser.",
-            "type": "string",
-            "const": "fireball"
-          },
-          {
-            "description": "A dispenser with flint and steel.",
-            "type": "string",
-            "const": "dispenser"
-          },
-          {
-            "description": "A player with flint and steel or a fire charge.",
-            "type": "string",
-            "const": "player"
-          }
-        ]
-      },
-      "BlockFire": {
-        "description": "Fire starts, spreads, or burns a block. Before only. Since 1.5.",
-        "type": "object",
-        "properties": {
-          "world": {
-            "description": "Not written for the first World.",
-            "$ref": "#/$defs/World"
-          },
-          "dimension": {
-            "$ref": "#/$defs/Dimension"
-          },
-          "pos": {
-            "description": "Where the fire will be, or the block that burns.",
-            "$ref": "#/$defs/BlockPos"
-          },
-          "block": {
-            "description": "What is there now.",
-            "$ref": "#/$defs/Block"
-          },
-          "burns": {
-            "description": "The fire consumes `block`. Otherwise fire appears where there is air.",
-            "type": "boolean"
-          },
-          "cause": {
-            "$ref": "#/$defs/FireCause"
-          },
-          "from": {
-            "description": "The fire or lava it comes from.",
-            "anyOf": [
-              {
-                "$ref": "#/$defs/BlockPos"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "player": {
-            "description": "Who lit it.",
-            "anyOf": [
-              {
-                "$ref": "#/$defs/Player"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "dimension",
-          "pos",
-          "block",
-          "burns",
-          "cause"
-        ]
       }
     }
   },
@@ -4301,7 +3822,7 @@
         ]
       },
       {
-        "description": "Send a player to a Service or Instance → operation, done with a [`Moved`] or a [`TransferError`].",
+        "description": "Send a player to a Service or Instance → operation, done with a [`Moved`] or a [`TransferError`]. They arrive at\nthe place `at`, which is there since 1.5, or where the destination puts them.",
         "type": "object",
         "properties": {
           "op": {
@@ -4313,11 +3834,66 @@
           },
           "destination": {
             "type": "string"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Position"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "op",
           "player",
+          "destination"
+        ]
+      },
+      {
+        "description": "Bring a player to another one, wherever that one is by then → operation, done with a [`Moved`] or a\n[`TransferError`]. Since 1.5.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "teleport_to"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "target": {
+            "$ref": "#/$defs/PlayerId"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "target"
+        ]
+      },
+      {
+        "description": "Send several players to the same Instance → operation, done with a list of [`Arrived`]. Since 1.5.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "transfer_group"
+          },
+          "players": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/PlayerId"
+            }
+          },
+          "destination": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "players",
           "destination"
         ]
       },
@@ -5276,6 +4852,69 @@
         },
         "required": [
           "op"
+        ]
+      },
+      {
+        "description": "Network and Service plugins: make an Instance → operation, done with its [`InstanceInfo`](crate::InstanceInfo).\nWith `now`, which only works in a job or a router, that is the answer. Since 1.5.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "create_instance"
+          },
+          "new": {
+            "$ref": "#/$defs/NewInstance"
+          },
+          "now": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "op",
+          "new"
+        ]
+      },
+      {
+        "description": "Network and Service plugins: make an Instance anew out of its Template → like `create_instance`. Its players go to\nthe entry Service first. Since 1.5.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "reset_instance"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "now": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "op",
+          "instance"
+        ]
+      },
+      {
+        "description": "Network and Service plugins: take an Instance away that a plugin made → operation, done with null once everybody\nhas left. Its players go to the entry Service. Since 1.5.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "retire_instance"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "now": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "op",
+          "instance"
         ]
       },
       {
@@ -8173,6 +7812,35 @@
         "enum": [
           "npc",
           "hologram"
+        ]
+      },
+      "NewInstance": {
+        "description": "An Instance to make out of a folder in `templates/`. Since 1.5.",
+        "type": "object",
+        "properties": {
+          "service": {
+            "description": "The Service it belongs to, which has to be there already.",
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "name": {
+            "description": "Up to 32 lower case letters, digits, `-` and `_`. The server finds one otherwise, such as `lighthouse-12`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "persistent": {
+            "description": "Whether it is still there after the server restarted.",
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "required": [
+          "service",
+          "template"
         ]
       }
     }

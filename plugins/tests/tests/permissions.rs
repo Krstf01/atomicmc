@@ -136,10 +136,10 @@ fn the_example_of_the_plan() {
     assert_eq!(
         why,
         [
-            format!("Alice is denied {MODE} in survival/main"),
-            format!("Decided by: deny {MODE}, set on Alice for Instance survival/main"),
-            "It takes precedence over:".into(),
-            format!("- allow {MODE}, from the rank moderator for Service survival, granted for Service survival"),
+            format!("perm › why › Alice is denied {MODE} in survival/main"),
+            format!("  Decided by: deny {MODE}, set on Alice for Instance survival/main"),
+            "  It takes precedence over:".into(),
+            format!("  - allow {MODE}, from the rank moderator for Service survival, granted for Service survival"),
         ]
     );
     assert!(server.console("perm history").iter().any(|l| l.contains("Root: rank create member")));

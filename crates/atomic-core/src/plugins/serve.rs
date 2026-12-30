@@ -2,8 +2,10 @@
 
 use super::engine::Desk;
 use super::{Letter, Map, Plugin, Return, Sidebar, gone, values};
+use crate::messages::Message;
 use crate::permissions::Place;
-use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime, TransferRequest};
+use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
+use crate::transfers::{Answer as Waits, Arrival, Group, TransferRequest};
 use crate::vanilla::args::Source;
 use crate::worlds::config::{TYPES, WorldConfig};
 use crate::worlds::make::{New, Tell};
@@ -92,12 +94,14 @@ pub(super) fn anywhere(
             let map = map();
             let one = |p: &Arc<Place>| {
                 let room = layout.plugins.room(&p.id);
+                let instance = map.structure.instance(&p.id);
                 InstanceInfo {
                     service: p.service.clone(),
                     instance: p.instance.clone(),
                     players: room.as_ref().map_or(0, |r| r.players.lock().len() as u32),
-                    max_players: map.structure.instance(&p.id).map_or(0, |i| u32::from(i.max_players)),
+                    max_players: instance.map_or(0, |i| u32::from(i.max_players)),
                     awake: room.is_some(),
+                    template: instance.and_then(|i| i.made.as_ref()).map(|m| m.template.clone()),
                 }
             };
             within(plugin, &map).and_then(|places| ok(places.map(one).collect::<Vec<_>>()))
@@ -146,24 +150,88 @@ impl InWorld<'_> {
         Ok((op, Return { room: Arc::downgrade(&home.room), plugin: plugin.config.name.clone(), number: plugin.number, op }))
     }
 
-    fn transfer(&mut self, player: PlayerId, destination: &str) -> Answer {
-        let eid = self.eid(player)?;
-        let (op, back) = self.operation()?;
-        let refuse = |back: Return, why: TransferError| back.send(Err(refused(why)));
-        let destination = destination.to_ascii_lowercase();
+    /// Whether this plugin may send players to an address.
+    fn may_send(&self, destination: &str) -> Result<(), TransferError> {
         let config = &self.plugin().config;
-        let home = self.rt.home.as_ref().expect("checked by operation");
-        let listed = |d: &str| config.transfers.iter().any(|t| t == d || d.split_once('/').is_some_and(|(service, _)| t == service));
-        let own = |d: &str| config.scope == Scope::Service && d.split('/').next() == config.service.as_deref();
-        if !home.layout.network {
-            refuse(back, TransferError::Unavailable);
-        } else if config.scope != Scope::Network && !own(&destination) && !listed(&destination) {
-            refuse(back, TransferError::Forbidden);
+        let service = destination.split('/').next();
+        let listed = config.transfers.iter().any(|t| t == destination || Some(t.as_str()) == service);
+        let own = config.scope == Scope::Service && service == config.service.as_deref();
+        if !self.rt.home.as_ref().is_some_and(|home| home.layout.network) {
+            Err(TransferError::Unavailable)
+        } else if config.scope != Scope::Network && !own && !listed {
+            Err(TransferError::Forbidden)
         } else {
-            let p = &self.g.players[&eid];
-            p.request_transfer(TransferRequest { destination, answer: Some(back), closing: false });
+            Ok(())
+        }
+    }
+
+    fn transfer(&mut self, player: PlayerId, destination: &str, at: Option<atomic_plugin_api::Position>) -> Answer {
+        let eid = self.eid(player)?;
+        let at = at.map(|at| at_place(at).map(Arrival::Place)).transpose()?;
+        let (op, back) = self.operation()?;
+        let destination = destination.to_ascii_lowercase();
+        match self.may_send(&destination) {
+            Ok(()) => self.g.players[&eid].request_transfer(TransferRequest { destination, at, answer: Some(Waits::One(back)), closing: false }),
+            Err(why) => back.send(Err(refused(why))),
         }
         ok(op)
+    }
+
+    /// Wherever the other one is.
+    fn teleport_to(&mut self, player: PlayerId, target: PlayerId) -> Answer {
+        let eid = self.eid(player)?;
+        let (op, back) = self.operation()?;
+        let home = self.rt.home.clone().expect("checked by operation");
+        let anywhere = self.plugin().config.scope == Scope::Network;
+        let at = Arrival::Player { id: target.0, anywhere };
+        if self.eid(target).is_ok() {
+            back.send(self.rt.bring_to(self.g, eid, &at).map_err(refused).and_then(|moved| Ok(serde_json::to_value(moved)?)));
+            return ok(op);
+        }
+        let destination = home.layout.plugins.find_player(target.0).map(|room| room.place().address()).ok_or(TransferError::TargetLeft);
+        match destination.and_then(|d| self.may_send(&d).map(|()| d)) {
+            Ok(destination) => {
+                self.g.players[&eid].request_transfer(TransferRequest { destination, at: Some(at), answer: Some(Waits::One(back)), closing: false });
+            }
+            Err(why) => back.send(Err(refused(why))),
+        }
+        ok(op)
+    }
+
+    fn transfer_group(&mut self, players: &[PlayerId], destination: &str) -> Answer {
+        let destination = destination.to_ascii_lowercase();
+        let mut all: Vec<PlayerId> = Vec::with_capacity(players.len());
+        for p in players.iter().filter(|_| players.len() <= 1000) {
+            if !all.contains(p) {
+                all.push(*p);
+            }
+        }
+        if all.is_empty() {
+            return Err(invalid("A group has 1 to 1000 players"));
+        }
+        let allowed = self.may_send(&destination);
+        let (op, back) = self.operation()?;
+        let name = |id: &PlayerId| self.g.players.values().find(|p| p.uuid == id.0).map(|p| p.username.clone()).unwrap_or_default();
+        let group = Group::new(all.iter().map(|id| (id.0, name(id))).collect(), back);
+        for (i, id) in all.iter().enumerate() {
+            let answer = Waits::Of(group.clone(), i);
+            match (self.eid(*id), allowed) {
+                (_, Err(why)) => answer.send(Err(why)),
+                (Err(_), _) => answer.send(Err(TransferError::PlayerLeft)),
+                (Ok(eid), Ok(())) => {
+                    let request = TransferRequest { destination: destination.clone(), at: None, answer: Some(answer), closing: false };
+                    self.g.players[&eid].request_transfer(request);
+                }
+            }
+        }
+        ok(op)
+    }
+
+    /// Whether this plugin may make and take away Instances of a Service.
+    fn may_manage(&mut self, service: &str) -> Result<(u64, Return, Arc<crate::layout::Layout>), Error> {
+        may_manage(&self.plugin(), service)?;
+        let (op, back) = self.operation()?;
+        Ok((op, back, self.rt.home.as_ref().expect("checked by operation").layout.clone()))
     }
 
     fn area(&self, from: atomic_plugin_api::BlockPos, to: atomic_plugin_api::BlockPos) -> Result<(BlockPos, BlockPos), Error> {
@@ -226,16 +294,16 @@ impl InWorld<'_> {
         };
         let (op, back) = self.operation()?;
         let plugin = self.plugin().config.name.clone();
-        let say = Arc::new(move |line: &str| tracing::info!("{plugin}: {line}"));
+        let say = Arc::new(move |line: Message| tracing::info!("{plugin}: {}", line.plain()));
         let done = Box::new(move |result: Result<atomic_plugin_api::WorldInfo, String>| {
             back.send(result.map_err(failed).and_then(|info| serde_json::to_value(info).map_err(|e| failed(e.to_string()))));
         });
         let how = Tell { say, done: Some(done) };
         match from {
-            Ok(new) => self.rt.make_world(&home, world.name(), new, how),
+            Ok(new) => self.rt.make_world(self.g, &home, world.name(), new, how),
             Err(source) => self.rt.clone_world(self.g, &home, source, world.name(), how),
         }
-        .map_err(failed)?;
+        .map_err(|why| failed(why.plain()))?;
         ok(op)
     }
 
@@ -403,7 +471,27 @@ impl InWorld<'_> {
                 ok(left)
             }
             Request::Take { player, item, all_or_nothing } => self.take(player, &item, all_or_nothing),
-            Request::Transfer { player, destination } => self.transfer(player, &destination),
+            Request::Transfer { player, destination, at } => self.transfer(player, &destination, at),
+            Request::TeleportTo { player, target } => self.teleport_to(player, target),
+            Request::TransferGroup { players, destination } => self.transfer_group(&players, &destination),
+            Request::CreateInstance { now: true, .. } | Request::ResetInstance { now: true, .. } | Request::RetireInstance { now: true, .. } => {
+                Err(unavailable("The game does not wait for that. Use the operation, or do it in a job"))
+            }
+            Request::CreateInstance { new, .. } => {
+                let (op, back, layout) = self.may_manage(&new.service)?;
+                layout.make_instance_aside(new, done(back));
+                ok(op)
+            }
+            Request::ResetInstance { instance, .. } => {
+                let (op, back, layout) = self.may_manage(&instance)?;
+                layout.reset_instance_aside(instance, done(back));
+                ok(op)
+            }
+            Request::RetireInstance { instance, .. } => {
+                let (op, back, layout) = self.may_manage(&instance)?;
+                layout.retire_instance_aside(instance, done(back));
+                ok(op)
+            }
             Request::OpenMenu { player, title, rows, items } => {
                 let eid = self.eid(player)?;
                 self.rt.open_plugin_menu(self.g, self.plugin, eid, &title, rows, &items).and_then(ok)
@@ -490,11 +578,11 @@ impl InWorld<'_> {
             Request::MakeWorld { world, from } => self.make_world(world, from),
             Request::ResetWorld { world } => {
                 let (home, own) = self.open_world(world)?;
-                self.rt.reset_world(self.g, &home, own).map_err(failed).and_then(|_| ok(()))
+                self.rt.reset_world(self.g, &home, own).map_err(|why| failed(why.plain())).and_then(|_| ok(()))
             }
             Request::DeleteWorld { world } => {
                 let (home, own) = self.open_world(world)?;
-                self.rt.delete_world(self.g, &home, own).map_err(failed).and_then(|_| ok(()))
+                self.rt.delete_world(self.g, &home, own).map_err(|why| failed(why.plain())).and_then(|_| ok(()))
             }
             Request::Wait { ticks } => {
                 let plugin = self.plugin;
@@ -541,12 +629,41 @@ impl InWorld<'_> {
     }
 }
 
+/// A place in a World of another Instance, which has to have that World.
+fn at_place(at: atomic_plugin_api::Position) -> Result<crate::worlds::places::SpawnPlace, Error> {
+    let at = atomic_plugin_api::Position { pitch: at.pitch.clamp(-90.0, 90.0), ..at };
+    let spot = crate::worlds::config::Spot { x: at.x, y: at.y, z: at.z, yaw: at.yaw, pitch: at.pitch };
+    if !spot.is_possible() || !at.y.is_finite() {
+        return Err(invalid("That place is outside the world"));
+    }
+    Ok(crate::worlds::places::SpawnPlace { dim: World::named(at.world.name()).dimension(values::kind(at.dimension)), at: spot })
+}
+
+/// Gives the result of something that was done beside the game to the plugin that asked for it.
+fn done<T: Serialize + 'static>(back: Return) -> crate::instances::Then<T> {
+    Box::new(move |result| back.send(result.and_then(|v| Ok(serde_json::to_value(v)?))))
+}
+
+/// Whether a plugin may make and take away Instances of the Service in an address.
+pub(super) fn may_manage(plugin: &Plugin, address: &str) -> Result<(), Error> {
+    let own = address.split('/').next() == plugin.config.service.as_deref();
+    match plugin.config.scope {
+        Scope::Network => Ok(()),
+        Scope::Service if own => Ok(()),
+        Scope::Service => Err(Error::new(ErrorCode::Forbidden, "A plugin of a Service only makes Instances of that Service")),
+        Scope::Instance => {
+            let message = "A plugin of an Instance cannot make others. Install it on the Service or the Network for that";
+            Err(Error::new(ErrorCode::Forbidden, message))
+        }
+    }
+}
+
 /// What could pull the ground from under the feet of the game while it is at work itself.
 fn changes_the_game(request: &Request) -> bool {
     use Request::*;
     matches!(
         request,
-        Teleport { .. } | SetGameMode { .. } | SetHealth { .. } | SetSlot { .. } | Give { .. } | Take { .. } | OpenMenu { .. }
+        Teleport { .. } | TeleportTo { .. } | SetGameMode { .. } | SetHealth { .. } | SetSlot { .. } | Give { .. } | Take { .. } | OpenMenu { .. }
             | CloseMenu { .. } | SetBlocks { .. } | Edit { .. } | Fill { .. } | RunCommand { .. } | MakeWorld { .. } | ResetWorld { .. } | DeleteWorld { .. }
     )
 }

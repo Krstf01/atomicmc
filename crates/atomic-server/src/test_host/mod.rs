@@ -212,7 +212,7 @@ impl Server {
         let lock = crate::layout::lock(&root).map_err(text)?;
         let loaded = crate::layout::load(&root).map_err(text)?;
         let online_mode = loaded.online_mode;
-        let layout = loaded.open(&root, Box::new(|_| {})).map_err(text)?;
+        let layout = loaded.open(&root, crate::layout::Adjust::nothing()).map_err(text)?;
         layout.plugins.start_trace();
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().map_err(|e| e.to_string())?;
         let config = HypervisorConfig {
@@ -279,7 +279,7 @@ impl Server {
             t.has_letters() || g.players.values().any(|p| p.control.as_ref().is_some_and(|c| c.busy.load(std::sync::atomic::Ordering::Acquire)))
         });
         let edits = self.hv.active_tenants.iter().any(|t| t.is_editing());
-        here || edits || atomic_core::worlds::make::busy() || self.clients.iter().any(|(name, c)| c.travels() || !c.seen().closed && self.find(name).is_none())
+        here || edits || self.layout.is_making() || atomic_core::worlds::make::busy() || self.clients.iter().any(|(name, c)| c.travels() || !c.seen().closed && self.find(name).is_none())
     }
 
     fn settle(&self) -> Answer {

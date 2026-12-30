@@ -7,6 +7,8 @@
 - [Worlds](worlds.md): more than one in an Instance, from terrain, schematics or vanilla worlds. Also the spawn
 - [NPCs](npcs.md): players and mobs that stand somewhere, with skins, names and things to do
 - [Holograms](holograms.md): text, items and pages in the air
+- [Switching off what you do not need](features.md): terrain, combat, weather, the sun and the minds of mobs
+- [Instances that plugins make](instances.md): Templates for arenas and islands, and Services that a plugin routes
 - [Chat and the list of players](chat-and-tab.md)
 - [Running plugins](plugins.md)
 - [Changing a server while it runs](reload.md): `network reload`
@@ -29,4 +31,6 @@
 - [Architecture of the engine](../ARCHITECTURE.md)
 - [Direction of the server runtime](../server_architecture.md)
 - [Contributing](../CONTRIBUTING.md)
+- [Brand kit](../assets/brand/README.md): logo, banners and icons
 - [Parity with vanilla](../tools/dev/README.md)
+- [Messages of the server](dev/messages.md): their structure and colors

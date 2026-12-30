@@ -1,0 +1,114 @@
+{
+  "category": "item_uses",
+  "checks": {
+    "empty_creative_SpawnData": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {entity: {id: \"minecraft:pig\"}})"
+      ]
+    },
+    "empty_creative_SpawnPotentials": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, [])"
+      ]
+    },
+    "empty_creative_eggs": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:pig_spawn_egg\", count: 2}])"
+      ]
+    },
+    "empty_creative_pigs": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "empty_survival_SpawnData": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {entity: {id: \"minecraft:pig\"}})"
+      ]
+    },
+    "empty_survival_SpawnPotentials": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, [])"
+      ]
+    },
+    "empty_survival_eggs": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:pig_spawn_egg\", count: 1}])"
+      ]
+    },
+    "empty_survival_pigs": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "full_creative_SpawnData": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {entity: {id: \"minecraft:pig\", IsBaby: 1b}})"
+      ]
+    },
+    "full_creative_SpawnPotentials": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, [])"
+      ]
+    },
+    "full_creative_eggs": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:pig_spawn_egg\", count: 2}])"
+      ]
+    },
+    "full_creative_pigs": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "full_survival_SpawnData": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {entity: {id: \"minecraft:pig\", IsBaby: 1b}})"
+      ]
+    },
+    "full_survival_SpawnPotentials": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, [])"
+      ]
+    },
+    "full_survival_eggs": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, [{Slot: 0b, id: \"minecraft:pig_spawn_egg\", count: 1}])"
+      ]
+    },
+    "full_survival_pigs": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "own_kind": {
+      "kind": "exact",
+      "value": [
+        "commands.data.block.query(162, 120, 2, {entity: {id: \"minecraft:sheep\", IsBaby: 1b}})"
+      ]
+    }
+  },
+  "content_sha256": "ce1a055d3ba086cc1cd782b014152fb8633ca39ee9065f444128c73042a770a9",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T16:45:04.076077+00:00",
+  "scenario_id": "use_egg_on_spawner",
+  "scenario_sha256": "cf1aebbb7b75e0f89a2ca9cd3bb24c9755890221d42c1ca0f11aad1bf910f392",
+  "schema_version": 1
+}
