@@ -1,7 +1,8 @@
 //! The commands of AtomicMC itself: ranks, permissions, Instances and plugins.
 
 use super::typed::{Arg, Kind, Needs, Owner, Spec, Value};
-use crate::permissions::{Actor, At, Change, DEFAULT, Holder, NETWORK, PLUGINS, Permissions, SWITCH, Target};
+use crate::messages::{Message, Name, count, say};
+use crate::permissions::{Actor, At, Change, Holder, NETWORK, PLUGINS, Permissions, SWITCH, Target};
 use atomic_plugin_api::{ArgKind, ArgValue};
 use std::sync::OnceLock;
 
@@ -200,11 +201,11 @@ pub const RESERVED: [&str; 12] =
     ["instance", "server", "rank", "perm", "plugins", "network", "world", "setspawn", "unsetspawn", "npc", "holo", "hologram"];
 
 /// Make somebody an admin of the whole Network, or stop them being one.
-pub fn set_admin(permissions: &Permissions, actor: &Actor, who: &str, admin: bool) -> Result<String, String> {
+pub fn set_admin(permissions: &Permissions, actor: &Actor, who: &str, admin: bool) -> Result<Message, Message> {
     if !permissions.manages(actor) {
-        return Err(format!(
+        return Err(say!(
             "/op and /deop change admins of the whole Network. You need {} for the whole Network to do that",
-            crate::permissions::MANAGE
+            Name(crate::permissions::MANAGE)
         ));
     }
     let (rank, at) = (crate::permissions::ADMIN.to_string(), At::Network);
@@ -213,7 +214,7 @@ pub fn set_admin(permissions: &Permissions, actor: &Actor, who: &str, admin: boo
 }
 
 /// Carry out `/rank` or `/perm`. `here` is the Instance of the player, for `/perm why`.
-pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>], here: Option<&str>) -> Result<Vec<String>, String> {
+pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>], here: Option<&str>) -> Result<Vec<Message>, Message> {
     let text = |i: usize| values.get(i).and_then(Option::as_ref).map_or_else(String::new, |v| v.text().to_string());
     let target = |i: usize| match values.get(i) {
         Some(Some(Value::Somebody(target))) => target.clone(),
@@ -227,25 +228,35 @@ pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>]
     let holder = |rank: bool| match target(0) {
         _ if rank => Ok(Holder::Rank(text(0))),
         Target { id: Some(id), .. } => Ok(Holder::Player(id)),
-        Target { name, .. } => Err(format!("Nobody named {name} has joined yet")),
+        Target { name, .. } => Err(say!("Nobody named {} has joined yet", Name(name))),
     };
-    let or_none = |list: Vec<String>, none: &str| if list.is_empty() { vec![none.to_string()] } else { list };
+    // How many there are, and below that all of them.
+    let list = |list: Vec<Message>, (one, many): (&str, &str), none: &str| {
+        if list.is_empty() {
+            return vec![none.into()];
+        }
+        let head = count(list.len(), one, many);
+        [head].into_iter().chain(list.into_iter().map(Message::row)).collect()
+    };
     let rule = |allow| Change::RankRule { rank: text(0), permission: text(1), allow, at: at(2) };
     let own = |allow| Change::PlayerRule { player: target(0), permission: text(1), allow, at: at(2) };
     let change = match what {
         Do::RankList => {
-            return Ok(vec![format!("Ranks: {}. Everybody has {DEFAULT}", p.rank_names().join(", "))]);
+            return Ok(list(p.describe_ranks(), ("rank", "ranks"), "There are no ranks"));
         }
         Do::RankInfo => return p.describe_rank(&text(0)),
         Do::UserInfo => return Ok(p.describe_player(&target(0))),
-        Do::RestrictList => return Ok(or_none(p.describe_restrictions(), "Nothing is restricted")),
-        Do::DelegateList => return Ok(or_none(p.describe_delegations(), "Only those who manage permissions hand them out")),
+        Do::RestrictList => return Ok(list(p.describe_restrictions(), ("restriction", "restrictions"), "Nothing is restricted")),
+        Do::DelegateList => {
+            let none = "Only those who manage permissions hand them out";
+            return Ok(list(p.describe_delegations(), ("delegation", "delegations"), none));
+        }
         Do::History => {
-            let count = match values.first() {
+            let latest = match values.first() {
                 Some(Some(Value::Api(ArgValue::Integer(n)))) => *n as usize,
                 _ => 10,
             };
-            return Ok(or_none(p.history(count), "Nothing has changed yet"));
+            return Ok(list(p.history(latest), ("change", "changes"), "Nothing has changed yet"));
         }
         Do::Why => {
             let place = match options(2).0 {

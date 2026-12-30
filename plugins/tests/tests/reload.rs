@@ -206,7 +206,7 @@ fn instances_come_and_go() {
     let alice = server.join("Alice");
     let arena = "services/games/instances/arena/instance.toml";
     folder.instance("games", "arena");
-    assert!(server.console("network reload --preview").contains(&"New Instance games/arena".to_string()));
+    assert!(server.console("network reload --preview").contains(&"  New Instance games/arena".to_string()));
     assert!(!folder.read(arena).contains("storage_id"), "a preview touches no file");
     alice.command("instance games");
     server.settle();
@@ -429,7 +429,7 @@ fn plugins_belong_to_it() {
     assert_eq!(lines(), ["one"]);
     folder.edit(file, "\"one\"", "\"two\"");
     let said = reload(&server);
-    assert_eq!(said, "The plugin scoreboard of Service survival has other settings\nAll plugins start anew");
+    assert_eq!(said, "  The plugin scoreboard of Service survival has other settings\n  All plugins start anew");
     assert_eq!(lines(), ["two"]);
     // Something else does not make plugins start anew.
     server.trace();

@@ -5,6 +5,7 @@ use super::serve::InWorld;
 use super::{Letter, Plugin, Set, Trace, gone};
 use crate::commands::typed::Spec;
 use crate::layout::Layout;
+use crate::messages::{Detail, Message, Name, Quiet, Warn, count, joined, say};
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_plugin_api::{
     ArgValue, Call, Caller, Error, ErrorCode, Event, EventKind, EventReply, Phase, Player, Registration, Setup, Suggestion,
@@ -576,20 +577,22 @@ impl TenantRuntime {
     }
 
     /// Lines about the plugins here, for `/plugins`.
-    pub(crate) fn describe_plugins(&self, g: &TenantInner) -> Vec<String> {
+    pub(crate) fn describe_plugins(&self, g: &TenantInner) -> Vec<Message> {
         let Some(c) = g.plugins.as_ref().filter(|c| !c.installed.is_empty()) else {
             return vec!["No plugins reach this Instance".into()];
         };
         let line = |p: &Installed| {
             let state = match (&p.copy, p.off) {
-                (_, true) => "off, see the log".into(),
-                (Some(copy), _) => format!("{} KiB", copy.memory() >> 10),
-                _ => "busy".into(),
+                (_, true) => say!("{}", Warn("off, see the log")),
+                (Some(copy), _) => say!("{}", Quiet(format!("{} KiB", copy.memory() >> 10))),
+                _ => say!("{}", Quiet("busy")),
             };
-            let scope = format!("{:?}", p.plugin.config.scope);
-            format!("{} {} ({scope}, {state})", p.plugin.config.name, p.registration.version)
+            let (name, version) = (Name(&p.plugin.config.name), Detail(&p.registration.version));
+            let scope = Quiet(format!("({:?}, ", p.plugin.config.scope));
+            say!("{} {} {}{}{}", name, version, scope, state, Quiet(")")).row()
         };
-        c.installed.iter().map(line).collect()
+        let head = count(c.installed.len(), "plugin", "plugins");
+        [head].into_iter().chain(c.installed.iter().map(line)).collect()
     }
 }
 
@@ -618,17 +621,17 @@ impl Layout {
     }
 
     /// Load everything anew. If anything is wrong, the plugins that run stay.
-    pub fn reload_plugins(&self) -> Result<String, String> {
+    pub fn reload_plugins(&self) -> Result<Message, Message> {
         let _one = self.plugins.loading.lock();
         let found = self.source.as_ref().ok_or("There is no configuration to load plugins from")?()?;
         let map = self.map();
         if found.network != self.network || super::Map::of(Arc::new(found.structure)).places != map.places {
-            return Err("There are other Services or Instances in the files now. Use `network reload`, which loads the plugins as well".into());
+            return Err(say!("There are other Services or Instances in the files now. Use `/network reload`, which loads the plugins as well"));
         }
         let set = self.plugins.prepare(found.plugins)?;
         self.permissions.declare(self.check_plugins(&set, &map)?);
         let names: Vec<&str> = set.plugins.iter().map(|p| p.config.name.as_str()).collect();
-        let said = if names.is_empty() { "No plugins are configured".into() } else { format!("Loaded {}", names.join(", ")) };
+        let said = if names.is_empty() { "No plugins are configured".into() } else { say!("Loaded {}", joined(names.into_iter().map(Name), ", ")) };
         self.plugins.put(set);
         tracing::info!("{said}");
         Ok(said)

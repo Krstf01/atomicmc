@@ -81,10 +81,10 @@ A rule with `*` counts as much as one with the full name. So with `--network` ru
 ```text
 /perm why Alice minecraft.command.gamemode --instance survival/main
 
-Alice is denied minecraft.command.gamemode in survival/main
-Decided by: deny minecraft.command.gamemode, set on Alice for Instance survival/main
-It takes precedence over:
-- allow minecraft.command.gamemode, from the rank moderator for Service survival, granted for Service survival
+perm › why › Alice is denied minecraft.command.gamemode in survival/main
+  Decided by: deny minecraft.command.gamemode, set on Alice for Instance survival/main
+  It takes precedence over:
+  - allow minecraft.command.gamemode, from the rank moderator for Service survival, granted for Service survival
 ```
 
 ## Restrictions
