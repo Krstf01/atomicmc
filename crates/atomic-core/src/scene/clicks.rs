@@ -11,7 +11,7 @@ use crate::transfers::TransferRequest;
 use crate::vanilla::args::Source;
 use crate::vanilla::server_state::now_ms;
 use crate::worlds::places::SpawnPlace;
-use atomic_plugin_api::{Call, Click, Event, EventKind, HologramClick, NpcClick, Phase, Text};
+use atomic_plugin_api::{Call, Click, Event, EventKind, HologramClick, NpcClick, Phase, TeleportCause, Text};
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::{InteractPacket, encode_sound, encode_system_chat_text};
 use atomic_protocol::types::build_packet;
@@ -293,7 +293,9 @@ impl TenantRuntime {
                 let world = world.filter(|name| World::valid_name(name)).map(World::named);
                 if world.is_none_or(|w| g.worlds.has(w)) {
                     let dim = world.map_or(l.dim, |w| g.entry(w));
-                    self.send_to(g, eid, SpawnPlace { dim, at });
+                    if self.may_teleport(g, eid, dim, at, TeleportCause::Action) {
+                        self.send_to(g, eid, SpawnPlace { dim, at });
+                    }
                 }
             }
             "connect" => {

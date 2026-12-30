@@ -10,7 +10,7 @@ use crate::plugins::{Return, refused};
 use crate::tenant::{TenantInner, TenantRuntime};
 use crate::worlds::config::Spot;
 use crate::worlds::places::SpawnPlace;
-use atomic_plugin_api::{Arrived, Moved, Player, PlayerId, Route, TransferError};
+use atomic_plugin_api::{Arrived, Moved, Player, PlayerId, Route, TeleportCause, TransferError};
 use atomic_storage::AtomicStore;
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -73,6 +73,9 @@ impl TenantRuntime {
     /// Bring somebody who is here already to a place here.
     pub(crate) fn bring_to(&self, g: &mut TenantInner, eid: i32, at: &Arrival) -> Result<Moved, TransferError> {
         let place = g.arrival_at(at)?;
+        if !self.may_teleport(g, eid, place.dim, place.at, TeleportCause::Plugin) {
+            return Err(TransferError::Denied);
+        }
         self.send_to(g, eid, place);
         Ok(Moved { to: self.address().unwrap_or_default() })
     }

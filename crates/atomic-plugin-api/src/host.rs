@@ -289,6 +289,8 @@ pub enum TransferError {
     PlayerLeft,
     /// The one to teleport to is not on the Network any more. Since 1.5.
     TargetLeft,
+    /// A plugin did not allow the [teleport](crate::PlayerTeleport), as the player is there already. Since 1.7.
+    Denied,
     /// The destination could not be loaded, or this server has no Network.
     Unavailable,
 }
@@ -306,6 +308,7 @@ impl std::fmt::Display for TransferError {
             Self::Busy => "You are already on your way",
             Self::PlayerLeft => "The player left",
             Self::TargetLeft => "The player you want to go to has left",
+            Self::Denied => "A plugin does not allow this teleport",
             Self::Unavailable => "The destination is not available right now",
         })
     }
