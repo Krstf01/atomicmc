@@ -1,6 +1,6 @@
 //! `network reload`: what `docs/reload.md` promises.
 
-use atomic_test::{Plugin, Server, TestServer};
+use atomic_test::{Click, Player, Plugin, Server, TestServer};
 use std::cell::RefCell;
 use std::fs;
 use std::io::ErrorKind;
@@ -435,5 +435,382 @@ fn plugins_belong_to_it() {
     server.trace();
     folder.edit(MAIN, "view_distance = 2", "view_distance = 3");
     reload(&server);
-    assert!(!server.trace().iter().any(|t| t.what == "setup" && t.thread.contains("tick")));
+    assert_eq!(stopped(&server), [""; 0]);
+}
+
+fn said(p: &Player, line: &str) -> String {
+    p.messages();
+    p.command(line);
+    p.messages().into_iter().map(|m| m.text).collect::<Vec<_>>().join("\n")
+}
+
+/// Copies that were told to stop since the last look.
+fn stopped(server: &Server) -> Vec<String> {
+    server.trace().into_iter().filter(|t| t.what == "stop").map(|t| t.plugin).collect()
+}
+
+/// The probe between two others, all in the folder of the Network.
+fn three_plugins() -> Folder {
+    let folder = Folder::network();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let _ = Plugin::build(repository.join("plugins/tests/probe"));
+    fs::create_dir_all(folder.0.join("plugins")).unwrap();
+    for name in ["economy", "scoreboard"] {
+        fs::copy(plugin(name), folder.0.join(format!("plugins/{name}.wasm"))).unwrap();
+    }
+    let probe = repository.join("plugins/target/wasm32-unknown-unknown/release/probe.wasm");
+    fs::copy(probe, folder.0.join("plugins/probe.wasm")).unwrap();
+    let table = "\n[plugin.scoreboard.config.layouts.lobby]\ntitle = \"S\"\nlines = [\"one\"]\n";
+    let text = folder.read("network.toml");
+    folder.write("network.toml", &format!("{text}plugins = [\"economy\", \"probe\", \"scoreboard\"]\n{table}"));
+    folder
+}
+
+#[test]
+fn one_plugin_goes_and_comes_while_the_others_go_on() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    assert!(said(&alice, "probe remember").contains("seen 1"));
+    server.tick(25);
+    server.settle();
+    assert!(alice.state().sidebar.is_some());
+    server.trace();
+
+    // One before the probe goes: the probe moves up in the list and keeps its memory and what it waits for.
+    alice.messages();
+    alice.command("probe job 300");
+    alice.command("probe wait 10");
+    alice.command("probe menu");
+    assert_eq!(server.console("plugins unload economy --network"), ["Unloaded economy from the Network"]);
+    server.tick(2);
+    let state = alice.state();
+    assert!(!state.commands.contains(&"balance".into()) && state.commands.contains(&"probe".into()));
+    assert!(state.menu.is_some() && state.sidebar.is_some(), "those of others stay");
+    server.tick(12);
+    server.settle();
+    let heard: Vec<String> = alice.messages().into_iter().map(|m| m.text).collect();
+    // It goes on before the game itself does, so it counts one tick less.
+    assert!(heard.iter().any(|m| m == "waited 9") && heard.iter().any(|m| m.starts_with("job ok")), "{heard:?}");
+    assert!(said(&alice, "probe remember").contains("seen 2"));
+    assert_eq!(stopped(&server), ["economy"]);
+    assert!(server.console("plugins").contains(&"economy is switched off for the Network".to_string()));
+
+    // And comes back, in front of the others as the configuration has it.
+    assert_eq!(server.console("plugins load economy --network"), ["Loaded economy for the Network"]);
+    server.tick(2);
+    assert_eq!(stopped(&server), [""; 0]);
+    assert!(server.console("plugins")[0].starts_with("economy"));
+    assert!(alice.state().commands.contains(&"balance".into()));
+    assert!(said(&alice, "balance").contains("100"));
+    assert!(said(&alice, "probe remember").contains("seen 3"));
+
+    // What it showed goes with it, and only that.
+    alice.command("probe menu");
+    server.console("plugins unload scoreboard --network");
+    server.tick(2);
+    assert!(alice.state().sidebar.is_none() && alice.state().menu.is_some());
+    server.console("plugins unload probe --network");
+    server.tick(2);
+    assert!(alice.state().menu.is_none() && !alice.state().commands.contains(&"probe".into()));
+    // It stays that way after a reload of all and a restart, and the files are not needed.
+    fs::remove_file(folder.0.join("plugins/scoreboard.wasm")).unwrap();
+    assert_eq!(server.console("plugins reload"), ["Loaded economy"]);
+    assert_eq!(server.console("network reload"), ["Nothing has changed in the files"]);
+    drop(alice);
+    server.restart();
+    assert_eq!(server.console("plugins").len(), 3);
+    let text = folder.read("network.toml");
+    assert!(text.contains("plugins = [\"economy\", \"probe\", \"scoreboard\"]\nplugins_off = [\"scoreboard\", \"probe\"]"), "{text}");
+}
+
+#[test]
+fn one_plugin_is_reloaded_with_its_settings() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    bob.command("instance survival");
+    server.settle();
+    for p in [&alice, &bob] {
+        assert!(said(p, "probe remember").contains("seen 1"));
+    }
+    server.trace();
+    folder.edit("network.toml", "\"one\"", "\"two\"");
+    assert_eq!(server.console("plugins reload scoreboard"), ["Reloaded scoreboard for the Network"]);
+    server.tick(25);
+    server.settle();
+    assert_eq!(alice.state().sidebar.unwrap().lines, ["two"]);
+    assert_eq!(stopped(&server), ["scoreboard"; 2], "once in each Instance");
+    for p in [&alice, &bob] {
+        assert!(said(p, "probe remember").contains("seen 2"));
+    }
+
+    // What an old copy began is not for the new one.
+    alice.messages();
+    alice.command("probe job 200");
+    server.console("plugins reload probe");
+    server.tick(2);
+    std::thread::sleep(Duration::from_millis(400));
+    server.settle();
+    server.tick(3);
+    assert!(!alice.heard("job ok"));
+    assert!(said(&alice, "probe remember").contains("seen 1"));
+
+    // A mistake changes nothing.
+    folder.write("network.toml", &format!("{}\n[plugin.probe.config]\nbrokn = 1\n", folder.read("network.toml")));
+    let lines = server.console("plugins reload probe");
+    assert!(lines[0].starts_with("Nothing changed") && lines[0].contains("brokn"), "{lines:?}");
+    assert!(said(&alice, "probe remember").contains("seen 2"));
+}
+
+/// A command of a player that answers later.
+fn change(server: &Server, p: &Player, line: &str, says: &str) {
+    p.messages();
+    p.command(line);
+    let heard = RefCell::new(Vec::new());
+    server.wait_until(&format!("{line}: {says}"), || {
+        heard.borrow_mut().extend(p.messages().into_iter().map(|m| m.text));
+        let heard = heard.borrow();
+        assert!(heard.len() < 3, "{line}: {heard:?}");
+        heard.iter().any(|m| m.contains(says))
+    });
+    server.tick(2);
+}
+
+#[test]
+fn plugins_are_changed_where_somebody_is() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    bob.command("instance survival");
+    server.settle();
+    server.console("op Alice");
+    server.tick(2);
+    for p in [&alice, &bob] {
+        assert!(said(p, "probe remember").contains("seen 1"));
+    }
+    let before = [folder.read("network.toml"), folder.read(MAIN)];
+    assert_eq!(alice.suggest("plugins unload "), ["economy", "probe", "scoreboard"]);
+    assert_eq!(alice.suggest("plugins load "), [""; 0]);
+
+    // Only here, although it is installed for the Network.
+    change(&server, &alice, "plugins unload probe", "Unloaded probe from Instance lobby/main");
+    assert_eq!(alice.suggest("plugins load "), ["probe"]);
+    assert_eq!(alice.suggest("plugins reload "), ["economy", "scoreboard"]);
+    assert!(said(&alice, "plugins").contains("probe (switched off)"));
+    assert!(!alice.state().commands.contains(&"probe".into()));
+    assert!(said(&bob, "probe remember").contains("seen 2"), "it goes on elsewhere");
+    // It still sees the Instance it does not run in.
+    assert!(said(&bob, "probe reach").contains("lobby/main:1"));
+    assert!(folder.read("services/lobby/instances/main/instance.toml").contains("plugins_off = [\"probe\"]"));
+    assert_eq!([folder.read("network.toml"), folder.read(MAIN)], before);
+    change(&server, &alice, "plugins unload probe", "Nothing changed. probe does not run in Instance lobby/main");
+    change(&server, &alice, "plugins reload probe", "probe does not run in Instance lobby/main");
+    change(&server, &alice, "plugins load economy", "economy is loaded already");
+    change(&server, &alice, "plugins load nope", "there is no");
+    alice.command("plugins reload --network");
+    alice.expect("The name of the plugin comes first");
+
+    // A wider place counts more, and switching it on there does so everywhere in it.
+    change(&server, &alice, "plugins unload probe --instance survival/main", "Unloaded probe from Instance survival/main");
+    change(&server, &alice, "plugins load probe --service survival", "Loaded probe for Service survival");
+    assert!(said(&bob, "probe remember").contains("seen 1"));
+    change(&server, &alice, "plugins unload probe --network", "Unloaded probe from the Network");
+    change(&server, &alice, "plugins load probe", "probe is switched off for the Network. `plugins load probe --network`");
+    assert_eq!(server.console("network reload"), ["Nothing has changed in the files"]);
+    change(&server, &alice, "plugins load probe --network", "Loaded probe for the Network");
+    assert!(said(&alice, "probe remember").contains("seen 1") && said(&bob, "probe remember").contains("seen 1"));
+    assert_eq!([folder.read("network.toml"), folder.read(MAIN)], before, "all is as it was");
+
+    // Something that is in no list is added to that of the place.
+    fs::rename(folder.0.join("plugins/economy.wasm"), folder.0.join("plugins/money.wasm")).unwrap();
+    assert!(server.console("plugins load money")[0].contains("--instance"), "the console has to say where");
+    change(&server, &alice, "plugins unload economy --network", "Unloaded economy");
+    assert_eq!(alice.suggest("plugins load "), ["money"]);
+    change(&server, &alice, "plugins load money", "Loaded money for Instance lobby/main");
+    assert!(alice.state().commands.contains(&"balance".into()) && !bob.state().commands.contains(&"balance".into()));
+    assert!(folder.read("services/lobby/instances/main/instance.toml").contains("plugins = [\"money\"]"));
+    change(&server, &alice, "plugins load money --network", "money is installed for Instance lobby/main, so it cannot be for the Network");
+    change(&server, &alice, "plugins reload", "Loaded probe, scoreboard, money");
+}
+
+#[test]
+fn plugins_are_only_changed_where_one_may() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    bob.command("plugins unload probe");
+    bob.expect("command.unknown.command");
+    server.console("perm user allow Alice atomicmc.plugins.manage --instance lobby/main");
+    server.tick(2);
+    let needs = "You need the permission atomicmc.plugins.manage for";
+    change(&server, &alice, "plugins unload probe --network", &format!("{needs} the Network"));
+    change(&server, &alice, "plugins unload probe --instance survival/main", &format!("{needs} Instance survival/main"));
+    change(&server, &alice, "plugins reload probe", &format!("{needs} the Network"));
+    change(&server, &alice, "plugins reload", "you need the permission atomicmc.plugins.manage for the Network");
+    change(&server, &alice, "plugins unload probe", "Unloaded probe from Instance lobby/main");
+    change(&server, &alice, "plugins load probe", "Loaded probe for Instance lobby/main");
+    // Everywhere but in one Instance is not the whole Network.
+    server.console("perm user allow Bob atomicmc.plugins.manage --network");
+    server.console("perm user deny Bob atomicmc.plugins.manage --instance survival/main");
+    server.tick(2);
+    change(&server, &bob, "plugins unload probe --network", &format!("{needs} the Network"));
+    change(&server, &bob, "plugins unload probe --service survival", &format!("{needs} Service survival"));
+    change(&server, &bob, "plugins reload scoreboard", &format!("{needs} the Network"));
+    change(&server, &bob, "plugins unload probe --service lobby", "Unloaded probe from Service lobby");
+}
+
+#[test]
+fn loading_does_not_reach_beyond_its_place() {
+    let folder = three_plugins();
+    let text = folder.read("network.toml");
+    folder.write("network.toml", &text.replace("\"economy\", ", ""));
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    alice.command("instance survival");
+    server.settle();
+    server.console("perm user allow Alice atomicmc.plugins.manage --instance survival/main");
+    server.tick(2);
+    // The owner has installed it for the Network, and did not reload yet.
+    folder.write("network.toml", &text);
+    change(&server, &alice, "plugins load economy", "Nothing changed. The files have other changes: economy is installed for the Network");
+    assert!(!bob.state().commands.contains(&"balance".into()));
+
+    // The same with a place where it is not switched off any more.
+    let lobby = "services/lobby/instances/main/instance.toml";
+    for place in ["survival/main", "lobby/main"] {
+        server.console(&format!("plugins unload probe --instance {place}"));
+    }
+    server.tick(2);
+    let off = folder.read(lobby);
+    folder.write(lobby, &off.replace("plugins_off = [\"probe\"]\n", ""));
+    change(&server, &alice, "plugins load probe", "Nothing changed. The files have other changes");
+    assert!(!bob.state().commands.contains(&"probe".into()));
+    // While it runs somewhere else, too.
+    folder.write(lobby, &off);
+    change(&server, &alice, "plugins load probe", "Loaded probe for Instance survival/main");
+    folder.write(lobby, &off.replace("plugins_off = [\"probe\"]\n", ""));
+    change(&server, &alice, "plugins unload probe", "Unloaded probe from Instance survival/main");
+    assert!(!bob.state().commands.contains(&"probe".into()));
+    assert_eq!(server.console("plugins load economy --network"), ["Loaded economy for the Network"]);
+}
+
+#[test]
+fn a_new_file_is_read_and_the_places_are_named() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    for place in ["survival/main", "lobby/main"] {
+        server.console(&format!("plugins unload probe --instance {place}"));
+    }
+    server.tick(2);
+    fs::copy(folder.0.join("plugins/economy.wasm"), folder.0.join("plugins/probe.wasm")).unwrap();
+    server.console("plugins unload economy --network");
+    assert_eq!(server.console("plugins load probe --instance lobby/main"), ["Loaded probe for Instance lobby/main"]);
+    server.tick(2);
+    let commands = alice.state().commands;
+    assert!(commands.contains(&"balance".into()) && !commands.contains(&"probe".into()), "the new file runs");
+    server.console("plugins unload probe --network");
+
+    // Installed in one Instance only, it does not run in the whole Network.
+    // Out of both lists there.
+    folder.edit("network.toml", "\"economy\", ", "");
+    let text = folder.read(MAIN);
+    folder.write(MAIN, &format!("plugins = [\"economy\"]\n{text}"));
+    server.console("plugins reload");
+    server.console("plugins unload economy --network");
+    assert_eq!(server.console("plugins load economy --network"), ["Loaded economy for Instance survival/main"]);
+}
+
+#[test]
+fn files_are_put_back_if_one_cannot_be_written() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let files = ["services/lobby/instances/main/instance.toml", MAIN];
+    for place in ["survival/main", "lobby/main"] {
+        server.console(&format!("plugins unload probe --instance {place}"));
+    }
+    let before = files.map(|f| folder.read(f));
+    // A folder in the place of the file that is written first makes the second one fail.
+    let blocked = folder.0.join(format!("{MAIN}.tmp"));
+    fs::create_dir_all(&blocked).unwrap();
+    let said = server.console("plugins load probe --network");
+    assert!(said[0].starts_with("Nothing changed") && said[0].contains("instance.toml"), "{said:?}");
+    assert_eq!(files.map(|f| folder.read(f)), before);
+    fs::remove_dir_all(blocked).unwrap();
+    assert_eq!(server.console("plugins load probe --network"), ["Loaded probe for the Network"]);
+}
+
+#[test]
+fn figures_stay_with_their_plugin() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    let does = |line: &str| {
+        let said = said(&alice, line);
+        assert!(said.contains("ok"), "{line}: {said}");
+        server.tick(6);
+    };
+    alice.command("probe figures");
+    server.tick(6);
+    let before = alice.figure("Board");
+
+    // The probe moves up in the list, to where the economy was, and the scoreboard to where the probe was.
+    server.console("plugins unload economy --network");
+    server.tick(2);
+    does("probe change Still mine");
+    let after = alice.figure("Still mine");
+    assert_eq!((after.entity, after.spawned), (before.entity, 1));
+    alice.click_figure(&alice.figure("Moo"), Click::Right);
+    alice.expect("cow Right 1");
+    server.console("plugins unload scoreboard --network");
+    server.tick(6);
+    assert_eq!(alice.figures().len(), 2, "those of others stay");
+
+    // And back again.
+    server.console("plugins load economy --network");
+    server.console("plugins load scoreboard --network");
+    server.tick(2);
+    does("probe change Mine again");
+    assert_eq!(alice.figure("Mine again").entity, before.entity);
+    server.console("plugins unload economy --network");
+    server.console("plugins unload probe --network");
+    server.tick(6);
+    assert_eq!(alice.figures().len(), 0);
+}
+
+#[test]
+fn a_plugin_can_be_loaded_after_it_was_taken_out_of_the_list() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    server.console("rank grant Alice admin");
+    alice.command("instance survival");
+    server.settle();
+    change(&server, &alice, "plugins unload probe", "Unloaded probe from Instance survival/main");
+    folder.edit("network.toml", "\"probe\", ", "");
+    // Both lists of the same file change.
+    change(&server, &alice, "plugins load probe", "Loaded probe for Instance survival/main");
+    let file = folder.read(MAIN);
+    assert!(file.contains("plugins = [\"probe\"]") && !file.contains("plugins_off"), "{file}");
+    // It runs there once, though the one of the Network goes on elsewhere until a reload.
+    server.trace();
+    assert!(said(&alice, "probe remember").contains("seen 1"));
+    let plugins = server.console("plugins");
+    assert_eq!(plugins.iter().filter(|l| l.starts_with("probe")).count(), 2, "{plugins:?}");
+    assert!(bob.state().commands.contains(&"probe".into()));
+    server.console("plugins unload probe --instance survival/main");
+    server.tick(2);
+    assert!(!alice.state().commands.contains(&"probe".into()), "there was only one");
+    assert_eq!(stopped(&server), ["probe"]);
+
+    // The locks are free: a reload works, and commands are saved.
+    server.console("plugins load probe --instance survival/main");
+    server.console("plugins reload");
+    server.tick(2);
+    assert!(!bob.state().commands.contains(&"probe".into()) && alice.state().commands.contains(&"probe".into()));
+    alice.command("difficulty hard");
+    server.settle();
+    folder.wait_for(MAIN);
+    assert!(folder.read(MAIN).contains("difficulty = \"hard\""));
 }

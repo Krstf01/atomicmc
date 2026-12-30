@@ -341,6 +341,16 @@ impl Scene {
         self.own.get_mut(&id).filter(|o| o.plugin == plugin).ok_or_else(|| gone("It is not there any more"))
     }
 
+    /// Plugins have other places in the list now: `moves` has the new one of each, or `None` if it is gone. What those
+    /// showed is gone already.
+    pub(crate) fn follow(&mut self, moves: &[Option<usize>]) {
+        for own in self.own.values_mut() {
+            if let Some(new) = moves.get(own.plugin).copied().flatten() {
+                own.plugin = new;
+            }
+        }
+    }
+
     pub(super) fn drop_own(&mut self, id: u64) -> Option<Own> {
         let own = self.own.remove(&id)?;
         if let Some(until) = own.until {

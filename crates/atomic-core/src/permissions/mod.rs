@@ -24,7 +24,7 @@ use uuid::Uuid;
 pub const MANAGE: &str = "atomicmc.permissions.manage";
 /// `/instance` and `/server`
 pub const SWITCH: &str = "atomicmc.instance.use";
-/// `/plugins` and `/plugins reload`
+/// `/plugins` with `load`, `unload` and `reload`
 pub const PLUGINS: &str = "atomicmc.plugins.manage";
 /// `/network reload`
 pub const NETWORK: &str = "atomicmc.network.manage";

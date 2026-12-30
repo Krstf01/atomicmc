@@ -3,7 +3,7 @@
 use crate::hypervisor::Hypervisor;
 use crate::panel::TenantSettings;
 use crate::permissions::{Permissions, Place, of_destination};
-use crate::plugins::{PluginConfig, PluginHost};
+use crate::plugins::{AllLists, PluginConfig, PluginHost};
 use crate::looks::Format;
 use crate::worlds::config::WorldConfig;
 use crate::worlds::places::SpawnPlace;
@@ -123,6 +123,8 @@ pub struct Configured {
     pub network: bool,
     pub structure: Structure,
     pub plugins: Vec<PluginConfig>,
+    /// What the files say about plugins, word for word.
+    pub lists: AllLists,
     /// What only counts when the server starts, and is not what it started with.
     pub restart: Vec<String>,
     /// Makes the files ready for this, such as the folders of a new Instance. Nothing is touched before.
@@ -131,8 +133,11 @@ pub struct Configured {
     pub carry_over: Box<dyn FnOnce(&Permissions, bool) -> Result<Vec<String>, String>>,
 }
 
-/// Reads the configuration again and changes nothing.
-pub type Source = Box<dyn Fn() -> Result<Configured, String> + Send + Sync>;
+/// Files as they would be after a change, to try it out before anything is written.
+pub type Edited = BTreeMap<PathBuf, String>;
+
+/// Reads the configuration again and changes nothing. Edited files are taken instead of those on the disk.
+pub type Source = Box<dyn Fn(&Edited) -> Result<Configured, String> + Send + Sync>;
 
 pub struct Layout {
     pub network: bool,
