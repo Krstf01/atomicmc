@@ -547,7 +547,7 @@ impl TenantRuntime {
             n.common_mut().plugin = Some(plugin.into());
             n
         });
-        self.keep(g, world, name, new).map_err(|why| Error::new(ErrorCode::Failed, why))?;
+        self.keep(g, world, name, new, true).map_err(|why| Error::new(ErrorCode::Failed, why))?;
         ok(())
     }
 

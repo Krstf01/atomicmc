@@ -2,6 +2,7 @@
 
 use super::engine::Desk;
 use super::{Letter, Map, Plugin, Return, Sidebar, gone, values};
+use crate::disk::waiting;
 use crate::messages::Message;
 use crate::permissions::Place;
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
@@ -575,14 +576,15 @@ impl InWorld<'_> {
             }
             Request::RunCommand { line } => self.run_command(&line),
             Request::Worlds => ok(self.g.world_list().map(|w| values::world_info(self.g, w)).collect::<Vec<_>>()),
-            Request::MakeWorld { world, from } => self.make_world(world, from),
+            // These wait until what was there is saved and out of the way.
+            Request::MakeWorld { world, from } => waiting(|| self.make_world(world, from)),
             Request::ResetWorld { world } => {
                 let (home, own) = self.open_world(world)?;
-                self.rt.reset_world(self.g, &home, own).map_err(|why| failed(why.plain())).and_then(|_| ok(()))
+                waiting(|| self.rt.reset_world(self.g, &home, own)).map_err(|why| failed(why.plain())).and_then(|_| ok(()))
             }
             Request::DeleteWorld { world } => {
                 let (home, own) = self.open_world(world)?;
-                self.rt.delete_world(self.g, &home, own).map_err(|why| failed(why.plain())).and_then(|_| ok(()))
+                waiting(|| self.rt.delete_world(self.g, &home, own)).map_err(|why| failed(why.plain())).and_then(|_| ok(()))
             }
             Request::Wait { ticks } => {
                 let plugin = self.plugin;

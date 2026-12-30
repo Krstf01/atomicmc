@@ -290,6 +290,7 @@ impl TenantRuntime {
         let (folder, busy) = self.check_new(home, name)?;
         let source = home.instance().more_worlds.join(from.name());
         let begun = vec![say!("Copying {} to {} …", Name(from.name()), Name(name))];
+        self.finish_scenes();
         let scenes = self.scene_folder(from).into_iter().flat_map(|f| [crate::scene::config::NPCS, crate::scene::config::HOLOGRAMS].map(|n| (n, std::fs::read(f.join(n)).ok())));
         let scenes: Vec<_> = scenes.collect();
         let tell = (tell, g.features().world_generation);
@@ -363,6 +364,7 @@ impl TenantRuntime {
         }
         self.queue_save(g);
         self.saver.0.settle(self.tenant_hash);
+        self.finish_scenes();
         self.drop_world(g, world);
     }
 

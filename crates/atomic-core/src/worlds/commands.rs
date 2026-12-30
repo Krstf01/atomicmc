@@ -445,7 +445,7 @@ impl TenantRuntime {
             None => WorldConfig::read(&path)?,
         };
         f(&mut config)?;
-        config.store(&path)?;
+        crate::disk::waiting(|| config.store(&path))?;
         self.know_world(world, Some(config.clone()));
         self.apply_config(g, world, config);
         Ok(())
