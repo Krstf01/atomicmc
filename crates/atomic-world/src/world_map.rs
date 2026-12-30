@@ -263,6 +263,7 @@ pub fn connected(kind: DimensionKind, get: &dyn Fn(BlockPos) -> u16, pos: BlockP
 /// with the chunk itself in the middle.
 pub fn finish(kind: DimensionKind, chunk: &RawChunk, near: &[&[Arc<ChunkSection>]; 9]) -> Vec<u8> {
     pack(&BaseChunk {
+        spawning: Arc::default(),
         heights: Box::new(Heightmaps::compute(&chunk.sections, kind.min_y())),
         light: Arc::new(ChunkLight::compute(kind, near, &[])),
         ticking: crate::source::ticking_sections(&chunk.sections),
