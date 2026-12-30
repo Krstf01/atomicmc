@@ -1691,11 +1691,21 @@ impl TenantRuntime {
         for (pos, st) in ev.shrieked {
             self.shriek_over(guard, dim, pos, st);
         }
+        if !ev.asks.is_empty() {
+            self.answer_asks(guard, dim, ev.asks);
+        }
     }
 
     /// Copy game rules, weather and time of day into the per-dimension block engine state.
     fn refresh_level_env_locked(&self, guard: &mut TenantInner) {
         use crate::vanilla::gamerules::rule;
+        use atomic_plugin_api::EventKind;
+        let asked = |kind| crate::plugins::listens(guard, kind, atomic_plugin_api::Phase::Before);
+        let asks = atomic_world::asks::Asks {
+            pistons: asked(EventKind::PistonMove),
+            liquids: asked(EventKind::LiquidFlow),
+            fire: asked(EventKind::BlockFire),
+        };
         for world in guard.world_list() {
             let dim = world.dimension(DimensionKind::Overworld);
             let (darken, celestial) = sky_darken_and_angle(guard, dim);
@@ -1714,6 +1724,7 @@ impl TenantRuntime {
                 sky_darken: darken.clamp(0, 15) as u8,
                 natural_night: (12_600..=23_400).contains(&day),
                 turtle_egg_window: celestial > 0.65 && celestial < 0.69,
+                asks,
             };
             for dim in world.dimensions() {
                 if let Some(w) = guard.worlds.existing_mut(dim).filter(|w| w.env != env) {

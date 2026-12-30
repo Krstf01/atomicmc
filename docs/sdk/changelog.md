@@ -4,7 +4,8 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 
 | Version | ABI | Servers | Reference at that version | Schema |
 | --- | --- | --- | --- | --- |
-| 1.5 | 1 | after 1.21.8-205 | [reference](reference.md) | [1.5.json](schema/1.5.json) |
+| 1.6 | 1 | after 1.21.8-242 | [reference](reference.md) | [1.6.json](schema/1.6.json) |
+| 1.5 | 1 | after 1.21.8-205 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-242/docs/sdk/reference.md) | [1.5.json](schema/1.5.json) |
 | 1.4 | 1 | after 1.21.8-195 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-205/docs/sdk/reference.md) | [1.4.json](schema/1.4.json) |
 | 1.3 | 1 | after 1.21.8-164 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-195/docs/sdk/reference.md) | [1.3.json](schema/1.3.json) |
 | 1.2 | 1 | after 1.21.8-107 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-164/docs/sdk/reference.md) | [1.2.json](schema/1.2.json) |
@@ -12,6 +13,15 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 | 1.0 | 1 | since the first release with plugins | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-104/docs/sdk/reference.md) | [1.0.json](schema/1.0.json) |
 
 When a new version comes out, its row links to the reference at the tag of the last release that had it, so that the documentation of every version stays available.
+
+## 1.6
+
+Plugins can stop players at a border, and keep pistons, liquids and fire out of a place. Plugins built with an older version work as before.
+
+- **New:** the event `PlayerMove`, before and after a player gets into another block.
+- **New:** the events `PistonMove`, `LiquidFlow` and `BlockFire`, before they happen, and `FireCause`.
+
+The prelude has more names now. If your plugin has a type of its own with one of them, yours is still the one that counts.
 
 ## 1.5
 

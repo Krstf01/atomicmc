@@ -415,7 +415,7 @@ fn lava_random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos) {
             if blocks::is_air(st) {
                 if Dir::ALL.iter().any(|&d| state_bits::ignited_by_lava(w.get_block(rel(p, d)))) {
                     let f = behavior::fire_state(w, p);
-                    set_block(w, cx, p, f, UPDATE_ALL, UPDATE_LIMIT);
+                    behavior::ignite(w, cx, pos, p, f, true);
                     return;
                 }
             } else if state_bits::blocks_motion(st) {
@@ -428,7 +428,7 @@ fn lava_random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos) {
             let up = rel(p, Dir::Up);
             if is_air_at(w, up) && state_bits::ignited_by_lava(w.get_block(p)) {
                 let f = behavior::fire_state(w, p);
-                set_block(w, cx, up, f, UPDATE_ALL, UPDATE_LIMIT);
+                behavior::ignite(w, cx, pos, up, f, true);
             }
         }
     }

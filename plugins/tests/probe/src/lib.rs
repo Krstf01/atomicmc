@@ -18,6 +18,8 @@ struct Config {
     crash_on: Option<String>,
     /// Show an NPC in the setup, with this scale.
     greeter: Option<f64>,
+    /// Hear of movement, pistons, liquids and fire, and let none of them get to this x or further.
+    border: Option<i32>,
 }
 
 pub const ECHO: Export<String, String> = Export::new("probe", "echo");
@@ -235,6 +237,36 @@ fn setup(app: &mut App) -> Result<()> {
                 e.deny_silently();
             } else {
                 e.amount *= factor;
+            }
+        });
+    }
+
+    if let Some(border) = config.border {
+        hear::<PlayerMove>(app, &log);
+        app.before::<PlayerMove>(move |e| {
+            if e.to.x >= border {
+                e.deny("No way through");
+            }
+        });
+        let said = log.clone();
+        app.before::<PistonMove>(move |e| {
+            said.borrow_mut().push(format!("{:?}", **e));
+            if e.blocks.iter().chain(&e.to).chain(&e.breaks).any(|p| p.x >= border) {
+                e.deny_silently();
+            }
+        });
+        let said = log.clone();
+        app.before::<LiquidFlow>(move |e| {
+            said.borrow_mut().push(format!("{:?}", **e));
+            if e.to.x >= border {
+                e.deny_silently();
+            }
+        });
+        let said = log.clone();
+        app.before::<BlockFire>(move |e| {
+            said.borrow_mut().push(format!("{:?} {}", **e, debug(server::run_command("time set noon"))));
+            if e.pos.x >= border {
+                e.deny("No fire here");
             }
         });
     }

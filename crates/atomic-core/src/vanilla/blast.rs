@@ -122,15 +122,16 @@ impl TenantRuntime {
         }
         if b.fire {
             for &p in &positions {
-                self.world_act(g, dim, interner, |w, cx| {
-                    if w.rand_int(3) == 0
-                        && blocks::is_air(w.get_block(p))
-                        && atomic_data::state_bits::solid_render(w.get_block(rel(p, Dir::Down)))
-                    {
+                let w = g.world_for_mut(dim);
+                let fits = w.rand_int(3) == 0
+                    && blocks::is_air(w.get_block(p))
+                    && atomic_data::state_bits::solid_render(w.get_block(rel(p, Dir::Down)));
+                if fits && self.may_light(g, dim, p, atomic_plugin_api::FireCause::Explosion, None) {
+                    self.world_act(g, dim, interner, |w, cx| {
                         let f = behavior::fire_state(w, p);
                         eng::set_block(w, cx, p, f, UPDATE_ALL, UPDATE_LIMIT);
-                    }
-                });
+                    });
+                }
             }
         }
 

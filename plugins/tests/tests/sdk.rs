@@ -151,6 +151,109 @@ fn events_come_before_and_after() {
     assert!(!log.contains("minecraft:tnt\")") && !log.contains("secret\""), "{log}");
 }
 
+#[track_caller]
+fn set(server: &Server, x: i32, z: i32, block: &str) {
+    assert!(server.run("lobby/main", &format!("setblock {x} -60 {z} {block}")), "{block}");
+}
+
+fn at(server: &Server, x: i32, z: i32) -> String {
+    server.block("lobby/main", BlockPos::new(x, -60, z)).name().into()
+}
+
+#[test]
+fn players_can_be_kept_out() {
+    let server = network().plugin(probe().config(json!({ "border": 14 }))).start();
+    let alice = server.join("Alice");
+    assert!(server.run("lobby/main", "tp Alice 11.5 -60 0.5"));
+    server.tick(2);
+    log(&alice);
+    alice.move_to(11.7, -60.0, 0.5);
+    server.tick(2);
+    assert!(!log(&alice).contains("PlayerMove"), "within a block");
+    alice.move_to(12.5, -60.0, 0.5);
+    alice.move_to(13.5, -60.0, 0.5);
+    alice.move_to(14.5, -60.0, 0.5);
+    alice.expect("No way through");
+    assert_eq!(alice.state().position.x, 13.5);
+    server.tick(2);
+    alice.move_to(12.5, -60.0, 0.5);
+    assert_eq!(alice.state().position.x, 12.5);
+    server.tick(2);
+    let log = log(&alice);
+    assert_eq!(log.matches("PlayerMove {").count(), 3, "{log}");
+    assert!(log.contains("from: BlockPos { x: 12, y: -60, z: 0 }, to: BlockPos { x: 13, y: -60, z: 0 }"), "{log}");
+}
+
+#[test]
+fn pistons_liquids_and_fire_can_be_stopped() {
+    let server = network().plugin(probe().config(json!({ "border": 14 }))).start();
+    let alice = server.join("Alice");
+    assert!(server.run("lobby/main", "gamerule doFireTick true"));
+    server.run("lobby/main", "difficulty hard");
+    // Nights and fires are long, and the dead light nothing.
+    assert!(server.run("lobby/main", "gamemode creative Alice"));
+
+    // Two sticky pistons: one pushes and pulls, the other may not.
+    for x in [6, 12] {
+        set(&server, x, 4, "sticky_piston[facing=east]");
+        set(&server, x + 1, 4, "stone");
+        set(&server, x - 1, 4, "redstone_block");
+    }
+    server.tick(8);
+    assert_eq!([at(&server, 7, 4), at(&server, 8, 4)], ["minecraft:piston_head", "minecraft:stone"]);
+    assert_eq!([at(&server, 13, 4), at(&server, 14, 4)], ["minecraft:stone", "minecraft:air"]);
+    set(&server, 5, 4, "air");
+    server.tick(8);
+    assert_eq!([at(&server, 7, 4), at(&server, 8, 4)], ["minecraft:stone", "minecraft:air"]);
+    let heard = log(&alice);
+    let place = |x: i32| format!("BlockPos {{ x: {x}, y: -60, z: 4 }}");
+    let moves = |on: bool, a, b| format!("extends: {on}, blocks: [{}], to: [{}], breaks: []", place(a), place(b));
+    for part in [moves(true, 7, 8), moves(false, 8, 7), moves(true, 13, 14)] {
+        assert!(heard.contains(&part), "{part} is missing in {heard}");
+    }
+
+    set(&server, 12, -4, "water");
+    server.tick(60);
+    assert_eq!([at(&server, 13, -4), at(&server, 14, -4)], ["minecraft:water", "minecraft:air"]);
+    assert_eq!(at(&server, 9, -4), "minecraft:water");
+    let heard = log(&alice);
+    assert!(heard.contains("LiquidFlow {") && heard.contains("liquid: Block(\"minecraft:water[level=1]\")"), "{heard}");
+
+    // Wool burns where it may.
+    for x in [5, 15] {
+        assert!(server.run("lobby/main", &format!("fill {x} -60 8 {} -58 10 white_wool", x + 2)));
+        assert!(server.run("lobby/main", &format!("fill {x} -57 8 {} -57 10 fire", x + 2)));
+    }
+    server.tick(1500);
+    let wool = |x: i32| (0..27).filter(|i| server.block("lobby/main", BlockPos::new(x + i % 3, -60 + i / 9, 8 + i / 3 % 3)).is("white_wool")).count();
+    assert_eq!(wool(15), 27);
+    assert!(wool(5) < 27);
+    let heard = log(&alice);
+    for part in ["burns: true, cause: Fire", "burns: false, cause: Fire", "ok"] {
+        assert!(heard.contains(part), "{part} is missing in {heard}");
+    }
+
+    // Lightning, a dispenser and a player light nothing behind the border.
+    for (x, lit) in [(2, true), (16, false)] {
+        assert!(server.run("lobby/main", &format!("tp Alice {x} -60 -10")));
+        assert!(server.run("lobby/main", "item replace entity Alice weapon.mainhand with flint_and_steel"));
+        server.tick(2);
+        alice.use_block(BlockPos::new(x + 1, -61, -10));
+        assert_eq!(at(&server, x + 1, -10) == "minecraft:fire", lit);
+        set(&server, x, -14, "dispenser[facing=west]{Items:[{Slot:0b,id:\"minecraft:flint_and_steel\",count:1}]}");
+        set(&server, x + 1, -14, "redstone_block");
+        server.tick(6);
+        assert_eq!(at(&server, x - 1, -14) == "minecraft:fire", lit);
+        assert!(server.run("lobby/main", &format!("summon lightning_bolt {x} -60 -20")));
+        server.tick(2);
+        assert_eq!(at(&server, x, -20) == "minecraft:fire", lit);
+    }
+    let heard = log(&alice);
+    for part in ["cause: Player, from: None, player: Some(", "cause: Dispenser", "cause: Lightning", "error Unavailable"] {
+        assert!(heard.contains(part), "{part} is missing in {heard}");
+    }
+}
+
 #[test]
 fn fights_and_deaths() {
     let half = probe().on("lobby/main").config(json!({ "damage": 0.5 }));
