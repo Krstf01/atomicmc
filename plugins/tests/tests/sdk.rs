@@ -190,6 +190,8 @@ fn pistons_liquids_and_fire_can_be_stopped() {
     let alice = server.join("Alice");
     assert!(server.run("lobby/main", "gamerule doFireTick true"));
     server.run("lobby/main", "difficulty hard");
+    // Nights and fires are long, and the dead light nothing.
+    assert!(server.run("lobby/main", "gamemode creative Alice"));
 
     // Two sticky pistons: one pushes and pulls, the other may not.
     for x in [6, 12] {
