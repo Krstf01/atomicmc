@@ -1,9 +1,9 @@
 //! Commands from a description: the server's own ones and those of plugins. The same description parses a line,
 //! completes it, and becomes part of the command tree clients get.
 
+use crate::messages::{Message, Name, Quiet, Translated, say};
 use crate::permissions::{At, Permissions, Target};
 use atomic_plugin_api::{ArgKind, ArgValue, BlockPos, CommandSpec, Dimension, Player, PlayerId, Suggestion};
-use atomic_protocol::text::Text;
 use atomic_protocol::types::PacketWriter;
 use std::ops::Range;
 use uuid::Uuid;
@@ -195,7 +195,7 @@ pub trait World {
 /// What is wrong with a line, and where.
 #[derive(Debug, PartialEq)]
 pub struct Wrong {
-    pub message: Text,
+    pub message: Message,
     pub at: usize,
 }
 
@@ -212,8 +212,8 @@ pub enum Next {
     Plugin { plugin: usize, provider: u32, previous: Vec<Option<ArgValue>> },
 }
 
-fn wrong<T>(at: usize, message: impl Into<String>) -> Result<T, Wrong> {
-    Err(Wrong { message: Text::lit(message.into()), at })
+fn wrong<T>(at: usize, message: impl Into<Message>) -> Result<T, Wrong> {
+    Err(Wrong { message: message.into(), at })
 }
 
 /// A word up to the next space, or something in quotes. The second is the place behind it.
@@ -302,7 +302,7 @@ impl<W: World> Line<'_, W> {
             Kind::Rank => {
                 let (name, end) = word(line, from)?;
                 if !self.world.permissions().rank_names().contains(&name) {
-                    return wrong(from, format!("There is no rank {name}"));
+                    return wrong(from, say!("There is no rank {}", Name(name)));
                 }
                 return Ok((text(name), end));
             }
@@ -310,7 +310,7 @@ impl<W: World> Line<'_, W> {
                 let names: Vec<String> = to_end().split_whitespace().map(String::from).collect();
                 let known = self.world.permissions().rank_names();
                 if let Some(name) = names.iter().find(|n| !known.contains(n)) {
-                    return wrong(from, format!("There is no rank {name}"));
+                    return wrong(from, say!("There is no rank {}", Name(name)));
                 }
                 return Ok((Value::Ranks(names), line.len()));
             }
@@ -325,7 +325,7 @@ impl<W: World> Line<'_, W> {
             Kind::World => {
                 let (name, end) = word(line, from)?;
                 if !self.world.worlds().contains(&name) {
-                    return wrong(from, format!("There is no World {name}"));
+                    return wrong(from, say!("There is no World {}", Name(name)));
                 }
                 return Ok((text(name), end));
             }
@@ -353,60 +353,60 @@ impl<W: World> Line<'_, W> {
         let (typed, end) = word(line, from)?;
         let value = match api {
             ArgKind::Integer { min, max } => {
-                let Ok(n) = typed.parse::<i64>() else { return wrong(from, format!("Expected a whole number, not {typed}")) };
+                let Ok(n) = typed.parse::<i64>() else { return wrong(from, say!("Expected a whole number, not {}", Name(typed))) };
                 if min.is_some_and(|m| n < m) || max.is_some_and(|m| n > m) {
-                    return wrong(from, format!("Expected a number {}, not {n}", range(min, max)));
+                    return wrong(from, say!("Expected a number {}, not {}", range(min, max), Name(n)));
                 }
                 ArgValue::Integer(n)
             }
             ArgKind::Decimal { min, max } => {
                 let Some(n) = typed.parse::<f64>().ok().filter(|n| n.is_finite()) else {
-                    return wrong(from, format!("Expected a number, not {typed}"));
+                    return wrong(from, say!("Expected a number, not {}", Name(typed)));
                 };
                 if min.is_some_and(|m| n < m) || max.is_some_and(|m| n > m) {
-                    return wrong(from, format!("Expected a number {}, not {n}", range(min, max)));
+                    return wrong(from, say!("Expected a number {}, not {}", range(min, max), Name(n)));
                 }
                 ArgValue::Decimal(n)
             }
             ArgKind::Boolean => match typed.as_str() {
                 "true" => ArgValue::Boolean(true),
                 "false" => ArgValue::Boolean(false),
-                _ => return wrong(from, format!("Expected true or false, not {typed}")),
+                _ => return wrong(from, say!("Expected true or false, not {}", Name(typed))),
             },
             ArgKind::Choice { values } => match values.iter().find(|v| v.eq_ignore_ascii_case(&typed)) {
                 Some(v) => ArgValue::Text(v.clone()),
-                None => return wrong(from, format!("Expected one of {}, not {typed}", values.join(", "))),
+                None => return wrong(from, say!("Expected one of {}, not {}", values.join(", "), Name(typed))),
             },
             ArgKind::Player => match self.world.players().into_iter().find(|p| p.1.eq_ignore_ascii_case(&typed)) {
                 Some((id, name)) => ArgValue::Player(Player { id: PlayerId(id), name }),
-                None => return wrong(from, format!("{typed} is not here")),
+                None => return wrong(from, say!("{} is not here", Name(typed))),
             },
             ArgKind::KnownPlayer => match self.world.permissions().known(&typed) {
                 Some((id, name)) => ArgValue::Player(Player { id: PlayerId(id), name }),
-                None => return wrong(from, format!("Nobody named {typed} has joined yet")),
+                None => return wrong(from, say!("Nobody named {} has joined yet", Name(typed))),
             },
             ArgKind::Destination => {
                 let typed = typed.to_ascii_lowercase();
                 if !self.world.destinations().contains(&typed) {
-                    return wrong(from, format!("Unknown Instance or Service: {typed}"));
+                    return wrong(from, say!("Unknown Instance or Service: {}", Name(typed)));
                 }
                 ArgValue::Text(typed)
             }
             ArgKind::Item => match atomic_data::item_id_by_name(typed.trim_start_matches("minecraft:")).filter(|i| *i != 0) {
                 Some(_) => ArgValue::Text(format!("minecraft:{}", typed.trim_start_matches("minecraft:"))),
-                None => return wrong(from, format!("There is no item {typed}")),
+                None => return wrong(from, say!("There is no item {}", Name(typed))),
             },
             ArgKind::Block => match atomic_data::block_state::parse_block_state(&typed) {
                 Ok(state) => ArgValue::Text(crate::plugins::values::block(state).0),
-                Err(_) => return wrong(from, format!("There is no block {typed}")),
+                Err(_) => return wrong(from, say!("There is no block {}", Name(typed))),
             },
             ArgKind::Dimension => match dimension(&typed) {
                 Some(d) => ArgValue::Dimension(d),
-                None => return wrong(from, format!("There is no dimension {typed}")),
+                None => return wrong(from, say!("There is no dimension {}", Name(typed))),
             },
             ArgKind::Duration => match seconds(&typed) {
                 Some(s) => ArgValue::Seconds(s),
-                None => return wrong(from, format!("Expected a time such as 90s, 15m, 12h or 7d, not {typed}")),
+                None => return wrong(from, say!("Expected a time such as 90s, 15m, 12h or 7d, not {}", Name(typed))),
             },
             // The plugin checks a dynamic one itself.
             ArgKind::Word | ArgKind::Dynamic { .. } | ArgKind::Text | ArgKind::Line { .. } | ArgKind::BlockPos => ArgValue::Text(typed),
@@ -429,7 +429,7 @@ impl<W: World> Line<'_, W> {
             };
             let value = if typed.starts_with('~') { rest.parse::<f64>().ok() } else { rest.parse::<i32>().ok().map(f64::from) };
             let Some(value) = value.filter(|v| v.abs() < 3.0e7) else {
-                return wrong(at, if typed.is_empty() { format!("The {axis} coordinate is missing") } else { format!("{typed} is no {axis} coordinate") });
+                return wrong(at, if typed.is_empty() { say!("The {} coordinate is missing", *axis) } else { say!("{} is no {} coordinate", Name(typed), *axis) });
             };
             out[k] = (base + value).floor() as i32;
             at = end;
@@ -447,7 +447,7 @@ impl<W: World> Line<'_, W> {
             let mut take = |what: &str| {
                 let (v, end) = word(self.line, value)?;
                 at = end;
-                if v.is_empty() { wrong(value, format!("{flag} needs {what}")) } else { Ok(v) }
+                if v.is_empty() { wrong(value, say!("{} needs {}", Name(&flag), what)) } else { Ok(v) }
             };
             let new = match flag.as_str() {
                 "--network" => {
@@ -457,7 +457,7 @@ impl<W: World> Line<'_, W> {
                 "--service" => {
                     let name = take("the name of a Service")?;
                     if !self.world.permissions().services().contains(&name) {
-                        return wrong(value, format!("There is no Service {name}"));
+                        return wrong(value, say!("There is no Service {}", Name(name)));
                     }
                     At::Service(name)
                 }
@@ -465,19 +465,19 @@ impl<W: World> Line<'_, W> {
                     let name = take("an Instance such as survival/main")?;
                     match self.world.permissions().place(&name) {
                         Some(p) => At::Instance(p.id.clone()),
-                        None => return wrong(value, format!("There is no Instance {name}")),
+                        None => return wrong(value, say!("There is no Instance {}", Name(name))),
                     }
                 }
                 "--for" if time => {
                     let typed = take("a time such as 7d")?;
                     let Some(s) = seconds(&typed) else {
-                        return wrong(value, format!("Expected a time such as 90s, 15m, 12h or 7d, not {typed}"));
+                        return wrong(value, say!("Expected a time such as 90s, 15m, 12h or 7d, not {}", Name(typed)));
                     };
                     duration = Some(s);
                     at = skip(self.line, at);
                     continue;
                 }
-                _ => return wrong(start, format!("Expected --network, --service, --instance{}, not {flag}", if time { " or --for" } else { "" })),
+                _ => return wrong(start, say!("Expected --network, --service, --instance{}, not {}", if time { " or --for" } else { "" }, Name(flag))),
             };
             if place.replace(new).is_some() {
                 return wrong(start, "Only one place at a time");
@@ -559,7 +559,7 @@ pub fn parse<'a, W: World>(list: &'a [Spec], world: &W, line: &str) -> Result<Pa
     let reader = Line { line, world };
     let (name, mut at) = word(line, 0)?;
     let Some(mut spec) = allowed(list, world, &name) else {
-        return Err(Wrong { message: Text::tr("command.unknown.command", vec![]), at: 0 });
+        return Err(Wrong { message: say!("{}", Translated("command.unknown.command")), at: 0 });
     };
     at = skip(line, at);
     while !spec.subs.is_empty() && at < line.len() {
@@ -572,7 +572,7 @@ pub fn parse<'a, W: World>(list: &'a [Spec], world: &W, line: &str) -> Result<Pa
     }
     let missing = |spec: &Spec, at: usize| {
         let begun = line[..at].trim_end();
-        wrong(line.len(), format!("Usage: /{begun} {}", spec.usage()))
+        wrong(line.len(), say!("Usage: `/{} {}`", begun, spec.usage()))
     };
     let mut values = Vec::with_capacity(spec.args.len());
     for (i, arg) in spec.args.iter().enumerate() {
@@ -589,12 +589,31 @@ pub fn parse<'a, W: World>(list: &'a [Spec], world: &W, line: &str) -> Result<Pa
         at = skip(line, end);
     }
     if at < line.len() {
-        return Err(Wrong { message: Text::tr("command.unknown.argument", vec![]), at });
+        return Err(Wrong { message: say!("{}", Translated("command.unknown.argument")), at });
     }
     if spec.run.is_none() {
         return missing(spec, at);
     }
     Ok(Parsed { spec, values })
+}
+
+/// Whether the command a line begins with comes from a plugin.
+pub fn is_of_plugin<W: World>(list: &[Spec], world: &W, line: &str) -> bool {
+    fn of_plugin(s: &Spec) -> bool {
+        matches!(s.run, Some(Owner::Plugin(..))) || s.subs.iter().any(of_plugin)
+    }
+    allowed(list, world, line.split(' ').next().unwrap_or("")).is_some_and(of_plugin)
+}
+
+/// The commands a line begins with, without their arguments: `world tp`. They stand in front of the answer.
+pub fn path<W: World>(list: &[Spec], world: &W, line: &str) -> String {
+    let (mut specs, mut out) = (list, Vec::new());
+    for name in line.split_whitespace() {
+        let Some(spec) = allowed(specs, world, name) else { break };
+        out.push(spec.name.as_str());
+        specs = &spec.subs;
+    }
+    out.join(" ")
 }
 
 /// What could be typed at the end of a line, and the part of the line it stands for.
@@ -658,11 +677,11 @@ pub fn fitting(list: Vec<Suggestion>, typed: &str) -> Vec<Suggestion> {
 }
 
 /// `<arguments>` after `/line`, for `/help`.
-pub fn help<W: World>(list: &[Spec], world: &W, line: &str) -> Option<Vec<String>> {
+pub fn help<W: World>(list: &[Spec], world: &W, line: &str) -> Option<Vec<Message>> {
     let show = |begin: &str, s: &Spec| {
-        let about = if s.about.is_empty() { String::new() } else { format!(" – {}", s.about) };
+        let about = (!s.about.is_empty()).then(|| say!("{}{}", Quiet(" – "), &s.about));
         let usage = s.usage();
-        format!("/{begin}{}{}{usage}{about}", s.name, if usage.is_empty() { "" } else { " " })
+        say!("`/{}{}{}{}`{}", begin, &s.name, if usage.is_empty() { "" } else { " " }, usage, about)
     };
     let mut words = line.split_whitespace();
     let Some(first) = words.next() else {
@@ -830,7 +849,7 @@ mod tests {
 
     fn values(line: &str) -> Result<Vec<Option<Value>>, String> {
         let (room, commands) = (room(), commands());
-        parse(&commands, &room, line).map(|p| p.values).map_err(|w| format!("{}@{}", w.message.to_plain(), w.at))
+        parse(&commands, &room, line).map(|p| p.values).map_err(|w| format!("{}@{}", w.message, w.at))
     }
 
     fn api(v: ArgValue) -> Option<Value> {

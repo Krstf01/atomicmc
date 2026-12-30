@@ -424,9 +424,10 @@ impl Loaded {
             settle: Box::new(|| missing.add().map_err(|e| e.to_string())),
             carry_over: Box::new(move |permissions, preview| {
                 if preview {
-                    return Ok(migrate::plan(&operators, permissions));
+                    return Ok(migrate::plan(&operators, permissions).into_iter().map(Into::into).collect());
                 }
-                migrate::apply(&root, &operators, permissions).map_err(|e| e.to_string())
+                let done = migrate::apply(&root, &operators, permissions).map_err(|e| e.to_string())?;
+                Ok(done.into_iter().map(Into::into).collect())
             }),
         }
     }

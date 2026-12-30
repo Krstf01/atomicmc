@@ -4,6 +4,7 @@ use super::commands::{self, By};
 use super::config::{Action, ORDERS, place, sound};
 use super::words::{See, Values, Words};
 use super::{Name, Npc, Scene, Sort};
+use crate::messages::{self, Message, say};
 use crate::permissions::{NPCS, duration};
 use crate::tenant::{TenantInner, TenantRuntime};
 use crate::transfers::TransferRequest;
@@ -130,9 +131,9 @@ impl TenantRuntime {
             p.scene.clicked = Some((pkt.entity_id, now));
         }
         if let Some(chosen) = chosen {
-            let said = Text::new(format!("You are working on the NPC {chosen} now"));
+            let said = messages::shown("npc", &say!("You are working on the NPC {} now", messages::Name(&chosen)));
             g.scene.chosen.insert(Some(uuid), (world, chosen));
-            self.tell_text(g, eid, &said, false);
+            self.tell_shown(g, eid, &said, false);
             return true;
         }
         let figure = own.map(|(id, _)| id);
@@ -153,7 +154,7 @@ impl TenantRuntime {
         let left = clicked.map_or(0, |clicked| left(cooldown, *clicked, clock)).div_ceil(1000);
         if left > 0 {
             let left = if left < 60 { format!("{left} s") } else { duration(left) };
-            self.tell_text(g, eid, &Text::new(format!("Wait {left}")).color("gray"), true);
+            self.tell_shown(g, eid, &messages::shown("", &say!("Wait {}", messages::Name(left))), true);
             return true;
         }
         let event = (before || after).then(|| -> Option<Event> {
@@ -231,12 +232,12 @@ impl TenantRuntime {
     }
 
     fn tell_text(&self, g: &TenantInner, eid: i32, text: &Text, above_hotbar: bool) {
+        self.tell_shown(g, eid, &crate::plugins::values::text(text), above_hotbar);
+    }
+
+    fn tell_shown(&self, g: &TenantInner, eid: i32, text: &atomic_protocol::text::Text, above_hotbar: bool) {
         if let Some(p) = g.players.get(&eid) {
-            let _ = p.tx.try_send(encode_system_chat_text(
-                &crate::plugins::values::text(text),
-                above_hotbar,
-                self.compression(),
-            ));
+            let _ = p.tx.try_send(encode_system_chat_text(text, above_hotbar, self.compression()));
         }
     }
 
@@ -334,7 +335,7 @@ impl TenantRuntime {
         if of_plugin {
             return self.command_there(g, eid, line);
         }
-        let say = std::sync::Arc::new(|said: &str| tracing::info!("{said}"));
+        let say = std::sync::Arc::new(|said: Message| tracing::info!("{said}"));
         if commands::is_one(line) {
             self.scene_line(g, By::Console, line, say).iter().for_each(|l| tracing::info!("{l}"));
             return;

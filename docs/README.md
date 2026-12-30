@@ -33,3 +33,4 @@
 - [Contributing](../CONTRIBUTING.md)
 - [Brand kit](../assets/brand/README.md): logo, banners and icons
 - [Parity with vanilla](../tools/dev/README.md)
+- [Messages of the server](dev/messages.md): their structure and colors

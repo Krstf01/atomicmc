@@ -2,6 +2,7 @@
 
 use super::book::{Assignment, Delegation, Holder, Rank, Restriction, Rule, Subject, matches};
 use super::{ADMIN, At, Book, DEFAULT, Decision, Found, MANAGE, Permissions, Place, Source, now};
+use crate::messages::{Detail, Message, Name, Quiet, joined, say};
 use uuid::Uuid;
 
 /// Who changes something.
@@ -52,7 +53,7 @@ pub enum Change {
     Undelegate { to: Holder, permission: String, at: At },
 }
 
-pub type Refused = String;
+pub type Refused = Message;
 
 pub fn valid_rank(name: &str) -> bool {
     (1..=32).contains(&name.len())
@@ -74,7 +75,7 @@ impl Permissions {
         match self.find(who) {
             Some((id, name)) => Ok(Target { id: Some(id), name }),
             None if crate::conn::valid_player_name(who) => Ok(Target { id: None, name: who.into() }),
-            None => Err(format!("{who} is no player name")),
+            None => Err(say!("{} is no player name", Name(who))),
         }
     }
 
@@ -129,32 +130,34 @@ impl Permissions {
                 let special = book.delegations.iter().any(|d| matches!(&d.to, Holder::Rank(r) if ranks.contains(r)))
                     || book.restrictions.iter().any(|r| r.except.iter().any(|e| ranks.contains(e)));
                 if special {
-                    return Err(format!(
-                        "The rank {rank} comes with rights over other permissions. Only someone with {MANAGE} can hand it out"
+                    return Err(say!(
+                        "The rank {} comes with rights over other permissions. Only someone with {} can hand it out",
+                        Name(rank),
+                        Name(MANAGE)
                     ));
                 }
                 let rules = ranks.iter().filter_map(|r| book.ranks.get(r)).flat_map(|r| &r.rules);
                 (player, at, rules.map(|r| r.permission.clone()).collect::<Vec<_>>())
             }
             Change::PlayerRule { player, permission, at, .. } => (player, at, vec![permission.clone()]),
-            _ => return Err(format!("You need {MANAGE} for the whole Network to do that")),
+            _ => return Err(say!("You need {} for the whole Network to do that", Name(MANAGE))),
         };
         if target.id.is_some_and(|t| self.has(t, MANAGE, None)) {
-            return Err(format!("{} manages permissions, so you cannot change theirs", target.name));
+            return Err(say!("{} manages permissions, so you cannot change theirs", Name(&target.name)));
         }
         let mine: Vec<Delegation> = self.delegations(*id).into_iter().filter(|d| self.within(&d.at, at)).collect();
         if mine.is_empty() {
-            return Err(format!("You may not hand out permissions for {}", self.shown(at)));
+            return Err(say!("You may not hand out permissions for {}", self.placed(at)));
         }
         let covered = |p: &String| mine.iter().flat_map(|d| &d.permissions).any(|d| matches(d, p));
         match permissions.iter().find(|p| !covered(p)) {
-            Some(p) => Err(format!("You may not hand out {p} for {}", self.shown(at))),
+            Some(p) => Err(say!("You may not hand out {} for {}", Name(p), self.placed(at))),
             None => Ok(()),
         }
     }
 
     /// Change something. Gives back what happened, for people.
-    pub fn change(&self, actor: &Actor, change: Change) -> Result<String, Refused> {
+    pub fn change(&self, actor: &Actor, change: Change) -> Result<Message, Refused> {
         self.authorize(actor, &change)?;
         let mut book = self.book.write();
         let mut next = book.clone();
@@ -168,9 +171,9 @@ impl Permissions {
     }
 
     /// What happened, and the command that does it.
-    fn apply(&self, book: &mut Book, change: &Change) -> Result<(String, String), Refused> {
+    fn apply(&self, book: &mut Book, change: &Change) -> Result<(Message, String), Refused> {
         fn rank<'a>(book: &'a mut Book, name: &str) -> Result<&'a mut Rank, Refused> {
-            book.ranks.get_mut(name).ok_or_else(|| format!("There is no rank {name}"))
+            book.ranks.get_mut(name).ok_or_else(|| say!("There is no rank {}", Name(name)))
         }
         fn subject<'a>(book: &'a mut Book, target: &Target) -> &'a mut Subject {
             match target.id {
@@ -182,7 +185,7 @@ impl Permissions {
         }
         let valid = |permission: &str| match valid_permission(permission) {
             true => Ok(()),
-            false => Err(format!("{permission:?} is no permission. Use lower case words with dots, such as shop.buy or shop.*")),
+            false => Err(say!("{} is no permission. Use lower case words with dots, such as shop.buy or shop.*", Name(permission))),
         };
         let word = |allow: Option<bool>| match allow {
             Some(true) => "allow",
@@ -195,17 +198,17 @@ impl Permissions {
                     return Err("The name of a rank has lower case letters, digits, - and _".into());
                 }
                 if book.ranks.contains_key(rank) {
-                    return Err(format!("There is a rank {rank} already"));
+                    return Err(say!("There is a rank {} already", Name(rank)));
                 }
                 book.ranks.insert(rank.clone(), Rank::default());
-                (format!("Created the rank {rank}"), format!("rank create {rank}"))
+                (say!("Created the rank {}", Name(rank)), format!("rank create {rank}"))
             }
             Change::DeleteRank { rank } => {
                 if [DEFAULT, ADMIN].contains(&rank.as_str()) {
-                    return Err(format!("The rank {rank} is built in"));
+                    return Err(say!("The rank {} is built in", Name(rank)));
                 }
                 if book.ranks.remove(rank).is_none() {
-                    return Err(format!("There is no rank {rank}"));
+                    return Err(say!("There is no rank {}", Name(rank)));
                 }
                 book.ranks.values_mut().for_each(|r| r.parents.retain(|p| p != rank));
                 for s in book.players.values_mut().chain(book.waiting.values_mut()) {
@@ -213,53 +216,56 @@ impl Permissions {
                 }
                 book.delegations.retain(|d| d.to != Holder::Rank(rank.clone()));
                 book.restrictions.iter_mut().for_each(|r| r.except.retain(|e| e != rank));
-                (format!("Deleted the rank {rank} and took it from everybody"), format!("rank delete {rank}"))
+                (say!("Deleted the rank {} and took it from everybody", Name(rank)), format!("rank delete {rank}"))
             }
             Change::AddParent { rank: name, parent } => {
                 rank(book, parent)?;
                 if let Some(path) = book.path(parent, name) {
                     let circle: Vec<&str> = [name.as_str()].into_iter().chain(path.iter().map(String::as_str)).collect();
-                    return Err(format!("{name} would inherit from itself: {}", circle.join(" → ")));
+                    return Err(say!("{} would inherit from itself: {}", Name(name), joined(circle.into_iter().map(Name), " → ")));
                 }
                 let rank = rank(book, name)?;
                 if rank.parents.contains(parent) {
-                    return Err(format!("{name} inherits from {parent} already"));
+                    return Err(say!("{} inherits from {} already", Name(name), Name(parent)));
                 }
                 rank.parents.push(parent.clone());
-                (format!("{name} inherits from {parent} now"), format!("rank parent add {name} {parent}"))
+                (say!("{} inherits from {} now", Name(name), Name(parent)), format!("rank parent add {name} {parent}"))
             }
             Change::RemoveParent { rank: name, parent } => {
                 let rank = rank(book, name)?;
                 let before = rank.parents.len();
                 rank.parents.retain(|p| p != parent);
                 if rank.parents.len() == before {
-                    return Err(format!("{name} does not inherit from {parent} directly"));
+                    return Err(say!("{} does not inherit from {} directly", Name(name), Name(parent)));
                 }
-                (format!("{name} no longer inherits from {parent}"), format!("rank parent remove {name} {parent}"))
+                (say!("{} no longer inherits from {}", Name(name), Name(parent)), format!("rank parent remove {name} {parent}"))
             }
             Change::Prefix { rank: name, prefix } => {
                 rank(book, name)?.prefix.clone_from(prefix);
-                (format!("{name} has the prefix {prefix:?} now"), format!("rank prefix set {name} {prefix:?}"))
+                (say!("{} has the prefix {} now", Name(name), Name(format!("{prefix:?}"))), format!("rank prefix set {name} {prefix:?}"))
             }
             Change::Suffix { rank: name, suffix } => {
                 rank(book, name)?.suffix.clone_from(suffix);
-                (format!("{name} has the suffix {suffix:?} now"), format!("rank suffix set {name} {suffix:?}"))
+                (say!("{} has the suffix {} now", Name(name), Name(format!("{suffix:?}"))), format!("rank suffix set {name} {suffix:?}"))
             }
             Change::Weight { rank: name, weight } => {
                 rank(book, name)?.weight = *weight;
-                (format!("{name} weighs {weight} now"), format!("rank weight {name} {weight}"))
+                (say!("{} weighs {} now", Name(name), Name(weight)), format!("rank weight {name} {weight}"))
             }
             Change::Grant { to, rank: name, at, until } => {
                 rank(book, name)?;
-                let mut did = format!("{} has the rank {name} for {} now", to.name, self.shown(at));
+                let left = until.map(|until| duration(until.saturating_sub(now())));
+                let did = say!(
+                    "{} has the rank {} for {} now{}{}",
+                    &to.name,
+                    Name(name),
+                    self.placed(at),
+                    left.as_ref().map(|left| say!(", for {}", Name(left))),
+                    if to.id.is_none() { ". Nobody has joined with this name yet; it goes to the first who does" } else { "" }
+                );
                 let mut line = format!("rank grant {} {name} {}", to.name, self.flag(at));
-                if let Some(until) = until {
-                    let left = until.saturating_sub(now());
-                    did += &format!(", for {}", duration(left));
-                    line += &format!(" --for {}", duration(left));
-                }
-                if to.id.is_none() {
-                    did += ". Nobody has joined with this name yet; it goes to the first who does";
+                if let Some(left) = left {
+                    line += &format!(" --for {left}");
                 }
                 subject(book, to).grant(Assignment { rank: name.clone(), at: at.clone(), until: *until });
                 (did, line)
@@ -270,11 +276,11 @@ impl Permissions {
                 s.ranks.retain(|a| (&a.rank, &a.at) != (name, at));
                 if s.ranks.len() == before {
                     let other: Vec<_> = s.ranks.iter().filter(|a| a.rank == *name).map(|a| self.flag(&a.at)).collect();
-                    let hint = if other.is_empty() { String::new() } else { format!(". They have it with {}", other.join(" and ")) };
-                    return Err(format!("{} does not have the rank {name} for {}{hint}", from.name, self.shown(at)));
+                    let hint = (!other.is_empty()).then(|| say!(". They have it with {}", joined(other.into_iter().map(Name), " and ")));
+                    return Err(say!("{} does not have the rank {} for {}{}", &from.name, Name(name), self.placed(at), hint));
                 }
                 (
-                    format!("{} no longer has the rank {name} for {}", from.name, self.shown(at)),
+                    say!("{} no longer has the rank {} for {}", &from.name, Name(name), self.placed(at)),
                     format!("rank revoke {} {name} {}", from.name, self.flag(at)),
                 )
             }
@@ -297,23 +303,23 @@ impl Permissions {
                 }
                 book.restrictions.retain(|r| r.permission != *permission);
                 book.restrictions.push(Restriction { permission: permission.clone(), except: except.clone() });
-                let but = if except.is_empty() { String::new() } else { format!(", except with the rank {}", except.join(" or ")) };
-                (format!("Nobody can have {permission} on the Network now{but}"), format!("perm restrict add {permission} {}", except.join(" ")))
+                let but = (!except.is_empty()).then(|| say!(", except with the rank {}", joined(except.iter().map(Name), " or ")));
+                (say!("Nobody can have {} on the Network now{}", Name(permission), but), format!("perm restrict add {permission} {}", except.join(" ")))
             }
             Change::Unrestrict { permission } => {
                 let before = book.restrictions.len();
                 book.restrictions.retain(|r| r.permission != *permission);
                 if book.restrictions.len() == before {
-                    return Err(format!("{permission} is not restricted"));
+                    return Err(say!("{} is not restricted", Name(permission)));
                 }
-                (format!("{permission} follows the other rules again"), format!("perm restrict remove {permission}"))
+                (say!("{} follows the other rules again", Name(permission)), format!("perm restrict remove {permission}"))
             }
             Change::Delegate { to, permission, at } => {
                 valid(permission)?;
                 let who = self.holder(book, to)?;
                 match book.delegations.iter_mut().find(|d| d.to == *to && d.at == *at) {
                     Some(d) if d.permissions.contains(permission) => {
-                        return Err(format!("{who} may hand out {permission} for {} already", self.shown(at)));
+                        return Err(say!("{} may hand out {} for {} already", who, Name(permission), self.placed(at)));
                     }
                     Some(d) => d.permissions.push(permission.clone()),
                     None => {
@@ -321,7 +327,7 @@ impl Permissions {
                     }
                 }
                 (
-                    format!("{who} may hand out {permission} for {} now", self.shown(at)),
+                    say!("{} may hand out {} for {} now", &who, Name(permission), self.placed(at)),
                     format!("perm delegate add {who} {permission} {}", self.flag(at)),
                 )
             }
@@ -329,12 +335,12 @@ impl Permissions {
                 let who = self.holder(book, to)?;
                 let found = book.delegations.iter_mut().find(|d| d.to == *to && d.at == *at && d.permissions.contains(permission));
                 let Some(d) = found else {
-                    return Err(format!("{who} may not hand out {permission} for {} anyway", self.shown(at)));
+                    return Err(say!("{} may not hand out {} for {} anyway", who, Name(permission), self.placed(at)));
                 };
                 d.permissions.retain(|p| p != permission);
                 book.delegations.retain(|d| !d.permissions.is_empty());
                 (
-                    format!("{who} may no longer hand out {permission} for {}", self.shown(at)),
+                    say!("{} may no longer hand out {} for {}", &who, Name(permission), self.placed(at)),
                     format!("perm delegate remove {who} {permission} {}", self.flag(at)),
                 )
             }
@@ -345,24 +351,24 @@ impl Permissions {
         Ok(outcome)
     }
 
-    fn set_rule(&self, rules: &mut Vec<Rule>, who: &str, permission: &str, allow: Option<bool>, at: &At) -> Result<String, Refused> {
-        let place = self.shown(at);
+    fn set_rule(&self, rules: &mut Vec<Rule>, who: &str, permission: &str, allow: Option<bool>, at: &At) -> Result<Message, Refused> {
+        let (who, place, permission_name) = (Name(who), self.placed(at), Name(permission));
         let Some(allow) = allow else {
             let before = rules.len();
             rules.retain(|r| (r.permission.as_str(), &r.at) != (permission, at));
             return match rules.len() == before {
-                true => Err(format!("{who} has no rule for {permission} in {place}")),
-                false => Ok(format!("{who} has no rule of their own for {permission} in {place} any more")),
+                true => Err(say!("{} has no rule for {} in {}", who, permission_name, place)),
+                false => Ok(say!("{} has no rule of their own for {} in {} any more", who, permission_name, place)),
             };
         };
         Subject::set(rules, Rule { permission: permission.into(), allow, at: at.clone() });
-        Ok(format!("{who} is {} {permission} in {place} now", if allow { "allowed" } else { "denied" }))
+        Ok(say!("{} is {} {} in {} now", who, if allow { "allowed" } else { "denied" }, permission_name, place))
     }
 
     fn holder(&self, book: &Book, to: &Holder) -> Result<String, Refused> {
         match to {
             Holder::Rank(r) if book.ranks.contains_key(r) => Ok(format!("rank {r}")),
-            Holder::Rank(r) => Err(format!("There is no rank {r}")),
+            Holder::Rank(r) => Err(say!("There is no rank {}", Name(r))),
             Holder::Player(p) => {
                 let name = book.names.get(p).or_else(|| book.players.get(p).map(|s| &s.name));
                 Ok(format!("player {}", name.cloned().unwrap_or_else(|| p.to_string())))
@@ -385,7 +391,7 @@ impl Permissions {
     }
 
     /// The latest changes, the newest last.
-    pub fn history(&self, count: usize) -> Vec<String> {
+    pub fn history(&self, count: usize) -> Vec<Message> {
         self.disk.settle();
         let text = std::fs::read_to_string(self.folder.join("audit.jsonl")).unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
@@ -394,67 +400,88 @@ impl Permissions {
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .map(|e| {
                 let ago = duration(now().saturating_sub(e["time"].as_u64().unwrap_or(0)));
-                format!("{ago} ago, {}: {}", e["by"].as_str().unwrap_or("?"), e["did"].as_str().unwrap_or("?"))
+                let (by, did) = (e["by"].as_str().unwrap_or("?"), e["did"].as_str().unwrap_or("?"));
+                say!("{}{} {}", Quiet(format!("{ago} ago, ")), Name(format!("{by}:")), did)
             })
             .collect()
     }
 
-    /// Everything about a rank, for people.
-    pub fn describe_rank(&self, name: &str) -> Result<Vec<String>, Refused> {
+    /// Every rank in a few words.
+    pub fn describe_ranks(&self) -> Vec<Message> {
         let book = self.book.read();
-        let rank = book.ranks.get(name).ok_or_else(|| format!("There is no rank {name}"))?;
-        let mut out = vec![format!("Rank {name}, weight {}", rank.weight)];
+        let line = |(name, rank): (&String, &Rank)| {
+            let parents = (!rank.parents.is_empty()).then(|| say!(", inherits from {}", joined(rank.parents.iter().map(Detail), ", ")));
+            let everybody = if name == DEFAULT { ", which everybody has" } else { "" };
+            say!("{}{} weight {}{}{}", Name(name), Quiet(":"), Detail(rank.weight), parents, everybody)
+        };
+        book.ranks.iter().map(line).collect()
+    }
+
+    /// Everything about a rank, for people.
+    pub fn describe_rank(&self, name: &str) -> Result<Vec<Message>, Refused> {
+        let book = self.book.read();
+        let rank = book.ranks.get(name).ok_or_else(|| say!("There is no rank {}", Name(name)))?;
+        let mut out = vec![say!("Rank {}, weight {}", Name(name), Name(rank.weight))];
         if !rank.prefix.is_empty() || !rank.suffix.is_empty() {
-            out.push(format!("  shown as {}Name{}", rank.prefix, rank.suffix));
+            out.push(say!("shown as {}", Detail(format!("{}Name{}", rank.prefix, rank.suffix))).row());
         }
         if !rank.parents.is_empty() {
-            out.push(format!("  inherits from {}", rank.parents.join(", ")));
+            out.push(say!("inherits from {}", joined(rank.parents.iter().map(Name), ", ")).row());
         }
-        out.extend(rank.rules.iter().map(|r| format!("  {}", self.rule(r))));
+        out.extend(rank.rules.iter().map(|r| self.rule(r).row()));
         for d in book.delegations.iter().filter(|d| d.to == Holder::Rank(name.into())) {
-            out.push(format!("  may hand out {} for {}", d.permissions.join(", "), self.shown(&d.at)));
+            out.push(say!("may hand out {} for {}", joined(d.permissions.iter().map(Name), ", "), self.placed(&d.at)).row());
         }
         Ok(out)
     }
 
     /// What a player was given, for people.
-    pub fn describe_player(&self, target: &Target) -> Vec<String> {
+    pub fn describe_player(&self, target: &Target) -> Vec<Message> {
         let book = self.book.read();
         let subject = match target.id {
             Some(id) => book.players.get(&id),
             None => book.waiting.get(&target.name.to_ascii_lowercase()),
         };
-        let mut out = vec![target.name.clone() + &target.id.map_or(String::new(), |id| format!(" ({id})"))];
+        let mut out = vec![say!("{}{}", Name(&target.name), target.id.map(|id| Quiet(format!(" ({id})"))))];
         for a in subject.into_iter().flat_map(|s| &s.ranks) {
-            let until = a.until.map_or(String::new(), |t| format!(", for another {}", duration(t.saturating_sub(now()))));
-            out.push(format!("  rank {} for {}{until}", a.rank, self.shown(&a.at)));
+            let until = a.until.map(|t| say!(", for another {}", Detail(duration(t.saturating_sub(now())))));
+            out.push(say!("rank {} for {}{}", Name(&a.rank), self.placed(&a.at), until).row());
         }
-        out.push(format!("  rank {DEFAULT} for the Network, like everybody"));
-        out.extend(subject.into_iter().flat_map(|s| &s.rules).map(|r| format!("  {}", self.rule(r))));
+        out.push(say!("rank {} for the Network, like everybody", Name(DEFAULT)).row());
+        out.extend(subject.into_iter().flat_map(|s| &s.rules).map(|r| self.rule(r).row()));
         for d in book.delegations.iter().filter(|d| target.id.is_some_and(|id| d.to == Holder::Player(id))) {
-            out.push(format!("  may hand out {} for {}", d.permissions.join(", "), self.shown(&d.at)));
+            out.push(say!("may hand out {} for {}", joined(d.permissions.iter().map(Name), ", "), self.placed(&d.at)).row());
         }
         out
     }
 
-    fn rule(&self, r: &Rule) -> String {
-        format!("{} {} in {}", if r.allow { "allow" } else { "deny" }, r.permission, self.shown(&r.at))
+    fn rule(&self, r: &Rule) -> Message {
+        say!("{} {} in {}", if r.allow { "allow" } else { "deny" }, Name(&r.permission), self.placed(&r.at))
     }
 
-    pub fn describe_restrictions(&self) -> Vec<String> {
+    /// `Instance survival/main`
+    pub(crate) fn placed(&self, at: &At) -> Message {
+        let shown = self.shown(at);
+        match shown.split_once(' ') {
+            Some((kind, name)) if *at != At::Network => say!("{} {}", kind, Name(name)),
+            _ => shown.into(),
+        }
+    }
+
+    pub fn describe_restrictions(&self) -> Vec<Message> {
         let book = self.book.read();
         let line = |r: &Restriction| match r.except.is_empty() {
-            true => r.permission.clone(),
-            false => format!("{}, except with the rank {}", r.permission, r.except.join(" or ")),
+            true => say!("{}", Name(&r.permission)),
+            false => say!("{}, except with the rank {}", Name(&r.permission), joined(r.except.iter().map(Detail), " or ")),
         };
         book.restrictions.iter().map(line).collect()
     }
 
-    pub fn describe_delegations(&self) -> Vec<String> {
+    pub fn describe_delegations(&self) -> Vec<Message> {
         let book = self.book.read();
         let line = |d: &Delegation| {
             let who = self.holder(&book, &d.to).unwrap_or_default();
-            format!("{who} may hand out {} for {}", d.permissions.join(", "), self.shown(&d.at))
+            say!("{} may hand out {} for {}", Name(who), joined(d.permissions.iter().map(Detail), ", "), self.placed(&d.at))
         };
         book.delegations.iter().map(line).collect()
     }
@@ -469,45 +496,39 @@ impl Permissions {
     }
 
     /// `/perm why`
-    pub fn explain(&self, target: &Target, permission: &str, place: Option<&Place>) -> Vec<String> {
+    pub fn explain(&self, target: &Target, permission: &str, place: Option<&Place>) -> Vec<Message> {
         let place_name = place.map_or_else(|| "the whole Network".into(), Place::address);
         let Decision { winner, overruled } = self.decide(target.id.unwrap_or_default(), permission, place);
         let verdict = if winner.allow { "allowed" } else { "denied" };
         let mut out = vec![
-            format!("{} is {verdict} {permission} in {place_name}", target.name),
-            format!("Decided by: {}", self.reason(&winner, &target.name)),
+            say!("{} is {} {} in {}", &target.name, verdict, Name(permission), Name(place_name)),
+            say!("Decided by: {}", self.reason(&winner, &target.name)).row(),
         ];
         if !overruled.is_empty() {
-            out.push("It takes precedence over:".into());
-            out.extend(overruled.iter().map(|f| format!("- {}", self.reason(f, &target.name))));
+            out.push(Message::from("It takes precedence over:").row());
+            out.extend(overruled.iter().map(|f| say!("- {}", self.reason(f, &target.name)).row()));
         }
         out
     }
 
-    fn reason(&self, f: &Found, who: &str) -> String {
-        let rule = format!("{} {}", if f.allow { "allow" } else { "deny" }, f.permission);
+    fn reason(&self, f: &Found, who: &str) -> Message {
+        let rule = say!("{} {}", if f.allow { "allow" } else { "deny" }, Name(&f.permission));
         match &f.source {
-            Source::Direct => format!("{rule}, set on {who} for {}", self.shown(&f.at)),
+            Source::Direct => say!("{}, set on {} for {}", rule, who, self.placed(&f.at)),
             Source::Rank { path, granted, until } => {
                 let owner = path.last().map_or("", String::as_str);
-                let mut out = format!("{rule}, from the rank {owner} for {}", self.shown(&f.at));
-                if path.len() > 1 {
-                    out += &format!(", inherited through {}", path.join(" → "));
-                }
-                if path[0] == DEFAULT {
-                    out += ", which everybody has";
-                } else {
-                    out += &format!(", granted for {}", self.shown(granted));
-                }
-                if let Some(until) = until {
-                    out += &format!(" for another {}", duration(until.saturating_sub(now())));
-                }
-                out
+                let inherited = (path.len() > 1).then(|| say!(", inherited through {}", joined(path.iter().map(Name), " → ")));
+                let from = match path[0] == DEFAULT {
+                    true => ", which everybody has".into(),
+                    false => say!(", granted for {}", self.placed(granted)),
+                };
+                let left = until.map(|until| say!(" for another {}", Detail(duration(until.saturating_sub(now())))));
+                say!("{}, from the rank {} for {}{}{}{}", rule, Name(owner), self.placed(&f.at), inherited, from, left)
             }
-            Source::Restriction => format!("the Network restricts {}, which no other rule can change", f.permission),
+            Source::Restriction => say!("the Network restricts {}, which no other rule can change", Name(&f.permission)),
             Source::Declared(plugin) => {
                 let who = if f.allow { "everybody" } else { "nobody" };
-                format!("no rule, and the plugin {plugin} gives it to {who} by default")
+                say!("no rule, and the plugin {} gives it to {} by default", Name(plugin), who)
             }
             Source::Nothing => "no rule allows it".into(),
         }
@@ -590,7 +611,7 @@ mod tests {
                 ["delegate", rank, p, ..] => Change::Delegate { to: Holder::Rank(rank.into()), permission: p.into(), at: at(&w) },
                 _ => panic!("{line}"),
             };
-            self.p.change(&actor, change)
+            Ok(self.p.change(&actor, change)?.plain())
         }
 
         fn run(&self, lines: &str) {
@@ -606,7 +627,8 @@ mod tests {
         }
 
         fn why(&self, name: &str, permission: &str, at: &str) -> String {
-            self.p.explain(&self.p.target(name).unwrap(), permission, self.p.place(at).as_deref()).join("\n")
+            let all = self.p.explain(&self.p.target(name).unwrap(), permission, self.p.place(at).as_deref());
+            all.iter().map(Message::to_string).collect::<Vec<_>>().join("\n")
         }
     }
 
@@ -630,9 +652,9 @@ mod tests {
             d.why("Alice", MODE, "survival/main"),
             format!(
                 "Alice is denied {MODE} in survival/main\n\
-                 Decided by: deny {MODE}, set on Alice for Instance survival/main\n\
-                 It takes precedence over:\n\
-                 - allow {MODE}, from the rank moderator for Service survival, granted for Service survival"
+                 \x20 Decided by: deny {MODE}, set on Alice for Instance survival/main\n\
+                 \x20 It takes precedence over:\n\
+                 \x20 - allow {MODE}, from the rank moderator for Service survival, granted for Service survival"
             )
         );
     }
@@ -694,7 +716,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2100));
         assert_ne!(d.p.epoch(), epoch);
         assert!(!d.has("Bob", "fly", ""));
-        assert!(d.p.history(1)[0].contains("it ran out"));
+        assert!(d.p.history(1)[0].plain().contains("it ran out"));
     }
 
     #[test]
@@ -766,7 +788,7 @@ mod tests {
         let target = d.p.target("Carol").unwrap();
         assert_eq!(target.id, None);
         let grant = Change::Grant { to: target, rank: "admin".into(), at: At::Network, until: None };
-        assert!(d.p.change(&Actor::Console, grant).unwrap().contains("the first who does"));
+        assert!(d.p.change(&Actor::Console, grant).unwrap().plain().contains("the first who does"));
         let id = Uuid::new_v4();
         assert!(!d.p.has(id, "x", None));
         d.p.joined(id, "CAROL");

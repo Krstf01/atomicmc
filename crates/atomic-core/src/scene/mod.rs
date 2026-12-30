@@ -15,6 +15,7 @@ pub mod words;
 
 use crate::layout::Instance;
 use crate::looks::Facts;
+use crate::messages::{self, Message, say};
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::encode_player_info_remove;
@@ -204,11 +205,11 @@ pub fn read_all(
 }
 
 /// What `network reload` would change.
-pub(crate) fn differences(new: &Instance) -> Vec<String> {
+pub(crate) fn differences(new: &Instance) -> Vec<Message> {
     let known = new.known_scenes.lock();
     let names: std::collections::BTreeSet<&String> = known.keys().chain(new.scenes.keys()).collect();
     let changed = names.into_iter().filter(|n| known.get(*n) != new.scenes.get(*n));
-    changed.map(|n| format!("Changed {n}")).collect()
+    changed.map(|n| say!("Changed {}", messages::Name(n))).collect()
 }
 
 impl Scene {
@@ -289,13 +290,13 @@ impl Scene {
     }
 
     /// Something by its name, or by World and name such as `farms/guide`.
-    pub fn find<T: Kept>(&self, here: World, name: &str) -> Result<(World, String), String> {
+    pub fn find<T: Kept>(&self, here: World, name: &str) -> Result<(World, String), Message> {
         let (world, short) = name.split_once('/').map_or((None, name), |(w, n)| (Some(w), n));
         let short = short.to_ascii_lowercase();
         let found = self
             .worlds_from(here)
             .find(|(w, f)| world.is_none_or(|n| n == w.name()) && T::shelf(f).all.contains_key(&short));
-        found.map(|(w, _)| (w, short)).ok_or_else(|| format!("There is no {} {name}", T::TITLE))
+        found.map(|(w, _)| (w, short)).ok_or_else(|| say!("There is no {} {}", T::TITLE, messages::Name(name)))
     }
 
     pub fn get<T: Kept>(&self, world: World, name: &str) -> Option<&T> {
@@ -537,13 +538,13 @@ impl TenantRuntime {
         let done = move |found: Result<Arc<skins::Skin>, String>| {
             if let Err(why) = found {
                 match say {
-                    Some(say) => say(&format!("The skin stays as it was: {why}")),
+                    Some(say) => say(say!("The skin stays as it was: {}", why).error()),
                     None => tracing::warn!("An NPC has no skin: {why}"),
                 }
                 return;
             }
             if let Some(say) = say {
-                say("The skin is there");
+                say("The skin is there".into());
             }
             let server = layout.server.get().and_then(Weak::upgrade);
             // Once it wakes up, the skin is known.

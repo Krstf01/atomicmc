@@ -13,11 +13,11 @@ Everything is read and checked first: settings, folders and plugins. **If there 
 
 ```text
 > network reload --preview
-New Instance hardcore/main
-survival/main: max_players 20 → 40
-survival/main: difficulty normal → hard
-Needs a restart of the server: online_mode false → true
-This was a preview. `network reload` does it
+  New Instance hardcore/main
+  survival/main: max_players 20 → 40
+  survival/main: difficulty normal → hard
+  Needs a restart of the server: online_mode false → true
+This was a preview. /network reload does it
 ```
 
 If you only work on a plugin, `plugins reload <plugin>` is enough, and leaves the others alone. See [Running plugins](plugins.md#reload).
