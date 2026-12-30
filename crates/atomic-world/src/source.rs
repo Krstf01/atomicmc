@@ -441,7 +441,7 @@ impl BaseChunk {
     }
 }
 
-/// Whether the terrain of a world went since memory was last given back.
+/// Whether the working data of a generator went since memory was last given back.
 static FREED: AtomicBool = AtomicBool::new(false);
 
 /// Where the platform of an empty World is. People stand on top of it.
@@ -449,7 +449,10 @@ const PLATFORM_Y: i32 = 63;
 
 impl Drop for WorldSource {
     fn drop(&mut self) {
-        FREED.store(true, Ordering::Relaxed);
+        // Little goes with a world that never generated, such as an island in the void. Others will use that again.
+        if self.generator.get().is_some() {
+            FREED.store(true, Ordering::Relaxed);
+        }
         // Nobody can ask for these any more.
         if self.generator.get().is_some() || self.map.is_some() {
             cache().map.retain(|k, _| k.0 != self.id);
