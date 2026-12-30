@@ -25,7 +25,7 @@ fn main() {
             at += 8;
             if cx == x >> 4 && cz == z >> 4 {
                 let c = g.chunk(cx, cz);
-                let t = g.carved(cx, cz);
+                let t = g.carved(cx, cz).column();
                 println!("column {x},{z}: reference | generated | carved | decorated by");
                 for y in v[2]..=v[3] {
                     let k = (((y - dim.min_y()) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
@@ -41,7 +41,7 @@ fn main() {
                         }
                     }
                     let got = c.blocks[k];
-                    println!("{} {y:4} {} | {} | {} | {}", if want == got { ' ' } else { '*' }, n(want), n(got), n(t.column.get(k)), by.join(" "));
+                    println!("{} {y:4} {} | {} | {} | {}", if want == got { ' ' } else { '*' }, n(want), n(got), n(t.get(k)), by.join(" "));
                 }
             }
             at += vol * 2;

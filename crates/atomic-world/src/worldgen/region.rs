@@ -12,11 +12,37 @@ use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
+/// Changed blocks around a chunk. There are thousands per chunk, and they are kept for a while, so
+/// each takes 6 bytes: where it is in the 3x3 chunks (`y`, `z` and `x`), then its state.
+#[derive(Default)]
+pub struct Changes {
+    /// Lowest corner of the 3x3 chunks.
+    from: (i32, i32, i32),
+    list: Box<[[u16; 3]]>,
+}
+
+impl Changes {
+    fn new(from: (i32, i32, i32), list: impl Iterator<Item = (BlockPos, u16)>) -> Self {
+        let pack = |(p, st): (BlockPos, u16)| {
+            let (x, y, z) = (p.x - from.0, p.y - from.1, p.z - from.2);
+            debug_assert!((0..48).contains(&x) && (0..48).contains(&z) && y >= 0);
+            [y as u16, (z << 8 | x) as u16, st]
+        };
+        // Collected in two steps, as nobody knows the length before.
+        Changes { from, list: list.map(pack).collect::<Vec<_>>().into_boxed_slice() }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (BlockPos, u16)> + '_ {
+        let (x, y, z) = self.from;
+        self.list.iter().map(move |[h, xz, st]| (BlockPos::new(x + (xz & 255) as i32, y + *h as i32, z + (xz >> 8) as i32), *st))
+    }
+}
+
 /// What decorating one chunk changed, relative to the carved chunks around it.
 #[derive(Default)]
 pub struct Decoration {
     /// Final state of every changed block, in first-write order.
-    pub blocks: Vec<(BlockPos, u16)>,
+    pub blocks: Changes,
     pub block_entities: Vec<ProtoBlockEntity>,
     pub entities: Vec<ProtoEntity>,
     pub post_process: Vec<BlockPos>,
@@ -49,7 +75,7 @@ impl<'a> Region<'a> {
     pub fn new(source: &'a Generator, cx: i32, cz: i32, chunks: &[Arc<Carved>]) -> Self {
         let dim = source.noise.dim;
         let random = source.region_random.at(cx * 16, 0, cz * 16);
-        let columns = chunks.iter().map(|c| c.column.clone()).collect();
+        let columns = chunks.iter().map(|c| c.column()).collect();
         Region {
             source,
             cx,
@@ -71,9 +97,9 @@ impl<'a> Region<'a> {
 
     /// Apply the decoration of a chunk generated earlier; it is not part of this chunk's output.
     pub fn preload(&mut self, d: &Decoration) {
-        for (p, st) in &d.blocks {
+        for (p, st) in d.blocks.iter() {
             if let Some(ci) = self.column(p.x, p.z) {
-                self.write(ci, *p, *st);
+                self.write(ci, p, st);
             }
         }
     }
@@ -106,17 +132,16 @@ impl<'a> Region<'a> {
 
     pub fn into_decoration(self) -> Decoration {
         let mut out = self.out;
-        for (p, original) in self.written {
+        let changed = self.written.into_iter().filter_map(|(p, original)| {
             let c = {
                 let (dx, dz) = ((p.x >> 4) - self.cx + 1, (p.z >> 4) - self.cz + 1);
                 &self.columns[(dx * 3 + dz) as usize]
             };
             let i = (((p.y - self.min_y) << 8) | ((p.z & 15) << 4) | (p.x & 15)) as usize;
             let now = c.get(i);
-            if now != original {
-                out.blocks.push((p, now));
-            }
-        }
+            (now != original).then_some((p, now))
+        });
+        out.blocks = Changes::new((self.cx * 16 - 16, self.min_y, self.cz * 16 - 16), changed);
         let mut be: Vec<_> = self.block_entities.into_iter().collect();
         be.sort_by_key(|(p, _)| (p.y, p.z, p.x));
         out.block_entities = be.into_iter().map(|(pos, (id, nbt))| ProtoBlockEntity { pos, id, nbt }).collect();
@@ -253,5 +278,21 @@ impl WorldGenLevel for Region<'_> {
 
     fn destroy_block(&mut self, p: BlockPos, _drop: bool) {
         self.set_block(p, 0, 3);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changes_stay_what_they_were() {
+        let from = (-928, -64, 1216);
+        let list: Vec<_> = [(0, 0, 0), (47, 383, 47), (16, 255, 31), (1, 256, 0)]
+            .iter()
+            .enumerate()
+            .map(|(i, (x, y, z))| (BlockPos::new(from.0 + x, from.1 + y, from.2 + z), u16::MAX - i as u16))
+            .collect();
+        assert_eq!(Changes::new(from, list.iter().copied()).iter().collect::<Vec<_>>(), list);
     }
 }
