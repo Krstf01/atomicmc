@@ -9,6 +9,7 @@ pub mod inventory;
 pub mod layout;
 pub mod looks;
 pub mod saver;
+pub mod scene;
 pub mod mob;
 pub mod mob_ai;
 pub mod net;

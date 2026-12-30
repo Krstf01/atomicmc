@@ -282,12 +282,15 @@ impl TenantRuntime {
         let (folder, busy) = self.check_new(home, name)?;
         let source = home.instance().more_worlds.join(from.name());
         let begun = vec![format!("Copying {} to {name} …", from.name())];
+        let scenes = self.scene_folder(from).into_iter().flat_map(|f| [crate::scene::config::NPCS, crate::scene::config::HOLOGRAMS].map(|n| (n, std::fs::read(f.join(n)).ok())));
+        let scenes: Vec<_> = scenes.collect();
         if !from.is_first() {
             // Everything that counts is in the files then.
             self.queue_save(g);
             self.saver.0.settle(self.tenant_hash);
             // They change again as soon as the next save comes, so they are copied at once. The terrain never does.
             let files = [FILE, STATE, BLOCKS].map(|f| (f, std::fs::read(source.join(f)).ok()));
+            let files = files.into_iter().chain(scenes);
             self.finish_later(home, name, folder, busy, tell, move |temp, _| {
                 for (file, bytes) in files {
                     if let Some(bytes) = bytes {
@@ -322,6 +325,11 @@ impl TenantRuntime {
             let extra: Vec<_> = extra.into_iter().map(|(k, c)| (k, crate::vanilla::nbt::to_snbt(&crate::vanilla::nbt::Tag::Compound(c)))).collect();
             let snapshot = WorldSnapshot { world: from, folder: temp.to_owned(), entities, blocks: Some(blocks), rest };
             snapshot.write(&block_entities, &extra, &mut 0).map_err(|e| said(e, temp))?;
+            for (file, bytes) in scenes {
+                if let Some(bytes) = bytes {
+                    std::fs::write(temp.join(file), bytes).map_err(|e| said(e, temp))?;
+                }
+            }
             Ok(Vec::new())
         });
         Ok(begun)
@@ -394,6 +402,7 @@ impl TenantRuntime {
             return Err(format!("{} is still there: {why}", world.name()));
         }
         self.know_world(world, None);
+        g.scene.forget_world(world);
         let mut said = vec![format!("{} is gone. If somebody misses it, its folder is {}", world.name(), to.display())];
         if g.settings.spawn.is_some_and(|s| s.dim.world == world) {
             g.settings.spawn = None;

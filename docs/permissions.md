@@ -32,6 +32,9 @@ Everybody has the rank `default`. It allows the commands everybody has in vanill
 | `atomicmc.worlds.manage` | Everything with [`/world`](worlds.md) |
 | `atomicmc.worlds.tp.<world>` | Going to a World with `/world tp` |
 | `atomicmc.spawn.manage` | `/setspawn` and `/unsetspawn` |
+| `atomicmc.npcs.manage` | Everything with [`/npc`](npcs.md) but `console` actions |
+| `atomicmc.holograms.manage` | Everything with [`/holo`](holograms.md) but `console` actions |
+| `atomicmc.actions.console` | Letting NPCs and holograms [run commands as the console](npcs.md#permission), if it is granted for the whole Network. Whoever has it can do everything the console can, also `/rank` and `/op` |
 
 Plugins add their own. Tab completes all that are known. `minecraft.command.*` stands for everything that begins like that, and `*` for everything.
 

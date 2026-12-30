@@ -11,7 +11,7 @@ pub struct Said {
     pub stop: bool,
 }
 
-const HELP: [&str; 13] = [
+const HELP: [&str; 14] = [
     "op <player>, deop <player> – make somebody an admin of the whole Network, or not any more",
     "rank ... – ranks: list, info, create, delete, grant, revoke, parent, prefix, suffix, weight",
     "perm ... – permissions: rank, user, why, restrict, delegate, history",
@@ -21,6 +21,7 @@ const HELP: [&str; 13] = [
     "network reload --preview – only say what that would change",
     "world ... – Worlds: list, info, create, schematic, import, clone, tp, set, gamerule, reset, delete. In a Network, end with --instance survival/main",
     "whitelist ... – who may join an Instance: on, off, list, add <player>, remove <player>, reload. In a Network, end with --instance survival/main",
+    "npc ..., holo ... – NPCs and holograms. End with --id <npc>, --world farms and --instance survival/main to say which",
     "list – who is online, and where",
     "save-all – save everything now, and write region files for other programs",
     "stop – save everything and stop",
@@ -81,7 +82,8 @@ fn worlds(hv: &Hypervisor, line: &str) -> Vec<String> {
     };
     // It may have to wake up for this, and falls asleep again by itself.
     let Some((tenant, _awake)) = hv.wake_for_join(&place.id) else { return vec![format!("{} cannot be opened", place.address())] };
-    tenant.console_world(line, std::sync::Arc::new(|said: &str| crate::log::answer(said)))
+    let say = std::sync::Arc::new(|said: &str| crate::log::answer(said));
+    if atomic_core::scene::commands::is_one(line) { tenant.console_scene(line, say) } else { tenant.console_world(line, say) }
 }
 
 /// Answers start with the Instance where there are several.
@@ -123,7 +125,7 @@ pub fn run(hv: &Hypervisor, line: &str) -> Said {
     if let Some(answer) = hv.layout.as_ref().and_then(|l| atomic_core::commands::run::console(&l.permissions, line)) {
         return Said { lines: answer.unwrap_or_else(|why| vec![why]), stop };
     }
-    if atomic_core::worlds::commands::is_one(line) {
+    if atomic_core::worlds::commands::is_one(line) || atomic_core::scene::commands::is_one(line) {
         return Said { lines: worlds(hv, line), stop };
     }
     let lines = match line.split_whitespace().collect::<Vec<_>>()[..] {

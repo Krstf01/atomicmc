@@ -138,15 +138,19 @@ pub(crate) fn files(root: &Path, folder: &str) -> Vec<String> {
         }
     }
     let mut out = Vec::new();
+    if folder == crate::scene::commands::FILES {
+        let all = std::fs::read_dir(root.join(folder)).into_iter().flatten().flatten().filter(|e| e.path().is_file());
+        out.extend(all.map(|e| e.file_name().to_string_lossy().into_owned()));
+    }
     walk(&root.join(folder), "", folder == make::SCHEMATICS, 3, &mut out);
     out.sort();
     out
 }
 
 /// The console, for the Worlds of one Instance.
-struct ConsoleAt<'a> {
-    home: &'a Home,
-    g: &'a TenantInner,
+pub(crate) struct ConsoleAt<'a> {
+    pub home: &'a Home,
+    pub g: &'a TenantInner,
 }
 
 impl typed::World for ConsoleAt<'_> {
@@ -188,7 +192,10 @@ pub fn is_one(line: &str) -> bool {
 impl TenantRuntime {
     /// Run a line of the console. What takes longer is told with `say` once it is done.
     pub fn console_world(&self, line: &str, say: Say) -> Vec<String> {
-        let g = &mut *self.inner.lock();
+        self.world_line(&mut self.inner.lock(), line, say)
+    }
+
+    pub(crate) fn world_line(&self, g: &mut TenantInner, line: &str, say: Say) -> Vec<String> {
         let Some(home) = self.home.clone() else { return vec!["This needs server.toml or network.toml".into()] };
         let parsed = typed::parse(specs(), &ConsoleAt { home: &home, g }, line).map(|p| (p.spec.run, p.values));
         match parsed {
