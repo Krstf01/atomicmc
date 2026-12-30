@@ -14,6 +14,8 @@ Texts of the game are in English here, such as `Krstf01 was slain by Zombie`. Pl
 2026-12-29T19:30:02.510049Z  INFO atomic_core::tenant: [survival/main] Krstf01 joined the game
 ```
 
+When the server pulls somebody back, the reason is there, as on Paper: `moved too quickly!`, `moved wrongly!` for somebody who would have gone through a block, `was kicked for floating too long!`. A bad connection can cause the first two, so a few of them do not prove a cheat.
+
 Each start begins a new file, and so does each new day in UTC, which is the time in the log. Files that are done get compressed. `zcat` and `zgrep` read them without unpacking.
 
 On Windows, a program that has `latest.log` open can keep the server from renaming it. Then the server goes on writing into the same file, says so in the log, and tries again at the next occasion: when the file has grown by `max_file_mb` again, on the next day, or at the next start.

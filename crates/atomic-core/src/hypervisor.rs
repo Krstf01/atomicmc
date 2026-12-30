@@ -465,6 +465,7 @@ impl Hypervisor {
             settings.view_distance = instance.settings.view_distance;
             settings.pvp = instance.settings.pvp;
             settings.hardcore = instance.settings.hardcore;
+            settings.allow_flight = instance.settings.allow_flight;
             settings.spawn_monsters = instance.settings.spawn_monsters;
             settings.spawn_animals = instance.settings.spawn_animals;
             settings.allow_nether = instance.settings.allow_nether;
