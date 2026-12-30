@@ -21,7 +21,7 @@ pub enum Kind {
     Options { time: bool },
     /// A World of the Instance, also one that is not loaded.
     World,
-    /// A plugin that runs, or one that is configured and does not. Whether it exists is found out when it is loaded.
+    /// A plugin that runs here, or one that could. Whether it exists is found out when something is done with it.
     Plugin { running: bool },
     /// Something in this folder of the server.
     File(&'static str),
@@ -171,7 +171,7 @@ pub trait World {
     fn worlds(&self) -> Vec<String> {
         Vec::new()
     }
-    /// Plugins that run, or those that are configured and do not.
+    /// Plugins that run here, or those that could and do not.
     fn plugins(&self, _running: bool) -> Vec<String> {
         Vec::new()
     }
@@ -322,6 +322,9 @@ impl<W: World> Line<'_, W> {
             }
             Kind::Plugin { .. } => {
                 let (name, end) = word(line, from)?;
+                if name.starts_with('-') {
+                    return wrong(from, "The name of the plugin comes first");
+                }
                 return Ok((text(name), end));
             }
             // Names of files may have spaces.

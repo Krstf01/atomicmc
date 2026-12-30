@@ -173,6 +173,22 @@ pub fn managing() -> &'static [Spec] {
     })
 }
 
+/// `/plugins`, also for the console.
+pub fn plugins() -> &'static [Spec] {
+    static L: OnceLock<Vec<Spec>> = OnceLock::new();
+    L.get_or_init(|| {
+        let plugin = |running| arg("plugin", Kind::Plugin { running });
+        let one = Arg { optional: true, ..plugin(true) };
+        let changes = vec![
+            run("load", "Start a plugin, here unless you name a place", Do::LoadPlugin, vec![plugin(false), options(false)]),
+            run("unload", "Stop a plugin, here unless you name a place", Do::UnloadPlugin, vec![plugin(true), options(false)]),
+            run("reload", "Load a plugin and its configuration anew, or all of them", Do::ReloadPlugins, vec![one, options(false)]),
+        ];
+        let all = group("plugins", "Plugins of this Instance", changes);
+        vec![Spec { run: Some(Owner::Server(Do::Plugins)), needs: Needs::Permission(PLUGINS.into()), ..all }]
+    })
+}
+
 /// Everything an Instance has before plugins come. Only a Network has Instances to switch.
 pub fn commands(network: bool) -> Vec<Spec> {
     let mut all = managing().to_vec();
@@ -184,17 +200,7 @@ pub fn commands(network: bool) -> Vec<Spec> {
             all.push(spec);
         }
     }
-    let plugin = |running| arg("plugin", Kind::Plugin { running });
-    let one = Arg { optional: true, ..plugin(true) };
-    let changes = vec![
-        run("load", "Start a plugin of the configuration that does not run", Do::LoadPlugin, vec![plugin(false)]),
-        run("unload", "Stop a plugin. The others go on", Do::UnloadPlugin, vec![plugin(true)]),
-        run("reload", "Load a plugin and its configuration anew, or all of them", Do::ReloadPlugins, vec![one]),
-    ];
-    let mut plugins = group("plugins", "Plugins of this Instance", changes);
-    plugins.run = Some(Owner::Server(Do::Plugins));
-    plugins.needs = Needs::Permission(PLUGINS.into());
-    all.push(plugins);
+    all.extend_from_slice(plugins());
     let preview = Arg { optional: true, ..arg("preview", Kind::Api(ArgKind::Choice { values: vec!["--preview".into()] })) };
     let reload = run("reload", "Read all configuration files again. --preview only says what would change", Do::ReloadNetwork, vec![preview]);
     all.extend_from_slice(crate::worlds::commands::specs());

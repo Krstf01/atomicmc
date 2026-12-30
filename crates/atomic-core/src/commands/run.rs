@@ -2,7 +2,8 @@
 
 use super::builtin::{self, Do};
 use super::typed::{self, Needs, Next, Owner, Value, World, Wrong};
-use crate::permissions::{Actor, Permissions, WORLDS, of_command, of_world};
+use crate::layout::Layout;
+use crate::permissions::{Actor, At, PLUGINS, Permissions, WORLDS, of_command, of_world};
 use crate::worlds::commands::Who;
 use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime, TransferRequest};
 use crate::plugins::Change;
@@ -46,7 +47,8 @@ impl World for Here<'_> {
     }
 
     fn plugins(&self, running: bool) -> Vec<String> {
-        self.home.layout.plugins.names(running)
+        let place = self.home.place();
+        if running { self.home.layout.plugins.running(&place) } else { self.home.layout.loadable_plugins(&place) }
     }
 
     fn files(&self, folder: &str) -> Vec<String> {
@@ -116,6 +118,41 @@ pub fn console(permissions: &Permissions, line: &str) -> Option<Result<Vec<Strin
         builtin::manage(permissions, &Actor::Console, what, &parsed.values, None)
     };
     Some(run())
+}
+
+/// The plugin, what to do with it and where. `None` stands for all of them.
+fn plugin_change(what: Do, values: &[Option<Value>]) -> Option<(String, Change, Option<At>)> {
+    let change = match what {
+        Do::LoadPlugin => Change::Load,
+        Do::UnloadPlugin => Change::Unload,
+        _ => Change::Reload,
+    };
+    let at = match values.get(1) {
+        Some(Some(Value::Options { at, .. })) => at.clone(),
+        _ => None,
+    };
+    Some((values.first()?.as_ref()?.text().to_string(), change, at))
+}
+
+/// Run `plugins load`, `plugins unload` or `plugins reload` of the console.
+pub fn console_plugins(layout: &Layout, line: &str) -> Result<String, String> {
+    let line = line.trim().trim_start_matches('/');
+    let parsed = typed::parse(builtin::plugins(), &Console(&layout.permissions), line).map_err(|w| w.message.to_plain())?;
+    let Some(Owner::Server(what)) = parsed.spec.run else { return Err("Not here".into()) };
+    let done = match plugin_change(what, &parsed.values) {
+        None => layout.reload_plugins(),
+        Some((name, change, at)) => {
+            let mut places = layout.permissions.places();
+            let at = match (at, places.next(), places.next()) {
+                (Some(at), ..) => at,
+                (None, Some(only), None) => At::Instance(only.id.clone()),
+                (None, ..) if change == Change::Reload => At::Network,
+                _ => return Err(format!("Say where: `{line} --network`, `--service <name>` or `--instance <service>/<instance>`")),
+            };
+            layout.change_plugin(&name, change, at, &|_| true)
+        }
+    };
+    done.map_err(|e| format!("Nothing changed. {e}"))
 }
 
 impl TenantInner {
@@ -188,23 +225,23 @@ impl TenantRuntime {
                 let result = match what {
                     Do::Plugins => Ok(self.describe_plugins(g)),
                     Do::LoadPlugin | Do::UnloadPlugin | Do::ReloadPlugins => {
-                        let change = match what {
-                            Do::LoadPlugin => Change::Load,
-                            Do::UnloadPlugin => Change::Unload,
-                            _ => Change::Reload,
+                        let asked = plugin_change(what, &values);
+                        let about = match &asked {
+                            Some((name, Change::Unload, _)) => format!("Unloading {name} …"),
+                            Some((name, ..)) => format!("Loading {name} …"),
+                            None => "Loading the plugins …".into(),
                         };
-                        let name = values.into_iter().next().flatten().map(|v| v.text().to_string());
-                        let about = match (&name, change) {
-                            (Some(name), Change::Unload) => format!("Unloading {name} …"),
-                            (Some(name), _) => format!("Loading {name} …"),
-                            _ => "Loading the plugins …".into(),
-                        };
+                        let (id, place) = (here.p.uuid, here.home.place());
                         // Compiling takes a while, and nobody here should wait for it.
                         let (layout, tx, comp) = (here.home.layout.clone(), here.p.tx.clone(), self.compression);
                         std::thread::spawn(move || {
-                            let done = match &name {
-                                Some(name) => layout.change_plugin(name, change),
-                                None => layout.reload_plugins(),
+                            let may = |at: &At| layout.may_change_plugins(id, at);
+                            let done = match asked {
+                                Some((name, change, at)) => {
+                                    layout.change_plugin(&name, change, at.unwrap_or(At::Instance(place.id.clone())), &may)
+                                }
+                                None if may(&At::Network) => layout.reload_plugins(),
+                                None => Err(format!("To reload all plugins you need the permission {PLUGINS} for the Network")),
                             };
                             let said = done.unwrap_or_else(|e| format!("Nothing changed. {e}"));
                             let _ = tx.try_send(encode_system_chat_text(&Text::lit(said), false, comp));

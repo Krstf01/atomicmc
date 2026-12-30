@@ -262,6 +262,7 @@ pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<V
             instance: None,
             file: Default::default(),
             config: config.clone(),
+            off: Vec::new(),
             transfers: Vec::new(),
         };
         let storage = Arc::new(Storage::open(&folder.join("storage.jsonl"), disk)?);

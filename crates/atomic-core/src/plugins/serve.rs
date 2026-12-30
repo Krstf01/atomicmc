@@ -67,7 +67,7 @@ fn within<'a>(plugin: &'a Plugin, map: &'a Map) -> Result<impl Iterator<Item = &
         let message = "A plugin of an Instance cannot look beyond it. Install it on the Service or the Network for that";
         return Err(Error::new(ErrorCode::Forbidden, message));
     }
-    Ok(map.places.iter().filter(|p| plugin.config.reaches(p)))
+    Ok(map.places.iter().filter(|p| plugin.config.may_see(p)))
 }
 
 /// Requests that are answered alike in the game and in the background. `map` is there when plugins are tried out for

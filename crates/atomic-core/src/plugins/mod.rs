@@ -6,10 +6,12 @@
 //!
 //! - [`engine`] runs WebAssembly and carries messages.
 //! - [`copies`] has the copies of one Instance and hands events, commands and timers to them.
+//! - [`change`] loads and unloads them while the server runs.
 //! - [`serve`] does what they ask for.
 //! - [`background`] runs jobs, and checks plugins before the server starts.
 
 pub mod background;
+mod change;
 pub mod copies;
 pub mod engine;
 mod events;
@@ -18,14 +20,14 @@ mod serve;
 pub mod storage;
 pub mod values;
 
-pub use copies::Change;
+pub use change::{AllLists, Change, Lists};
 pub use events::listens;
 pub use screen::Sidebar;
 pub(crate) use serve::refused;
 
 use crate::disk::Disk;
 use crate::layout::{Layout, Structure};
-use crate::permissions::{Place, in_order};
+use crate::permissions::{At, Place, in_order};
 use atomic_plugin_api::{Error, ErrorCode, PlayerInfo, Scope, Stats, Timings};
 use background::Pool;
 use parking_lot::{Mutex, RwLock};
@@ -49,16 +51,33 @@ pub struct PluginConfig {
     pub file: PathBuf,
     /// `[plugin.<name>.config]`
     pub config: Value,
+    /// Places where it does not run, although it is installed for them. In order.
+    pub off: Vec<At>,
     /// Where it may send players. A plugin of the Network needs no such list.
     pub transfers: Vec<String>,
 }
 
 impl PluginConfig {
+    /// Whether it runs in an Instance.
     pub fn reaches(&self, place: &Place) -> bool {
+        self.may_see(place) && !self.off.iter().any(|at| at.covers(Some(place)))
+    }
+
+    /// Whether an Instance is within the place it is installed on, also if it is switched off there.
+    pub(crate) fn may_see(&self, place: &Place) -> bool {
         match self.scope {
             Scope::Network => true,
             Scope::Service => self.service.as_ref() == Some(&place.service),
             Scope::Instance => self.instance.as_ref() == Some(&place.id),
+        }
+    }
+
+    /// Where it is installed.
+    pub(crate) fn at(&self) -> At {
+        match (&self.scope, &self.service, &self.instance) {
+            (Scope::Service, Some(service), _) => At::Service(service.clone()),
+            (Scope::Instance, _, Some(id)) => At::Instance(id.clone()),
+            _ => At::Network,
         }
     }
 
@@ -88,6 +107,7 @@ impl PluginConfig {
     }
 }
 
+#[derive(Clone)]
 pub struct Plugin {
     pub config: PluginConfig,
     module: engine::Module,
@@ -96,6 +116,13 @@ pub struct Plugin {
     pub(crate) print: u64,
     /// The set it was loaded for. It stays the same while later sets keep the plugin.
     pub(crate) number: u64,
+}
+
+impl Plugin {
+    /// Whether copies of the other one can go on as copies of this one.
+    fn is_same_load(&self, other: &Self) -> bool {
+        self.number == other.number && self.config.same_place(&other.config)
+    }
 }
 
 /// The Services and Instances as plugins get to see them.
@@ -260,8 +287,8 @@ pub struct PluginHost {
     storages: Mutex<BTreeMap<PathBuf, Arc<Storage>>>,
     rooms: Mutex<BTreeMap<String, Weak<Room>>>,
     pool: Pool,
-    /// Names in the configuration when it was read last, whether they run or not.
-    configured: Mutex<Vec<String>>,
+    /// What the configuration files said when they were read last.
+    lists: Mutex<AllLists>,
     /// One load at a time, of plugins or of everything.
     pub(crate) loading: Mutex<()>,
     trace: Mutex<Option<Vec<Trace>>>,
@@ -292,7 +319,7 @@ impl PluginHost {
             storages: Mutex::default(),
             rooms: Mutex::default(),
             pool: Pool::default(),
-            configured: Mutex::default(),
+            lists: Mutex::default(),
             loading: Mutex::new(()),
             trace: Mutex::new(None),
         }
@@ -316,26 +343,6 @@ impl PluginHost {
         let storage = Arc::new(Storage::open(&path, self.disk.clone())?);
         all.insert(path, storage.clone());
         Ok(storage)
-    }
-
-    /// Remember what the configuration has, for [`Self::names`].
-    pub(crate) fn know(&self, configs: &[PluginConfig]) {
-        let mut names: Vec<String> = configs.iter().map(|c| c.name.clone()).collect();
-        names.sort();
-        names.dedup();
-        *self.configured.lock() = names;
-    }
-
-    /// Names of the plugins that run, or of those that are configured and do not.
-    pub(crate) fn names(&self, running: bool) -> Vec<String> {
-        let set = self.set();
-        let mut loaded: Vec<String> = set.plugins.iter().map(|p| p.config.name.clone()).collect();
-        loaded.sort();
-        loaded.dedup();
-        if running {
-            return loaded;
-        }
-        self.configured.lock().iter().filter(|n| !loaded.contains(n)).cloned().collect()
     }
 
     /// Everything in order, or the first thing that is not. Nothing changes until [`Self::put`].

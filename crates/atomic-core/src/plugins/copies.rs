@@ -2,9 +2,8 @@
 
 use super::engine::{self, Crash};
 use super::serve::InWorld;
-use super::{Letter, Plugin, PluginConfig, Set, Trace, gone};
+use super::{Letter, Plugin, Set, Trace, gone};
 use crate::commands::typed::Spec;
-use crate::layout::Layout;
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_plugin_api::{
     ArgValue, Call, Caller, Error, ErrorCode, Event, EventKind, EventReply, Phase, Player, Registration, Setup, Suggestion,
@@ -307,7 +306,7 @@ impl TenantRuntime {
         let here: Vec<Arc<Plugin>> = set.plugins.iter().filter(|p| p.config.reaches(&place)).cloned().collect();
         // Where each of those that run is from now on.
         let running = g.plugins.iter().flat_map(|c| &c.installed);
-        let moves: Vec<Option<usize>> = running.map(|p| here.iter().position(|n| Arc::ptr_eq(n, &p.plugin))).collect();
+        let moves: Vec<Option<usize>> = running.map(|p| here.iter().position(|n| n.is_same_load(&p.plugin))).collect();
         self.stop_plugins(g, |index| moves[index].is_none());
         self.settle_later(g);
         let mut c = g.plugins.take().unwrap_or_else(|| Box::new(Copies::new(home.layout.network)));
@@ -329,7 +328,11 @@ impl TenantRuntime {
             off: true,
             warned: None,
         };
-        c.installed = here.into_iter().zip(kept).map(|(plugin, old)| old.unwrap_or_else(|| new(plugin))).collect();
+        let all = here.into_iter().zip(kept).map(|(plugin, old)| match old {
+            Some(old) => Installed { plugin, ..old },
+            None => new(plugin),
+        });
+        c.installed = all.collect();
         c.follow(&moves);
         g.plugins = Some(c);
         for (index, fresh) in fresh.into_iter().enumerate() {
@@ -612,9 +615,16 @@ impl TenantRuntime {
 
     /// Lines about the plugins here, for `/plugins`.
     pub(crate) fn describe_plugins(&self, g: &TenantInner) -> Vec<String> {
-        let Some(c) = g.plugins.as_ref().filter(|c| !c.installed.is_empty()) else {
+        let Some(home) = &self.home else { return Vec::new() };
+        let place = home.place();
+        let here: &[Installed] = g.plugins.as_ref().map_or(&[], |c| &c.installed);
+        let off = home.layout.plugins.switched_off().into_iter().filter(|(at, _)| at.covers(Some(&place)));
+        let mut off: Vec<String> = off.map(|(_, name)| name).collect();
+        off.sort();
+        off.dedup();
+        if here.is_empty() && off.is_empty() {
             return vec!["No plugins reach this Instance".into()];
-        };
+        }
         let line = |p: &Installed| {
             let state = match (&p.copy, p.off) {
                 (_, true) => "off, see the log".into(),
@@ -624,7 +634,7 @@ impl TenantRuntime {
             let scope = format!("{:?}", p.plugin.config.scope);
             format!("{} {} ({scope}, {state})", p.plugin.config.name, p.registration.version)
         };
-        c.installed.iter().map(line).collect()
+        here.iter().map(line).chain(off.into_iter().map(|name| format!("{name} (switched off)"))).collect()
     }
 }
 
@@ -641,98 +651,4 @@ pub(super) fn exporter<'a>(
     found.ok_or_else(|| {
         gone(&if there { format!("The plugin {plugin} exports no {name}") } else { format!("No plugin {plugin} reaches this Instance") })
     })
-}
-
-impl Layout {
-    /// Load the plugins of the configuration for the first time, and make sure that all of them work.
-    pub fn start_plugins(&self, configs: Vec<PluginConfig>) -> Result<(), String> {
-        self.plugins.know(&configs);
-        let set = self.plugins.prepare(configs)?;
-        self.permissions.declare(self.check_plugins(&set, &self.map())?);
-        self.plugins.put(set);
-        Ok(())
-    }
-
-    /// The plugins in the configuration as it is now, and the Instances they are for.
-    fn configured_plugins(&self) -> Result<(Vec<PluginConfig>, super::Map), String> {
-        let found = self.source.as_ref().ok_or("There is no configuration to load plugins from")?()?;
-        let map = self.map();
-        if found.network != self.network || super::Map::of(Arc::new(found.structure)).places != map.places {
-            return Err("There are other Services or Instances in the files now. Use `network reload`, which loads the plugins as well".into());
-        }
-        self.plugins.know(&found.plugins);
-        Ok((found.plugins, map))
-    }
-
-    /// Load everything anew. If anything is wrong, the plugins that run stay.
-    pub fn reload_plugins(&self) -> Result<String, String> {
-        let _one = self.plugins.loading.lock();
-        let (configs, map) = self.configured_plugins()?;
-        let set = self.plugins.prepare(configs)?;
-        self.permissions.declare(self.check_plugins(&set, &map)?);
-        let names: Vec<&str> = set.plugins.iter().map(|p| p.config.name.as_str()).collect();
-        let said = if names.is_empty() { "No plugins are configured".into() } else { format!("Loaded {}", names.join(", ")) };
-        self.plugins.put(set);
-        tracing::info!("{said}");
-        Ok(said)
-    }
-
-    /// Load, unload or reload the plugin of this name wherever it is installed. All others go on. If anything is wrong,
-    /// nothing changes.
-    pub fn change_plugin(&self, name: &str, change: Change) -> Result<String, String> {
-        let _one = self.plugins.loading.lock();
-        let running = self.plugins.set();
-        let runs = running.plugins.iter().any(|p| p.config.name == name);
-        if !runs && change != Change::Load {
-            return Err(match &self.plugins.names(true)[..] {
-                [] => format!("{name} is not loaded, and no other plugin is"),
-                all => format!("{name} is not loaded. These are: {}", all.join(", ")),
-            });
-        }
-        let (plugins, map, said) = if change == Change::Unload {
-            let rest = running.plugins.iter().filter(|p| p.config.name != name).cloned().collect();
-            let said = format!("Unloaded {name}. `plugins load {name}` brings it back, and so does a reload of everything or a restart");
-            (rest, self.map(), said)
-        } else {
-            let (configs, map) = self.configured_plugins()?;
-            let mut wanted: Vec<PluginConfig> = configs.iter().filter(|c| c.name == name).cloned().collect();
-            if wanted.is_empty() {
-                return Err(if runs {
-                    format!("{name} is in no list of plugins in the configuration any more. `plugins unload {name}` stops it")
-                } else {
-                    format!("{name} is in no list of plugins in the configuration. Add it to `plugins = [...]` of the place where it should run")
-                });
-            }
-            let mut plugins = running.plugins.clone();
-            if change == Change::Load {
-                wanted.retain(|c| !running.plugins.iter().any(|p| p.config.same_place(c)));
-                if wanted.is_empty() {
-                    return Err(format!("{name} is loaded already. `plugins reload {name}` loads it anew"));
-                }
-            } else {
-                plugins.retain(|p| p.config.name != name);
-            }
-            for plugin in self.plugins.prepare(wanted)?.plugins {
-                // Plugins are asked in the order of the configuration.
-                let before = configs.iter().take_while(|c| !c.same_place(&plugin.config));
-                let before: Vec<&PluginConfig> = before.collect();
-                let last = plugins.iter().rposition(|p| before.iter().any(|c| c.same_place(&p.config)));
-                plugins.insert(last.map_or(0, |i| i + 1), plugin);
-            }
-            (plugins, map, format!("{} {name}", if change == Change::Load { "Loaded" } else { "Reloaded" }))
-        };
-        let set = Set { number: running.number + 1, plugins };
-        self.permissions.declare(self.check_plugins(&set, &map)?);
-        self.plugins.put(set);
-        tracing::info!("{said}");
-        Ok(said)
-    }
-}
-
-/// What to do with a single plugin.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Change {
-    Load,
-    Unload,
-    Reload,
 }
