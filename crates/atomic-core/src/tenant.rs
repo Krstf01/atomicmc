@@ -27,6 +27,7 @@ use crate::mob_ai::{
     ProjectileKind, VehicleEntity, VehicleKind, WorldMob,
 };
 use crate::layout::{Instance, Layout};
+use crate::messages::{Message, shown};
 use crate::permissions::{Place, SKIP_WHITELIST};
 use crate::plugins::{Pace, Room, Sidebar, Watch, copies::Copies};
 use crate::panel::{now_epoch, AccessLists, ConsoleLine, TenantSettings};
@@ -419,7 +420,7 @@ fn request_refused(p: &ConnectedPlayer, mut request: TransferRequest, why: Trans
     match request.answer.take() {
         Some(answer) => answer.send(Err(why)),
         None => {
-            let text = Text::Concat(vec![Text::lit(why.to_string())]).color("red");
+            let text = shown("instance", &Message::from(why.to_string()).error());
             let _ = p.tx.try_send(encode_system_chat_text(&text, false, p.compression));
         }
     }

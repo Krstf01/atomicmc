@@ -5,6 +5,7 @@ use super::legacy::{self, CHUNKS_OF_TODAY, NOW};
 use super::load::MAPS;
 use super::save::WorldSave;
 use super::schematic::{read_nbt, root, unpacked, write_into};
+use crate::messages::{Message, Name, say};
 use crate::mob::fight::Fight;
 use crate::vanilla::gamerules::{GameRules, RULES};
 use crate::vanilla::nbt::{Compound, Tag, to_snbt};
@@ -25,7 +26,7 @@ use std::path::{Path, PathBuf};
 pub struct Imported {
     pub config: WorldConfig,
     pub save: WorldSave,
-    pub notes: Vec<String>,
+    pub notes: Vec<Message>,
     pub unknown: BTreeMap<String, usize>,
 }
 
@@ -62,14 +63,14 @@ pub fn import(folder: &Path, to: &Path) -> Result<Imported, String> {
         let Some(dir) = dir else { continue };
         let done = dimension(kind, dir, &to.join(MAPS[kind as usize]))?;
         if done.chunks > 0 {
-            out.notes.push(format!("{}: {} chunks", kind.registry_name().trim_start_matches("minecraft:"), done.chunks));
+            out.notes.push(say!("{}: {} chunks", Name(kind.registry_name().trim_start_matches("minecraft:")), done.chunks));
         }
         if done.broken > 0 {
-            out.notes.push(format!("{} chunks cannot be read and were made anew", done.broken));
+            out.notes.push(say!("{} chunks cannot be read and were made anew", Name(done.broken)).warning());
         }
         done.unknown.into_iter().for_each(|(name, n)| *out.unknown.entry(name).or_default() += n);
-        if done.newest > NOW && !out.notes.iter().any(|n| n.contains("newer")) {
-            out.notes.push("It is from a newer version than 1.21.8, so some things may be missing".into());
+        if done.newest > NOW && !out.notes.iter().any(|n| n.plain().contains("newer")) {
+            out.notes.push(Message::from("It is from a newer version than 1.21.8, so some things may be missing").warning());
         }
     }
     // Paper keeps the fight in the level.dat beside the End.
@@ -87,7 +88,7 @@ pub fn import(folder: &Path, to: &Path) -> Result<Imported, String> {
 }
 
 /// What a World has no place for.
-fn left_out(folder: &Path, found: &[Option<PathBuf>; 3]) -> Option<String> {
+fn left_out(folder: &Path, found: &[Option<PathBuf>; 3]) -> Option<Message> {
     let data = |path: &Path| read_nbt(path).ok()?.get("data")?.as_compound().cloned();
     let some = |c: &Compound, k: &str| match c.get(k) {
         Some(Tag::List(l)) => !l.is_empty(),
@@ -116,7 +117,7 @@ fn left_out(folder: &Path, found: &[Option<PathBuf>; 3]) -> Option<String> {
     if found.iter().flatten().any(|dir| data(&dir.join("data/chunks.dat")).is_some_and(|c| forced(&c))) {
         l.push("which chunks /forceload keeps");
     }
-    (!l.is_empty()).then(|| format!("Not taken over: {}", l.join(", ")))
+    (!l.is_empty()).then(|| say!("Not taken over: {}", l.join(", ")).warning())
 }
 
 fn from_level(nbt: &Compound) -> Imported {
@@ -143,7 +144,7 @@ fn from_level(nbt: &Compound) -> Imported {
         _ => {
             let settings = word(generator, "settings");
             if !matches!(settings.as_str(), "" | "overworld") {
-                notes.push(format!("New chunks have normal terrain, because {settings} is not there"));
+                notes.push(say!("New chunks have normal terrain, because {} is not there", Name(settings)));
             }
             LevelType::Normal
         }
@@ -153,7 +154,7 @@ fn from_level(nbt: &Compound) -> Imported {
     }
     if let Some(name) = number("Difficulty").and_then(|d| DIFFICULTIES.get(d as usize)) {
         let hardcore = if number("hardcore").is_some_and(|v| v != 0.0) { " and hardcore" } else { "" };
-        notes.push(format!("It was {name}{hardcore}. Now it is as the Instance; `world set` can give it a difficulty of its own"));
+        notes.push(say!("It was {}. Now it is as the Instance; `/world set` can give it a difficulty of its own", Name(format!("{name}{hardcore}"))));
     }
     let mut config = WorldConfig { level, seed, ..WorldConfig::default() };
     if let (Some(x), Some(y), Some(z)) = (number("SpawnX"), number("SpawnY"), number("SpawnZ")) {
@@ -486,7 +487,7 @@ mod tests {
         let fight = serde_json::to_value(done.save.fight).unwrap();
         assert_eq!((&fight["killed"], &fight["needs_scan"]), (&true.into(), &false.into()));
         assert_eq!((fight["portal"].to_string(), fight["gateways"].to_string()), ("[0,60,0]".into(), "[4,2]".into()));
-        let notes = done.notes.join("\n");
+        let notes = done.notes.iter().map(Message::plain).collect::<Vec<_>>().join("\n");
         for expected in ["hard and hardcore", "without structures", "scoreboard and teams, what is drawn on maps, which chunks /forceload keeps"] {
             assert!(notes.contains(expected), "{expected}: {notes}");
         }
