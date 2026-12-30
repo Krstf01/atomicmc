@@ -761,9 +761,11 @@ fn generate_next() {
 /// Free working data nobody used for a while. To be called now and then.
 pub fn trim_idle() {
     schedule().lock().close_idle(Duration::from_secs(5), usize::MAX);
-    if FREED.load(Ordering::Relaxed) {
+    if FREED.swap(false, Ordering::Relaxed) {
         pool().spawn(|| {
-            FREED.store(!give_back(), Ordering::Relaxed);
+            if !give_back() {
+                FREED.store(true, Ordering::Relaxed);
+            }
         });
     }
 }
