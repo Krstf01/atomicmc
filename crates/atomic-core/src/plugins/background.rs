@@ -128,7 +128,7 @@ impl<'a> Bench<'a> {
         }
         let plugin = self.set.plugins[index].clone();
         let failed = |e: String| Error::new(ErrorCode::Failed, e);
-        let mut copy = plugin.module.start().map_err(failed)?;
+        let mut copy = plugin.module.start(&self.layout.plugins.folder(&plugin, &self.place.id)).map_err(failed)?;
         let message = setup_message(&plugin, self.place, true);
         let limit = SETUP_LIMIT.min(self.left());
         let before = std::mem::replace(&mut self.setup, true);
@@ -246,14 +246,14 @@ impl Layout {
 }
 
 /// Look at a plugin without a server: whether it can be loaded at all and, with `setup`, what it registers.
-pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<Value, String> {
+pub fn examine(wasm: &[u8], file: &std::path::Path, name: &str, config: &Value, setup: bool) -> Result<Value, String> {
     use super::{PluginConfig, PluginHost, engine, storage::Storage};
     use crate::disk::Disk;
     use crate::permissions::Permissions;
     let engine = engine::Engine::new();
-    let module = engine.load(wasm)?;
+    let module = engine.load(wasm, file)?;
     if !setup {
-        module.start()?;
+        module.start(&std::env::temp_dir())?;
         return Ok(Value::Null);
     }
     let folder = std::env::temp_dir().join(format!("atomic-plugin-{}", uuid::Uuid::new_v4()));

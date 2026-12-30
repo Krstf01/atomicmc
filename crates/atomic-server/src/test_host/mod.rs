@@ -179,7 +179,7 @@ fn write_network(
         let folder = path.parent().unwrap_or(root).join("plugins");
         fs::create_dir_all(&folder).map_err(io)?;
         for (name, file) in files {
-            fs::copy(&file, folder.join(format!("{name}.wasm"))).map_err(|e| format!("{}: {e}", file.display()))?;
+            fs::copy(&file, folder.join(format!("{name}.{}", file.extension().and_then(|e| e.to_str()).unwrap_or("wasm")))).map_err(|e| format!("{}: {e}", file.display()))?;
         }
         fs::write(path, format!("{settings}{list}{tables}{own}")).map_err(io)
     };

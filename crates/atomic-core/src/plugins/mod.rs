@@ -4,7 +4,7 @@
 //! runs on the thread that has the Instance at the moment, under its lock, so nothing is shared and nothing waits.
 //! What copies have in common goes through [`storage`], messages or background jobs.
 //!
-//! - [`engine`] runs WebAssembly and carries messages.
+//! - [`engine`] runs WebAssembly and carries messages. `native` does the same for programs, as an experiment.
 //! - [`copies`] has the copies of one Instance and hands events, commands and timers to them.
 //! - [`serve`] does what they ask for.
 //! - [`background`] runs jobs, and checks plugins before the server starts.
@@ -13,6 +13,8 @@ pub mod background;
 pub mod copies;
 pub mod engine;
 mod events;
+#[cfg(unix)]
+mod native;
 mod screen;
 mod serve;
 pub mod storage;
@@ -295,6 +297,11 @@ impl PluginHost {
         self.set.read().number
     }
 
+    /// Where a plugin that is a program keeps files in an Instance.
+    fn folder(&self, plugin: &Plugin, instance: &str) -> PathBuf {
+        self.state.join("plugins").join("programs").join(instance).join(&plugin.config.name)
+    }
+
     fn storage(&self, config: &PluginConfig) -> Result<Arc<Storage>, String> {
         let path = config.storage_file(&self.state);
         let mut all = self.storages.lock();
@@ -320,7 +327,7 @@ impl PluginHost {
                     modules[modules.len() - 1].1.clone()
                 }
             };
-            let module = self.engine.load(&wasm).map_err(|e| bad(format!("{}: {e}", config.file.display())))?;
+            let module = self.engine.load(&wasm, &config.file).map_err(|e| bad(format!("{}: {e}", config.file.display())))?;
             let storage = self.storage(&config).map_err(bad)?;
             let print = {
                 use std::hash::{DefaultHasher, Hash, Hasher};

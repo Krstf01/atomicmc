@@ -412,8 +412,10 @@ impl Site<'_> {
             if enabled.iter().filter(|n| *n == name).count() > 1 {
                 return Err(bad(format!("the plugin {name} is listed twice")).into());
             }
+            // Programs are an experiment, so nothing tells people to look for them.
+            let programs = self.folders.iter().map(|f| f.join(format!("{name}.program")));
             let files = self.folders.iter().map(|f| f.join(format!("{name}.wasm")));
-            let file = files.clone().find(|f| f.is_file()).ok_or_else(|| {
+            let file = files.clone().chain(programs).find(|f| f.is_file()).ok_or_else(|| {
                 let all: Vec<_> = files.map(|f| f.display().to_string()).collect();
                 bad(format!("the plugin {name} is enabled, but there is no {}", all.join(" and no ")))
             })?;

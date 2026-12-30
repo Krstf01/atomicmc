@@ -144,7 +144,7 @@ fn build(path: &Path, to: Option<&Path>) -> Result<()> {
 fn load(file: &Path, config: &serde_json::Value, setup: bool) -> Result<serde_json::Value> {
     let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or("plugin").replace('_', "-").to_ascii_lowercase();
     let wasm = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    atomic_core::plugins::background::examine(&wasm, &name, config, setup).map_err(|e| format!("{}: {e}", file.display()).into())
+    atomic_core::plugins::background::examine(&wasm, file, &name, config, setup).map_err(|e| format!("{}: {e}", file.display()).into())
 }
 
 fn check(file: &Path, config: &str) -> Result<()> {

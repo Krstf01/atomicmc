@@ -3,6 +3,7 @@
 
 use atomic_plugin_api::{ABI, Error, ErrorCode, Request};
 use serde_json::Value;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use wasmtime::{Caller, Config, InstancePre, Linker, Memory, Store, StoreLimits, StoreLimitsBuilder, Trap, TypedFunc};
@@ -23,9 +24,13 @@ pub trait Desk {
 }
 
 /// A plugin that can be started.
-pub struct Module(InstancePre<State>);
+pub enum Module {
+    Wasm(InstancePre<State>),
+    #[cfg(unix)]
+    Native(std::path::PathBuf),
+}
 
-struct State {
+pub struct State {
     limits: StoreLimits,
     desk: Option<Pointer>,
 }
@@ -37,7 +42,13 @@ struct Pointer(*mut (dyn Desk + 'static));
 unsafe impl Send for Pointer {}
 
 /// A running copy of a plugin, with a memory of its own.
-pub struct Copy {
+pub enum Copy {
+    Wasm(WasmCopy),
+    #[cfg(unix)]
+    Native(super::native::Program),
+}
+
+pub struct WasmCopy {
     store: Store<State>,
     memory: Memory,
     alloc: TypedFunc<u32, u32>,
@@ -72,7 +83,13 @@ impl Engine {
         std::thread::Builder::new().name("atomic-plugin-clock".into()).spawn(count).expect("failed to spawn a thread");
     }
 
-    pub fn load(&self, wasm: &[u8]) -> Result<Module, String> {
+    /// `file` is where the bytes come from. A program is started from there.
+    pub fn load(&self, wasm: &[u8], file: &Path) -> Result<Module, String> {
+        #[cfg(unix)]
+        if super::native::is_program(wasm) {
+            return Ok(Module::Native(file.into()));
+        }
+        let _ = file;
         self.beat();
         let module = wasmtime::Module::new(&self.wasm, wasm).map_err(|e| format!("this is no WebAssembly module: {e:#}"))?;
         for export in ["memory", "atomic_abi", "atomic_alloc", "atomic_handle"] {
@@ -85,7 +102,7 @@ impl Engine {
         let ready = linker.instantiate_pre(&module).map_err(|e| {
             format!("it needs something this server does not have. Plugins are built for wasm32-unknown-unknown. {e:#}")
         })?;
-        Ok(Module(ready))
+        Ok(Module::Wasm(ready))
     }
 }
 
@@ -103,6 +120,17 @@ fn unpack(answer: u64) -> (usize, usize) {
     ((answer >> 32) as usize, answer as u32 as usize)
 }
 
+/// Do what a plugin asks for, if it makes sense.
+pub(super) fn answer(request: &[u8], serve: impl FnOnce(Request) -> Result<Value, Error>) -> Result<Value, Error> {
+    match serde_json::from_slice::<Request>(request) {
+        Ok(request) => serve(request),
+        Err(e) => {
+            let unknown = e.to_string().starts_with("unknown variant");
+            Err(Error::new(if unknown { ErrorCode::Unsupported } else { ErrorCode::Invalid }, format!("The server does not understand: {e}")))
+        }
+    }
+}
+
 /// The one function plugins can call.
 fn serve(mut caller: Caller<'_, State>, address: u32, len: u32) -> wasmtime::Result<u64> {
     let memory = caller.get_export("memory").and_then(|e| e.into_memory()).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
@@ -110,17 +138,11 @@ fn serve(mut caller: Caller<'_, State>, address: u32, len: u32) -> wasmtime::Res
         .data(&caller)
         .get(address as usize..address as usize + len as usize)
         .ok_or_else(|| wasmtime::Error::msg("the request is not in the memory"))?;
-    let answer = match serde_json::from_slice::<Request>(request) {
-        Ok(request) => match caller.data().desk.as_ref().map(|d| d.0) {
-            // The desk outlives the call that is running, and nobody else uses it meanwhile: see `Copy::call`.
-            Some(desk) => unsafe { &mut *desk }.serve(request),
-            None => Err(Error::new(ErrorCode::Unavailable, "Not now")),
-        },
-        Err(e) => {
-            let unknown = e.to_string().starts_with("unknown variant");
-            Err(Error::new(if unknown { ErrorCode::Unsupported } else { ErrorCode::Invalid }, format!("The server does not understand: {e}")))
-        }
-    };
+    let answer = answer(request, |request| match caller.data().desk.as_ref().map(|d| d.0) {
+        // The desk outlives the call that is running, and nobody else uses it meanwhile: see `Copy::call`.
+        Some(desk) => unsafe { &mut *desk }.serve(request),
+        None => Err(Error::new(ErrorCode::Unavailable, "Not now")),
+    });
     let answer = serde_json::to_vec(&answer)?;
     let alloc = caller.get_export("atomic_alloc").and_then(|e| e.into_func()).ok_or_else(|| wasmtime::Error::msg("no atomic_alloc"))?;
     let at = alloc.typed::<u32, u32>(&caller)?.call(&mut caller, answer.len() as u32)?;
@@ -141,12 +163,44 @@ fn beats(limit: Duration) -> u64 {
 }
 
 impl Module {
-    pub fn start(&self) -> Result<Copy, String> {
+    /// `folder` is where a program may keep files. WebAssembly has none.
+    pub fn start(&self, folder: &Path) -> Result<Copy, String> {
+        let _ = folder;
+        match self {
+            Module::Wasm(module) => WasmCopy::start(module).map(Copy::Wasm),
+            #[cfg(unix)]
+            Module::Native(file) => super::native::Program::start(file, folder).map(Copy::Native),
+        }
+    }
+}
+
+impl Copy {
+    /// Give the plugin a message, serve what it asks for meanwhile, and get its answer.
+    pub fn call(&mut self, desk: &mut dyn Desk, message: &[u8], limit: Duration) -> Result<Result<Value, Error>, Crash> {
+        match self {
+            Copy::Wasm(copy) => copy.call(desk, message, limit),
+            #[cfg(unix)]
+            Copy::Native(program) => program.call(desk, message, limit),
+        }
+    }
+
+    /// Bytes of memory in use.
+    pub fn memory(&self) -> usize {
+        match self {
+            Copy::Wasm(copy) => copy.memory(),
+            #[cfg(unix)]
+            Copy::Native(program) => program.memory(),
+        }
+    }
+}
+
+impl WasmCopy {
+    fn start(module: &InstancePre<State>) -> Result<Self, String> {
         let limits = StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).trap_on_grow_failure(true).build();
-        let mut store = Store::new(self.0.module().engine(), State { limits, desk: None });
+        let mut store = Store::new(module.module().engine(), State { limits, desk: None });
         store.limiter(|s| &mut s.limits);
         store.set_epoch_deadline(beats(Duration::from_secs(1)));
-        let instance = self.0.instantiate(&mut store).map_err(|e| format!("it cannot start: {e:#}"))?;
+        let instance = module.instantiate(&mut store).map_err(|e| format!("it cannot start: {e:#}"))?;
         let missing = |e: wasmtime::Error| format!("one of its exports has another type: {e:#}");
         let abi = instance.get_typed_func::<(), i32>(&mut store, "atomic_abi").map_err(missing)?;
         let abi = abi.call(&mut store, ()).map_err(|e| format!("{e:#}"))?;
@@ -154,18 +208,15 @@ impl Module {
             let advice = if abi > ABI { "Update the server" } else { "Build the plugin again with a newer atomic-sdk" };
             return Err(format!("it was built for version {abi} of the plugin interface, and this server speaks {ABI}. {advice}"));
         }
-        Ok(Copy {
+        Ok(Self {
             memory: instance.get_memory(&mut store, "memory").ok_or("memory is no memory")?,
             alloc: instance.get_typed_func(&mut store, "atomic_alloc").map_err(missing)?,
             handle: instance.get_typed_func(&mut store, "atomic_handle").map_err(missing)?,
             store,
         })
     }
-}
 
-impl Copy {
-    /// Give the plugin a message, serve what it asks for meanwhile, and get its answer.
-    pub fn call(&mut self, desk: &mut dyn Desk, message: &[u8], limit: Duration) -> Result<Result<Value, Error>, Crash> {
+    fn call(&mut self, desk: &mut dyn Desk, message: &[u8], limit: Duration) -> Result<Result<Value, Error>, Crash> {
         let desk: *mut (dyn Desk + '_) = desk;
         // Only the lifetime changes. The pointer is gone before this function returns, whatever happens.
         self.store.data_mut().desk = Some(Pointer(unsafe { std::mem::transmute::<*mut (dyn Desk + '_), *mut (dyn Desk + 'static)>(desk) }));
@@ -187,8 +238,7 @@ impl Copy {
         serde_json::from_slice(answer).map_err(|e| wasmtime::Error::msg(format!("its answer makes no sense: {e}")))
     }
 
-    /// Bytes of memory in use.
-    pub fn memory(&self) -> usize {
+    fn memory(&self) -> usize {
         self.memory.data_size(&self.store)
     }
 }
@@ -222,7 +272,7 @@ mod tests {
     }
 
     fn echo() -> Copy {
-        Engine::new().load(&wat::parse_str(ECHO).unwrap()).unwrap().start().unwrap()
+        Engine::new().load(&wat::parse_str(ECHO).unwrap(), Path::new("")).unwrap().start(Path::new("")).unwrap()
     }
 
     #[test]
@@ -252,12 +302,12 @@ mod tests {
     #[test]
     fn what_is_no_plugin_is_refused() {
         let engine = Engine::new();
-        let load = |text: &str| engine.load(&wat::parse_str(text).unwrap()).err().unwrap_or_default();
-        assert!(engine.load(b"hello").err().unwrap().contains("no WebAssembly"));
+        let load = |text: &str| engine.load(&wat::parse_str(text).unwrap(), Path::new("")).err().unwrap_or_default();
+        assert!(engine.load(b"hello", Path::new("")).err().unwrap().contains("no WebAssembly"));
         assert!(load("(module (memory (export \"memory\") 1))").contains("atomic_abi"));
         let wasi = ECHO.replacen("(memory", "(import \"wasi_snapshot_preview1\" \"fd_write\" (func))\n(memory", 1);
         assert!(load(&wasi).contains("wasm32-unknown-unknown"));
         let newer = ECHO.replace("(i32.const 1))\n        (func (export \"atomic_alloc\")", "(i32.const 2))\n        (func (export \"atomic_alloc\")");
-        assert!(engine.load(&wat::parse_str(newer).unwrap()).unwrap().start().err().unwrap().contains("Update the server"));
+        assert!(engine.load(&wat::parse_str(newer).unwrap(), Path::new("")).unwrap().start(Path::new("")).err().unwrap().contains("Update the server"));
     }
 }

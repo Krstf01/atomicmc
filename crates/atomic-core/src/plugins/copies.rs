@@ -256,7 +256,7 @@ impl TenantRuntime {
     fn start_copy(&self, g: &mut TenantInner, index: usize) -> Result<(), String> {
         let home = self.home.as_ref().ok_or("no Network")?;
         let plugin = g.plugins.as_ref().and_then(|c| c.installed.get(index)).map(|p| p.plugin.clone()).ok_or("gone")?;
-        let started = plugin.module.start().and_then(|mut copy| {
+        let started = plugin.module.start(&home.layout.plugins.folder(&plugin, &home.place().id)).and_then(|mut copy| {
             let message = setup_message(&plugin, &home.place(), false);
             let mut desk = InWorld { rt: self, g: &mut *g, plugin: index };
             let answer = copy.call(&mut desk, &message, SETUP_LIMIT).map_err(|c| c.0)?.map_err(|e| e.message)?;
