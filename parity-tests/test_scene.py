@@ -162,7 +162,7 @@ class SceneTest(worlds.WorldsTest):
         self.assertAlmostEqual(name["at"][1] + name["data"][11][1], -60 + 1.8 + 0.25)
         self.assertEqual((name["data"][15], name["data"][25], name["data"][27]), (3, 0, 1))
         # Lines go upwards, and are one entity as long as nothing in them changes.
-        self.command(admin, "npc line add &7Click me", "Line 2 is there")
+        self.command(admin, 'npc line add "&7Click me"', "Line 2 is there")
         self.see(admin, lambda c: c.texts() == ["Old Guide\nClick me"], "Two lines")
         lower = admin.all("text_display")[0]
         self.assertAlmostEqual(lower["at"][1] + lower["data"][11][1], -60 + 1.8 + 0.25)

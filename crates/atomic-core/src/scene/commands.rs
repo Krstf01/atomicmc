@@ -4,7 +4,7 @@ use super::config::{
     Action, CLICKS, Entry, HOLOGRAM_SETTINGS, Hologram, LINES, Line, NPC_SETTINGS, Npc, Page, SLOTS, VERBS, kinds,
 };
 use super::{Kept, image};
-use crate::commands::builtin::Do;
+use crate::commands::builtin::{Do, unquoted};
 use crate::commands::typed::{self, Arg, Kind, Needs, Owner, Spec, Value};
 use crate::permissions::{HOLOGRAMS, NPCS};
 use crate::tenant::{TenantInner, TenantRuntime};
@@ -490,11 +490,11 @@ fn change_lines(l: &mut Vec<Line>, what: LineDo, v: &Values) -> Result<String, S
     }
     match what {
         LineDo::Add => {
-            l.push(Line::new(&v.text(0))?);
+            l.push(Line::new(&v.words(0).unwrap_or_default())?);
             return Ok(format!("Line {} is there", l.len()));
         }
-        LineDo::Insert => l.insert(i, Line::new(&v.text(1))?),
-        LineDo::Set => l[i].text = Line::new(&v.text(1))?.text,
+        LineDo::Insert => l.insert(i, Line::new(&v.words(1).unwrap_or_default())?),
+        LineDo::Set => l[i].text = Line::new(&v.words(1).unwrap_or_default())?.text,
         LineDo::Remove => {
             l.remove(i);
             return Ok(format!("Line {} is gone", i + 1));
@@ -534,6 +534,11 @@ impl Values<'_> {
 
     fn text(&self, i: usize) -> String {
         self.some(i).unwrap_or_default()
+    }
+
+    /// What people read. Quotes around it only keep its spaces.
+    fn words(&self, i: usize) -> Option<String> {
+        self.some(i).map(|s| unquoted(&s))
     }
 
     fn number(&self, i: usize) -> usize {
@@ -829,7 +834,7 @@ impl TenantRuntime {
                 one(format!("{name} is {new} now"))
             }
             NpcDo::Rename => self.edit::<Npc>(g, &chosen(g)?, |n| {
-                let lines = v.some(0).map_or(Vec::new(), |t| t.split("\\n").map(String::from).collect());
+                let lines = v.words(0).map_or(Vec::new(), |t| t.split("\\n").map(String::from).collect());
                 let said = if lines.is_empty() { "It has no name any more" } else { "It has another name now" };
                 n.set_name(lines)?;
                 one(said.into())
@@ -962,7 +967,7 @@ impl TenantRuntime {
         match what {
             HologramDo::Create => {
                 let name = Self::free::<Hologram>(g, here, &first)?;
-                let text = v.some(1).unwrap_or_else(|| format!("&e{name}"));
+                let text = v.words(1).unwrap_or_else(|| format!("&e{name}"));
                 let lines = text.split("\\n").map(Line::new).collect::<Result<Vec<_>, _>>()?;
                 let h = Hologram {
                     at: above(false),
@@ -1097,7 +1102,7 @@ impl TenantRuntime {
                 if h.pages.len() >= 100 {
                     return Err("100 pages are the most".into());
                 }
-                let text = v.some(0).unwrap_or_else(|| format!("&ePage {}", h.pages.len() + 1));
+                let text = v.words(0).unwrap_or_else(|| format!("&ePage {}", h.pages.len() + 1));
                 h.pages.push(Page { lines: vec![Line::new(&text)?], ..Page::default() });
                 let n = h.pages.len();
                 one(format!("{name}:{n} is there. /holo action add {name} any next_page turns pages with a click"))

@@ -298,6 +298,6 @@ pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>]
 }
 
 /// `"[Mod] "` keeps its space, which would be lost without the quotes.
-fn unquoted(s: &str) -> String {
+pub(crate) fn unquoted(s: &str) -> String {
     s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s).to_string()
 }
