@@ -11,7 +11,7 @@ use crate::lighting::ChunkLight;
 use crate::world_map::WorldMap;
 use crate::section::{ChunkSection, SectionBiomes, SectionInterner, SectionStorage};
 use crate::worldgen::level::HeightmapKind;
-use crate::worldgen::pipeline::Generator;
+use crate::worldgen::pipeline::{is_crowded, Generator};
 use crate::worldgen::proto::{is_opaque, no_blocks, Blocks, Column, ProtoBlockEntity, ProtoEntity};
 use crate::{chunk_store, ChunkPos, DimensionKind, SECTION_VOLUME};
 use atomic_data::state_bits;
@@ -489,8 +489,8 @@ fn nothing(dim: DimensionKind) -> Arc<BaseChunk> {
     N.get_or_init(|| [DimensionKind::Overworld, DimensionKind::TheNether, DimensionKind::TheEnd].map(make).into())[dim as usize].clone()
 }
 
-/// Generators keep a lot of working data while they run. Only so many worlds have some at a time;
-/// the others wait for their turn.
+/// Generators keep a lot of working data while they run. Only so many worlds have some at a time,
+/// unless it is little; the others wait for their turn.
 #[derive(Default)]
 struct Schedule {
     worlds: FxHashMap<u64, Work>,
@@ -513,7 +513,8 @@ fn schedule() -> &'static Mutex<Schedule> {
     S.get_or_init(Default::default)
 }
 
-fn max_open() -> usize {
+/// How many worlds may generate at a time in any case. More may while there is room for their terrain.
+pub(crate) fn max_open() -> usize {
     pool().current_num_threads().max(4)
 }
 
@@ -542,7 +543,7 @@ impl Schedule {
                 continue;
             };
             if !w.open {
-                if self.open >= max_open() && !self.close_idle(Duration::ZERO, 1) {
+                if self.open >= max_open() && is_crowded() && !self.close_idle(Duration::ZERO, 1) {
                     self.turn.push_back(id);
                     continue;
                 }
@@ -578,15 +579,33 @@ impl Schedule {
         l.truncate(n);
         for (_, id) in &l {
             if let Some(s) = self.worlds.remove(id).and_then(|w| w.source.upgrade()) {
-                if s.touched_within(Duration::from_secs(5)) {
-                    s.trim_caches();
-                } else {
-                    s.trim();
-                }
+                // Can be hundreds of megabytes. Neither the schedule nor a tick waits for that.
+                pool().spawn(move || {
+                    if s.touched_within(Duration::from_secs(5)) {
+                        s.trim_caches();
+                    } else {
+                        s.trim();
+                    }
+                    give_back();
+                });
             }
             self.open -= 1;
         }
         !l.is_empty()
+    }
+}
+
+/// Return freed memory to the system. The allocator keeps it otherwise, as what is freed lies
+/// between what stays.
+fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let (now, last) = (now_ms(), LAST.load(Ordering::Relaxed));
+        if now >= last + 5000 && LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
+            // SAFETY: may be called at any time, from any thread.
+            unsafe { libc::malloc_trim(0) };
+        }
     }
 }
 
@@ -600,7 +619,7 @@ impl Busy {
         w.running += 1;
         let new = !std::mem::replace(&mut w.open, true);
         q.open += new as usize;
-        if q.open > max_open() {
+        if q.open > max_open() && is_crowded() {
             q.close_idle(Duration::ZERO, 1);
         }
         Busy(s.id)

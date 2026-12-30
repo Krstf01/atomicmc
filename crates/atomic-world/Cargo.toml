@@ -22,3 +22,6 @@ xxhash-rust.workspace = true
 
 [dev-dependencies]
 backtrace = "0.3"
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
