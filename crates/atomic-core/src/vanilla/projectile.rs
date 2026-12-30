@@ -540,8 +540,10 @@ impl TenantRuntime {
             }
             ProjectileKind::SmallFireball => {
                 let p = rel(h.pos, face);
+                let free = blocks::is_air(g.world_for_mut(dim).get_block(p));
+                let lit = free && self.may_light(g, dim, p, atomic_plugin_api::FireCause::Fireball, None);
                 self.world_act(g, dim, interner, |w, cx| {
-                    if blocks::is_air(w.get_block(p)) {
+                    if lit && blocks::is_air(w.get_block(p)) {
                         let f = behavior::fire_state(w, p);
                         eng::set_block(w, cx, p, f, 3, UPDATE_LIMIT);
                     }

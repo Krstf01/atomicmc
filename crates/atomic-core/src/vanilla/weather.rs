@@ -390,7 +390,8 @@ impl TenantRuntime {
             let mut r = |on: bool| if on { w.rand_int(3) as i32 - 1 } else { 0 };
             let p = BlockPos::new(at.x + r(k > 0), at.y + r(k > 0), at.z + r(k > 0));
             let fire = behavior::fire_state(w, p);
-            if blocks::is_air(w.get_block(p)) && behavior::can_survive(w, p, fire) {
+            let fits = blocks::is_air(w.get_block(p)) && behavior::can_survive(w, p, fire);
+            if fits && self.may_light(g, dim, p, atomic_plugin_api::FireCause::Lightning, None) {
                 self.set_state(g, dim, interner, p, fire, 11);
                 lit += 1;
             }

@@ -7,7 +7,7 @@ use crate::commands::typed::Spec;
 use crate::layout::Layout;
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_plugin_api::{
-    ArgValue, Call, Caller, Error, ErrorCode, Event, EventKind, EventReply, Phase, Player, Registration, Setup, Suggestion,
+    ArgValue, Call, Caller, Error, ErrorCode, Event, EventKind, EventReply, FireCause, Phase, Player, Registration, Setup, Suggestion,
 };
 use atomic_protocol::packets::encode_system_chat_text;
 use atomic_protocol::text::Text;
@@ -462,7 +462,12 @@ impl TenantRuntime {
     /// Ask every plugin whether something may happen, in the order they are configured. `None` means no; otherwise it
     /// is the event as they left it.
     pub(crate) fn may_happen(&self, g: &mut TenantInner, event: Event) -> Option<Event> {
-        let fragile = matches!(event.kind(), EventKind::PlayerDamage | EventKind::Explosion);
+        let fragile = match &event {
+            Event::PlayerDamage(_) | Event::Explosion(_) => true,
+            // Entities have their turn while these light a fire.
+            Event::BlockFire(e) => matches!(e.cause, FireCause::Lightning | FireCause::Explosion | FireCause::Fireball | FireCause::Dispenser),
+            _ => false,
+        };
         let before = g.plugins.as_mut().map(|c| {
             let now = fragile || c.deciding;
             std::mem::replace(&mut c.deciding, now)
