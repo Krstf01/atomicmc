@@ -153,9 +153,13 @@ impl TenantRuntime {
             chunks.sort_unstable_by_key(|c| (c.x, c.z));
             chunks.dedup();
         }
-        for c in chunks {
+        // Lightning only strikes near players.
+        let seen = chunks.len();
+        let alone = |c: &ChunkPos| !g.players.values().any(|p| p.dimension == dim && p.loaded_chunks.contains(c));
+        chunks.extend(g.world_for(dim).into_iter().flat_map(|w| w.running.iter()).filter(|r| *r.1).map(|r| *r.0).filter(alone));
+        for (i, c) in chunks.into_iter().enumerate() {
             let ready = g.world_for_mut(dim).is_ready(c);
-            if g.thundering(dim) && g.world_for_mut(dim).rand_int(100_000) == 0 {
+            if i < seen && g.thundering(dim) && g.world_for_mut(dim).rand_int(100_000) == 0 {
                 self.strike_somewhere(g, dim, c, interner);
             }
             // One in 48 tries: how many miss before the next one that does not.

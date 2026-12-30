@@ -1,0 +1,20 @@
+{
+  "category": "alone",
+  "checks": {
+    "comes_back": {
+      "kind": "exact",
+      "value": true
+    },
+    "flies": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "4c4c614e59c27bcfcde67c4689d7cd050e4e2d5407f8304b86d797b4037bad51",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T20:38:21.669047+00:00",
+  "scenario_id": "alone_pearl",
+  "scenario_sha256": "49856de75ee6555aaba9c712e748c5b652247e6e31381acf25664aab047a003c",
+  "schema_version": 1
+}
