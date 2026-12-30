@@ -1018,6 +1018,31 @@ mod tests {
         let p = parse_path("Item.count").unwrap();
         assert_eq!(path_get(&t, &p), vec![Cow::Borrowed(&Tag::Int(1))]);
     }
+
+    #[test]
+    fn lists_of_different_things() {
+        let tag = |s: &str| parse_snbt(s).unwrap();
+        let bytes = |t: &Tag| {
+            let mut b = Vec::new();
+            t.write_payload(&mut b);
+            b
+        };
+        assert_eq!(bytes(&tag("[1b,2b]")), [1, 0, 0, 0, 2, 1, 2]);
+        // The byte stands in a compound under an empty name
+        assert_eq!(bytes(&tag("[1b,{a:2b}]")), [10, 0, 0, 0, 2, 1, 0, 0, 1, 0, 1, 0, 1, b'a', 2, 0]);
+        // One that looks like that is put into another, so that it stays
+        let mut nameless = Compound::new();
+        nameless.put("", Tag::Int(1));
+        let nameless = Tag::Compound(nameless);
+        let mut all = ["[]", "[\"a\",{text:\"b\"}]", "[{text:\"a\"},\"b\",3,[1,\"c\"]]"].map(tag).to_vec();
+        all.extend([Tag::List(vec![nameless.clone()]), Tag::List(vec![nameless, tag("{a:2}")])]);
+        for t in all {
+            let b = bytes(&t);
+            let mut r = atomic_protocol::types::PacketReader::new(&b);
+            assert_eq!(read_payload(9, &mut r).as_ref(), Some(&t));
+            assert_eq!(r.remaining(), 0);
+        }
+    }
 }
 
 // ============================== Binary NBT ==============================
@@ -1092,11 +1117,20 @@ impl Tag {
             }
             Tag::String(s) => write_nbt_string(s, out),
             Tag::List(l) => {
-                let et = l.first().map(Tag::type_id).unwrap_or(0);
-                out.push(et);
+                // `ListTag.identifyRawElementType`: different things stand as compounds.
+                let first = l.first().map_or(0, Tag::type_id);
+                let of = if l.iter().all(|t| t.type_id() == first) { first } else { 10 };
+                out.push(of);
                 out.extend_from_slice(&(l.len() as i32).to_be_bytes());
                 for t in l {
-                    t.write_payload(out);
+                    // `ListTag.wrapIfNeeded`
+                    let as_it_is = of != 10 || matches!(t, Tag::Compound(c) if !(c.len() == 1 && c.get("").is_some()));
+                    if as_it_is {
+                        t.write_payload(out);
+                    } else {
+                        write_named("", t, out);
+                        out.push(0);
+                    }
                 }
             }
             Tag::Compound(c) => {
