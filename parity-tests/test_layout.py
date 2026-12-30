@@ -4,6 +4,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import struct
 import subprocess
@@ -61,6 +62,8 @@ class Client(mc.ProtocolClient):
 class ServerTest(unittest.TestCase):
     """A server in an empty folder, and clients for it."""
 
+    binary = BIN
+
     def setUp(self):
         work = tempfile.TemporaryDirectory(prefix="atomic-layout-")
         self.addCleanup(work.cleanup)
@@ -70,7 +73,7 @@ class ServerTest(unittest.TestCase):
         self.addCleanup(self.stop)
 
     def cmd(self, *args):
-        return [str(BIN), "--root", str(self.root), *args]
+        return [str(self.binary), "--root", str(self.root), *args]
 
     def run_cli(self, *args, success=True):
         result = subprocess.run(self.cmd(*args), capture_output=True, text=True, timeout=15)
@@ -216,6 +219,27 @@ class ServerTest(unittest.TestCase):
 
 
 class LayoutTest(ServerTest):
+    def test_terrain_outlives_an_update(self):
+        """Another program file with the same generator goes on with the chunks on disk."""
+        def spawns():
+            # The spawn of a world is a file of its own, named after the generator.
+            return {f.name for d in self.root.rglob("chunks") for f in d.rglob("*") if f.is_file() and f.stat().st_size == 12}
+
+        self.start()
+        self.wait(self.connect(), lambda c: len(c.chunks) >= 1, "A chunk")
+        self.stop()
+        before = spawns()
+        self.assertTrue(before)
+
+        self.binary = self.root / f"updated{BIN.suffix}"
+        # What follows the program in its file is ignored, but its size and date change.
+        self.binary.write_bytes(BIN.read_bytes() + bytes(16))
+        self.binary.chmod(0o755)
+        self.start()
+        self.wait(self.connect(), lambda c: len(c.chunks) >= 1, "A chunk")
+        self.stop()
+        self.assertEqual(spawns(), before)
+
     def test_legacy_hostname_alias_resolves_once(self):
         data = self.root / "legacy"
         data.mkdir()
@@ -446,6 +470,42 @@ class LayoutTest(ServerTest):
         self.console("network reload", "spawn_protection 16 → 3")
         self.assertEqual([digs(guest, x) for x in (3, 4)], [False, True])
 
+    def test_the_log_has_what_players_run_and_say(self):
+        self.install_network(survival="", lobby="log_commands = false\nlog_chat = false\n")
+        self.start()
+        log = self.root / "logs/atomic-server.log"
+
+        def logged(line):
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if any(l.endswith(line) for l in log.read_text(encoding="utf-8").splitlines()):
+                    return
+                time.sleep(0.02)
+            self.fail(f"{line!r} is not in the log")
+
+        player = self.connect("Player")
+        player.send_chat("Hello there")
+        logged("[survival/main] <Player> Hello there")
+        # Whether it works or not, and never as more than one line.
+        player.send_command("gamemode creative")
+        logged("[survival/main] Player issued server command: /gamemode creative")
+        player.send_command("msg Player one\ntwo")
+        logged("[survival/main] Player issued server command: /msg Player one\\ntwo")
+
+        self.switch(player, "instance lobby", "lobby/main")
+        player.send_command("seed quiet")
+        player.send_chat("Quiet words")
+        self.wait(player, lambda c: any("Quiet words" in m for m in c.chat_log), "The chat in the lobby")
+        config = self.root / "services/lobby/instances/main/instance.toml"
+        config.write_text(config.read_text(encoding="utf-8").replace("log_commands = false", "log_commands = true"), encoding="utf-8")
+        self.console("network reload", "log_commands off → on")
+        player.send_chat("Quiet again")
+        player.send_command("seed loud")
+        logged("[lobby/main] Player issued server command: /seed loud")
+        text = log.read_text(encoding="utf-8")
+        for quiet in ("seed quiet", "Quiet words", "Quiet again"):
+            self.assertNotIn(quiet, text)
+
     def test_the_network_has_a_message_of_its_own(self):
         self.install_network(survival='motd = "Entry"\n', lobby="")
         self.start()
@@ -498,6 +558,26 @@ class LayoutTest(ServerTest):
         self.command(self.connect(), "execute if block 1 100 1 diamond_block", "commands.execute.conditional.pass")
         self.console("save-all", "region files)")
         self.assertIn("r.0.0.mca", [f.name for f in self.root.rglob("*.mca")])
+
+    @unittest.skipIf(os.name == "nt", "Windows ends processes without a signal")
+    def test_signals_to_stop_save_like_stop(self):
+        (self.root / "server.toml").write_text('[gameplay]\nlevel_type = "flat"\n', encoding="utf-8")
+        self.start()
+        self.console(f"rank grant {ADMIN} admin", "admin")
+        # `systemctl stop` and `docker stop`, a terminal that closes, and Ctrl+C.
+        for x, sent in enumerate((signal.SIGTERM, signal.SIGHUP, signal.SIGINT)):
+            if x:
+                self.start()
+            player = self.connect()
+            if x:
+                self.command(player, f"execute if block {x - 1} 100 1 diamond_block", "commands.execute.conditional.pass")
+            self.command(player, f"setblock {x} 100 1 diamond_block", "commands.setblock.success")
+            self.server.send_signal(sent)
+            self.assertEqual(self.server.wait(timeout=20), 0, sent)
+            self.assertIn("Shutdown complete", (self.root / "test-console.log").read_text(encoding="utf-8"))
+            self.stop()
+        self.start()
+        self.command(self.connect(), "execute if block 2 100 1 diamond_block", "commands.execute.conditional.pass")
 
     def test_reloads_while_players_hop(self):
         """Instances come, go and get other names while players move between them. Nothing hangs, and nothing is lost."""
@@ -567,7 +647,9 @@ class LayoutTest(ServerTest):
         self.wait_until_asleep()
         self.assertFalse((self.root / "state/removed").exists())
         log = (self.root / "test-console.log").read_text(encoding="utf-8")
-        self.assertNotIn("ERROR", log)
+        # Who hops to an Instance after its folder has moved and before the reload is told so, and that is right.
+        errors = [line for line in log.splitlines() if "ERROR" in line and "is gone, so its Instance stays asleep" not in line]
+        self.assertEqual(errors, [])
         self.assertNotIn("panicked", log)
 
     def test_saves_are_complete_when_a_world_wakes(self):

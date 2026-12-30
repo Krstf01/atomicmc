@@ -265,6 +265,7 @@ pub fn finish(kind: DimensionKind, chunk: &RawChunk, near: &[&[Arc<ChunkSection>
     pack(&BaseChunk {
         heights: Box::new(Heightmaps::compute(&chunk.sections, kind.min_y())),
         light: Arc::new(ChunkLight::compute(kind, near, &[])),
+        ticking: crate::source::ticking_sections(&chunk.sections),
         sections: chunk.sections.clone().into(),
         block_entities: chunk.block_entities.clone().into(),
         entities: chunk.entities.clone().into(),

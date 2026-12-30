@@ -31,7 +31,7 @@ atomic-server plugin new my-plugin
 
 The [reference plugins](../../plugins) are complete examples: a wallet, a shop, spawn protection, a lobby compass, a scoreboard, a profiler and a TPS bar. The [example Network](../example-network.md) runs all but the last two.
 
-This is SDK version **1.2**, which is experimental.
+This is SDK version **1.3**, which is experimental.
 
 ## For coding agents
 

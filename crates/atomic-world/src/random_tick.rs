@@ -9,6 +9,7 @@ use crate::behavior::{self, block_light, can_survive, is, local_brightness, raw_
 use crate::blocks;
 use crate::fluids::{self, Fluid};
 use crate::overlay::TenantWorld;
+use crate::source::Live;
 use crate::vredstone::{
     bid, bname, face_sturdy, flag, has_scheduled, int, neighbor_changed, prop, rel, remove_block, schedule_tick, set, set_block,
     setb, seti, tagged, Cx, Dir, prio, UPDATE_ALL, UPDATE_CLIENTS, UPDATE_LIMIT,
@@ -819,38 +820,159 @@ pub fn advance_tree(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
     }
 }
 
+/// How far growing blocks look around: the water of farmland, other mushrooms, copper.
+const REACH: i32 = 4;
+
+/// Whether the terrain a block may look at is there. What is missing looks like air, and next to
+/// that farmland dries out and plants break. Chunks next to `changed` sections are asked for. Others
+/// are not, or every world would generate a ring of chunks nobody sees.
+fn surroundings_ready(w: &TenantWorld, p: BlockPos, changed: bool) -> bool {
+    let (a, b) = (ChunkPos::from_block(p.x - REACH, p.z - REACH), ChunkPos::from_block(p.x + REACH, p.z + REACH));
+    (a.x..=b.x).all(|x| {
+        (a.z..=b.z).all(|z| {
+            let c = ChunkPos::new(x, z);
+            w.is_ready(c) || !Live::is_on() || changed && w.source.request(c).is_some()
+        })
+    })
+}
+
 /// `ServerLevel.tickChunk` random ticks for the chunks around `anchors` (block positions of
-/// players) within the simulation distance. Only chunks with an overlay are sampled:
-/// untouched procedural terrain has no pending growth.
+/// players) within the simulation distance. Sampled are sections that were generated with
+/// something to tick, in chunks players see, and sections that ever changed.
 pub fn tick_chunks(w: &mut TenantWorld, cx: &mut Cx, anchors: &[BlockPos], sim_distance: i32, speed: u32) {
-    if speed == 0 || anchors.is_empty() || w.touched_sections.is_empty() {
+    if speed == 0 {
         return;
     }
-    let min_y = w.dimension.min_y();
-    let mut todo: Vec<(ChunkPos, u32)> = Vec::new();
-    for (&cp, &mask) in &w.touched_sections {
-        let near = anchors.iter().any(|a| {
-            let c = ChunkPos::from_block(a.x, a.z);
-            (c.x - cp.x).abs() <= sim_distance && (c.z - cp.z).abs() <= sim_distance
-        });
-        if near {
-            todo.push((cp, mask));
-        }
-    }
-    todo.sort_unstable_by_key(|t| (t.0.x, t.0.z));
-    for (cp, mask) in todo {
-        for sec in 0..32 {
-            if mask & (1 << sec) == 0 {
-                continue;
-            }
-            for _ in 0..speed {
-                let r = w.rand_int(4096) as i32;
-                let p = BlockPos::new(cp.x * 16 + (r & 15), min_y + sec * 16 + (r >> 8), cp.z * 16 + (r >> 4 & 15));
-                let st = w.get_block(p);
-                if state_bits::randomly_ticking(st) {
-                    random_tick(w, cx, p, st);
+    let mut centers: Vec<ChunkPos> = anchors.iter().map(|a| ChunkPos::from_block(a.x, a.z)).collect();
+    centers.sort_unstable_by_key(|c| (c.x, c.z));
+    centers.dedup();
+    // How many blocks tick in each section; what is in changed ones is not known.
+    let mut todo: Vec<(ChunkPos, u8, Option<u16>)> = Vec::new();
+    for (i, a) in centers.iter().enumerate() {
+        for x in a.x - sim_distance..=a.x + sim_distance {
+            for z in a.z - sim_distance..=a.z + sim_distance {
+                // Players near each other share chunks.
+                if centers[..i].iter().any(|b| (b.x - x).abs() <= sim_distance && (b.z - z).abs() <= sim_distance) {
+                    continue;
+                }
+                let c = ChunkPos::new(x, z);
+                let changed = w.touched_sections.get(&c).copied().unwrap_or(0);
+                todo.extend((0..32).filter(|s| changed >> s & 1 != 0).map(|s| (c, s, None)));
+                if let Some(base) = w.pinned.get(&c) {
+                    todo.extend(base.ticking.iter().filter(|t| changed >> t.0 & 1 == 0).map(|t| (c, t.0, Some(t.1))));
                 }
             }
         }
+    }
+    for (c, sec, count) in todo {
+        for _ in 0..speed {
+            // Most samples hit nothing. With the number of blocks known, that takes no look at them.
+            let p = match count {
+                Some(n) if w.rand_int(4096) >= n as u32 => continue,
+                Some(_) => w.random_ticking_in(c, sec),
+                None => w.random_pos_in(c, sec),
+            };
+            let st = w.get_block(p);
+            if state_bits::randomly_ticking(st) && surroundings_ready(w, p, count.is_none()) {
+                random_tick(w, cx, p, st);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::section::SectionInterner;
+    use crate::source::BaseChunk;
+    use std::sync::Arc;
+
+    /// First free y of a flat world.
+    const Y: i32 = -60;
+
+    /// The flat chunk at the origin, generated with other blocks in it.
+    fn generated(blocks: &[(BlockPos, u16)]) -> Arc<BaseChunk> {
+        let flat = TenantWorld::flat(5).base(ChunkPos::new(0, 0));
+        flat.with_changes(-64, blocks.iter().copied(), flat.light.clone())
+    }
+
+    fn run(w: &mut TenantWorld, ticks: u64, speed: u32) {
+        let interner = SectionInterner::new();
+        for t in 0..ticks {
+            w.process_random_ticks(t, &[BlockPos::new(8, Y, 8)], 2, speed, &interner);
+        }
+    }
+
+    fn age(w: &TenantWorld, p: BlockPos) -> u8 {
+        int(w.get_block(p), "age")
+    }
+
+    #[test]
+    fn plants_grow_where_nothing_was_ever_changed() {
+        let at = |x, y, z| BlockPos::new(x, y, z);
+        let (cane, cactus, wheat, budding) = (at(3, Y, 3), at(12, Y, 3), at(7, Y, 7), at(12, Y + 40, 12));
+        let mut l = vec![
+            (at(3, Y - 1, 3), dflt("sand")),
+            (at(2, Y - 1, 3), blocks::WATER),
+            (cane, dflt("sugar_cane")),
+            (at(12, Y - 1, 3), dflt("sand")),
+            (cactus, dflt("cactus")),
+            (at(8, Y - 1, 7), blocks::WATER),
+            (at(7, Y - 1, 7), seti(dflt("farmland"), "moisture", 7)),
+            (wheat, dflt("wheat")),
+            (budding, dflt("budding_amethyst")),
+        ];
+        let mut w = TenantWorld::flat(5);
+        w.pinned.insert(ChunkPos::new(0, 0), generated(&l));
+        assert!(w.touched_sections.is_empty());
+        run(&mut w, 8000, 60);
+        assert!(is(w.get_block(rel(cane, Dir::Up)), "sugar_cane"));
+        assert!(is(w.get_block(offset(cane, 0, 2, 0)), "sugar_cane"));
+        assert!(blocks::is_air(w.get_block(offset(cane, 0, 3, 0))));
+        assert!(is(w.get_block(rel(cactus, Dir::Up)), "cactus"));
+        assert_eq!(age(&w, wheat), 7);
+        assert!(Dir::ALL.iter().any(|d| bname(w.get_block(rel(budding, *d))).contains("amethyst")));
+        // Everything else is as it was generated.
+        l.retain(|b| b.0.y < Y);
+        assert!(l.iter().all(|(p, st)| w.get_block(*p) == *st));
+    }
+
+    #[test]
+    fn ticking_blocks_are_counted() {
+        assert_eq!(*generated(&[]).ticking, [(0, 256)]);
+        let more = generated(&[
+            (BlockPos::new(1, 0, 1), blocks::LAVA),
+            (BlockPos::new(2, 0, 1), dflt("wheat")),
+            (BlockPos::new(1, 40, 1), blocks::STONE),
+            (BlockPos::new(1, Y - 1, 1), blocks::DIRT),
+        ]);
+        assert_eq!(*more.ticking, [(0, 255), (4, 2)]);
+    }
+
+    /// Every block gets one of 4096 samples, no matter whether its section changed.
+    #[test]
+    fn known_and_unknown_sections_tick_as_often() {
+        let ice = [(BlockPos::new(3, 0, 3), blocks::ICE), (BlockPos::new(9, 7, 12), blocks::ICE)];
+        let mut w = TenantWorld::flat(5);
+        w.pinned.insert(ChunkPos::new(0, 0), generated(&ice));
+        let known = (0..100_000).filter(|_| w.rand_int(4096) < 2 && w.random_ticking_in(ChunkPos::new(0, 0), 4) == ice[1].0).count();
+        let unknown = (0..100_000).filter(|_| w.random_pos_in(ChunkPos::new(0, 0), 4) == ice[1].0).count();
+        assert!((10..45).contains(&known) && (10..45).contains(&unknown), "{known} {unknown}");
+    }
+
+    /// Farmland would not find its water in a chunk that is not there yet.
+    #[test]
+    fn blocks_next_to_missing_terrain_wait() {
+        // In sections of their own: chunks next to changes are asked for.
+        let farm = |x: i32, moisture| (BlockPos::new(x, x * 16, 8), seti(dflt("farmland"), "moisture", moisture));
+        let (west, middle, east) = (farm(1, 7), farm(8, 7), farm(14, 0));
+        let mut w = TenantWorld::new(5);
+        w.pinned.insert(ChunkPos::new(0, 0), generated(&[west, middle, east]));
+        let _live = Live::enter();
+        run(&mut w, 400, 200);
+        assert_eq!(w.get_block(west.0), west.1);
+        assert_eq!(w.get_block(east.0), east.1);
+        assert!(is(w.get_block(middle.0), "dirt"));
+        assert_eq!(Live::misses(), 0);
     }
 }

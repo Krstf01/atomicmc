@@ -85,6 +85,9 @@ pub struct Instance {
     pub tab_bottom: Format,
     /// Everybody who joins comes in at the spawn of the Instance, not only new players.
     pub always_spawn_on_join: bool,
+    /// What players run and say goes into the log.
+    pub log_commands: bool,
+    pub log_chat: bool,
     pub settings: TenantSettings,
     /// Stays the same when the configuration is read again.
     pub commanded: Arc<Mutex<Commanded>>,

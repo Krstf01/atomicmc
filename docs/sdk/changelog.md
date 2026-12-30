@@ -4,11 +4,18 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 
 | Version | ABI | Servers | Reference at that version | Schema |
 | --- | --- | --- | --- | --- |
-| 1.2 | 1 | after 1.21.8-107 | [reference](reference.md) | [1.2.json](schema/1.2.json) |
+| 1.3 | 1 | after 1.21.8-146 | [reference](reference.md) | [1.3.json](schema/1.3.json) |
+| 1.2 | 1 | after 1.21.8-107 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-146/docs/sdk/reference.md) | [1.2.json](schema/1.2.json) |
 | 1.1 | 1 | after 1.21.8-104 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-107/docs/sdk/reference.md) | [1.1.json](schema/1.1.json) |
 | 1.0 | 1 | since the first release with plugins | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-104/docs/sdk/reference.md) | [1.0.json](schema/1.0.json) |
 
 When a new version comes out, its row links to the reference at the tag of the last release that had it, so that the documentation of every version stays available.
+
+## 1.3
+
+Plugins built with 1.0 to 1.2 work as before.
+
+- **New:** `server::usage()` tells what the server uses of the processor, the memory and the network, and `Usage::since` how busy it was between two measurements.
 
 ## 1.2
 

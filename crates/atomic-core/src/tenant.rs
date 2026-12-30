@@ -61,6 +61,9 @@ use std::sync::Arc;
 use std::time::Instant;
 use uuid::Uuid;
 
+/// `max-tnt-per-tick` of Spigot, for each dimension. The others wait where they are, with their fuse.
+const MAX_TNT_TICKS: u32 = 100;
+
 #[derive(Debug, Default, Clone, Copy, Serialize)]
 pub struct SubsystemTimings {
     pub fluids_ns: u64,
@@ -1308,6 +1311,11 @@ impl TenantRuntime {
         self.home.as_ref().map(|home| home.place().address())
     }
 
+    /// The address, or the hostname without a Network.
+    fn whereabouts(&self) -> String {
+        self.address().unwrap_or_else(|| self.host.clone())
+    }
+
     pub fn remove_player(&self, entity_id: i32, current_tick: u64) -> Option<PersistedPlayerState> {
         let mut guard = self.inner.lock();
         let interner = self.interner.clone();
@@ -1439,6 +1447,40 @@ impl TenantRuntime {
         // setThrower
         if let Some(u) = g.players.get(&eid).map(|p| p.uuid) {
             g.extras.entry(id).or_default().put("Thrower", crate::vanilla::entity_nbt::uuid_tag(u));
+        }
+    }
+
+    /// One after the other, as in vanilla: who explodes first pushes the others before they move in this tick.
+    fn tick_primed_tnt(&self, g: &mut TenantInner, interner: &SectionInterner) {
+        let mut ticked = FxHashMap::<Dimension, u32>::default();
+        // TNT lit meanwhile goes to the end and waits for the next tick.
+        let (mut i, mut left) = (0, g.primed_tnts.len());
+        while left > 0 && i < g.primed_tnts.len() {
+            left -= 1;
+            let TenantInner { primed_tnts, worlds, .. } = &mut *g;
+            let t = &mut primed_tnts[i];
+            let Some(w) = worlds.get(t.dimension) else {
+                i += 1;
+                continue;
+            };
+            if w.awake(t.x, t.z) {
+                let n = ticked.entry(t.dimension).or_default();
+                *n += 1;
+                if *n > MAX_TNT_TICKS {
+                    i += 1;
+                    continue;
+                }
+            }
+            if !crate::vanilla::entity_tick::tick_tnt(w, t) {
+                i += 1;
+                continue;
+            }
+            let t = primed_tnts.remove(i);
+            // PrimedTnt.explode(): center at getY(0.0625)
+            let at = (t.x, t.y + 0.0625 * 0.98, t.z);
+            let power = g.extras.get(&t.entity_id).and_then(|x| x.get("explosion_power")).and_then(crate::vanilla::nbt::Tag::as_f64);
+            let power = power.map_or(4.0, |p| (p as f32).clamp(0.0, 128.0));
+            self.explode(g, t.dimension, at, Blast::new(power, Interaction::Tnt), interner);
         }
     }
 
@@ -2395,6 +2437,9 @@ impl TenantRuntime {
         let msg = msg.as_str();
         self.chatted(&mut guard, entity_id, msg);
         let guard = &mut *guard;
+        if self.home.as_ref().is_none_or(|home| home.instance().log_chat) {
+            tracing::info!("[{}] <{username}> {}", self.whereabouts(), one_line(msg));
+        }
         guard.push_log("CHAT", format!("<{username}> {msg}"));
         let line = guard.players.get(&entity_id).and_then(|p| self.chat_line(guard, p, msg));
         if let Some(line) = line {
@@ -2423,6 +2468,12 @@ impl TenantRuntime {
         }
         let _wait = atomic_world::source::Live::pause();
         let guard = &mut *self.inner.lock();
+        // Before it runs, so that a command that brings the server down is in the log as well.
+        if self.home.as_ref().is_none_or(|home| home.instance().log_commands)
+            && let Some(p) = guard.players.get(&entity_id)
+        {
+            tracing::info!("[{}] {} issued server command: /{}", self.whereabouts(), p.username, one_line(cmd_line));
+        }
         guard.exec_source = None;
         guard.pending_dim_teleports.clear();
         guard.pending_dim_looks.clear();
@@ -2629,7 +2680,7 @@ impl TenantRuntime {
         }
         timings.env_scheduled_ns += profile_elapsed(timer);
 
-        // 1b. Random ticks (ServerLevel.tickChunk) in modified sections near players
+        // 1b. Random ticks (ServerLevel.tickChunk) near players
         let timer = profile.then(Instant::now);
         for dim in guard.dimensions() {
             let tick_speed = guard.rules(dim).get_int(crate::vanilla::gamerules::rule::RANDOM_TICK_SPEED).max(0) as u32;
@@ -2858,28 +2909,7 @@ impl TenantRuntime {
         // 4. Primed TNT (PrimedTnt.tick: gravity, move, drag, fuse) & explosions
         if !guard.primed_tnts.is_empty() {
             let timer = profile.then(Instant::now);
-            let mut exploded = Vec::new();
-            {
-                let TenantInner { primed_tnts, worlds, .. } = &mut *guard;
-                let mut i = 0;
-                while i < primed_tnts.len() {
-                    let Some(w) = worlds.get(primed_tnts[i].dimension) else {
-                        i += 1;
-                        continue;
-                    };
-                    let t = &mut primed_tnts[i];
-                    if crate::vanilla::entity_tick::tick_tnt(w, t) {
-                        exploded.push(primed_tnts.remove(i));
-                        continue;
-                    }
-                    i += 1;
-                }
-            }
-            for tnt in exploded {
-                // PrimedTnt.explode(): center at getY(0.0625)
-                let cy = tnt.y + 0.0625 * 0.98;
-                self.explode(&mut guard, tnt.dimension, (tnt.x, cy, tnt.z), Blast::new(4.0, Interaction::Tnt), interner);
-            }
+            self.tick_primed_tnt(&mut guard, interner);
             timings.tnt_ns += profile_elapsed(timer);
         }
 
@@ -3603,6 +3633,26 @@ pub(crate) fn player_destroy_progress(g: &TenantInner, p: &ConnectedPlayer, stat
     f / hardness / if harvest { 30.0 } else { 100.0 }
 }
 
+/// What a player typed, for the log. Nobody can start a line of their own there or color the terminal, and what is
+/// very long is cut off.
+fn one_line(text: &str) -> String {
+    const MOST: usize = 1000;
+    let mut line = String::with_capacity(text.len().min(MOST));
+    for (i, c) in text.chars().enumerate() {
+        if i == MOST {
+            line.push('…');
+            break;
+        }
+        // The last two break lines, too, but are no control characters.
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            line.extend(c.escape_default());
+        } else {
+            line.push(c);
+        }
+    }
+    line
+}
+
 /// `Level.updateSkyBrightness` skyDarken and `getTimeOfDay(1.0)` (celestial angle, 0..1).
 pub(crate) fn sky_darken_and_angle(g: &TenantInner, dim: Dimension) -> (i32, f64) {
     let day = g.day_time(dim).rem_euclid(24_000) as f64;
@@ -3619,6 +3669,14 @@ pub(crate) fn sky_darken_and_angle(g: &TenantInner, dim: Dimension) -> (i32, f64
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_players_type_stays_on_one_line_of_the_log() {
+        assert_eq!(one_line("tell Notch Grüße \u{a7}a!"), "tell Notch Grüße \u{a7}a!");
+        assert_eq!(one_line("say hi\n\u{1b}[31mfake\u{2028}"), "say hi\\n\\u{1b}[31mfake\\u{2028}");
+        assert_eq!(one_line(&"ä".repeat(1000)), "ä".repeat(1000));
+        assert_eq!(one_line(&"ä".repeat(1001)), "ä".repeat(1000) + "…");
+    }
 
     #[test]
     fn spawn_protection_is_a_square_of_any_height() {

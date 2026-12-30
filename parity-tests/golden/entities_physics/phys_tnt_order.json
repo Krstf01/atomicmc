@@ -1,0 +1,112 @@
+{
+  "category": "entities_physics",
+  "checks": {
+    "other_way": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          4.73,
+          20.6981,
+          0.5
+        ],
+        [
+          1.2054,
+          0.1941,
+          0.0
+        ]
+      ]
+    },
+    "seen_between": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          4.1125,
+          20.5577,
+          0.5
+        ],
+        [
+          1.3356,
+          0.2915,
+          0.0
+        ]
+      ]
+    },
+    "seen_first": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          3.5,
+          20.46,
+          0.5
+        ],
+        [
+          1.4002,
+          0.37,
+          0.0
+        ]
+      ]
+    },
+    "seen_last": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          4.8865,
+          20.8998,
+          0.5
+        ],
+        [
+          1.3588,
+          0.3918,
+          0.0
+        ]
+      ]
+    },
+    "stacked": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          6.4686,
+          20.9571,
+          0.5
+        ],
+        [
+          2.9092,
+          0.448,
+          0.0
+        ]
+      ]
+    },
+    "three": {
+      "eps": 0.001,
+      "kind": "tolerance",
+      "value": [
+        [
+          5.3327,
+          20.6866,
+          0.5
+        ],
+        [
+          1.796,
+          0.1829,
+          0.0
+        ]
+      ]
+    },
+    "tick_freeze_supported": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "a9f9c9ed27218e28dc87223b8ce12612ee7e9d6ee176e3b6afa785fdbad25d4a",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-29T00:37:11.581110+00:00",
+  "scenario_id": "phys_tnt_order",
+  "scenario_sha256": "bca06056d0230aa988ea18fdea9348c8cc51f5fff743329657ce3ddcf9f04828",
+  "schema_version": 1
+}
