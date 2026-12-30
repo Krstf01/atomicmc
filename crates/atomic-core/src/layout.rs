@@ -6,6 +6,7 @@ use crate::panel::TenantSettings;
 use crate::permissions::{Permissions, Place, of_destination};
 use crate::plugins::{AllLists, PluginConfig, PluginHost};
 use crate::looks::Format;
+use crate::messages::Message;
 use crate::worlds::config::WorldConfig;
 use crate::worlds::places::SpawnPlace;
 use atomic_world::source::LevelType;
@@ -148,7 +149,7 @@ pub struct Configured {
     /// Makes the files ready for this, such as the folders of a new Instance. Nothing is touched before.
     pub settle: Box<dyn FnOnce() -> Result<(), String>>,
     /// Makes ranks out of old lists of operators, or only says how.
-    pub carry_over: Box<dyn FnOnce(&Permissions, bool) -> Result<Vec<String>, String>>,
+    pub carry_over: Box<dyn FnOnce(&Permissions, bool) -> Result<Vec<Message>, String>>,
 }
 
 /// Files as they would be after a change, to try it out before anything is written.

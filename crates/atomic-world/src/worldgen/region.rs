@@ -7,7 +7,8 @@ use super::proto::{Carved, Column, ProtoBlockEntity, ProtoEntity};
 use super::random::Rng;
 use crate::view::{BlockView, ShapeLevel};
 use crate::vredstone::bname;
-use crate::DimensionKind;
+use crate::{behavior, DimensionKind};
+use atomic_data::{is_instance, BlockClass};
 use atomic_protocol::types::BlockPos;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -48,6 +49,8 @@ pub struct Decoration {
     pub post_process: Vec<BlockPos>,
     pub fluid_ticks: Vec<(BlockPos, u16)>,
     pub block_ticks: Vec<(BlockPos, u16, u32)>,
+    /// Vines that hung in the air as soon as the chunk was decorated. Vanilla has some, too.
+    pub loose_vines: Vec<BlockPos>,
 }
 
 pub struct Region<'a> {
@@ -130,8 +133,15 @@ impl<'a> Region<'a> {
         c[((q << 4) | ((z & 3) << 2) | (x & 3)) as usize]
     }
 
-    pub fn into_decoration(self) -> Decoration {
-        let mut out = self.out;
+    pub fn into_decoration(mut self) -> Decoration {
+        let mut out = std::mem::take(&mut self.out);
+        out.loose_vines = self
+            .written
+            .iter()
+            .map(|(p, _)| (*p, self.get_block(*p)))
+            .filter(|(p, st)| is_instance(*st, BlockClass::VineBlock) && !behavior::vine_is_held(&self, *p, *st))
+            .map(|(p, _)| p)
+            .collect();
         let changed = self.written.into_iter().filter_map(|(p, original)| {
             let c = {
                 let (dx, dz) = ((p.x >> 4) - self.cx + 1, (p.z >> 4) - self.cz + 1);

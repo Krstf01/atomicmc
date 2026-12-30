@@ -16,6 +16,7 @@ use super::cmd_items::{item_display, parse_item_arg};
 use super::commands::syntax_error;
 use super::gamerules::GameRules;
 use super::selector::EntityKind;
+use crate::messages::{Name, say, shown};
 use crate::tenant::{TenantInner, TenantRuntime};
 
 type R = Result<(), Text>;
@@ -315,10 +316,10 @@ impl TenantRuntime {
                 let own = self.typed_help(g, eid, about);
                 let may = |root: &str| g.home.is_none() || !g.players.contains_key(&eid) || g.allows_command(eid, root);
                 match super::brigadier::help(about, op, &may).or_else(|| (!own.is_empty()).then(Vec::new)) {
-                    Some(mut l) => {
-                        l.extend(own);
+                    Some(l) => {
+                        let l: Vec<Text> = l.into_iter().map(Text::lit).chain(own.iter().map(|m| shown("", m))).collect();
                         g.result = Some(l.len() as i32);
-                        l.into_iter().for_each(|s| self.cmd_success(g, eid, Text::lit(s), false));
+                        l.into_iter().for_each(|s| self.cmd_success(g, eid, s, false));
                         Ok(())
                     }
                     None => Err(Text::tr("commands.help.failed", vec![])),
@@ -326,13 +327,10 @@ impl TenantRuntime {
             }
             "version" | "ver" | "about" => {
                 let msg = match a {
-                    [] => Text::lit(format!("This server is running AtomicMC for Minecraft {}", atomic_protocol::MC_VERSION)),
-                    _ => Text::Concat(vec![
-                        Text::lit("This server is not running any plugin by that name.\n"),
-                        Text::lit("Use /plugins to get a list of plugins.").suggest("/plugins"),
-                    ]),
+                    [] => say!("This server is running {} for Minecraft {}", Name("AtomicMC"), Name(atomic_protocol::MC_VERSION)),
+                    _ => say!("This server is not running any plugin by that name. `/plugins` lists them"),
                 };
-                self.cmd_success(g, eid, msg, false);
+                self.cmd_success(g, eid, shown(root, &msg), false);
                 Ok(())
             }
             _ => return false,

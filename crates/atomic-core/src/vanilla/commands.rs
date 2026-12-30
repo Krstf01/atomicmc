@@ -464,7 +464,7 @@ impl TenantRuntime {
             return;
         };
         if !g.features().weather {
-            self.cmd_failure(g, src, Text::lit(crate::features::NO_WEATHER));
+            self.cmd_failure(g, src, crate::messages::shown("weather", &crate::features::no_weather().error()));
             return;
         }
         let time = time.flatten();

@@ -392,9 +392,10 @@ class WorldsTest(layout.ServerTest):
         (self.root / "schematics/lobbies/small one.schem").write_bytes(gzip.compress(nbt(schem, "")))
         (self.root / "schematics/broken.schem").write_bytes(b"\x1f\x8bno")
         admin = self.begin()
-        said = self.make("world schematic lobby lobbies/small one.schem", "lobby")
+        # What is good to know comes below that it is ready.
+        said = self.console("world schematic lobby lobbies/small one.schem", "future:block (1)")
+        self.assertIn("lobby is ready", said)
         self.assertIn("21 x 4 x 21 blocks, 1 entities", said)
-        self.assertIn("future:block (1)", said)
         self.console("world schematic other broken.schem", "There is no World other, because this went wrong: broken.schem: it is")
         self.console("world schematic other ../server.toml", "is not in schematics/")
         self.console("world schematic other nothing.schem", "There is no nothing.schem")
@@ -436,8 +437,8 @@ class WorldsTest(layout.ServerTest):
                                   {"block": "minecraft:bedrock", "height": ("i", 1)}, {"block": "minecraft:dirt", "height": ("i", 2)},
                                   {"block": "minecraft:grass_block", "height": ("i", 1)}]}}}}}}}
         (self.root / "imports/old/level.dat").write_bytes(gzip.compress(nbt(level, "")))
-        said = self.make("world import museum old", "museum")
-        self.assertIn("overworld: ", said)
+        said = self.console("world import museum old", "overworld: ")
+        self.assertIn("museum is ready", said)
         config = self.config("museum")
         self.assertEqual((config["type"], config["seed"], config["gamerules"]), ("flat", 1234567890123, {"doDaylightCycle": False}))
         self.go(admin, "museum")

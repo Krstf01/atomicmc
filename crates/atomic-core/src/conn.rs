@@ -6,6 +6,7 @@
 //!   2-phase progressive chunk streaming, and full vanilla survival Play packet dispatch.
 
 use crate::hypervisor::Hypervisor;
+use crate::messages::{Message, Name, say, shown};
 use crate::tenant::{Control, TenantRuntime};
 use crate::transfers::{Arrival, TransferRequest};
 use atomic_plugin_api::{Moved, TransferError};
@@ -257,7 +258,7 @@ fn answer(mut request: TransferRequest, result: Result<Moved, TransferError>, tx
             back.send(result);
         }
         (None, Err(why)) => {
-            let text = Text::Concat(vec![Text::lit(why.to_string())]).color("red");
+            let text = shown("instance", &Message::from(why.to_string()).error());
             let _ = tx.try_send(encode_system_chat_text(&text, false, comp));
         }
         (None, Ok(_)) => {}
@@ -685,14 +686,14 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
             if let Some((why, reason)) = refusal.take() {
                 // The last places went while the client was on its way. It is back where it was.
                 if request.answer.is_none() {
-                    let _ = tx.try_send(encode_system_chat(&format!("Could not switch Instance: {reason}"), false, active_comp));
+                    let _ = tx.try_send(encode_system_chat_text(&shown("instance", &say!("Could not switch Instance: {}", reason).error()), false, active_comp));
                 }
                 if request.answer.is_some() {
                     answer(request, Err(why), &tx, active_comp);
                 }
             } else {
                 if request.answer.is_none() {
-                    let _ = tx.try_send(encode_system_chat(&format!("Joined Instance {address}"), false, active_comp));
+                    let _ = tx.try_send(encode_system_chat_text(&shown("instance", &say!("Joined Instance {}", Name(&address))), false, active_comp));
                 }
                 tracing::info!(player = %username, instance = %address, "Player switched Instance");
                 answer(request, Ok(Moved { to: address }), &tx, active_comp);

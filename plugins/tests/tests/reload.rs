@@ -206,7 +206,7 @@ fn instances_come_and_go() {
     let alice = server.join("Alice");
     let arena = "services/games/instances/arena/instance.toml";
     folder.instance("games", "arena");
-    assert!(server.console("network reload --preview").contains(&"New Instance games/arena".to_string()));
+    assert!(server.console("network reload --preview").contains(&"  New Instance games/arena".to_string()));
     assert!(!folder.read(arena).contains("storage_id"), "a preview touches no file");
     alice.command("instance games");
     server.settle();
@@ -429,7 +429,7 @@ fn plugins_belong_to_it() {
     assert_eq!(lines(), ["one"]);
     folder.edit(file, "\"one\"", "\"two\"");
     let said = reload(&server);
-    assert_eq!(said, "The plugin scoreboard of Service survival has other settings\nAll plugins start anew");
+    assert_eq!(said, "  The plugin scoreboard of Service survival has other settings\n  All plugins start anew");
     assert_eq!(lines(), ["two"]);
     // Something else does not make plugins start anew.
     server.trace();
@@ -616,7 +616,7 @@ fn plugins_are_changed_where_somebody_is() {
     change(&server, &alice, "plugins load probe --service survival", "Loaded probe for Service survival");
     assert!(said(&bob, "probe remember").contains("seen 1"));
     change(&server, &alice, "plugins unload probe --network", "Unloaded probe from the Network");
-    change(&server, &alice, "plugins load probe", "probe is switched off for the Network. `plugins load probe --network`");
+    change(&server, &alice, "plugins load probe", "probe is switched off for the Network. /plugins load probe --network switches");
     assert_eq!(server.console("network reload"), ["Nothing has changed in the files"]);
     change(&server, &alice, "plugins load probe --network", "Loaded probe for the Network");
     assert!(said(&alice, "probe remember").contains("seen 1") && said(&bob, "probe remember").contains("seen 1"));

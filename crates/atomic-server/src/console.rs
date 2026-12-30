@@ -1,6 +1,7 @@
 //! The console of the server on stdin.
 
 use atomic_core::layout::Layout;
+use atomic_core::messages::Message;
 use atomic_core::permissions::Place;
 use atomic_core::Hypervisor;
 use std::sync::Arc;
@@ -31,10 +32,15 @@ const HELP: [&str; 15] = [
     "help – this list. `rank` or `perm` alone show how they go on",
 ];
 
+/// What was answered, as plain text.
+fn plain(lines: Vec<Message>) -> Vec<String> {
+    lines.iter().map(Message::to_string).collect()
+}
+
 /// Change one plugin, or load all of them anew.
 fn change_plugins(hv: &Hypervisor, line: &str) -> Vec<String> {
     let Some(layout) = &hv.layout else { return vec![NO_PLUGINS.into()] };
-    vec![atomic_core::commands::run::console_plugins(layout, line).unwrap_or_else(|why| why)]
+    plain(vec![atomic_core::commands::run::console_plugins(layout, line).unwrap_or_else(|why| why)])
 }
 
 fn plugins(hv: &Hypervisor) -> Vec<String> {
@@ -59,7 +65,7 @@ fn plugins(hv: &Hypervisor) -> Vec<String> {
 
 fn network(hv: &Hypervisor, preview: bool) -> Vec<String> {
     match &hv.layout {
-        Some(layout) => layout.reload(preview),
+        Some(layout) => plain(layout.reload(preview)),
         None => vec!["This needs server.toml or network.toml".into()],
     }
 }
@@ -90,8 +96,8 @@ fn worlds(hv: &Hypervisor, line: &str) -> Vec<String> {
     };
     // It may have to wake up for this, and falls asleep again by itself.
     let Some((tenant, _awake)) = hv.wake_for_join(&place.id) else { return vec![format!("{} cannot be opened", place.address())] };
-    let say = std::sync::Arc::new(|said: &str| crate::log::answer(said));
-    if atomic_core::scene::commands::is_one(line) { tenant.console_scene(line, say) } else { tenant.console_world(line, say) }
+    let say = std::sync::Arc::new(|said: Message| crate::log::answer(&said.to_string()));
+    plain(if atomic_core::scene::commands::is_one(line) { tenant.console_scene(line, say) } else { tenant.console_world(line, say) })
 }
 
 /// Answers start with the Instance where there are several.
@@ -131,7 +137,7 @@ pub fn run(hv: &Hypervisor, line: &str) -> Said {
     let line = line.trim_start_matches('/');
     let mut stop = false;
     if let Some(answer) = hv.layout.as_ref().and_then(|l| atomic_core::commands::run::console(&l.permissions, line)) {
-        return Said { lines: answer.unwrap_or_else(|why| vec![why]), stop };
+        return Said { lines: plain(answer.unwrap_or_else(|why| vec![why])), stop };
     }
     if atomic_core::worlds::commands::is_one(line) || atomic_core::scene::commands::is_one(line) {
         return Said { lines: worlds(hv, line), stop };

@@ -249,7 +249,16 @@ fn new_liquid(w: &TenantWorld, kind: u8, pos: BlockPos, st: u16) -> Fluid {
 }
 
 /// `FlowingFluid.spreadTo` (with the lava-over-water reaction of `LavaFluid`).
-fn spread_to(w: &mut TenantWorld, cx: &mut Cx, kind: u8, pos: BlockPos, st: u16, d: Dir, f: Fluid) {
+#[allow(clippy::too_many_arguments)]
+fn spread_to(w: &mut TenantWorld, cx: &mut Cx, kind: u8, from: BlockPos, pos: BlockPos, st: u16, d: Dir, f: Fluid) {
+    if w.env.asks.liquids {
+        cx.out.asks.push(crate::asks::Ask::Flow { from, to: pos, old: st, dir: d, kind, liquid: f });
+    } else {
+        flow_into(w, cx, kind, pos, st, d, f);
+    }
+}
+
+pub(crate) fn flow_into(w: &mut TenantWorld, cx: &mut Cx, kind: u8, pos: BlockPos, st: u16, d: Dir, f: Fluid) {
     if kind == LAVA && d == Dir::Down && fluid_at(w, pos).kind == WATER {
         if atomic_data::block_class(st) == C::LiquidBlock {
             eng::set_block(w, cx, pos, blocks::STONE, UPDATE_ALL, UPDATE_LIMIT);
@@ -350,7 +359,7 @@ fn spread_to_sides(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16, f: 
     for (d, liquid) in spread_targets(w, f.kind, pos, st) {
         let np = rel(pos, d);
         let ns = w.get_block(np);
-        spread_to(w, cx, f.kind, np, ns, d, liquid);
+        spread_to(w, cx, f.kind, pos, np, ns, d, liquid);
     }
 }
 
@@ -372,7 +381,7 @@ fn spread(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16, f: Fluid) {
     if can_maybe_pass_through(f.kind, st, Dir::Down, bs, bf) {
         let liquid = new_liquid(w, f.kind, below, bs);
         if can_be_replaced_with(w, below, bf, liquid.kind, Dir::Down) && can_hold_specific_fluid(bs, liquid.kind, liquid.source) {
-            spread_to(w, cx, f.kind, below, bs, Dir::Down, liquid);
+            spread_to(w, cx, f.kind, pos, below, bs, Dir::Down, liquid);
             let n = Dir::HORIZONTAL.iter().filter(|&&d| is_source_of(fluid_at(w, rel(pos, d)), f.kind)).count();
             if n >= 3 {
                 spread_to_sides(w, cx, pos, st, f);

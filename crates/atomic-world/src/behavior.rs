@@ -534,6 +534,16 @@ fn vine_updated_state(w: &dyn BlockView, pos: BlockPos, st: u16) -> u16 {
     s
 }
 
+/// Whether anything holds a vine, be it only the vine above.
+pub fn vine_is_held(w: &dyn BlockView, pos: BlockPos, st: u16) -> bool {
+    vine_has_faces(vine_updated_state(w, pos, st))
+}
+
+/// Whether something other than the vine above holds a vine.
+pub fn vine_is_held_beside(w: &dyn BlockView, pos: BlockPos, st: u16) -> bool {
+    Dir::ALL.iter().any(|d| *d != Dir::Down && flag(st, d.name()) && multiface_can_attach(w, pos, *d))
+}
+
 fn moss_carpet_has_faces(st: u16) -> bool {
     flag(st, "bottom") || Dir::HORIZONTAL.iter().any(|d| prop(st, d.name()).unwrap_or("none") != "none")
 }
@@ -823,22 +833,44 @@ fn schedule_fire(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, block: u16) {
     schedule_tick(w, cx, pos, block, delay, prio::NORMAL);
 }
 
-fn check_burn_out(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, chance: i32, age: u8) {
-    let st = w.get_block(pos);
-    if w.rand_int(chance as u32) as i32 >= burn_odds(st) {
-        return;
+/// Fire in the air at `pos`, lit from `from`.
+pub(crate) fn ignite(w: &mut TenantWorld, cx: &mut Cx, from: BlockPos, pos: BlockPos, fire: u16, lava: bool) {
+    if w.env.asks.fire {
+        cx.out.asks.push(crate::asks::Ask::Ignite { from, pos, fire, lava });
+    } else {
+        set_block(w, cx, pos, fire, UPDATE_ALL, UPDATE_LIMIT);
     }
-    let tnt = is(st, "tnt");
-    if w.rand_int(age as u32 + 10) < 5 && !raining_at(w, pos) {
-        let a = (age as u32 + w.rand_int(5) / 4).min(15) as u8;
-        let ns = fire_state_with_age(w, pos, a);
-        set_block(w, cx, pos, ns, UPDATE_ALL, UPDATE_LIMIT);
+}
+
+/// Fire consumes `old` and leaves `new`: fire or nothing.
+pub(crate) fn burn(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, old: u16, new: u16) {
+    let tnt = is(old, "tnt");
+    if !blocks::is_air(new) {
+        set_block(w, cx, pos, new, UPDATE_ALL, UPDATE_LIMIT);
     } else if !tnt {
         remove_block(w, cx, pos);
     }
     if tnt {
         remove_block(w, cx, pos);
         cx.out.ignited_tnt.push(pos);
+    }
+}
+
+fn check_burn_out(w: &mut TenantWorld, cx: &mut Cx, from: BlockPos, pos: BlockPos, chance: i32, age: u8) {
+    let st = w.get_block(pos);
+    if w.rand_int(chance as u32) as i32 >= burn_odds(st) {
+        return;
+    }
+    let new = if w.rand_int(age as u32 + 10) < 5 && !raining_at(w, pos) {
+        let a = (age as u32 + w.rand_int(5) / 4).min(15) as u8;
+        fire_state_with_age(w, pos, a)
+    } else {
+        blocks::AIR
+    };
+    if w.env.asks.fire {
+        cx.out.asks.push(crate::asks::Ask::Burn { from, pos, old: st, new });
+    } else {
+        burn(w, cx, pos, st, new);
     }
 }
 
@@ -881,7 +913,7 @@ fn fire_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
         }
     }
     for (d, c) in [(Dir::East, 300), (Dir::West, 300), (Dir::Down, 250), (Dir::Up, 250), (Dir::North, 300), (Dir::South, 300)] {
-        check_burn_out(w, cx, rel(pos, d), c, age);
+        check_burn_out(w, cx, pos, rel(pos, d), c, age);
     }
     for dx in -1..=1 {
         for dz in -1..=1 {
@@ -902,7 +934,7 @@ fn fire_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
                 if c > 0 && w.rand_int(bound as u32) as i32 <= c && (!w.env.raining || !near_rain(w, p)) {
                     let a = (age as u32 + w.rand_int(5) / 4).min(15) as u8;
                     let ns = fire_state_with_age(w, p, a);
-                    set_block(w, cx, p, ns, UPDATE_ALL, UPDATE_LIMIT);
+                    ignite(w, cx, pos, p, ns, false);
                 }
             }
         }
