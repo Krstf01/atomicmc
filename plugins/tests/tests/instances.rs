@@ -574,3 +574,43 @@ fn plugins_can_be_off_where_plugins_made_something() {
         "was made from a Template, so it has the plugins of its Service",
     );
 }
+
+#[test]
+fn a_service_without_instances_has_plugins_like_any_other() {
+    let folder = Folder::new();
+    let root = &folder.0;
+    drop((probe(), Plugin::build(concat!(env!("CARGO_MANIFEST_DIR"), "/../scoreboard"))));
+    let built = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../target/wasm32-unknown-unknown/release"));
+    std::fs::create_dir_all(root.join("plugins")).unwrap();
+    for (from, to) in [("probe", "probe"), ("scoreboard", "board")] {
+        std::fs::copy(built.join(format!("{from}.wasm")), root.join(format!("plugins/{to}.wasm"))).unwrap();
+    }
+    let service = format!("{ROUTED}plugins = [\"probe\"]\n");
+    let server = network().root(root).write("services/arena/service.toml", &service).start();
+    let console = |line: &str, says: &str| {
+        let said = server.console(line).join("\n");
+        assert!(said.contains(says), "{line}: {said} instead of {says}");
+    };
+    console("plugins reload probe", "Reloaded probe for Service arena");
+    console("plugins load probe --service arena", "probe is loaded already");
+    console("plugins load board --service arena", "Loaded board for Service arena");
+    // Loading it elsewhere leaves the one that waits for its first Instance alone.
+    console("plugins load probe --service survival", "Loaded probe for Service survival");
+    console("plugins unload probe --service survival", "Unloaded probe from Service survival");
+    console("plugins reload board", "Reloaded board for Service arena");
+    console("plugins unload board --service arena", "Unloaded board from Service arena");
+    console("plugins reload board", "board does not run in the Network");
+
+    // Nobody may do that without the permission, also if there is no Instance to have it in.
+    let alice = server.join("Alice");
+    let refused = said(&server, &alice, "plugins load board --service arena");
+    assert!(!refused.contains("Load"), "{refused}");
+    console("plugins unload board --service arena", "board does not run in Service arena");
+    server.console("rank grant Alice admin");
+    server.tick(2);
+    waits(&server, &alice, "plugins load board --service arena", "Loaded board for Service arena");
+    let player = server.join("Bob");
+    player.command("instance arena");
+    server.settle();
+    assert!(player.instance().starts_with("arena/pit-"), "{}", player.instance());
+}
