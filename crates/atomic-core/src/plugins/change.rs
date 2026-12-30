@@ -8,7 +8,7 @@ use super::{Map, Plugin, PluginConfig, PluginHost, Set};
 use crate::layout::{Configured, Edited, Layout};
 use crate::permissions::{At, PLUGINS, Place};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -184,19 +184,30 @@ impl Layout {
         Ok(edits)
     }
 
-    /// Write the changes into the files as they are at this moment.
+    /// Write the changes into the files as they are at this moment, all of them or none.
     fn keep_plugin_edits(&self, name: &str, edits: &[Edit]) -> Result<(), String> {
-        for edit in edits {
+        // Commands such as /difficulty write into the file of an Instance, too. They wait until this is over.
+        let instances: Vec<_> = edits.iter().filter_map(|e| if let At::Instance(id) = &e.at { self.instance(id) } else { None }).collect();
+        let _alone: Vec<_> = instances.iter().map(|i| i.commanded.lock()).collect();
+        let write = |path: &Path, text: &str| crate::disk::replace(path, text.as_bytes()).map_err(|e| format!("{}: {e}", path.display()));
+        let mut before: Vec<(PathBuf, String)> = Vec::new();
+        let mut one = |edit: &Edit| {
             let path = self.plugin_file(&edit.at)?;
-            // Commands such as /difficulty write into the file of an Instance, too.
-            let instance = if let At::Instance(id) = &edit.at { self.instance(id) } else { None };
-            let _alone = instance.as_ref().map(|i| i.commanded.lock());
             let bad = |e: String| format!("{}: {e}", path.display());
             let source = std::fs::read_to_string(&path).map_err(|e| bad(e.to_string()))?;
             let text = edited(&source, name, edit.list, edit.add).map_err(bad)?;
-            crate::disk::replace(&path, text.as_bytes()).map_err(|e| bad(e.to_string()))?;
+            write(&path, &text)?;
+            before.push((path, source));
+            Ok(())
+        };
+        let done: Result<(), String> = edits.iter().try_for_each(&mut one);
+        let Err(mut why) = done else { return Ok(()) };
+        for (path, source) in before.iter().rev() {
+            if let Err(e) = write(path, source) {
+                why.push_str(&format!(". The change is in this file already and could not be taken back: {e}"));
+            }
         }
-        Ok(())
+        Err(why)
     }
 
     /// Load, unload or reload one plugin. `at` is where; all others go on, and so does this one elsewhere. A reload
@@ -239,6 +250,8 @@ impl Layout {
         }
         let (found, _) = self.configured_plugins(&files)?;
 
+        // What runs nowhere any more is read again, because its file may be another one by now.
+        let idle = |c: &PluginConfig| !map.places.iter().any(|p| c.reaches(p));
         let mut plugins = Vec::with_capacity(running.plugins.len() + 1);
         for plugin in &running.plugins {
             if plugin.config.name != name {
@@ -247,9 +260,11 @@ impl Layout {
             }
             let mut off = plugin.config.off.clone();
             if load {
-                if let Some(c) = found.plugins.iter().find(|c| c.same_place(&plugin.config)) {
-                    off.clone_from(&c.off);
+                if idle(&plugin.config) {
+                    continue;
                 }
+                // The files may say more by now, but that is for a reload.
+                off.retain(|o| !self.permissions.within(&at, o));
             } else if self.permissions.within(&at, &plugin.config.at()) {
                 continue;
             } else {
@@ -262,12 +277,30 @@ impl Layout {
             plugins.push(Arc::new(Plugin { config, ..Plugin::clone(plugin) }));
         }
         if load {
-            let new = found.plugins.iter().filter(|c| here(c) && !running.plugins.iter().any(|p| p.config.same_place(c)));
-            let new: Vec<PluginConfig> = new.cloned().collect();
+            let runs = |c: &PluginConfig| running.plugins.iter().any(|p| p.config.same_place(c) && !idle(&p.config));
+            let new: Vec<PluginConfig> = found.plugins.iter().filter(|c| here(c) && !runs(c)).cloned().collect();
+            let outside = |c: &PluginConfig| map.places.iter().any(|p| !at.covers(Some(p)) && c.reaches(p));
+            if let Some(wide) = new.iter().find(|c| outside(c)) {
+                let place = shown(&wide.at());
+                return Err(format!(
+                    "The files have other changes: {name} is installed for {place}, so this would start it outside of {} as well. \
+                     Use `plugins reload`, or name the wider place",
+                    shown(&at)
+                ));
+            }
             if new.is_empty() && edits.is_empty() {
                 return Err(format!("{name} is loaded already. `plugins reload {name}` loads it anew"));
             }
             self.add_plugins(&mut plugins, new, &found.plugins)?;
+        }
+        // Where it runs now, which can be less than what was asked for.
+        let mut places: Vec<String> = Vec::new();
+        for config in plugins.iter().map(|p| &p.config).filter(|c| here(c)) {
+            let own = config.at();
+            places.push(shown(if self.permissions.within(&at, &own) { &own } else { &at }));
+        }
+        if load && places.is_empty() {
+            return Err(format!("{name} is still switched off there since the files were read last. Use `plugins reload`"));
         }
         let set = Set { number: running.number + 1, plugins };
         let permissions = self.check_plugins(&set, &map)?;
@@ -275,7 +308,7 @@ impl Layout {
         self.permissions.declare(permissions);
         self.plugins.know(found.lists);
         self.plugins.put(set);
-        let said = format!("{} {name} {} {}", if load { "Loaded" } else { "Unloaded" }, if load { "for" } else { "from" }, shown(&at));
+        let said = if load { format!("Loaded {name} for {}", places.join(" and ")) } else { format!("Unloaded {name} from {}", shown(&at)) };
         tracing::info!("{said}");
         Ok(said)
     }

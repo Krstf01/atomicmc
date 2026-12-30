@@ -659,3 +659,84 @@ fn plugins_are_only_changed_where_one_may() {
     change(&server, &bob, "plugins reload scoreboard", &format!("{needs} the Network"));
     change(&server, &bob, "plugins unload probe --service lobby", "Unloaded probe from Service lobby");
 }
+
+#[test]
+fn loading_does_not_reach_beyond_its_place() {
+    let folder = three_plugins();
+    let text = folder.read("network.toml");
+    folder.write("network.toml", &text.replace("\"economy\", ", ""));
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    alice.command("instance survival");
+    server.settle();
+    server.console("perm user allow Alice atomicmc.plugins.manage --instance survival/main");
+    server.tick(2);
+    // The owner has installed it for the Network, and did not reload yet.
+    folder.write("network.toml", &text);
+    change(&server, &alice, "plugins load economy", "Nothing changed. The files have other changes: economy is installed for the Network");
+    assert!(!bob.state().commands.contains(&"balance".into()));
+
+    // The same with a place where it is not switched off any more.
+    let lobby = "services/lobby/instances/main/instance.toml";
+    for place in ["survival/main", "lobby/main"] {
+        server.console(&format!("plugins unload probe --instance {place}"));
+    }
+    server.tick(2);
+    let off = folder.read(lobby);
+    folder.write(lobby, &off.replace("plugins_off = [\"probe\"]\n", ""));
+    change(&server, &alice, "plugins load probe", "Nothing changed. The files have other changes");
+    assert!(!bob.state().commands.contains(&"probe".into()));
+    // While it runs somewhere else, too.
+    folder.write(lobby, &off);
+    change(&server, &alice, "plugins load probe", "Loaded probe for Instance survival/main");
+    folder.write(lobby, &off.replace("plugins_off = [\"probe\"]\n", ""));
+    change(&server, &alice, "plugins unload probe", "Unloaded probe from Instance survival/main");
+    assert!(!bob.state().commands.contains(&"probe".into()));
+    assert_eq!(server.console("plugins load economy --network"), ["Loaded economy for the Network"]);
+}
+
+#[test]
+fn a_new_file_is_read_and_the_places_are_named() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    for place in ["survival/main", "lobby/main"] {
+        server.console(&format!("plugins unload probe --instance {place}"));
+    }
+    server.tick(2);
+    fs::copy(folder.0.join("plugins/economy.wasm"), folder.0.join("plugins/probe.wasm")).unwrap();
+    server.console("plugins unload economy --network");
+    assert_eq!(server.console("plugins load probe --instance lobby/main"), ["Loaded probe for Instance lobby/main"]);
+    server.tick(2);
+    let commands = alice.state().commands;
+    assert!(commands.contains(&"balance".into()) && !commands.contains(&"probe".into()), "the new file runs");
+    server.console("plugins unload probe --network");
+
+    // Installed in one Instance only, it does not run in the whole Network.
+    // Out of both lists there.
+    folder.edit("network.toml", "\"economy\", ", "");
+    let text = folder.read(MAIN);
+    folder.write(MAIN, &format!("plugins = [\"economy\"]\n{text}"));
+    server.console("plugins reload");
+    server.console("plugins unload economy --network");
+    assert_eq!(server.console("plugins load economy --network"), ["Loaded economy for Instance survival/main"]);
+}
+
+#[test]
+fn files_are_put_back_if_one_cannot_be_written() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let files = ["services/lobby/instances/main/instance.toml", MAIN];
+    for place in ["survival/main", "lobby/main"] {
+        server.console(&format!("plugins unload probe --instance {place}"));
+    }
+    let before = files.map(|f| folder.read(f));
+    // A folder in the place of the file that is written first makes the second one fail.
+    let blocked = folder.0.join(format!("{MAIN}.tmp"));
+    fs::create_dir_all(&blocked).unwrap();
+    let said = server.console("plugins load probe --network");
+    assert!(said[0].starts_with("Nothing changed") && said[0].contains("instance.toml"), "{said:?}");
+    assert_eq!(files.map(|f| folder.read(f)), before);
+    fs::remove_dir_all(blocked).unwrap();
+    assert_eq!(server.console("plugins load probe --network"), ["Loaded probe for the Network"]);
+}

@@ -68,6 +68,7 @@ In the game, `load` and `unload` are about the Instance you are in. For another 
 
 - What is in `plugins_off` does not run in that place, wherever it is installed. Something that is off for the whole Network cannot be loaded for one Instance; load it with `--network` first. That also switches it on where it was off for a single Service or Instance.
 - `reload` concerns every Instance the plugin is installed for, because they share its file and settings. So a plugin in `network.toml` needs the permission for the Network. In the game it reloads what runs in your Instance, in the console every plugin of that name.
+- `load` reads the file again only if the plugin runs in no Instance at that moment. If it still runs elsewhere, the new place gets the same version; `reload` updates all of them.
 - What a plugin has stored stays, also while it is unloaded. It belongs to the place the plugin is installed on: `economy` in `instance.toml` does not know the balances it had in `network.toml`.
 - Plugins that use the unloaded one get an error when they call it, as `shop` does without `economy`. If one of them cannot even start without it, nothing changes and you see which.
 
