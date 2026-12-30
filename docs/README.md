@@ -29,5 +29,6 @@
 - [Architecture of the engine](../ARCHITECTURE.md)
 - [Direction of the server runtime](../server_architecture.md)
 - [Contributing](../CONTRIBUTING.md)
+- [Brand kit](../assets/brand/README.md): logo, banners and icons
 - [Parity with vanilla](../tools/dev/README.md)
 - [Messages of the server](dev/messages.md): their structure and colors
