@@ -116,6 +116,7 @@ pub fn moves(c: &mut Cx) -> bool {
         put(m, "AttachFace", Dir::ALL.iter().position(|x| *x == d).unwrap_or(0) as i8);
         put(m, "Peek", 0);
         (m.x, m.y, m.z) = (p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5);
+        super::near::moved(c.g, id);
         c.set_target(None);
         c.aim().impulse = true;
         return true;

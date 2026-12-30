@@ -29,6 +29,7 @@ pub mod living;
 pub mod meta;
 pub mod minds;
 pub mod nav;
+pub(crate) mod near;
 pub mod pandas;
 pub mod path;
 pub mod piglins;
@@ -533,10 +534,21 @@ impl Cx<'_> {
 
     /// Other living mobs whose box touches `b`.
     pub fn mobs_in<'b>(&'b self, b: &'b Aabb) -> impl Iterator<Item = Ent> + 'b {
-        self.g
-            .mobs
-            .iter()
-            .filter(|m| m.dimension == self.dim && m.entity_id != self.id && m.health > 0.0)
+        self.mobs_of(b, |_| true)
+    }
+
+    /// Those of them that are `wanted`, which is asked first.
+    pub fn mobs_of<'b>(&'b self, b: &'b Aabb, wanted: impl Fn(&WorldMob) -> bool + 'b) -> impl Iterator<Item = Ent> + 'b {
+        let places = near::touching(self.g, self.dim, b);
+        #[cfg(debug_assertions)]
+        for (i, m) in self.g.mobs.iter().enumerate() {
+            let touches = m.dimension == self.dim && m.entity_id != self.id && m.health > 0.0 && mob_ent(m).bb().intersects(b);
+            assert!(!touches || places.contains(&i), "{} at {:?} was not found", m.def().name, [m.x, m.y, m.z]);
+        }
+        places
+            .into_iter()
+            .map(|i| &self.g.mobs[i])
+            .filter(move |m| m.dimension == self.dim && m.entity_id != self.id && m.health > 0.0 && wanted(m))
             // Nobody is wider than the dragon.
             .filter(move |m| {
                 let near = |v: f64, k: usize| v > b.min[k] - 9.0 && v < b.max[k] + 9.0;
@@ -740,6 +752,7 @@ impl TenantRuntime {
         }
         let players: Vec<(Dimension, f64, f64, f64)> =
             g.players.values().filter(|p| p.gamemode != 3 && !p.vitals.is_dead).map(|p| (p.dimension, p.x, p.y, p.z)).collect();
+        g.near = Some(near::Near::new(g));
         let last = g.mobs.last().map_or(0, |m| m.entity_id);
         let mut next = i32::MIN;
         loop {
@@ -752,17 +765,17 @@ impl TenantRuntime {
             if m.health <= 0.0 && !flies || m.vehicle.is_some() {
                 continue;
             }
-            // Spectators keep chunks going like everybody else.
-            let near = |r: f64| g.players.values().any(|p| p.dimension == m.dimension && (p.x - m.x).abs() <= r && (p.z - m.z).abs() <= r);
             // Entities further away than the simulation distance do not tick at all.
-            // Whoever fights the dragon keeps its island going.
-            if !near(if flies { 192.0 } else { 10.0 * 16.0 }) || g.world_for(m.dimension).is_some_and(|w| !w.awake_or_ask(m.x, m.z)) || self.check_despawn(g, i, &players, now) {
+            // Whoever fights the dragon keeps its island going. Spectators count like everybody else.
+            if !near::player_within(g, m, if flies { 192.0 } else { 10.0 * 16.0 }) || g.world_for(m.dimension).is_some_and(|w| !w.awake_or_ask(m.x, m.z)) || self.check_despawn(g, i, &players, now) {
                 continue;
             }
             self.tick_mob(g, i, now, interner);
             self.bury_doomed(g);
             self.tick_passengers(g, id, now, interner);
+            near::moved(g, id);
         }
+        g.near = None;
     }
 
     /// What clients see of this tick, once everything has pushed everything.
@@ -794,10 +807,7 @@ impl TenantRuntime {
             return;
         }
         let r = activation_range(m) + 0.3;
-        let close = g
-            .players
-            .values()
-            .any(|p| p.dimension == m.dimension && (p.x - m.x).abs() <= r && (p.z - m.z).abs() <= r);
+        let close = near::player_within(g, m, r);
         let dim = m.dimension;
         let no_ai = m.no_ai();
         let m = &mut g.mobs[i];

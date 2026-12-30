@@ -433,6 +433,8 @@ pub struct TenantInner {
     pub offline_players: FxHashMap<Uuid, PersistedPlayerState>,
     pub offline_survival: FxHashMap<Uuid, Arc<SavedPlayerSurvival>>,
     pub mobs: Vec<WorldMob>,
+    /// Who is where, while mobs tick.
+    pub(crate) near: Option<crate::mob::near::Near>,
     pub vehicles: Vec<VehicleEntity>,
     pub dropped_items: Vec<DroppedItemEntity>,
     pub primed_tnts: Vec<PrimedTntEntity>,
@@ -957,6 +959,7 @@ impl TenantRuntime {
                 dying: Vec::new(),
                 doomed: Vec::new(),
                 changed: Default::default(),
+                near: None,
                 waypoints: Vec::new(),
                 tracked: FxHashMap::default(),
                 riding: Default::default(),

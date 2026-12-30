@@ -49,10 +49,13 @@ fn is_raider(n: &str) -> bool {
 }
 
 pub fn is_enemy(e: &Ent) -> bool {
-    !e.player
-        && atomic_data::entity_def(e.kind).is_some_and(|d| {
-            matches!(d.category, atomic_data::MobCategory::Monster) && !matches!(d.name, "giant") || matches!(d.name, "ghast" | "phantom" | "shulker" | "slime" | "hoglin")
-        })
+    !e.player && enemies(e.kind)
+}
+
+fn enemies(kind: u16) -> bool {
+    atomic_data::entity_def(kind).is_some_and(|d| {
+        matches!(d.category, atomic_data::MobCategory::Monster) && !matches!(d.name, "giant") || matches!(d.name, "ghast" | "phantom" | "shulker" | "slime" | "hoglin")
+    })
 }
 
 impl Class {
@@ -63,27 +66,37 @@ impl Class {
         if e.player {
             return self == Class::GuardianTarget || self == Class::WitherTarget;
         }
-        let Some(d) = atomic_data::entity_def(e.kind) else { return false };
+        self.has(e.kind)
+            && match self {
+                Class::AdultVillager => !e.baby,
+                Class::BabyTurtle => e.baby && !e.in_water,
+                _ => true,
+            }
+    }
+
+    /// Whether mobs of a kind can be in it.
+    pub fn has(self, kind: u16) -> bool {
+        let Some(d) = atomic_data::entity_def(kind) else { return false };
         let n = d.name;
         match self {
-            Class::Player | Class::Living => true,
+            Class::Player => false,
+            Class::Living => true,
             Class::Mob => n != "armor_stand",
-            Class::Enemy => is_enemy(e),
-            Class::EnemyNoCreeper => is_enemy(e) && n != "creeper",
+            Class::Enemy => enemies(kind),
+            Class::EnemyNoCreeper => enemies(kind) && n != "creeper",
             Class::Animal => matches!(d.category, atomic_data::MobCategory::Creature) && !matches!(n, "wandering_trader" | "villager"),
-            Class::Monster => is_enemy(e) && !matches!(n, "ghast" | "phantom" | "shulker" | "slime" | "magma_cube" | "hoglin" | "ender_dragon"),
+            Class::Monster => enemies(kind) && !matches!(n, "ghast" | "phantom" | "shulker" | "slime" | "magma_cube" | "hoglin" | "ender_dragon"),
             Class::Raider => is_raider(n),
-            Class::AbstractVillager => matches!(n, "villager" | "wandering_trader"),
-            Class::AdultVillager => matches!(n, "villager" | "wandering_trader") && !e.baby,
+            Class::AbstractVillager | Class::AdultVillager => matches!(n, "villager" | "wandering_trader"),
             Class::AbstractIllager => matches!(n, "evoker" | "illusioner" | "pillager" | "vindicator"),
             Class::AbstractSkeleton => matches!(n, "skeleton" | "stray" | "wither_skeleton" | "bogged"),
             Class::AbstractPiglin => matches!(n, "piglin" | "piglin_brute"),
             Class::WolfPrey => matches!(n, "sheep" | "rabbit" | "fox"),
             Class::FoxPrey => matches!(n, "chicken" | "rabbit"),
             Class::SchoolingFish => matches!(n, "cod" | "salmon" | "tropical_fish"),
-            Class::BabyTurtle => n == "turtle" && e.baby && !e.in_water,
+            Class::BabyTurtle => n == "turtle",
             Class::ZombieNotPiglin => matches!(n, "zombie" | "husk" | "drowned" | "zombie_villager"),
-            Class::WitherTarget => !matches!(n, "armor_stand") && !undead(e.kind),
+            Class::WitherTarget => !matches!(n, "armor_stand") && !undead(kind),
             Class::GuardianTarget => matches!(n, "squid" | "glow_squid" | "axolotl"),
             Class::Is(x) => n == x,
         }
@@ -489,7 +502,18 @@ impl Cx<'_> {
     pub fn around(&self, class: Class, h: f64, v: f64) -> Vec<Ent> {
         let b = self.bb();
         let b = Aabb { min: [b.min[0] - h, b.min[1] - v, b.min[2] - h], max: [b.max[0] + h, b.max[1] + v, b.max[2] + h] };
-        let mut out: Vec<Ent> = self.mobs_in(&b).filter(|e| class.matches(e)).collect();
+        let mut out: Vec<Ent> = match super::near::kinds(self.g) {
+            // Most look for something that is not in this world at all.
+            Some(all) => {
+                let wanted: Vec<u16> = all.iter().copied().filter(|k| class.has(*k)).collect();
+                if wanted.is_empty() {
+                    Vec::new()
+                } else {
+                    self.mobs_of(&b, |m| wanted.contains(&m.entity_type_id)).filter(|e| class.matches(e)).collect()
+                }
+            }
+            None => self.mobs_in(&b).filter(|e| class.matches(e)).collect(),
+        };
         if matches!(class, Class::Living | Class::GuardianTarget | Class::WitherTarget) {
             out.extend(self.players().filter(|p| p.alive && p.bb().intersects(&b)));
         }

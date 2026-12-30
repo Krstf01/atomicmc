@@ -875,6 +875,7 @@ impl TenantRuntime {
                 m.ai = None;
             }
             (m.x, m.y, m.z) = (t.pos[0], t.pos[1], t.pos[2]);
+            crate::mob::near::moved(g, id);
             return;
         }
         if let Some(v) = g.vehicles.iter_mut().find(|v| v.entity_id == id) {
