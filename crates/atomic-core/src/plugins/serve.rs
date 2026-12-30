@@ -276,6 +276,10 @@ impl InWorld<'_> {
                  Do it a tick later: spawn(async { wait(1).await; ... })",
             ));
         }
+        if crate::scene::figures::is_one(&request) {
+            let plugin = self.plugin();
+            return self.rt.figure_request(self.g, self.plugin, &plugin.config.name, request);
+        }
         match request {
             Request::Stats => ok(self.rt.stats(self.g)),
             Request::Timings => {
@@ -521,6 +525,11 @@ impl InWorld<'_> {
                 let plugin = plugin.config.name.clone();
                 room.letters.lock().push(Letter::Message { plugin, topic, from, payload, answer: Some(back) });
                 ok(op)
+            }
+            Request::ShowFigure { .. } | Request::ChangeFigure { .. } | Request::MoveFigure { .. } | Request::RemoveFigure { .. }
+            | Request::LetSeeFigure { .. } | Request::SetFigureValues { .. } | Request::TurnFigurePage { .. } | Request::WatchFigure { .. }
+            | Request::SavedFigures { .. } | Request::SavedFigure { .. } | Request::SaveFigure { .. } | Request::DeleteFigure { .. } => {
+                unreachable!("answered above")
             }
             Request::Snapshot | Request::Sleep { .. } => Err(unavailable("Only a background job can do that")),
             Request::Log { .. } | Request::Now | Request::Names { .. } | Request::Usage | Request::StorageGet { .. } | Request::StorageList { .. } | Request::Instances | Request::NetworkPlayers => {

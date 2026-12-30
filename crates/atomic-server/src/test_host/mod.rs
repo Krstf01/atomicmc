@@ -90,8 +90,10 @@ enum Do {
     BreakBlock { player: String, pos: [i32; 3] },
     /// Throw what is in the hand.
     Drop { player: String, #[serde(default)] all: bool },
-    UseEntity { player: String, entity: i32 },
-    AttackEntity { player: String, entity: i32 },
+    UseEntity { player: String, entity: i32, #[serde(default)] sneak: bool },
+    AttackEntity { player: String, entity: i32, #[serde(default)] sneak: bool },
+    /// The NPCs and holograms a player sees.
+    Figures { player: String },
     /// Click a slot of the open menu.
     Click { player: String, slot: i16, #[serde(default)] right: bool, #[serde(default)] shift: bool },
     CloseMenu { player: String },
@@ -390,8 +392,35 @@ impl Server {
             Do::Drop { player, all } => {
                 self.act(&player, |c| c.dig(if all { 3 } else { 4 }, atomic_protocol::types::BlockPos::new(0, 0, 0)))
             }
-            Do::UseEntity { player, entity } => self.act(&player, |c| c.interact(entity, 0)),
-            Do::AttackEntity { player, entity } => self.act(&player, |c| c.interact(entity, 1)),
+            Do::UseEntity { player, entity, sneak } => self.act(&player, |c| c.interact(entity, 0, sneak)),
+            Do::AttackEntity { player, entity, sneak } => self.act(&player, |c| c.interact(entity, 1, sneak)),
+            Do::Figures { player } => {
+                self.client(&player)?.sync();
+                let tenant = self.find(&player).ok_or("The player is on the way")?;
+                let g = tenant.inner.lock();
+                let p = g.players.values().find(|p| p.username.eq_ignore_ascii_case(&player)).ok_or("The player just left")?;
+                let mut all = tenant.seen_figures(&g, p);
+                let seen = self.client(&player)?.seen();
+                let known = &seen.entities;
+                for one in &mut all {
+                    let anchor = one.as_object_mut().and_then(|o| o.remove("anchor")).unwrap_or_default();
+                    let Ok((id, at)) = serde_json::from_value::<(i32, [f64; 3])>(anchor) else { continue };
+                    // What the server believes and what it said have to be the same.
+                    let Some((Some(there), spawned)) = known.get(&id) else {
+                        return Err(format!("The client of {player} does not know the entity {id} of {one}"));
+                    };
+                    if (0..3).any(|i| (there[i] - at[i]).abs() > 0.001) {
+                        return Err(format!("The client of {player} has {one} at {there:?} instead of {at:?}"));
+                    }
+                    one["spawned"] = json!(spawned);
+                    one["glide"] = json!(seen.glides.get(&id).copied().unwrap_or(0));
+                    let texts = one.as_object_mut().and_then(|o| o.remove("texts")).unwrap_or_default();
+                    let texts = serde_json::from_value::<Vec<i32>>(texts).unwrap_or_default();
+                    let lines = texts.iter().filter_map(|id| seen.texts.get(id)).flat_map(|t| t.split('\n'));
+                    one["lines"] = lines.collect::<Vec<_>>().into();
+                }
+                Ok(json!(all))
+            }
             Do::Click { player, slot, right, shift } => self.act(&player, |c| c.click(slot, i8::from(right), i32::from(shift))),
             Do::CloseMenu { player } => self.act(&player, Client::close_menu),
             Do::Move { player, to } => self.act(&player, |c| c.move_to(to)),

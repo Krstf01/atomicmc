@@ -6,7 +6,7 @@
 use super::Sort;
 use super::config::{Action, Common, Content, Entry, Hologram, Line, Npc, POSES, SITTING, Style};
 use super::skins::{self, VIEWER};
-use super::words::{self, Nature, See, Words};
+use super::words::{self, Nature, See, Values, Words};
 use crate::looks::Facts;
 use crate::mob::meta::{angle, encode_equipment};
 use crate::mob::wrap_degrees;
@@ -19,6 +19,7 @@ use crate::vanilla::entity_state::{is_mob, load_mob};
 use crate::vanilla::nbt::{Compound, Tag, parse_snbt_compound};
 use crate::vanilla::server_state::Team;
 use crate::vanilla::things::{hang_data, thing_data};
+use crate::worlds::config::Spot;
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::items::ItemStack;
 use atomic_protocol::packets::{
@@ -69,6 +70,66 @@ pub struct Thing {
     pub pages: Vec<Panel>,
     /// Entity ids of the players who see it.
     pub seen_by: Vec<i32>,
+    /// Its number, if a plugin shows it.
+    pub own: Option<u64>,
+    /// Every entity of it.
+    marks: Vec<Mark>,
+    /// Ticks in which displays glide to a new place.
+    glide: u8,
+    /// It was moved, so the packets have to be made again for whoever comes next.
+    pub stale: bool,
+    /// Its texts can be different although nothing in them changes by itself.
+    pub fresh: bool,
+}
+
+/// An entity and where it is.
+#[derive(Clone, Copy)]
+struct Mark {
+    id: i32,
+    at: [f64; 3],
+    /// Yaw and pitch, and whether they are those of the whole thing.
+    rot: (f32, f32),
+    turns: (bool, bool),
+    /// Clients let it glide as long as they are told.
+    display: bool,
+    /// It is where its seat is.
+    rides: bool,
+}
+
+/// Hands out entity ids: first those something had before, so that clients keep its entities.
+pub struct Ids<'a> {
+    rt: &'a TenantRuntime,
+    old: std::vec::IntoIter<i32>,
+    uuid: Option<Uuid>,
+    marks: Vec<Mark>,
+    glide: u8,
+    values: &'a Values,
+}
+
+impl<'a> Ids<'a> {
+    pub fn new(rt: &'a TenantRuntime, old: Option<&Thing>, values: &'a Values) -> Self {
+        let ids: Vec<i32> = old.iter().flat_map(|t| &t.marks).map(|m| m.id).collect();
+        let uuid = old.and_then(|t| t.body.as_ref()).map(|b| b.uuid);
+        Self { rt, old: ids.into_iter(), uuid, marks: Vec::new(), glide: old.map_or(0, |t| t.glide), values }
+    }
+
+    fn next(&mut self, at: [f64; 3], rot: (f32, f32), turns: (bool, bool), display: bool) -> i32 {
+        let id = self.old.next().unwrap_or_else(|| self.rt.alloc_entity_id());
+        self.marks.push(Mark { id, at, rot, turns, display, rides: false });
+        id
+    }
+
+    /// The last one sits on something.
+    fn rides(&mut self) {
+        if let Some(m) = self.marks.last_mut() {
+            m.rides = true;
+        }
+    }
+}
+
+/// The same for the same entity id.
+fn uuid_of(id: i32) -> Uuid {
+    Uuid::from_u64_pair(0x6174_6F6D_6963_4000, 0x8000_0000_0000_0000 | u64::from(id as u32))
 }
 
 pub enum Info {
@@ -146,6 +207,10 @@ struct Base<'a> {
     from_bottom: bool,
     every: u32,
     range: f64,
+    /// Whether its yaw and pitch are those of the whole thing.
+    turns: bool,
+    glide: u8,
+    clickable: bool,
 }
 
 fn entry(out: &mut PacketWriter, i: u8, kind: u8, f: impl FnOnce(&mut PacketWriter)) {
@@ -414,8 +479,8 @@ impl Part {
         (out, h)
     }
 
-    pub fn is_still(&self) -> bool {
-        self.nature.is_still()
+    pub fn is_quiet(&self) -> bool {
+        self.nature.is_quiet()
     }
 }
 
@@ -425,6 +490,7 @@ impl Panel {
         &mut self,
         facts: &Facts,
         (tick, page, pages): (u64, usize, usize),
+        values: &Values,
         made: &mut u32,
         comp: Option<usize>,
         send: &mut dyn FnMut(Bytes),
@@ -433,7 +499,7 @@ impl Panel {
             send(join_team(PLAIN, who, made, comp));
         }
         self.still.iter().for_each(|b| send(b.clone()));
-        let see = See { facts, tick, page, pages };
+        let see = See { values, facts, tick, page, pages };
         let one = |t: &mut Part| {
             send(t.born.clone());
             let (packet, hash) = t.now(&see, true, 0, comp);
@@ -492,20 +558,155 @@ impl Thing {
     pub(crate) fn show_page(
         &mut self,
         facts: &Facts,
-        tick: u64,
-        page: usize,
+        (tick, page): (u64, usize),
+        values: &Values,
         made: &mut u32,
         comp: Option<usize>,
         send: &mut dyn FnMut(Bytes),
     ) -> Vec<u64> {
         let pages = self.pages.len();
-        self.pages.get_mut(page).map(|p| p.show(facts, (tick, page, pages), made, comp, send)).unwrap_or_default()
+        let shown = self.pages.get_mut(page).map(|p| p.show(facts, (tick, page, pages), values, made, comp, send));
+        shown.unwrap_or_default()
+    }
+
+    /// Whether clients cannot tell it from another one, apart from what its texts say.
+    pub fn looks_like(&self, o: &Self) -> bool {
+        let info = |b: &Body| match &b.info {
+            Info::None => None,
+            Info::Same(p) => Some(p.clone()),
+            Info::Viewer => Some(Bytes::new()),
+        };
+        let bodies = match (&self.body, &o.body) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                (a.id, a.uuid, &a.team, &a.packets, info(a)) == (b.id, b.uuid, &b.team, &b.packets, info(b))
+            }
+            _ => false,
+        };
+        let part = |(a, b): (&Part, &Part)| (a.id, &a.born, &a.look) == (b.id, &b.born, &b.look);
+        let page = |(a, b): (&Panel, &Panel)| {
+            (&a.still, &a.ids, &a.members, a.click) == (&b.still, &b.ids, &b.members, b.click)
+                && a.texts.len() == b.texts.len()
+                && a.texts.iter().zip(&b.texts).all(part)
+        };
+        (self.dim, self.at) == (o.dim, o.at)
+            && bodies
+            && self.pages.len() == o.pages.len()
+            && self.pages.iter().zip(&o.pages).all(page)
+    }
+
+    /// Put all of it somewhere else in its dimension, and say how clients hear of that. Each packet has its entity.
+    pub fn move_to(&mut self, to: Spot, glide: u8, comp: Option<usize>) -> Vec<(i32, Bytes)> {
+        let new = [to.x, to.y, to.z];
+        let by = [0, 1, 2].map(|i| new[i] - self.at[i]);
+        let mut out = Vec::new();
+        let main = self.body.as_mut().map(|b| {
+            b.rest = (to.yaw, to.pitch);
+            if b.look.is_none() {
+                b.now = b.turn([0.0; 3], None);
+            }
+            (b.id, b.now, b.alive)
+        });
+        for m in &mut self.marks {
+            let was = m.at;
+            m.at = [0, 1, 2].map(|i| was[i] + by[i]);
+            if m.turns.0 {
+                m.rot.0 = to.yaw;
+            }
+            if m.turns.1 {
+                m.rot.1 = to.pitch;
+            }
+            if m.display && self.glide != glide {
+                out.push((m.id, data(m.id, comp, |w| entry(w, 10, INT, |w| w.write_varint(i32::from(glide))))));
+            }
+            if m.rides {
+                continue;
+            }
+            let body = main.filter(|b| b.0 == m.id).map(|b| b.1);
+            let rot = body.map_or((angle(m.rot.0), angle(m.rot.1)), |t| (t[0], t[2]));
+            // The same steps as clients count in, so that nothing drifts.
+            let steps = |v: f64| (v * 4096.0).round() as i64;
+            let d = [0, 1, 2].map(|i| steps(m.at[i]) - steps(was[i]));
+            let near = d.iter().all(|d| (-32768..=32767).contains(d));
+            let kind = if near { play_cb::MOVE_ENTITY_POS_ROT } else { play_cb::ENTITY_POSITION_SYNC };
+            out.push((
+                m.id,
+                build_packet(kind, comp, |w| {
+                    w.write_varint(m.id);
+                    if near {
+                        d.iter().for_each(|d| w.write_i16(*d as i16));
+                        w.write_i8(rot.0);
+                        w.write_i8(rot.1);
+                    } else {
+                        m.at.iter().chain(&[0.0; 3]).for_each(|v| w.write_f64(*v));
+                        w.write_f32(f32::from(rot.0) * 360.0 / 256.0);
+                        w.write_f32(f32::from(rot.1) * 360.0 / 256.0);
+                    }
+                    w.write_bool(true);
+                }),
+            ));
+        }
+        if let Some((id, now, true)) = main {
+            out.push((id, encode_rotate_head(id, f32::from(now[1]) * 360.0 / 256.0 + 0.1, comp)));
+        }
+        (self.at, self.glide, self.stale) = (new, glide, true);
+        out
+    }
+
+    /// Take over packets that were made again for the same entities.
+    pub fn renew(&mut self, mut new: Self) {
+        new.seen_by = std::mem::take(&mut self.seen_by);
+        new.fresh = self.fresh;
+        if let (Some(new), Some(was)) = (&mut new.body, &self.body) {
+            new.now = was.now;
+        }
+        *self = new;
+    }
+
+    /// For somebody who sees it for the first time while it glides: from where it is now, `back` from its goal, it takes
+    /// the ticks that are left.
+    pub fn midway(&self, page: usize, back: [f64; 3], left: u8, comp: Option<usize>) -> Vec<Bytes> {
+        let ids = self.ids(page);
+        let mut out = Vec::new();
+        for m in self.marks.iter().filter(|m| m.display && !m.rides && ids.contains(&m.id)) {
+            let place = |back: [f64; 3]| {
+                build_packet(play_cb::ENTITY_POSITION_SYNC, comp, |w| {
+                    w.write_varint(m.id);
+                    (0..3).for_each(|i| w.write_f64(m.at[i] + back[i]));
+                    (0..3).for_each(|_| w.write_f64(0.0));
+                    w.write_f32(m.rot.0);
+                    w.write_f32(m.rot.1);
+                    w.write_bool(true);
+                })
+            };
+            let within = |ticks: u8| data(m.id, comp, |w| entry(w, 10, INT, |w| w.write_varint(i32::from(ticks))));
+            out.extend([within(0), place(back), within(left), place([0.0; 3])]);
+        }
+        out
+    }
+
+    /// An entity of a page, and where clients have it.
+    pub fn anchor(&self, page: usize) -> Option<(i32, [f64; 3])> {
+        let ids = self.ids(page);
+        self.marks.iter().find(|m| !m.rides && ids.contains(&m.id)).map(|m| (m.id, m.at))
+    }
+
+    /// The entity somebody clicks to click this.
+    pub fn target(&self, page: usize) -> i32 {
+        let main = self.body.as_ref().filter(|b| b.alive).map(|b| b.id);
+        let panel = self.pages.get(page).and_then(|p| p.click);
+        main.or(panel).or_else(|| self.marks.first().map(|m| m.id)).unwrap_or_default()
+    }
+
+    /// The entities that have the text of a page, from top to bottom.
+    pub fn texts(&self, page: usize) -> Vec<i32> {
+        self.pages.get(page).into_iter().flat_map(|p| &p.texts).map(|t| t.id).collect()
     }
 
     /// Whether there is something to do for it while somebody looks.
     pub fn is_busy(&self) -> bool {
         self.body.as_ref().is_some_and(|b| b.look.is_some())
-            || self.pages.iter().any(|p| p.texts.iter().any(|t| !t.is_still()))
+            || self.pages.iter().any(|p| p.texts.iter().any(|t| !t.is_quiet()))
     }
 }
 
@@ -513,14 +714,26 @@ pub fn hide(ids: &[i32], comp: Option<usize>) -> Option<Bytes> {
     (!ids.is_empty()).then(|| encode_remove_entities(ids, comp))
 }
 
-fn display(rt: &TenantRuntime, kind: &str, at: [f64; 3], (yaw, pitch): (f32, f32)) -> (i32, Bytes) {
-    let id = rt.alloc_entity_id();
+fn display(ids: &mut Ids, kind: &str, at: [f64; 3], (yaw, pitch): (f32, f32), turns: (bool, bool)) -> (i32, Bytes) {
+    let id = ids.next(at, (yaw, pitch), turns, kind.ends_with("_display"));
     let [x, y, z] = at;
-    (id, encode_spawn_entity(id, Uuid::new_v4(), i32::from(type_id(kind)), x, y, z, yaw, pitch, rt.compression()))
+    let comp = ids.rt.compression();
+    (id, encode_spawn_entity(id, uuid_of(id), i32::from(type_id(kind)), x, y, z, yaw, pitch, comp))
+}
+
+/// Something without a look that others sit on.
+fn seat(ids: &mut Ids, at: [f64; 3], yaw: f32, turns: bool) -> (i32, Vec<Bytes>) {
+    let (id, born) = display(ids, "item_display", at, (yaw, 0.0), (turns, false));
+    let glides = |w: &mut PacketWriter| entry(w, 10, INT, |w| w.write_varint(i32::from(ids.glide)));
+    let more = (ids.glide > 0).then(|| data(id, ids.rt.compression(), glides));
+    (id, std::iter::once(born).chain(more).collect())
 }
 
 /// What displays have in common.
-fn display_look(w: &mut PacketWriter, up: f64, scale: f64, billboard: usize, brightness: Option<u8>, range: f64) {
+fn display_look(w: &mut PacketWriter, up: f64, scale: f64, billboard: usize, brightness: Option<u8>, b: &Base) {
+    if b.glide > 0 {
+        entry(w, 10, INT, |w| w.write_varint(i32::from(b.glide)));
+    }
     let mut vector = |i: u8, v: [f64; 3]| entry(w, i, VECTOR3, |w| v.iter().for_each(|v| w.write_f32(*v as f32)));
     vector(11, [0.0, up, 0.0]);
     vector(12, [scale; 3]);
@@ -529,13 +742,13 @@ fn display_look(w: &mut PacketWriter, up: f64, scale: f64, billboard: usize, bri
         entry(w, 16, INT, |w| w.write_varint(i32::from(b) << 4 | i32::from(b) << 20));
     }
     // Clients stop at 64 blocks by themselves.
-    entry(w, 17, FLOAT, |w| w.write_f32((range / 64.0 + 0.2).max(1.0) as f32));
+    entry(w, 17, FLOAT, |w| w.write_f32((b.range / 64.0 + 0.2).max(1.0) as f32));
 }
 
 fn text_look(b: &Base, up: f64) -> Vec<u8> {
     let s = b.style;
     let mut w = PacketWriter::new();
-    display_look(&mut w, up, s.scale, s.billboard, s.brightness, b.range);
+    display_look(&mut w, up, s.scale, s.billboard, s.brightness, b);
     entry(&mut w, 24, INT, |w| w.write_varint(if s.line_width == 0 { 1_000_000 } else { s.line_width as i32 }));
     entry(&mut w, 25, INT, |w| w.write_varint(s.background as i32));
     entry(&mut w, 26, BYTE, |w| w.write_u8((u32::from(s.opacity) * 255 / 100) as u8));
@@ -553,9 +766,9 @@ fn is_cube(item: &ItemStack) -> bool {
 }
 
 /// The entity clicks go to where there is nothing else to click.
-fn click_box(rt: &TenantRuntime, at: [f64; 3], width: f64, height: f64) -> (i32, [Bytes; 2]) {
-    let (id, born) = display(rt, "interaction", at, (0.0, 0.0));
-    let look = data(id, rt.compression(), |w| {
+fn click_box(ids: &mut Ids, at: [f64; 3], width: f64, height: f64) -> (i32, [Bytes; 2]) {
+    let (id, born) = display(ids, "interaction", at, (0.0, 0.0), (false, false));
+    let look = data(id, ids.rt.compression(), |w| {
         entry(w, 8, FLOAT, |w| w.write_f32(width as f32));
         entry(w, 9, FLOAT, |w| w.write_f32(height as f32));
         // The arm swings.
@@ -564,11 +777,17 @@ fn click_box(rt: &TenantRuntime, at: [f64; 3], width: f64, height: f64) -> (i32,
     (id, [born, look])
 }
 
-fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Panel {
+fn panel(ids: &mut Ids, lines: &[Line], actions: &[Action], b: &Base) -> Panel {
+    let rt = ids.rt;
     let comp = rt.compression();
     let s = b.style;
     let natural = TEXT * s.scale;
-    let made: Vec<(&Line, Content)> = lines.iter().filter_map(|l| Some((l, l.content().ok()?))).collect();
+    let mut made: Vec<(&Line, Content)> = lines.iter().filter_map(|l| Some((l, l.content().ok()?))).collect();
+    for (_, content) in &mut made {
+        if let Content::Text(words) = content {
+            words.take_values(ids.values);
+        }
+    }
     // Entities are made before anybody knows where they go, because their height counts.
     let mut out = Panel { actions: actions.to_vec(), ..Panel::default() };
     let heights: Vec<f64> = made
@@ -592,9 +811,9 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
     // Lines that are where they would be anyway go into one entity.
     let mut open: Option<(Vec<Words>, Nature, f64)> = None;
     let mut width: f64 = 0.5;
-    let close = |open: &mut Option<(Vec<Words>, Nature, f64)>, out: &mut Panel| {
+    let close = |open: &mut Option<(Vec<Words>, Nature, f64)>, ids: &mut Ids, out: &mut Panel| {
         if let Some((lines, nature, up)) = open.take() {
-            text(rt, out, b, b.at, lines, nature, up);
+            text(ids, out, b, b.at, lines, nature, up);
         }
     };
     for ((line, content), height) in made.into_iter().zip(heights) {
@@ -607,8 +826,8 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
                 let nature = words.nature();
                 let aside = line.x != 0.0 || line.z != 0.0 || (height - natural).abs() > 1.0e-6;
                 if aside {
-                    close(&mut open, &mut out);
-                    text(rt, &mut out, b, at, vec![words], nature, top);
+                    close(&mut open, ids, &mut out);
+                    text(ids, &mut out, b, at, vec![words], nature, top);
                     continue;
                 }
                 match &mut open {
@@ -618,7 +837,7 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
                         (*n, *up) = (n.and(nature), top);
                     }
                     _ => {
-                        close(&mut open, &mut out);
+                        close(&mut open, ids, &mut out);
                         open = Some((vec![words], nature, top));
                     }
                 }
@@ -627,9 +846,11 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
             Content::Icon(item) => {
                 let there = [at[0], at[1] + top - if is_cube(&item) { 0.0 } else { FLOATING }, at[2]];
                 // It sits on something without a look, so that neither water nor gravity takes it along.
-                let (seat, born) = display(rt, "item_display", there, (0.0, 0.0));
-                let (id, icon) = display(rt, "item", there, (0.0, 0.0));
-                out.still.extend([born, icon]);
+                let (seat, born) = seat(ids, there, 0.0, false);
+                let (id, icon) = display(ids, "item", there, (0.0, 0.0), (false, false));
+                ids.rides();
+                out.still.extend(born);
+                out.still.push(icon);
                 out.still.push(data(id, comp, |w| {
                     entry(w, 5, BOOL, |w| w.write_bool(true));
                     entry(w, 8, ITEM, |w| write_slot(w, item));
@@ -644,11 +865,11 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
                 // A head fills the lower half of its block, everything else all of it.
                 let (scale, up) = if skull { (side * 2.0, side / 2.0) } else { (side, 0.0) };
                 let middle = [at[0], at[1] + top + height / 2.0, at[2]];
-                let (id, born) = display(rt, "item_display", middle, (b.yaw, 0.0));
+                let (id, born) = display(ids, "item_display", middle, (b.yaw, 0.0), (b.turns, false));
                 out.still.push(born);
                 out.still.push(data(id, comp, |w| {
                     // Upright, but towards whoever looks if the text does that.
-                    display_look(w, up, scale, usize::from(s.billboard != 0), s.brightness, b.range);
+                    display_look(w, up, scale, usize::from(s.billboard != 0), s.brightness, b);
                     if !is_cube(&item) {
                         // Only the fronts of whole blocks are where the front of a text is.
                         entry(w, 13, QUATERNION, |w| [0.0, 1.0, 0.0, 0.0].iter().for_each(|v| w.write_f32(*v)));
@@ -658,9 +879,9 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
                 out.ids.push(id);
             }
             Content::Entity(kind, nbt) => {
-                let (id, uuid) = (rt.alloc_entity_id(), Uuid::new_v4());
+                let id = ids.next(there, (b.yaw, 0.0), (b.turns, false), false);
                 let x = Extras { scale: s.scale, ..Extras::default() };
-                let e = make(rt, id, uuid, &kind, &nbt, there, (b.yaw, 0.0), &x);
+                let e = make(rt, id, uuid_of(id), &kind, &nbt, there, (b.yaw, 0.0), &x);
                 out.still.extend(e.packets);
                 out.ids.push(id);
                 if e.alive {
@@ -668,11 +889,11 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
                 }
             }
         }
-        close(&mut open, &mut out);
+        close(&mut open, ids, &mut out);
     }
-    close(&mut open, &mut out);
-    if !actions.is_empty() {
-        let (id, packets) = click_box(rt, [b.at[0], b.at[1] + bottom, b.at[2]], width.min(2.0), total.max(0.25));
+    close(&mut open, ids, &mut out);
+    if !actions.is_empty() || b.clickable {
+        let (id, packets) = click_box(ids, [b.at[0], b.at[1] + bottom, b.at[2]], width.min(2.0), total.max(0.25));
         out.still.extend(packets);
         out.ids.push(id);
         out.click = Some(id);
@@ -681,21 +902,23 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
 }
 
 /// Another entity with text. Its place is where the whole panel turns, and `up` where its lowest line is.
-fn text(rt: &TenantRuntime, out: &mut Panel, b: &Base, at: [f64; 3], lines: Vec<Words>, nature: Nature, up: f64) {
+fn text(ids: &mut Ids, out: &mut Panel, b: &Base, at: [f64; 3], lines: Vec<Words>, nature: Nature, up: f64) {
     if lines.iter().all(|l| *l == Words::default()) {
         return;
     }
-    let (id, born) = display(rt, "text_display", at, (b.yaw, b.pitch));
+    let (id, born) = display(ids, "text_display", at, (b.yaw, b.pitch), (b.turns, b.turns));
     let every = if nature.moving { FRAME } else { b.every };
     out.ids.push(id);
     out.texts.push(Part { id, born, look: text_look(b, up), lines, nature, every, shared: None });
 }
 
 /// The NPC as it is shown, and whether its skin still has to be found.
-pub fn npc(rt: &TenantRuntime, n: &Npc, key: u32, world: World, name: &str) -> (Thing, bool) {
+pub fn npc(mut ids_of: Ids, n: &Npc, key: u32, world: World, name: &str) -> (Thing, bool) {
+    let rt = ids_of.rt;
     let comp = rt.compression();
     let at = [n.at.x, n.at.y, n.at.z];
-    let (id, uuid) = (rt.alloc_entity_id(), Uuid::new_v4());
+    let id = ids_of.next(at, (n.at.yaw, n.at.pitch), (true, true), false);
+    let uuid = ids_of.uuid.unwrap_or_else(Uuid::new_v4);
     let mut nbt = n.data.as_deref().and_then(|d| parse_snbt_compound(d).ok()).unwrap_or_default();
     if n.baby {
         nbt.put("IsBaby", Tag::Byte(1));
@@ -710,8 +933,10 @@ pub fn npc(rt: &TenantRuntime, n: &Npc, key: u32, world: World, name: &str) -> (
     let mut ids = vec![id];
     let (mut height, mut eyes) = (made.height, made.eyes);
     if n.pose == SITTING && made.alive {
-        let (seat, born) = display(rt, "item_display", at, (n.at.yaw, 0.0));
-        packets.extend([born, encode_set_passengers(seat, &[id], comp)]);
+        ids_of.rides();
+        let (seat, born) = seat(&mut ids_of, at, n.at.yaw, true);
+        packets.extend(born);
+        packets.push(encode_set_passengers(seat, &[id], comp));
         ids.push(seat);
         (height, eyes) = (height - 0.6 * n.scale, eyes - 0.6 * n.scale);
     }
@@ -736,12 +961,15 @@ pub fn npc(rt: &TenantRuntime, n: &Npc, key: u32, world: World, name: &str) -> (
         from_bottom: true,
         every: 20,
         range: n.common.view_distance,
+        turns: false,
+        glide: ids_of.glide,
+        clickable: false,
     };
     let lines: Vec<Line> = n.name.iter().map(|l| Line { text: l.clone(), ..Line::default() }).collect();
-    let mut above = panel(rt, &lines, &[], &base);
+    let mut above = panel(&mut ids_of, &lines, &[], &base);
     above.actions = n.actions.clone();
-    if !made.alive && !n.actions.is_empty() {
-        let (click, packets) = click_box(rt, at, 1.0, height.max(0.5));
+    if !made.alive && (n.common.clickable || !n.actions.is_empty()) {
+        let (click, packets) = click_box(&mut ids_of, at, 1.0, height.max(0.5));
         above.still.extend(packets);
         above.ids.push(click);
         above.click = Some(click);
@@ -764,11 +992,16 @@ pub fn npc(rt: &TenantRuntime, n: &Npc, key: u32, world: World, name: &str) -> (
         body: Some(body),
         pages: vec![above],
         seen_by: Vec::new(),
+        own: None,
+        glide: ids_of.glide,
+        marks: ids_of.marks,
+        stale: false,
+        fresh: false,
     };
     (thing, missing)
 }
 
-pub fn hologram(rt: &TenantRuntime, h: &Hologram, key: u32, world: World, name: &str) -> Thing {
+pub fn hologram(mut ids: Ids, h: &Hologram, key: u32, world: World, name: &str) -> Thing {
     let at = [h.at.x, h.at.y, h.at.z];
     let base = Base {
         at,
@@ -778,8 +1011,11 @@ pub fn hologram(rt: &TenantRuntime, h: &Hologram, key: u32, world: World, name: 
         from_bottom: h.from_bottom,
         every: h.update_interval,
         range: h.common().view_distance,
+        turns: true,
+        glide: ids.glide,
+        clickable: h.common.clickable,
     };
-    let pages: Vec<Panel> = h.pages.iter().map(|p| panel(rt, &p.lines, &p.actions, &base)).collect();
+    let pages: Vec<Panel> = h.pages.iter().map(|p| panel(&mut ids, &p.lines, &p.actions, &base)).collect();
     let tallest = pages.iter().map(|p| p.height).fold(0.0, f64::max);
     let (dim, size) = (world.dimension(h.dim), 2.0 + tallest);
     Thing {
@@ -794,5 +1030,10 @@ pub fn hologram(rt: &TenantRuntime, h: &Hologram, key: u32, world: World, name: 
         body: None,
         pages,
         seen_by: Vec::new(),
+        own: None,
+        glide: ids.glide,
+        marks: ids.marks,
+        stale: false,
+        fresh: false,
     }
 }

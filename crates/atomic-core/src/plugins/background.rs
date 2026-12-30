@@ -103,6 +103,8 @@ struct Bench<'a> {
     copies: Vec<(usize, Option<Copy>, Registration)>,
     /// Only looks whether plugins work in this Network: nothing is stored.
     trial: Option<Map>,
+    /// A setup runs. What it does to the game is done by the copy in the game, too, so here it only looks like it.
+    setup: bool,
     until: Instant,
 }
 
@@ -113,7 +115,7 @@ struct AtBench<'a, 'b> {
 
 impl<'a> Bench<'a> {
     fn new(layout: &'a Layout, set: &'a Set, place: &'a Place, frozen: Frozen) -> Self {
-        Self { layout, set, place, frozen, copies: Vec::new(), trial: None, until: Instant::now() + JOB_LIMIT }
+        Self { layout, set, place, frozen, copies: Vec::new(), trial: None, setup: false, until: Instant::now() + JOB_LIMIT }
     }
 
     fn left(&self) -> Duration {
@@ -129,7 +131,10 @@ impl<'a> Bench<'a> {
         let mut copy = plugin.module.start().map_err(failed)?;
         let message = setup_message(&plugin, self.place, true);
         let limit = SETUP_LIMIT.min(self.left());
-        let answer = copy.call(&mut AtBench { bench: self, plugin: index }, &message, limit).map_err(|c| failed(c.0))??;
+        let before = std::mem::replace(&mut self.setup, true);
+        let answer = copy.call(&mut AtBench { bench: self, plugin: index }, &message, limit);
+        self.setup = before;
+        let answer = answer.map_err(|c| failed(c.0))??;
         let registration: Registration = serde_json::from_value(answer)?;
         self.copies.push((index, Some(copy), registration.clone()));
         Ok(registration)
@@ -142,7 +147,9 @@ impl<'a> Bench<'a> {
         let mut copy = self.copies[at].1.take().ok_or_else(|| unavailable(format!("The plugin {name} waits for this call itself")))?;
         let message = serde_json::to_vec(call)?;
         let limit = self.left();
+        let before = std::mem::replace(&mut self.setup, false);
         let answer = copy.call(&mut AtBench { bench: self, plugin: index }, &message, limit);
+        self.setup = before;
         match answer {
             Ok(answer) => {
                 self.copies[at].1 = Some(copy);
@@ -201,6 +208,7 @@ impl Desk for AtBench<'_, '_> {
                 let caller = Caller { plugin: plugin.config.name.clone(), scope: plugin.config.scope, instance: bench.place.address() };
                 bench.call(there[found].0, &Call::Export { name: export, caller, input })
             }
+            request if bench.setup && crate::scene::figures::is_one(&request) => crate::scene::figures::pretend(request),
             _ => Err(unavailable("A background job cannot touch the game. Do it with the result of the job")),
         }
     }

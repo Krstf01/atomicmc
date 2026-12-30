@@ -98,6 +98,8 @@ A cooldown can be up to 1,000,000 seconds, so `86400` makes a daily reward. It g
 | `view_distance` | `48` | Blocks. Who is farther away gets nothing |
 | `permission` | | Only those who have it see the NPC |
 | `cooldown`, `order` | `0`, `all` | See above |
+| `clickable` | `false` | Things that are neither players nor mobs can only be clicked if something happens then, or with this, for [plugins](sdk/figures.md) |
+| `plugin` | | The plugin that may change it, besides people |
 | `shown` | `true` | `false` hides it from everybody |
 
 And `/npc list`, `info`, `tp`, `copy` and `remove`.
@@ -132,11 +134,15 @@ npc create guide --world farms --instance survival/main
 npc move 0.5 64 0.5 --id guide --instance survival/main
 ```
 
+## Plugins
+
+Plugins can have NPCs and holograms of their own, and hear of clicks on yours. [How that works](sdk/figures.md) is part of the SDK. An NPC a plugin has saved says so in its file: `plugin = "shop"`. You can change it like any other, take it from the plugin with `/npc set plugin none`, or give yours to one with `/npc set plugin shop`.
+
 ## Permission
 
 `atomicmc.npcs.manage` is for everything with `/npc` but one thing. Clicking an NPC needs none.
 
-`atomicmc.actions.console` is for actions with `console`. The console can do everything, also `rank grant` and `op`, so whoever has this can make themselves an admin. That is why it only counts if it is granted for the whole Network. Without it, somebody can neither add such an action nor change an NPC that has one, only remove it. Files and the console need no permission.
+`atomicmc.actions.console` is for actions with `console`. The console can do everything, also `rank grant` and `op`, so whoever has this can make themselves an admin. That is why it only counts if it is granted for the whole Network. Without it, somebody can neither add such an action nor change an NPC that has one, only remove it. Files and the console need no permission. For an NPC that belongs to a [plugin](#plugins), `console` only runs vanilla commands, with the rights of a command block.
 
 An action with `command` runs with the permissions of whoever clicks. If an admin does, it can do what an admin can. So `atomicmc.npcs.manage`, too, is only for people you trust.
 

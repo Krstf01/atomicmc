@@ -2,14 +2,14 @@
 
 use super::commands::{self, By};
 use super::config::{Action, ORDERS, place, sound};
-use super::words::{See, Words};
+use super::words::{See, Values, Words};
 use super::{Name, Npc, Scene, Sort};
 use crate::permissions::{NPCS, duration};
 use crate::tenant::{TenantInner, TenantRuntime, TransferRequest};
 use crate::vanilla::args::Source;
 use crate::vanilla::server_state::now_ms;
 use crate::worlds::places::SpawnPlace;
-use atomic_plugin_api::Text;
+use atomic_plugin_api::{Call, Click, Event, EventKind, HologramClick, NpcClick, Phase, Text};
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::{InteractPacket, encode_sound, encode_system_chat_text};
 use atomic_protocol::types::build_packet;
@@ -31,6 +31,8 @@ struct Later {
     /// What was clicked, and where it is.
     key: u32,
     dim: Dimension,
+    /// Whether it belongs to a plugin, which may do less than the console.
+    of_plugin: bool,
     action: Action,
 }
 
@@ -119,7 +121,10 @@ impl TenantRuntime {
         let all: Vec<Action> =
             t.pages.get(page).map(|p| p.actions.iter().filter(fits).cloned().collect()).unwrap_or_default();
         let (cooldown, order) = (t.common.cooldown, ORDERS[t.common.order]);
-        let name: Name = (t.world, t.sort, t.name.clone());
+        let click = [Click::Left, Click::Right, Click::ShiftLeft, Click::ShiftRight][click - 1];
+        let (sort, name): (Sort, Name) = (t.sort, (t.world, t.sort, t.name.clone()));
+        let (shown, of_plugin) = (t.own.is_some(), t.own.is_some() || t.common.plugin.is_some());
+        let own = t.own.and_then(|id| g.scene.own.get(&id).map(|o| (id, (o.plugin(), o.watched))));
         if let Some(p) = g.players.get_mut(&eid) {
             p.scene.clicked = Some((pkt.entity_id, now));
         }
@@ -129,19 +134,43 @@ impl TenantRuntime {
             self.tell_text(g, eid, &said, false);
             return true;
         }
-        if all.is_empty() {
+        let figure = own.map(|(id, _)| id);
+        let own = own.filter(|(_, o)| o.1).map(|(id, o)| (id, o.0));
+        let kind = if sort == Sort::Npc { EventKind::NpcClick } else { EventKind::HologramClick };
+        let hears = |phase| own.is_none() && !shown && g.plugins.as_ref().is_some_and(|c| c.hears(kind, phase));
+        let (before, after) = (hears(Phase::Before), hears(Phase::After));
+        if all.is_empty() && own.is_none() && !before && !after {
             return true;
         }
         let who = (key, uuid);
         let clock = now_ms();
-        let clicked = g.scene.clicks.rests.get(&name).and_then(|all| all.get(&uuid));
+        let rests = match figure {
+            Some(id) => g.scene.own.get(&id).map(|o| &o.rests),
+            None => g.scene.clicks.rests.get(&name),
+        };
+        let clicked = rests.and_then(|all| all.get(&uuid));
         let left = clicked.map_or(0, |clicked| left(cooldown, *clicked, clock)).div_ceil(1000);
         if left > 0 {
             let left = if left < 60 { format!("{left} s") } else { duration(left) };
             self.tell_text(g, eid, &Text::new(format!("Wait {left}")).color("gray"), true);
             return true;
         }
+        let event = (before || after).then(|| -> Option<Event> {
+            let (player, world) = (Self::plugin_player(g, eid)?, crate::plugins::values::api_world(dim));
+            let page = page as u32 + 1;
+            Some(match sort {
+                Sort::Npc => NpcClick { player, world, name: name.2.clone(), click }.into(),
+                Sort::Hologram => HologramClick { player, world, name: name.2.clone(), page, click }.into(),
+            })
+        });
+        let event = event.flatten();
+        if let Some(event) = event.clone().filter(|_| before) {
+            if self.may_happen(g, event).is_none() {
+                return true;
+            }
+        }
         // What asks for a permission counts for everything after it.
+        let none_of_it = all.is_empty();
         let mut may = Vec::with_capacity(all.len());
         for a in all {
             if a.verb() == "permission" {
@@ -153,13 +182,17 @@ impl TenantRuntime {
             }
         }
         // Who is not allowed to do anything here can come back as soon as they are.
-        if cooldown > 0.0 && !may.is_empty() {
-            let rests = g.scene.clicks.rests.entry(name).or_default();
+        let happens = !may.is_empty() || own.is_some() || none_of_it && (before || after);
+        if cooldown > 0.0 && happens {
+            let rests = match figure.and_then(|id| g.scene.own.get_mut(&id)) {
+                Some(own) => &mut own.rests,
+                None => g.scene.clicks.rests.entry(name).or_default(),
+            };
             if rests.len() >= 1024 && rests.len().is_power_of_two() {
                 rests.retain(|_, clicked| self::left(cooldown, *clicked, clock) > 0);
             }
             rests.insert(uuid, clock);
-            g.survival_dirty = true;
+            g.survival_dirty |= !shown;
         }
         if order != "all" && !may.is_empty() {
             let turn = g.scene.clicks.turns.entry(who).or_default();
@@ -168,9 +201,22 @@ impl TenantRuntime {
             may = vec![may.swap_remove(one)];
         }
         let tick = g.tick_rate.server_ticks;
-        let later =
-            may.into_iter().map(|action| Later { due: tick + u64::from(action.delay), player: uuid, key, dim, action });
+        let later = may.into_iter().map(|action| Later {
+            due: tick + u64::from(action.delay),
+            player: uuid,
+            key,
+            dim,
+            of_plugin,
+            action,
+        });
         g.scene.clicks.later.extend(later);
+        if let Some(event) = event.filter(|_| after) {
+            self.happened(g, event);
+        }
+        if let (Some((figure, plugin)), Some(player)) = (own, Self::plugin_player(g, eid)) {
+            let page = page as u32 + 1;
+            self.tell_plugin(g, plugin, &Call::FigureClick { figure, player, click, page });
+        }
         true
     }
 
@@ -198,7 +244,8 @@ impl TenantRuntime {
         let mut out = Text::new("");
         if let (Ok(words), Some(facts)) = (Words::parse(source), g.players.get(&eid).and_then(|p| self.facts(g, p, "")))
         {
-            out.extra = words.fill(&See { facts: &facts, tick: g.tick_rate.server_ticks, page: 0, pages: 1 });
+            let (tick, values) = (g.tick_rate.server_ticks, &Values::default());
+            out.extra = words.fill(&See { values, facts: &facts, tick, page: 0, pages: 1 });
         }
         out
     }
@@ -214,7 +261,7 @@ impl TenantRuntime {
                     .replace("{UUID}", &p.uuid.to_string())
                     .replace("{WORLD}", p.dimension.world.name());
                 if l.action.verb() == "console" {
-                    return self.console_line(g, eid, &line);
+                    return self.console_line(g, eid, &line, l.of_plugin);
                 }
                 g.exec_source = None;
                 g.pending_dim_teleports.clear();
@@ -279,8 +326,12 @@ impl TenantRuntime {
         }
     }
 
-    /// Run something as the console would, where a player is.
-    fn console_line(&self, g: &mut TenantInner, eid: i32, line: &str) {
+    /// Run something as the console would, where a player is. What belongs to a plugin has the rights of a command block,
+    /// like everything else a plugin runs, so ranks and the commands of the server are out of its reach.
+    fn console_line(&self, g: &mut TenantInner, eid: i32, line: &str, of_plugin: bool) {
+        if of_plugin {
+            return self.command_there(g, eid, line);
+        }
         let say = std::sync::Arc::new(|said: &str| tracing::info!("{said}"));
         if commands::is_one(line) {
             self.scene_line(g, By::Console, line, say).iter().for_each(|l| tracing::info!("{l}"));
@@ -295,6 +346,11 @@ impl TenantRuntime {
             answer.unwrap_or_else(|why| vec![why]).iter().for_each(|l| tracing::info!("{l}"));
             return;
         }
+        self.command_there(g, eid, line);
+    }
+
+    /// Run a vanilla command where a player is, with the rights of a command block.
+    fn command_there(&self, g: &mut TenantInner, eid: i32, line: &str) {
         let Some(p) = g.players.get(&eid) else { return };
         let source = Source {
             entity: None,

@@ -7,6 +7,7 @@
 pub mod clicks;
 pub mod commands;
 pub mod config;
+pub mod figures;
 pub mod image;
 pub mod show;
 pub mod skins;
@@ -23,12 +24,12 @@ use bytes::Bytes;
 use config::{HOLOGRAMS, Hologram, NPCS, Npc};
 use rustc_hash::FxHashMap;
 use show::Thing;
-use std::collections::BTreeMap;
 use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use uuid::Uuid;
-use words::See;
+use words::{See, Values};
 
 /// Ticks between two looks at what is near a player.
 const LOOK_AROUND: u64 = 5;
@@ -91,6 +92,10 @@ pub struct Scene {
     /// Somebody changed something, so everybody looks again.
     changed: bool,
     clicks: clicks::Clicks,
+    /// What plugins show, by its number.
+    own: FxHashMap<u64, figures::Own>,
+    /// When some of that is over: tick and number.
+    ends: BTreeSet<(u64, u64)>,
     /// The NPC somebody works with. The console has no id.
     chosen: FxHashMap<Option<Uuid>, (World, String)>,
 }
@@ -208,12 +213,35 @@ pub(crate) fn differences(new: &Instance) -> Vec<String> {
 
 impl Scene {
     pub fn is_idle(&self) -> bool {
-        self.things.is_empty() && !self.changed && self.clicks.is_idle()
+        self.things.is_empty() && !self.changed && self.clicks.is_idle() && self.ends.is_empty()
+    }
+
+    fn next_key(&mut self) -> u32 {
+        self.last = self.last.wrapping_add(1);
+        self.last
+    }
+
+    /// Send its texts again where they are different by now.
+    fn freshen(&mut self, key: u32) {
+        let Some(t) = self.things.get_mut(&key).filter(|t| !t.fresh) else { return };
+        t.fresh = true;
+        if !t.is_busy() {
+            self.busy.push(key);
+        }
+    }
+
+    /// Whether a player may see something, apart from how far away it is.
+    fn may_see(&self, g: &TenantInner, p: &ConnectedPlayer, key: u32) -> bool {
+        let Some(t) = self.things.get(&key) else { return false };
+        t.own.and_then(|id| self.own.get(&id)).is_none_or(|o| o.sees(&p.uuid))
+            && t.common.permission.as_ref().is_none_or(|need| g.allows(p.entity_id, need))
     }
 
     fn remove(&mut self, key: u32) {
         let Some(t) = self.things.remove(&key) else { return };
-        self.entities.retain(|_, k| *k != key);
+        for id in t.clickable() {
+            self.entities.remove(&id);
+        }
         self.busy.retain(|k| *k != key);
         if let Some(l) = self.places.get_mut(&t.dim) {
             l.retain(|p| p.key != key);
@@ -246,6 +274,7 @@ impl Scene {
         keys.into_iter().for_each(|k| self.remove(k));
         self.names.retain(|n, _| n.0 != world);
         self.chosen.retain(|_, c| c.0 != world);
+        self.own.values_mut().for_each(|o| o.leave(world));
     }
 
     /// A World was deleted, and another one of this name is something else.
@@ -341,6 +370,9 @@ impl TenantRuntime {
         g.scene.worlds.insert(world, new);
         self.show_shelf::<Npc>(g, world);
         self.show_shelf::<Hologram>(g, world);
+        // The World was reset, and what plugins show there is still wanted.
+        let own: Vec<u64> = g.scene.own.iter().filter(|o| o.1.waits_for(world)).map(|o| *o.0).collect();
+        own.into_iter().for_each(|id| self.rebuild_own(g, id));
     }
 
     pub(crate) fn close_scene(&self, g: &mut TenantInner, world: World) {
@@ -437,41 +469,65 @@ impl TenantRuntime {
         Ok(())
     }
 
-    /// Make the packets of something anew. Those who see it get it in place of the old one.
+    /// Make the packets of something anew. Those who see it only get what is different, or it in place of the old one.
     fn rebuild(&self, g: &mut TenantInner, sort: Sort, world: World, name: &str) {
         let place = (world, sort, name.to_string());
         let old = g.scene.names.remove(&place);
-        if let Some(old) = old {
-            g.scene.remove(old);
-        }
+        let key = g.scene.next_key();
         let Some(folder) = g.scene.worlds.get(&world) else { return };
-        let key = g.scene.last.wrapping_add(1);
-        let (thing, missing) = match sort {
-            Sort::Npc => {
-                let Some(n) = folder.npcs.all.get(name).filter(|n| n.common.shown) else { return };
-                let (thing, missing) = show::npc(self, n, key, world, name);
+        let none = Values::default();
+        let ids = show::Ids::new(self, old.and_then(|k| g.scene.things.get(&k)), &none);
+        let made = match sort {
+            Sort::Npc => folder.npcs.all.get(name).filter(|n| n.common.shown).map(|n| {
+                let (thing, missing) = show::npc(ids, n, key, world, name);
                 (thing, missing.then(|| n.skin.clone().map(|s| (s, n.slim))).flatten())
-            }
+            }),
             Sort::Hologram => {
-                let Some(h) = folder.holograms.all.get(name).filter(|h| h.common.shown) else { return };
-                (show::hologram(self, h, key, world, name), None)
+                let there = folder.holograms.all.get(name).filter(|h| h.common.shown);
+                there.map(|h| (show::hologram(ids, h, key, world, name), None))
             }
         };
-        let pages = thing.pages.len();
-        g.scene.last = key;
-        g.scene.names.insert(place, key);
-        g.scene.add(thing);
-        // Whoever reads the second page goes on doing so.
-        for p in g.players.values_mut() {
-            p.scene
-                .pages
-                .iter_mut()
-                .filter(|p| Some(p.0) == old)
-                .for_each(|p| *p = (key, p.1.min(pages.saturating_sub(1))));
+        let Some((thing, missing)) = made else {
+            if let Some(old) = old {
+                g.scene.remove(old);
+            }
+            return;
+        };
+        if let Some(key) = self.replace_thing(g, old, thing) {
+            g.scene.names.insert(place, key);
         }
         if let Some((source, slim)) = missing {
             self.fetch_skin(&source, slim, false, None);
         }
+    }
+
+    /// Put something in the place of an old one, and give back its key. When only its texts are different, or nothing
+    /// clients know of, it stays where it is and nothing comes anew.
+    fn replace_thing(&self, g: &mut TenantInner, old: Option<u32>, mut thing: Thing) -> Option<u32> {
+        if let Some(was) = old.and_then(|k| g.scene.things.get_mut(&k)).filter(|was| was.looks_like(&thing)) {
+            thing.key = was.key;
+            thing.seen_by = std::mem::take(&mut was.seen_by);
+            if let (Some(new), Some(was)) = (&mut thing.body, &was.body) {
+                new.now = was.now;
+            }
+            let key = thing.key;
+            // Clicks that are still to come belong to it.
+            let clicks = std::mem::take(&mut g.scene.clicks);
+            g.scene.remove(key);
+            g.scene.clicks = clicks;
+            g.scene.add(thing);
+            g.scene.freshen(key);
+            return Some(key);
+        }
+        if let Some(old) = old {
+            g.scene.remove(old);
+        }
+        let (key, pages) = (thing.key, thing.pages.len());
+        g.scene.add(thing);
+        // Whoever reads the second page goes on doing so.
+        let turned = g.players.values_mut().flat_map(|p| &mut p.scene.pages).filter(|p| Some(p.0) == old);
+        turned.for_each(|p| *p = (key, p.1.min(pages.saturating_sub(1))));
+        Some(key)
     }
 
     /// Find a skin and give it to every NPC that has it.
@@ -505,6 +561,9 @@ impl TenantRuntime {
                 .flat_map(|(w, f)| f.npcs.all.iter().filter(|n| wears(n.1)).map(|n| (*w, n.0.clone())))
                 .collect();
             all.iter().for_each(|(w, n)| t.rebuild(g, Sort::Npc, *w, n));
+            let own = g.scene.own.iter().filter(|o| matches!(&o.1.what, figures::What::Npc(n) if wears(n)));
+            let own: Vec<u64> = own.map(|o| *o.0).collect();
+            own.into_iter().for_each(|id| t.rebuild_own(g, id));
         };
         skins::find(&home.layout.root, source, slim, anew, Box::new(done));
     }
@@ -514,6 +573,7 @@ impl TenantRuntime {
         if g.scene.is_idle() {
             return;
         }
+        self.end_figures(g, tick);
         self.run_clicks(g, tick);
         let mut scene = std::mem::take(&mut g.scene);
         let all = std::mem::take(&mut scene.changed);
@@ -530,7 +590,7 @@ impl TenantRuntime {
                 p.scene = v;
             }
         }
-        let busy = std::mem::take(&mut scene.busy);
+        let mut busy = std::mem::take(&mut scene.busy);
         for key in &busy {
             let Some(t) = scene.things.get_mut(key).filter(|t| !t.seen_by.is_empty()) else { continue };
             t.seen_by.retain(|e| g.players.contains_key(e));
@@ -540,11 +600,16 @@ impl TenantRuntime {
         }
         let mut news = Vec::new();
         let mut facts = FxHashMap::default();
-        for key in &busy {
-            if let Some(t) = scene.things.get_mut(key).filter(|t| !t.seen_by.is_empty()) {
-                self.write_texts(g, t, tick, &mut facts, &mut news);
+        let none = Values::default();
+        busy.retain(|key| {
+            let Some(t) = scene.things.get_mut(key) else { return false };
+            if !t.seen_by.is_empty() {
+                let values = t.own.and_then(|id| scene.own.get(&id)).map_or(&none, |o| &o.values);
+                self.write_texts(g, t, tick, values, &mut facts, &mut news);
             }
-        }
+            t.fresh = false;
+            t.is_busy()
+        });
         drop(facts);
         for (eid, key, part, hash) in news {
             let Some(v) = g.players.get_mut(&eid).map(|p| &mut p.scene) else { continue };
@@ -571,10 +636,7 @@ impl TenantRuntime {
             let d = [p.x - place.at[0], p.y - place.at[1], p.z - place.at[2]];
             d.iter().map(|d| d * d).sum::<f64>() <= far * far
                 && crate::vanilla::block_sync::has_chunk(p, place.chunk)
-                && scene
-                    .things
-                    .get(&place.key)
-                    .is_some_and(|t| t.common.permission.as_ref().is_none_or(|need| g.allows(p.entity_id, need)))
+                && scene.may_see(g, p, place.key)
         };
         let mut now: Vec<u32> =
             scene.places.get(&p.dimension).into_iter().flatten().filter(near).map(|p| p.key).collect();
@@ -602,8 +664,11 @@ impl TenantRuntime {
         }
         now.retain(|key| v.find(*key).is_none());
         let facts = if now.is_empty() { None } else { self.facts(g, p, "") };
+        let none = Values::default();
         for key in now {
             let (Some(t), Some(facts)) = (scene.things.get_mut(&key), &facts) else { continue };
+            let own = self.own_now(t, &scene.own);
+            let values = own.map_or(&none, |o| &o.values);
             let page = v.page_of(key).min(t.pages.len().saturating_sub(1));
             let mut turn = [0; 3];
             if let Some(b) = &t.body {
@@ -613,7 +678,10 @@ impl TenantRuntime {
                 }
             }
             t.show_body(facts, turn, &mut v.teams, comp, &mut |b| out.push(b));
-            let texts = t.show_page(facts, tick, page, &mut v.teams, comp, &mut |b| out.push(b));
+            let texts = t.show_page(facts, (tick, page), values, &mut v.teams, comp, &mut |b| out.push(b));
+            if let Some((back, left)) = own.and_then(|o| o.way(tick)) {
+                out.extend(t.midway(page, back, left, comp));
+            }
             if t.seen_by.len() > g.players.len() {
                 t.seen_by.retain(|e| g.players.contains_key(e));
             }
@@ -630,10 +698,12 @@ impl TenantRuntime {
         g: &'a TenantInner,
         t: &mut Thing,
         tick: u64,
+        values: &Values,
         facts: &mut FxHashMap<i32, Facts<'a>>,
         news: &mut Vec<(i32, u32, usize, u64)>,
     ) {
-        let due = |x: &show::Part| !x.is_still() && (tick + u64::from(t.key)) % u64::from(x.every.max(1)) == 0;
+        let due =
+            |x: &show::Part| t.fresh || !x.is_quiet() && (tick + u64::from(t.key)) % u64::from(x.every.max(1)) == 0;
         if !t.pages.iter().any(|p| p.texts.iter().any(due)) {
             return;
         }
@@ -650,7 +720,7 @@ impl TenantRuntime {
                     None => return,
                 },
             };
-            let see = See { facts, tick, page: s.page, pages };
+            let see = See { values, facts, tick, page: s.page, pages };
             for (i, (part, known)) in panel.texts.iter_mut().zip(&s.texts).enumerate().filter(|(_, (x, _))| due(x)) {
                 let (packet, hash) = part.now(&see, false, *known, comp);
                 if let Some(packet) = packet {
@@ -700,7 +770,10 @@ impl TenantRuntime {
     /// Show another page of a hologram to somebody.
     fn turn_page(&self, g: &mut TenantInner, eid: i32, key: u32, to: impl FnOnce(usize, usize) -> usize) {
         let mut scene = std::mem::take(&mut g.scene);
+        let none = Values::default();
         if let (Some(t), Some(p)) = (scene.things.get_mut(&key), g.players.get_mut(&eid)) {
+            let own = self.own_now(t, &scene.own);
+            let values = own.map_or(&none, |o| &o.values);
             let mut v = std::mem::take(&mut p.scene);
             let old = v.page_of(key);
             let page = to(old, t.pages.len()).min(t.pages.len().saturating_sub(1));
@@ -710,8 +783,11 @@ impl TenantRuntime {
                 let comp = self.compression();
                 let mut out: Vec<Bytes> = show::hide(&v.shown[i].ids, comp).into_iter().collect();
                 if let Some(facts) = self.facts(g, p, "") {
-                    let texts =
-                        t.show_page(&facts, g.tick_rate.server_ticks, page, &mut v.teams, comp, &mut |b| out.push(b));
+                    let at = (g.tick_rate.server_ticks, page);
+                    let texts = t.show_page(&facts, at, values, &mut v.teams, comp, &mut |b| out.push(b));
+                    if let Some((back, left)) = own.and_then(|o| o.way(at.0)) {
+                        out.extend(t.midway(page, back, left, comp));
+                    }
                     v.shown[i] = Shown { key, page, ids: t.ids(page), texts, turn: [0; 3] };
                 }
                 p.hand_at_once(out, comp);

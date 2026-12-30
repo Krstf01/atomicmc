@@ -153,6 +153,7 @@ impl TenantRuntime {
     }
 
     pub(crate) fn player_left(&self, g: &mut TenantInner, player: Player, to: Option<String>) {
+        self.figures_forget(g, player.id.0);
         if listens(g, EventKind::PlayerLeave, Phase::After) {
             self.happened(g, PlayerLeave { player, to }.into());
         }

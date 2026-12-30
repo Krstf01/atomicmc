@@ -30,6 +30,7 @@ pub mod arg;
 mod commands;
 pub mod edit;
 mod events;
+mod figures;
 mod menu;
 pub mod network;
 mod player;
@@ -43,12 +44,14 @@ pub mod worlds;
 pub use app::{App, Export, Job};
 pub use atomic_plugin_api as api;
 pub use atomic_plugin_api::{
-    Access, Block, BlockPos, Caller, Click, CommandResult, Dimension, Entity, Error, ErrorCode, GameMode, Hand,
+    Access, Alignment, Billboard, Block, BlockPos, Caller, Click, ClickAction, ClickDo, ClickOn, ClickOrder, CommandResult, Dimension, Entity,
+    EquipmentSlot, Error, ErrorCode, GameMode, Hand, Hologram, Line, LookAt, Npc, Origin, Page, Pose, SavedFigure,
     InstanceInfo, InstanceName, Item, Level, Load, Moved, Player, PlayerId, PlayerInfo, Position, RankInfo, Registry, Scope, Snapshot,
     Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource,
 };
 pub use commands::{Command, CommandContext, Commands, Outcome};
 pub use events::{Before, CanBefore, HasAfter};
+pub use figures::{FigureClick, FigureExt, Shown, holograms, npcs};
 pub use menu::{Menu, MenuClick, OpenMenu};
 pub use player::PlayerExt;
 pub use tasks::{Operation, spawn, wait};
@@ -57,7 +60,7 @@ pub use world::{Area, DimensionExt};
 /// Events with their own types, for [`App::before`] and [`App::after`].
 pub mod event {
     pub use atomic_plugin_api::{
-        BlockBreak, BlockPlace, BlockUse, Chat, EntityAttack, EntityDeath, EntityUse, Explosion, ItemDrop, ItemUse,
+        BlockBreak, BlockPlace, BlockUse, Chat, EntityAttack, EntityDeath, EntityUse, Explosion, HologramClick, ItemDrop, ItemUse, NpcClick,
         PlayerCommand, PlayerDamage, PlayerDeath, PlayerJoin, PlayerLeave, PlayerRespawn,
     };
 }
@@ -69,9 +72,10 @@ pub mod prelude {
     pub use crate::arg::Arg as _;
     pub use crate::event::*;
     pub use crate::{
-        Access, App, Area, Before, Block, BlockPos, Click, CommandContext, Dimension, DimensionExt, Error, ErrorCode,
+        Access, App, Area, Before, Billboard, Block, BlockPos, Click, ClickDo, ClickOn, CommandContext, Dimension, DimensionExt, EquipmentSlot,
+        Error, ErrorCode, FigureClick, FigureExt, Hologram, Line, Npc, Pose, Shown,
         Export, GameMode, Hand, Item, Job, Load, Menu, MenuClick, OpenMenu, Player, PlayerExt, PlayerId, PlayerInfo, Position,
-        Result, Scope, Snapshot, Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource, arg, edit, network, server, spawn,
+        Result, Scope, Snapshot, Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource, arg, edit, holograms, network, npcs, server, spawn,
         storage, wait, worlds,
     };
     pub use crate::{debug, error, info, warn};

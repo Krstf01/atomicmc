@@ -8,12 +8,14 @@
 mod command;
 mod edit;
 mod event;
+mod figure;
 mod host;
 mod types;
 
 pub use command::*;
 pub use edit::*;
 pub use event::*;
+pub use figure::*;
 pub use host::*;
 pub use types::*;
 
@@ -25,7 +27,7 @@ pub const ABI: i32 = 1;
 
 /// Version of the plugin interface, as `docs/sdk/changelog.md` describes it. The first number is [`ABI`]; the second
 /// goes up when something is added after a release. `docs/sdk/schema` keeps the schema of each version.
-pub const VERSION: &str = "1.3";
+pub const VERSION: &str = "1.4";
 
 /// What the server asks of a plugin.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -54,6 +56,10 @@ pub enum Call {
     MenuClick { menu: u64, player: Player, slot: u16, click: Click },
     /// A menu is gone from the player's screen.
     MenuClosed { menu: u64, player: PlayerId },
+    /// Somebody clicked a figure this plugin shows, after [`Request::WatchFigure`]. `page` counts from 1. Since 1.4.
+    FigureClick { figure: u64, player: Player, click: Click, page: u32 },
+    /// A figure this plugin showed is gone, because its time is over or its World was deleted. Since 1.4.
+    FigureGone { figure: u64 },
     /// The Instance falls asleep, the server stops, or a new version of the plugin takes over.
     Stop,
 }

@@ -162,6 +162,10 @@ fn the_reference_is_complete() {
     check("PlayerExt", names(part(&sdk("player"), "pub trait PlayerExt", "\n}\n"), "    fn "), &[], &|n| vec![format!("player.{n}(")]);
     check("DimensionExt", names(part(&sdk("world"), "pub trait DimensionExt", "\n}\n"), "    fn "), &[], &|n| vec![format!("dimension.{n}(")]);
     check("Area", names(part(&sdk("world"), "impl Area {", "\n}\n"), "pub fn "), &[], &|n| vec![format!(".{n}("), format!("Area::{n}(")]);
+    let figures = sdk("figures");
+    check("FigureExt", names(part(&figures, "pub trait FigureExt", "\n}\n"), "    fn "), &[], &|n| vec![format!("figure.{n}(")]);
+    check("Shown", names(&figures[figures.find("impl<T: FigureType> Shown<T>").unwrap()..figures.find("pub struct FigureClick").unwrap()], "pub fn "), &[], &|n| vec![format!("shown.{n}(")]);
+    check("npcs", names(part(&figures, "macro_rules! saved", "\nsaved!"), "pub fn "), &[], &|n| vec![format!("npcs::{n}(")]);
     for module in ["server", "network", "storage"] {
         let text = sdk(module);
         let end = text.find("/// See [`transaction`].").unwrap_or(text.len());
@@ -191,12 +195,27 @@ fn the_reference_is_complete() {
     let list = part(&events, "\nevents! {", "\nimpl Event {");
     let kinds: BTreeSet<String> =
         list.lines().filter_map(|l| l.strip_prefix("    ")?.strip_suffix(" {")).filter(|l| !l.starts_with(' ')).map(String::from).collect();
-    assert_eq!(kinds.len(), 16);
+    assert_eq!(kinds.len(), 18);
     check("event", kinds.clone(), &[], &|n| vec![format!("| `{n}` |")]);
     for kind in &kinds {
         let row = reference.lines().find(|l| l.starts_with(&format!("| `{kind}` |"))).unwrap_or_default();
         for field in names(part(list, &format!("\n    {kind} {{"), "\n    }"), "\n        ").into_iter().filter(|f| !f.is_empty()) {
             assert!(row.contains(&format!("`{field}")), "{kind} has a field {field} that is not in the reference");
+        }
+    }
+    let figure = read("crates/atomic-plugin-api/src/figure.rs");
+    check("Line", names(part(&figure, "impl Line {", "\n}\n"), "pub fn "), &[], &|n| vec![format!("Line::{n}("), format!(".{n}(")]);
+    // Settings are in a file of their own.
+    let guide = read("docs/sdk/figures.md");
+    for kind in ["Npc", "Hologram"] {
+        let fields = part(&figure, &format!("pub struct {kind} {{"), "\n}\n");
+        for name in names(fields, "\n    pub ") {
+            assert!(guide.contains(&format!("`.{name}(")) || guide.contains(&format!("`{name}")), "docs/sdk/figures.md does not mention {name} of {kind}");
+        }
+    }
+    for list in ["ClickDo", "Pose", "EquipmentSlot", "Billboard", "Alignment", "Origin", "ClickOrder", "LookAt"] {
+        for name in figure_variants(&figure, list) {
+            assert!(guide.contains(&name), "docs/sdk/figures.md does not mention {list}::{name}");
         }
     }
     let host = read("crates/atomic-plugin-api/src/host.rs");
@@ -214,6 +233,11 @@ fn the_reference_is_complete() {
 fn variants(text: &str, begin: &str) -> BTreeSet<String> {
     let lines = part(text, begin, "\n}\n").lines().skip(1).map(str::trim);
     lines.filter(|l| l.ends_with(',') && l.starts_with(char::is_uppercase)).map(|l| l.trim_end_matches(',').to_string()).collect()
+}
+
+fn figure_variants(text: &str, name: &str) -> Vec<String> {
+    let lines = part(text, &format!("pub enum {name} {{"), "\n}\n").lines().skip(1).map(str::trim);
+    lines.filter(|l| l.starts_with(char::is_uppercase)).map(|l| l.split([',', '(']).next().unwrap().to_string()).collect()
 }
 
 #[test]

@@ -5,6 +5,9 @@ use crate::looks::{self, Facts};
 use atomic_plugin_api::Text;
 use atomic_protocol::text::java_mutf8;
 use atomic_protocol::types::PacketWriter;
+use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
+use uuid::Uuid;
 
 /// Something that is filled in when it is shown.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +19,8 @@ pub enum Var {
     Time,
     Page,
     Pages,
+    /// A value of the plugin that shows it, and whether it is different for some players.
+    Own(String, bool),
 }
 
 const OWN: [(&str, Var); 4] =
@@ -33,13 +38,13 @@ impl Var {
     /// Whether everybody sees something else here.
     fn is_personal(&self) -> bool {
         use looks::Var::*;
-        matches!(self, Var::Look(Prefix | Name | Suffix | Rank | Ping))
+        matches!(self, Var::Look(Prefix | Name | Suffix | Rank | Ping) | Var::Own(_, true))
     }
 
     /// Whether it stays as it is for as long as nobody edits the page.
     fn is_fixed(&self) -> bool {
         use looks::Var::*;
-        matches!(self, Var::Page | Var::Pages | Var::Look(World | Instance | Service))
+        matches!(self, Var::Page | Var::Pages | Var::Own(..) | Var::Look(World | Instance | Service))
     }
 }
 
@@ -102,6 +107,8 @@ pub struct Nature {
     pub changing: bool,
     /// It moves.
     pub moving: bool,
+    /// It has values of a plugin, which says when they change.
+    pub told: bool,
 }
 
 impl Nature {
@@ -110,11 +117,17 @@ impl Nature {
             personal: self.personal || o.personal,
             changing: self.changing || o.changing,
             moving: self.moving || o.moving,
+            told: self.told || o.told,
         }
     }
 
-    pub fn is_still(self) -> bool {
+    /// Whether it never has to be looked at again by itself.
+    pub fn is_quiet(self) -> bool {
         !self.changing && !self.moving
+    }
+
+    pub fn is_still(self) -> bool {
+        self.is_quiet() && !self.told
     }
 }
 
@@ -224,6 +237,14 @@ impl Words {
                     continue;
                 }
             }
+            if c == '\\' {
+                // What comes behind it is only a letter.
+                if let Some(next) = rest[1..].chars().next().filter(|c| matches!(c, '\\' | '&' | '{' | '<' | '#')) {
+                    word.push(next);
+                    rest = &rest[2..];
+                    continue;
+                }
+            }
             if c == '{' {
                 let inner = rest[1..].find('}').map(|end| &rest[1..=end]);
                 let name = inner.map(|i| i.split(':').next().unwrap_or(i));
@@ -299,10 +320,55 @@ impl Words {
         Ok(out)
     }
 
+    /// Put the values of a plugin into places such as `{coins}`.
+    pub fn take_values(&mut self, values: &Values) {
+        if values.is_empty() {
+            return;
+        }
+        for span in std::mem::take(&mut self.spans) {
+            let words = match span.piece {
+                Piece::Words(words) => words,
+                Piece::Frames(ticks, mut all) => {
+                    all.iter_mut().for_each(|w| w.take_values(values));
+                    self.spans.push(Span { piece: Piece::Frames(ticks, all), ..span });
+                    continue;
+                }
+                piece => {
+                    self.spans.push(Span { piece, ..span });
+                    continue;
+                }
+            };
+            let mut put =
+                |piece: Piece| self.spans.push(Span { style: span.style.clone(), effect: span.effect, piece });
+            let (mut done, mut from) = (0, 0);
+            while let Some(begin) = words[from..].find('{').map(|i| from + i) {
+                let name = words[begin + 1..].find('}').map(|end| &words[begin + 1..begin + 1 + end]);
+                let Some(name) = name.filter(|n| values.has(n)) else {
+                    from = begin + 1;
+                    continue;
+                };
+                if done < begin {
+                    put(Piece::Words(words[done..begin].into()));
+                }
+                put(Piece::Var(Var::Own(name.into(), values.is_personal(name))));
+                done = begin + name.len() + 2;
+                from = done;
+            }
+            if done < words.len() {
+                put(Piece::Words(words[done..].into()));
+            }
+        }
+    }
+
     pub fn nature(&self) -> Nature {
         let of_piece = |p: &Piece| match p {
             Piece::Words(_) => Nature::default(),
-            Piece::Var(v) => Nature { personal: v.is_personal(), changing: !v.is_fixed(), moving: false },
+            Piece::Var(v) => Nature {
+                personal: v.is_personal(),
+                changing: !v.is_fixed(),
+                moving: false,
+                told: matches!(v, Var::Own(..)),
+            },
             Piece::Frames(_, l) => {
                 l.iter().map(Words::nature).fold(Nature { moving: true, ..Nature::default() }, Nature::and)
             }
@@ -356,8 +422,80 @@ impl Words {
     }
 }
 
+/// What a plugin has put in place of its own names, for everybody and for some.
+#[derive(Clone, Debug, Default)]
+pub struct Values {
+    all: BTreeMap<String, Text>,
+    each: FxHashMap<Uuid, BTreeMap<String, Text>>,
+    /// Every name there ever was, and whether somebody had a value of their own. That decides which texts are apart, so
+    /// it stays when they leave: the others go on seeing the same entities.
+    names: BTreeMap<String, bool>,
+}
+
+impl Values {
+    pub fn of(all: BTreeMap<String, Text>) -> Self {
+        let names = all.keys().map(|n| (n.clone(), false)).collect();
+        Self { all, names, ..Self::default() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &String> {
+        self.names.keys()
+    }
+
+    pub fn has(&self, name: &str) -> bool {
+        self.names.contains_key(name)
+    }
+
+    pub fn is_personal(&self, name: &str) -> bool {
+        self.names.get(name).copied().unwrap_or(false)
+    }
+
+    /// How many names there would be with these.
+    pub fn count_with<'a>(&self, more: impl Iterator<Item = &'a String>) -> usize {
+        self.names.len() + more.filter(|n| !self.has(n)).count()
+    }
+
+    /// Set some, for everybody or for one. Says whether texts have to be made anew for them.
+    pub fn set(&mut self, who: Option<Uuid>, values: BTreeMap<String, Text>) -> bool {
+        let mut anew = false;
+        for name in values.keys() {
+            match self.names.get_mut(name) {
+                Some(personal) => anew |= who.is_some() && !std::mem::replace(personal, true),
+                None => {
+                    self.names.insert(name.clone(), who.is_some());
+                    anew = true;
+                }
+            }
+        }
+        match who {
+            Some(who) => self.each.entry(who).or_default().extend(values),
+            None => self.all.extend(values),
+        }
+        anew
+    }
+
+    /// Values for those names that have none yet.
+    pub fn add(&mut self, mut more: Values) {
+        more.all.retain(|n, _| !self.all.contains_key(n));
+        self.set(None, more.all);
+    }
+
+    pub fn forget(&mut self, who: &Uuid) {
+        self.each.remove(who);
+    }
+
+    fn get(&self, who: &Uuid, name: &str) -> Option<&Text> {
+        self.each.get(who).and_then(|v| v.get(name)).or_else(|| self.all.get(name))
+    }
+}
+
 /// Where what is filled in comes from.
 pub(crate) struct See<'a> {
+    pub values: &'a Values,
     pub facts: &'a Facts<'a>,
     pub tick: u64,
     pub page: usize,
@@ -370,6 +508,7 @@ impl See<'_> {
         let number = |n: usize| Text::new(n.to_string());
         match v {
             Var::Look(v) => f.text(*v).unwrap_or_else(|| Text::new("")),
+            Var::Own(name, _) => self.values.get(&f.p.uuid, name).cloned().unwrap_or_else(|| Text::new("")),
             Var::Page => number(self.page + 1),
             Var::Pages => number(self.pages),
             Var::WorldOnline => {
@@ -597,7 +736,7 @@ mod tests {
         let w = Words::parse("&l{NAME} &ris {ONLINE:survival/main}").unwrap();
         assert!(w.spans[0].style.bold && !w.spans[2].style.bold);
         assert_eq!(w.spans[3].piece, Piece::Var(Var::OnlineAt("survival/main".into())));
-        assert_eq!(w.nature(), Nature { personal: true, changing: true, moving: false });
+        assert_eq!(w.nature(), Nature { personal: true, changing: true, ..Nature::default() });
         assert!(Words::parse("Page {PAGE} of {PAGES} in {WORLD}").unwrap().nature().is_still());
         assert_eq!(Words::parse("&a").unwrap().spans, []);
         // Cut in the middle of a letter
@@ -650,7 +789,7 @@ mod tests {
     #[test]
     fn frames_have_places_and_colors_of_their_own() {
         let w = Words::parse("&a<frames:10>&cred|{NAME}</frames> x").unwrap();
-        assert_eq!(w.nature(), Nature { personal: true, changing: true, moving: true });
+        assert_eq!(w.nature(), Nature { personal: true, changing: true, moving: true, told: false });
         assert_eq!(w.spans.len(), 2);
         assert_eq!(w.plain(), "______ x");
     }
@@ -673,5 +812,34 @@ mod tests {
         let mut w = PacketWriter::new();
         string(&mut w, "😀");
         assert_eq!(w.into_bytes(), [0, 6, 0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80]);
+    }
+
+    #[test]
+    fn letters_can_be_told_to_be_letters() {
+        let w = Words::parse(r"&6a\&b \{NAME} \<rainbow> c\\d \x").unwrap();
+        assert_eq!((w.plain().as_str(), w.spans.len()), (r"a&b {NAME} <rainbow> c\d \x", 1));
+    }
+
+    #[test]
+    fn plugins_have_places_of_their_own() {
+        let one = |text: &str| BTreeMap::from([("coins".to_string(), Text::new(text))]);
+        let mut values = Values::of(one("5"));
+        let mut w = Words::parse("&6You have {coins} of {cions}{coins}").unwrap();
+        w.take_values(&values);
+        let vars = |w: &Words| w.spans.iter().filter(|s| matches!(s.piece, Piece::Var(Var::Own(..)))).count();
+        assert_eq!((w.spans.len(), vars(&w)), (4, 2));
+        assert!(w.plain().contains(" of {cions}"));
+        let told = Nature { told: true, ..Nature::default() };
+        assert!(w.nature() == told && told.is_quiet() && !told.is_still());
+        assert!(!values.set(None, one("5")) && values.set(Some(Uuid::nil()), one("6")));
+        assert!(!values.set(Some(Uuid::nil()), one("6")) && !values.set(None, one("5")));
+        let mut w = Words::parse("<rainbow>{coins}</rainbow>").unwrap();
+        w.take_values(&values);
+        assert!(w.nature().personal);
+        assert_eq!(values.get(&Uuid::nil(), "coins").unwrap().plain(), "6");
+        assert_eq!(values.get(&Uuid::max(), "coins").unwrap().plain(), "5");
+        values.forget(&Uuid::nil());
+        assert_eq!(values.get(&Uuid::nil(), "coins").unwrap().plain(), "5");
+        assert!(values.is_personal("coins"));
     }
 }

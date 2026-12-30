@@ -265,9 +265,8 @@ class SceneTest(worlds.WorldsTest):
         self.command(admin, "npc action add any permission shop.use", "Action 1")
         self.command(admin, "npc action add any message welcome", "Action 2")
         self.command(admin, "npc set cooldown 60", "cooldown is 60 now")
-        self.see(bob, lambda c: c.all("villager") and c.id_of("villager") != eid, "The new shop")
         bob.drain(0.4)
-        eid = bob.id_of("villager")
+        self.assertEqual(bob.id_of("villager"), eid, "What a click does is nothing to see")
         bob.clear_capture()
         bob.send_interact(eid, 0)
         bob.drain(0.4)
@@ -275,9 +274,7 @@ class SceneTest(worlds.WorldsTest):
         self.command(admin, "perm user allow Bob shop.use", "Bob")
         self.command(admin, "npc action list", "2. any: message welcome")
         self.command(admin, "npc set cooldown 1", "cooldown is 1 now")
-        self.see(bob, lambda c: c.all("villager") and c.id_of("villager") != eid, "Another new shop")
         bob.drain(0.4)
-        eid = bob.id_of("villager")
         bob.send_interact(eid, 0)
         self.wait(bob, lambda c: "welcome" in c.chat_log, "Bob may now")
         time.sleep(0.3)
@@ -398,7 +395,8 @@ class SceneTest(worlds.WorldsTest):
         self.command(admin, "npc baby", "baby is true now")
         self.command(admin, "npc glowing gold", "glowing is gold now")
         self.command(admin, "npc scale 2", "scale is 2 now")
-        self.see(admin, lambda c: c.all("cow") and c.texts() and c.all("cow")[0]["data"].get(0) == 0x40, "A shining calf")
+        shining = lambda c: c.all("cow") and c.texts() and c.all("cow")[0]["data"].get(0) == 0x40
+        self.see(admin, lambda c: shining(c) and c.all("text_display")[0]["at"][1] > -59, "A shining calf")
         # What came last is its size.
         admin.drain(0.5)
         cow, name = admin.all("cow")[0], admin.all("text_display")[0]
@@ -509,6 +507,12 @@ class SceneTest(worlds.WorldsTest):
         admin.send_command("tp Bob 1.5 -60 0.5")
         self.see(bob, lambda c: c.texts() == ["Welcome\nto the server", "2 online, you are Bob"], "What Bob sees")
         self.see(admin, lambda c: c.texts()[1] == f"2 online, you are {ADMIN}", "One more")
+        # Other words come to the same entity.
+        ids = {e["uuid"] for e in admin.all("text_display")}
+        self.command(admin, "holo line set board 2 &7to \&7 \{NAME}", "Line 2 is changed")
+        self.see(admin, lambda c: c.texts()[0] == "Welcome\nto &7 {NAME}", "Other words")
+        self.see(bob, lambda c: c.texts()[0] == "Welcome\nto &7 {NAME}", "For Bob, too")
+        self.assertEqual({e["uuid"] for e in admin.all("text_display")}, ids)
         # Nothing is sent while nothing changes.
         admin.drain(1.2)
         before = admin.packets
