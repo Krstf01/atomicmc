@@ -301,6 +301,9 @@ impl TenantRuntime {
         // Item.canDestroyBlock
         let does = super::traits::tool(&tool);
         let no_dig = creative && does.as_ref().is_some_and(|t| !t.creative) || tool_name == "debug_stick";
+        if tool_name == "debug_stick" && !blocks::is_air(st) {
+            self.debug_stick(g, eid, 0, dim, pos, false, interner);
+        }
         if blocks::is_air(st) || !creative && !blocks::is_breakable(st) || no_dig {
             let _ = g.players[&eid].tx.try_send(encode_block_update(pos, st as i32, comp));
             return false;

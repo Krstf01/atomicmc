@@ -3,6 +3,7 @@
 use super::builtin::{self, Do};
 use super::typed::{self, Needs, Next, Owner, Value, World, Wrong};
 use crate::layout::Layout;
+use crate::messages::{Message, Name, joined, mistake, say, shown};
 use crate::permissions::{Actor, At, PLUGINS, Permissions, WORLDS, of_command, of_world};
 use crate::worlds::commands::Who;
 use crate::plugins::Change;
@@ -108,13 +109,13 @@ fn actor(p: &ConnectedPlayer) -> Actor {
 }
 
 /// Run a line of the console: `/rank`, `/perm`, `/op` and `/deop`. `None` when it is something else.
-pub fn console(permissions: &Permissions, line: &str) -> Option<Result<Vec<String>, String>> {
+pub fn console(permissions: &Permissions, line: &str) -> Option<Result<Vec<Message>, Message>> {
     let line = line.trim().trim_start_matches('/');
     let (first, rest) = line.split_once(' ').unwrap_or((line, ""));
     if matches!(first, "op" | "deop") {
         let who = rest.trim();
         if who.is_empty() || who.contains(' ') {
-            return Some(Err(format!("Usage: {first} <player>")));
+            return Some(Err(say!("Usage: `/{} <player>`", first)));
         }
         return Some(builtin::set_admin(permissions, &Actor::Console, who, first == "op").map(|did| vec![did]));
     }
@@ -123,8 +124,8 @@ pub fn console(permissions: &Permissions, line: &str) -> Option<Result<Vec<Strin
         return None;
     }
     let run = || {
-        let parsed = typed::parse(builtin::managing(), &world, line).map_err(|w| w.message.to_plain())?;
-        let Some(Owner::Server(what)) = parsed.spec.run else { return Err("Not here".to_string()) };
+        let parsed = typed::parse(builtin::managing(), &world, line).map_err(|w| w.message)?;
+        let Some(Owner::Server(what)) = parsed.spec.run else { return Err("Not here".into()) };
         builtin::manage(permissions, &Actor::Console, what, &parsed.values, None)
     };
     Some(run())
@@ -145,9 +146,9 @@ fn plugin_change(what: Do, values: &[Option<Value>]) -> Option<(String, Change, 
 }
 
 /// Run `plugins load`, `plugins unload` or `plugins reload` of the console.
-pub fn console_plugins(layout: &Arc<Layout>, line: &str) -> Result<String, String> {
+pub fn console_plugins(layout: &Arc<Layout>, line: &str) -> Result<Message, Message> {
     let line = line.trim().trim_start_matches('/');
-    let parsed = typed::parse(builtin::plugins(), &Console(&layout.permissions), line).map_err(|w| w.message.to_plain())?;
+    let parsed = typed::parse(builtin::plugins(), &Console(&layout.permissions), line).map_err(|w| w.message)?;
     let Some(Owner::Server(what)) = parsed.spec.run else { return Err("Not here".into()) };
     let done = match plugin_change(what, &parsed.values) {
         None => layout.reload_plugins(),
@@ -157,12 +158,12 @@ pub fn console_plugins(layout: &Arc<Layout>, line: &str) -> Result<String, Strin
                 (Some(at), ..) => at,
                 (None, Some(only), None) => At::Instance(only.id.clone()),
                 (None, ..) if change == Change::Reload => At::Network,
-                _ => return Err(format!("Say where: `{line} --network`, `--service <name>` or `--instance <service>/<instance>`")),
+                _ => return Err(say!("Say where: `/{} --network`, --service <name> or --instance <service>/<instance>", line)),
             };
             layout.change_plugin(&name, change, at, &|_| true)
         }
     };
-    done.map_err(|e| format!("Nothing changed. {e}"))
+    done.map_err(|why| say!("Nothing changed. {}", why))
 }
 
 impl TenantInner {
@@ -206,6 +207,17 @@ impl TenantRuntime {
         }
     }
 
+    /// An answer, with the command it is about in front.
+    fn give_answer(&self, g: &mut TenantInner, eid: i32, path: &str, said: Result<Vec<Message>, Message>) {
+        match said {
+            Ok(lines) => {
+                g.outcome = (true, 1);
+                lines.iter().for_each(|l| self.say(g, eid, &shown(path, l)));
+            }
+            Err(why) => self.cmd_failure(g, eid, shown(path, &why.error())),
+        }
+    }
+
     /// Try to run a line as a command of the server or a plugin. `false` when it is none of them.
     pub(crate) fn typed_command(&self, g: &mut TenantInner, eid: i32, line: &str) -> bool {
         let Some(c) = &g.plugins else { return false };
@@ -216,10 +228,16 @@ impl TenantRuntime {
         }
         let (picked, pick) = if crate::scene::commands::is_one(line) { crate::scene::commands::split_pick(line) } else { Default::default() };
         let line = if picked.is_empty() { line } else { picked.as_str() };
+        let path = typed::path(&c.commands, &here, line);
         let parsed = match typed::parse(&c.commands, &here, line) {
             Ok(p) => (p.spec.run, p.values),
             Err(Wrong { message, at }) => {
-                self.cmd_failure(g, eid, syntax_error(message, line, at));
+                // Plugins look as they like, and their commands go wrong as those of vanilla do.
+                let said = match typed::is_of_plugin(&c.commands, &here, line) {
+                    true => syntax_error(message.text(), line, at),
+                    false => mistake(&path, &message, line, at),
+                };
+                self.cmd_failure(g, eid, said);
                 return true;
             }
         };
@@ -228,35 +246,29 @@ impl TenantRuntime {
         };
         match parsed {
             (Some(Owner::Plugin(plugin, handler)), values) => self.plugin_command(g, eid, plugin, handler, api(values)),
-            (Some(Owner::Server(Do::Switch)), values) => self.switch_command(g, eid, &values),
+            (Some(Owner::Server(Do::Switch)), values) => self.switch_command(g, eid, &values, &path),
             (Some(Owner::Server(what @ (Do::World(_) | Do::Scene(_)))), values) => {
-                let say = self.say_later(here.p);
-                let done = match what {
+                let say = self.say_later(here.p, &path);
+                let said = match what {
                     Do::World(what) => self.world_command(g, Who::Player(eid), what, &values, say),
                     Do::Scene(what) => self.scene_command(g, Who::Player(eid), what, &values, pick, say),
                     _ => Ok(Vec::new()),
                 };
-                match done {
-                    Ok(lines) => {
-                        g.outcome = (true, 1);
-                        lines.iter().for_each(|l| self.say(g, eid, &Text::lit(l.clone())));
-                    }
-                    Err(why) => self.cmd_failure(g, eid, Text::lit(why)),
-                }
+                self.give_answer(g, eid, &path, said);
             }
             (Some(Owner::Server(what)), values) => {
-                let result = match what {
+                let said = match what {
                     Do::Plugins => Ok(self.describe_plugins(g)),
                     Do::LoadPlugin | Do::UnloadPlugin | Do::ReloadPlugins => {
                         let asked = plugin_change(what, &values);
                         let about = match &asked {
-                            Some((name, Change::Unload, _)) => format!("Unloading {name} …"),
-                            Some((name, ..)) => format!("Loading {name} …"),
+                            Some((name, Change::Unload, _)) => say!("Unloading {} …", Name(name)),
+                            Some((name, ..)) => say!("Loading {} …", Name(name)),
                             None => "Loading the plugins …".into(),
                         };
                         let (id, place) = (here.p.uuid, here.home.place());
                         // Compiling takes a while, and nobody here should wait for it.
-                        let (layout, tx, comp) = (here.home.layout.clone(), here.p.tx.clone(), self.compression);
+                        let (layout, tell) = (here.home.layout.clone(), self.say_later(here.p, &path));
                         std::thread::spawn(move || {
                             let may = |at: &At| layout.may_change_plugins(id, at);
                             let done = match asked {
@@ -264,21 +276,16 @@ impl TenantRuntime {
                                     layout.change_plugin(&name, change, at.unwrap_or(At::Instance(place.id.clone())), &may)
                                 }
                                 None if may(&At::Network) => layout.reload_plugins(),
-                                None => Err(format!("To reload all plugins you need the permission {PLUGINS} for the Network")),
+                                None => Err(say!("To reload all plugins you need the permission {} for the Network", Name(PLUGINS))),
                             };
-                            let said = done.unwrap_or_else(|e| format!("Nothing changed. {e}"));
-                            let _ = tx.try_send(encode_system_chat_text(&Text::lit(said), false, comp));
+                            tell(done.unwrap_or_else(|why| say!("Nothing changed. {}", why).error()));
                         });
                         Ok(vec![about])
                     }
                     Do::ReloadNetwork => {
                         let preview = matches!(values.first(), Some(Some(_)));
-                        let (layout, tx, comp) = (here.home.layout.clone(), here.p.tx.clone(), self.compression);
-                        std::thread::spawn(move || {
-                            for line in layout.reload(preview) {
-                                let _ = tx.try_send(encode_system_chat_text(&Text::lit(line), false, comp));
-                            }
-                        });
+                        let (layout, tell) = (here.home.layout.clone(), self.say_later(here.p, &path));
+                        std::thread::spawn(move || layout.reload(preview).into_iter().for_each(|line| tell(line)));
                         Ok(vec!["Reading the configuration …".into()])
                     }
                     _ => {
@@ -286,20 +293,14 @@ impl TenantRuntime {
                         builtin::manage(permissions, &actor(here.p), what, &values, Some(&place.id))
                     }
                 };
-                match result {
-                    Ok(lines) => {
-                        g.outcome = (true, 1);
-                        lines.iter().for_each(|l| self.say(g, eid, &Text::lit(l.clone())));
-                    }
-                    Err(why) => self.cmd_failure(g, eid, Text::lit(why)),
-                }
+                self.give_answer(g, eid, &path, said);
             }
             (None, _) => {}
         }
         true
     }
 
-    fn switch_command(&self, g: &mut TenantInner, eid: i32, values: &[Option<Value>]) {
+    fn switch_command(&self, g: &mut TenantInner, eid: i32, values: &[Option<Value>], path: &str) {
         let Some(here) = g.here(eid) else { return };
         let current = here.home.place().address();
         match values.first() {
@@ -308,9 +309,9 @@ impl TenantRuntime {
                 g.outcome = (true, 1);
             }
             _ => {
-                let all = here.destinations().join(", ");
-                let text = format!("Current Instance: {current}. Use /instance <destination>. Destinations: {all}");
-                self.say(g, eid, &Text::lit(text));
+                let to = say!("Destinations: {}", joined(here.destinations().into_iter().map(Name), ", ")).row();
+                let lines = vec![say!("Current Instance: {}. `/instance <destination>` takes you elsewhere", Name(current)), to];
+                self.give_answer(g, eid, path, Ok(lines));
             }
         }
     }
@@ -336,7 +337,7 @@ impl TenantRuntime {
                     let key = if admin { "commands.op.success" } else { "commands.deop.success" };
                     self.cmd_success(g, eid, Text::tr(key, vec![Text::lit(name)]), true);
                 }
-                Err(why) => self.cmd_failure(g, eid, Text::lit(why)),
+                Err(why) => self.cmd_failure(g, eid, shown(if admin { "op" } else { "deop" }, &why.error())),
             }
         }
     }
@@ -382,7 +383,7 @@ impl TenantRuntime {
     }
 
     /// `/help` for commands of the server and of plugins.
-    pub(crate) fn typed_help(&self, g: &TenantInner, eid: i32, line: &str) -> Vec<String> {
+    pub(crate) fn typed_help(&self, g: &TenantInner, eid: i32, line: &str) -> Vec<Message> {
         let (Some(c), Some(here)) = (&g.plugins, g.here(eid)) else { return Vec::new() };
         typed::help(&c.commands, &here, line).unwrap_or_default()
     }

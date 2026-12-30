@@ -4,6 +4,7 @@
 //! in between. Instances that are awake take their new settings over between two ticks.
 
 use crate::layout::{CommandSettings, Instance, Layout, Routing, Structure};
+use crate::messages::{Detail, Message, Name, Quiet, joined, say, shown};
 use crate::panel::tenant_root_dir;
 use crate::permissions::{At, Place};
 use crate::plugins::{Map, Plugin, Set};
@@ -13,7 +14,7 @@ use crate::worlds::config::{SETTINGS, WorldConfig};
 use crate::worlds::load::{Found, MAPS};
 use crate::worlds::save::{BLOCKS, STATE};
 use crate::worlds::places::SpawnPlace;
-use atomic_protocol::packets::{encode_server_data, encode_system_chat};
+use atomic_protocol::packets::{encode_server_data, encode_system_chat_text};
 use atomic_protocol::text::Text;
 use atomic_world::World;
 use parking_lot::Mutex;
@@ -69,8 +70,13 @@ fn routing(r: &Routing) -> String {
     }
 }
 
+/// `old → new`
+fn became(old: impl std::fmt::Display, new: impl std::fmt::Display) -> Message {
+    say!("{}{}", Quiet(format!("{old} → ")), Detail(new))
+}
+
 /// What is different about an Instance, as `setting old → new`.
-fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edits) -> Vec<String> {
+fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edits) -> Vec<Message> {
     let mut then = now;
     edits.apply(&mut then);
     let (a, b) = (&old.settings, &new.settings);
@@ -113,54 +119,54 @@ fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edit
                 "feature_world_generation" => " (from the next time the Instance wakes up)",
                 _ => "",
             };
-            format!("{name} {old} → {new}{note}")
+            say!("{} {}{}", name, became(old, new), note)
         })
         .collect()
 }
 
 /// What is different about the Worlds beside the first one.
-fn world_differences(new: &Instance) -> Vec<String> {
+fn world_differences(new: &Instance) -> Vec<Message> {
     let mut lines = Vec::new();
     let known = new.known_worlds.lock();
     for (name, config) in &new.world_configs {
         let open = |c: &WorldConfig| if c.loaded { "" } else { ", which is not loaded" };
         let Some(was) = known.get(name) else {
-            lines.push(format!("New World {name}{}", open(config)));
+            lines.push(say!("New World {}{}", Name(name), open(config)));
             continue;
         };
         if was == config {
             continue;
         }
         if was.loaded != config.loaded {
-            lines.push(format!("World {name} {}", if config.loaded { "opens" } else { "closes" }));
+            lines.push(say!("World {} {}", Name(name), if config.loaded { "opens" } else { "closes" }));
         }
         if (was.level, was.entry, was.seed) != (config.level, config.entry, config.seed) {
-            lines.push(format!("World {name}: another type or seed. New chunks are made with it"));
+            lines.push(say!("World {}: another type or seed. New chunks are made with it", Name(name)));
         }
-        let shown = |c: &WorldConfig, k: &str| c.own.get(k).unwrap_or("that of the Instance".into());
+        let own = |c: &WorldConfig, k: &str| c.own.get(k).unwrap_or("that of the Instance".into());
         for key in SETTINGS.into_iter().filter(|k| was.own.get(k) != config.own.get(k)) {
-            lines.push(format!("World {name}: {key} {} → {}", shown(was, key), shown(config, key)));
+            lines.push(say!("World {}: {} {}", Name(name), key, became(own(was, key), own(config, key))));
         }
         if was.own.gamerules != config.own.gamerules {
-            lines.push(format!("World {name}: other game rules"));
+            lines.push(say!("World {}: other game rules", Name(name)));
         }
         if was.spawn != config.spawn {
-            lines.push(format!("World {name}: another spawn"));
+            lines.push(say!("World {}: another spawn", Name(name)));
         }
     }
     let gone = known.keys().filter(|name| !new.world_configs.contains_key(*name));
-    lines.extend(gone.map(|name| format!("Removed World {name}")));
+    lines.extend(gone.map(|name| say!("Removed World {}", Name(name))));
     lines
 }
 
 /// What is different about the plugins, and whether anything is.
-fn plugin_differences(old: &Set, new: &Set) -> Vec<String> {
+fn plugin_differences(old: &Set, new: &Set) -> Vec<Message> {
     let key = |p: &Plugin| (p.config.name.clone(), p.config.scope, p.config.service.clone(), p.config.instance.clone());
     let find = |set: &Set, p: &Plugin| set.plugins.iter().find(|o| key(o) == key(p)).cloned();
     let mut lines = Vec::new();
     for p in &new.plugins {
         match find(old, p) {
-            None => lines.push(format!("New {}", p.config.title())),
+            None => lines.push(say!("New {}", Name(p.config.title()))),
             Some(o) => {
                 let mut what = Vec::new();
                 if o.print != p.print {
@@ -173,13 +179,13 @@ fn plugin_differences(old: &Set, new: &Set) -> Vec<String> {
                     what.push("other places");
                 }
                 if !what.is_empty() {
-                    lines.push(format!("The {} has {}", p.config.title(), what.join(" and ")));
+                    lines.push(say!("The {} has {}", Name(p.config.title()), what.join(" and ")));
                 }
             }
         }
     }
     let gone = old.plugins.iter().filter(|p| find(new, p).is_none());
-    lines.extend(gone.map(|p| format!("Removed {}", p.config.title())));
+    lines.extend(gone.map(|p| say!("Removed {}", Name(p.config.title()))));
     lines
 }
 
@@ -282,20 +288,22 @@ fn located(s: &Structure) -> Located<'_> {
 
 impl Layout {
     /// Read all configuration again and take it over, or only say what would change.
-    pub fn reload(self: &Arc<Self>, preview: bool) -> Vec<String> {
-        let mut lines = self.try_reload(preview).unwrap_or_else(|why| vec![format!("Nothing changed. {why}")]);
-        if lines.is_empty() {
-            lines.push("Nothing has changed in the files".into());
-        } else if preview {
-            lines.push("This was a preview. `network reload` does it".into());
-        }
+    pub fn reload(self: &Arc<Self>, preview: bool) -> Vec<Message> {
+        let lines = match self.try_reload(preview) {
+            Err(why) => vec![say!("Nothing changed. {}", why).error()],
+            Ok(changes) if changes.is_empty() => vec!["Nothing has changed in the files".into()],
+            Ok(changes) => {
+                let end = preview.then(|| say!("This was a preview. `/network reload` does it"));
+                changes.into_iter().map(Message::row).chain(end).collect()
+            }
+        };
         if !preview {
-            lines.iter().for_each(|line| tracing::info!("network reload: {line}"));
+            lines.iter().for_each(|line| tracing::info!("network reload: {}", line.plain()));
         }
         lines
     }
 
-    fn try_reload(self: &Arc<Self>, preview: bool) -> Result<Vec<String>, String> {
+    fn try_reload(self: &Arc<Self>, preview: bool) -> Result<Vec<Message>, Message> {
         let _one = self.plugins.loading.lock();
         let source = self.source.as_ref().ok_or("There is no configuration to read again")?;
         let old = self.now();
@@ -330,42 +338,42 @@ impl Layout {
         // ---- what is different ----
         let mut lines = Vec::new();
         if old.entry_service != new.entry_service {
-            lines.push(format!("entry_service {} → {}", old.entry_service, new.entry_service));
+            lines.push(say!("entry_service {}", became(&old.entry_service, &new.entry_service)));
         }
         if old.motd != new.motd {
-            let shown = |m: &Option<String>| m.as_ref().map_or("that of the entry Instance".into(), |m| format!("{m:?}"));
-            lines.push(format!("motd {} → {}", shown(&old.motd), shown(&new.motd)));
+            let motd = |m: &Option<String>| m.as_ref().map_or("that of the entry Instance".into(), |m| format!("{m:?}"));
+            lines.push(say!("motd {}", became(motd(&old.motd), motd(&new.motd))));
         }
         for (name, service) in &new.services {
             if let Some(o) = old.services.get(name).filter(|o| o.routing != service.routing) {
-                lines.push(format!("{name}: routing {} → {}", routing(&o.routing), routing(&service.routing)));
+                lines.push(say!("{} routing {}", Name(format!("{name}:")), became(routing(&o.routing), routing(&service.routing))));
             }
         }
         let mut renamed_services = BTreeSet::new();
         for (id, (instance, place)) in &after {
             let address = place.address();
             let Some((was, old_place)) = before.get(id) else {
-                lines.push(format!("New Instance {address}"));
+                lines.push(say!("New Instance {}", Name(address)));
                 continue;
             };
             if old_place != place {
-                lines.push(format!("{} is {address} now", old_place.address()));
+                lines.push(say!("{} is {} now", Name(old_place.address()), Name(&address)));
                 if !new.services.contains_key(&old_place.service) {
                     renamed_services.insert((old_place.service.clone(), place.service.clone()));
                 }
             }
             let now = was.commanded.lock().current;
             let different = differences(was, instance, now, edits[*id]).into_iter().chain(world_differences(instance)).chain(crate::scene::differences(instance));
-            lines.extend(different.map(|d| format!("{address}: {d}")));
+            lines.extend(different.map(|d| say!("{} {}", Name(format!("{address}:")), d)));
         }
         for (id, (_, place)) in before.iter().filter(|(id, _)| !after.contains_key(*id)) {
             let players = self.plugins.room(id).map_or(0, |r| r.players.lock().len());
             let there = match players {
                 0 => "Nobody is there".into(),
-                1 => format!("1 player goes to {}", new.entry_service),
-                n => format!("{n} players go to {}", new.entry_service),
+                1 => say!("1 player goes to {}", Name(&new.entry_service)),
+                n => say!("{} players go to {}", n, Name(&new.entry_service)),
             };
-            lines.push(format!("Removed Instance {}. {there}. Its saves stay on the disk", place.address()));
+            lines.push(say!("Removed Instance {}. {}. Its saves stay on the disk", Name(place.address()), there));
         }
         for (from, to) in renamed_services {
             let rules = self.permissions.counts_at(&At::Service(from.clone()));
@@ -376,7 +384,7 @@ impl Layout {
                     (true, false) => "Rules",
                     _ => "Stored data of plugins",
                 };
-                lines.push(format!("{what} for the Service {from} do not move to {to}, because they belong to its name"));
+                lines.push(say!("{} for the Service {} do not move to {}, because they belong to its name", what, Name(&from), Name(to)).warning());
             }
         }
         let plugins = plugin_differences(&running, &set);
@@ -389,7 +397,7 @@ impl Layout {
             lines.push("All plugins start anew".into());
         }
         if !found.restart.is_empty() {
-            lines.push(format!("Needs a restart of the server: {}", found.restart.join(", ")));
+            lines.push(say!("Needs a restart of the server: {}", joined(found.restart.iter().map(Detail), ", ")).warning());
         }
         if preview {
             lines.extend((found.carry_over)(&self.permissions, true)?);
@@ -450,7 +458,7 @@ impl Layout {
         }
         match (found.carry_over)(&self.permissions, false) {
             Ok(more) => lines.extend(more),
-            Err(why) => lines.push(format!("The lists of operators stay as they are. {why}")),
+            Err(why) => lines.push(say!("The lists of operators stay as they are. {}", why).warning()),
         }
         Ok(lines)
     }
@@ -561,7 +569,8 @@ impl TenantRuntime {
             return;
         }
         let g = &mut *self.inner.lock();
-        tell(g, &encode_system_chat(&format!("{} was closed", home.place().address()), false, self.compression()));
+        let closed = shown("instance", &say!("{} was closed", Name(home.place().address())));
+        tell(g, &encode_system_chat_text(&closed, false, self.compression()));
         let was = home.instance();
         if let Some(worlds) = removed.filter(|_| was.was_taken()) {
             let more_worlds = removed_worlds(&worlds, &self.host);

@@ -1,0 +1,28 @@
+{
+  "category": "rules",
+  "checks": {
+    "false_110": {
+      "kind": "exact",
+      "value": false
+    },
+    "false_50": {
+      "kind": "exact",
+      "value": true
+    },
+    "true_110": {
+      "kind": "exact",
+      "value": true
+    },
+    "true_50": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "5a037e20ea9d8bc30f404243d326d7da79268d21bd2ff6fc3e595e72c6b7b2fc",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T19:46:03.955729+00:00",
+  "scenario_id": "rules_wither_heard",
+  "scenario_sha256": "c5a57e0fbaa61bcb79038e271a58917012656284ccf6d2f5e34faca9774b4ace",
+  "schema_version": 1
+}

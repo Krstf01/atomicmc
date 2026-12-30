@@ -32,6 +32,7 @@ pub mod components;
 pub mod components_in;
 pub mod contact;
 pub mod container;
+mod debug_stick;
 pub mod damage_data;
 pub mod data_access;
 pub mod death;

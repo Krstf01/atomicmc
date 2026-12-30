@@ -1,0 +1,348 @@
+{
+  "category": "rules",
+  "checks": {
+    "0_0": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "0_1": {
+      "kind": "exact",
+      "value": [
+        [
+          "command.forkLimit(0)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "0_2": {
+      "kind": "exact",
+      "value": [
+        [
+          "command.forkLimit(0)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "0_3": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "0_4": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "0_5": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(3)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "0_6": {
+      "kind": "exact",
+      "value": [
+        [
+          "command.forkLimit(0)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "0_7": {
+      "kind": "exact",
+      "value": [
+        [
+          "command.forkLimit(0)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "1_0": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "1_1": {
+      "kind": "exact",
+      "value": [
+        [
+          "command.forkLimit(1)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "1_2": {
+      "kind": "exact",
+      "value": [
+        [
+          "command.forkLimit(1)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "1_3": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "1_4": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "1_5": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(3)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "1_6": {
+      "kind": "exact",
+      "value": [
+        [
+          "command.forkLimit(1)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "1_7": {
+      "kind": "exact",
+      "value": [
+        [
+          "command.forkLimit(1)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "3_0": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "3_1": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 1)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 1, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "3_2": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "3_3": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "3_4": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "3_5": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(3)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "3_6": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(3)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "3_7": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 1)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 1, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "4_0": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 1)",
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 2)",
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 3)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 3, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "4_1": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 1)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 1, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "4_2": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 1)",
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 2)",
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 3)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 3, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "4_3": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 1)",
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 2)",
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 3)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 3, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "4_4": {
+      "kind": "exact",
+      "value": [
+        [],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "4_5": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(3)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "4_6": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.execute.conditional.pass_count(3)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 0, chat.square_brackets(runs))"
+        ]
+      ]
+    },
+    "4_7": {
+      "kind": "exact",
+      "value": [
+        [
+          "commands.scoreboard.players.add.success.single(1, chat.square_brackets(runs), n, 1)"
+        ],
+        [
+          "commands.scoreboard.players.get.success(n, 1, chat.square_brackets(runs))"
+        ]
+      ]
+    }
+  },
+  "content_sha256": "c576f507388f3820e7dd4bf7800d99d98bd525a356e4eb2a35c3b0037678afd0",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T19:48:13.308349+00:00",
+  "scenario_id": "rules_forks",
+  "scenario_sha256": "db6d75285e2eca52ee51b2d197106795056b2e2a2df0c924e448daa371a58ef8",
+  "schema_version": 1
+}

@@ -129,7 +129,7 @@ fn generated(dir: &str) -> Vec<Cow<'static, str>> {
 }
 
 /// `PoiTypes`
-const POIS: [&str; 21] = [
+pub(super) const POIS: [&str; 21] = [
     "armorer", "butcher", "cartographer", "cleric", "farmer", "fisherman", "fletcher", "leatherworker", "librarian", "mason", "shepherd", "toolsmith",
     "weaponsmith", "home", "meeting", "beehive", "bee_nest", "nether_portal", "lodestone", "test_instance", "lightning_rod",
 ];

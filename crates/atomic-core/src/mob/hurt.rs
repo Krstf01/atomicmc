@@ -59,6 +59,12 @@ impl TenantRuntime {
                 if resting || armored || by.is_some_and(|b| b.0 == "wither" || in_tag(b.1, "wither_friends")) {
                     return None;
                 }
+                if let Some(Special::Wither { idle, breaks, .. }) = m.ai.as_mut().map(|a| &mut a.special) {
+                    if *breaks == 0 {
+                        *breaks = 20;
+                    }
+                    idle.iter_mut().for_each(|i| *i += 3);
+                }
             }
             "shulker" if arrow && note(m, "Peek") == 0.0 => return None,
             "allay" if struck_by.is_some() && m.owner_uuid == struck_by => return None,

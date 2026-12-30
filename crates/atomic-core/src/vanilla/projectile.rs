@@ -85,6 +85,12 @@ impl TenantRuntime {
             if g.world_for(dim).is_some_and(|w| !w.awake(g.arrows[i].x, g.arrows[i].z)) {
                 continue;
             }
+            if matches!(g.arrows[i].kind, ProjectileKind::EnderPearl)
+                && g.players.get(&g.arrows[i].shooter_id).is_some_and(|p| p.vitals.is_dead && g.rules(p.dimension).get_bool(super::gamerules::rule::ENDER_PEARLS_VANISH_ON_DEATH))
+            {
+                g.arrows.remove(i);
+                continue;
+            }
             self.trident_return(g, i);
             if let ProjectileKind::ShulkerBullet { .. } = g.arrows[i].kind {
                 if g.difficulty(dim) == 0 {
@@ -540,8 +546,10 @@ impl TenantRuntime {
             }
             ProjectileKind::SmallFireball => {
                 let p = rel(h.pos, face);
+                let free = blocks::is_air(g.world_for_mut(dim).get_block(p));
+                let lit = free && self.may_light(g, dim, p, atomic_plugin_api::FireCause::Fireball, None);
                 self.world_act(g, dim, interner, |w, cx| {
-                    if blocks::is_air(w.get_block(p)) {
+                    if lit && blocks::is_air(w.get_block(p)) {
                         let f = behavior::fire_state(w, p);
                         eng::set_block(w, cx, p, f, 3, UPDATE_LIMIT);
                     }

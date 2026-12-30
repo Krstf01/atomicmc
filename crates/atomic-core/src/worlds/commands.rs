@@ -2,16 +2,16 @@
 
 use super::config::{SETTINGS, Spot, TYPES, WorldConfig, wrong_value};
 use super::make::{self, New, Say};
-use super::places::{SpawnPlace, describe};
+use super::places::{SpawnPlace, describe, on_ground};
 use crate::commands::builtin::Do;
 use crate::commands::typed::{self, Arg, Kind, Needs, Owner, Spec, Value};
 use crate::layout::Instance;
+use crate::messages::{Detail, Message, Name, Quiet, count, joined, say, shown};
 use crate::permissions::{Permissions, SPAWN, WORLDS, of_world};
 use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime};
 use crate::vanilla::gamerules::{GameRules, RULES};
 use atomic_plugin_api::{ArgKind, ArgValue};
 use atomic_protocol::packets::{encode_default_spawn_position, encode_set_simulation_distance, encode_system_chat_text};
-use atomic_protocol::text::Text;
 use atomic_world::World;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -30,6 +30,7 @@ pub enum WorldDo {
     Load,
     Unload,
     Tp,
+    Spawn,
     SetSpawn,
     Set,
     Unset,
@@ -62,6 +63,7 @@ pub fn specs() -> &'static [Spec] {
             open(run("list", "All Worlds of this Instance", WorldDo::List, vec![])),
             open(run("info", "What is set for a World", WorldDo::Info, vec![maybe(world())])),
             open(run("tp", "Go to a World, or send somebody", WorldDo::Tp, vec![world(), maybe(arg("player", Kind::Api(ArgKind::Player)))])),
+            open(run("spawn", "Go to the spawn of the World you are in", WorldDo::Spawn, vec![])),
             run(
                 "create",
                 "Make a World: normal, flat, empty, nether or end",
@@ -191,29 +193,29 @@ pub fn is_one(line: &str) -> bool {
 
 impl TenantRuntime {
     /// Run a line of the console. What takes longer is told with `say` once it is done.
-    pub fn console_world(&self, line: &str, say: Say) -> Vec<String> {
+    pub fn console_world(&self, line: &str, say: Say) -> Vec<Message> {
         self.world_line(&mut self.inner.lock(), line, say)
     }
 
-    pub(crate) fn world_line(&self, g: &mut TenantInner, line: &str, say: Say) -> Vec<String> {
+    pub(crate) fn world_line(&self, g: &mut TenantInner, line: &str, say: Say) -> Vec<Message> {
         let Some(home) = self.home.clone() else { return vec!["This needs server.toml or network.toml".into()] };
         let parsed = typed::parse(specs(), &ConsoleAt { home: &home, g }, line).map(|p| (p.spec.run, p.values));
         match parsed {
             Ok((Some(Owner::Server(Do::World(what))), values)) => self.world_command(g, Who::Console, what, &values, say).unwrap_or_else(|why| vec![why]),
             Ok(_) => Vec::new(),
-            Err(wrong) => vec![wrong.message.to_plain()],
+            Err(wrong) => vec![wrong.message],
         }
     }
 
     /// Says something to a player later on.
-    pub(crate) fn say_later(&self, p: &ConnectedPlayer) -> Say {
-        let (tx, comp) = (p.tx.clone(), self.compression());
-        Arc::new(move |line: &str| {
-            let _ = tx.try_send(encode_system_chat_text(&Text::lit(line), false, comp));
+    pub(crate) fn say_later(&self, p: &ConnectedPlayer, path: &str) -> Say {
+        let (tx, comp, path) = (p.tx.clone(), self.compression(), path.to_string());
+        Arc::new(move |line: Message| {
+            let _ = tx.try_send(encode_system_chat_text(&shown(&path, &line), false, comp));
         })
     }
 
-    pub(crate) fn world_command(&self, g: &mut TenantInner, who: Who, what: WorldDo, values: &[Option<Value>], say: Say) -> Result<Vec<String>, String> {
+    pub(crate) fn world_command(&self, g: &mut TenantInner, who: Who, what: WorldDo, values: &[Option<Value>], say: Say) -> Result<Vec<Message>, Message> {
         let home = self.home.clone().ok_or("There are no more Worlds here")?;
         let text = |i: usize| values.get(i).and_then(Option::as_ref).map(|v| v.text().to_string());
         let first = text(0).unwrap_or_default();
@@ -222,10 +224,10 @@ impl TenantRuntime {
             Who::Player(eid) => g.players.get(&eid).map(|p| (p.dimension, Spot { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch }.rounded())),
             Who::Console => None,
         };
-        let nowhere = || "Only somebody in the game can do this".to_string();
-        let one = |line: String| Ok(vec![line]);
-        let is_first = || format!("{} is the first World. It is always there and has the settings of the Instance", World::FIRST_NAME);
-        let open = |g: &TenantInner| if g.worlds.has(named) { Ok(()) } else { Err(format!("{first} is not loaded. `world load {first}` opens it")) };
+        let nowhere = || Message::from("Only somebody in the game can do this");
+        let one = |line: Message| Ok(vec![line]);
+        let is_first = || say!("{} is the first World. It is always there and has the settings of the Instance", Name(World::FIRST_NAME));
+        let open = |g: &TenantInner| if g.worlds.has(named) { Ok(()) } else { Err(say!("{} is not loaded. `/world load {}` opens it", Name(&first), &first)) };
         let instance = home.instance();
         match what {
             WorldDo::List => {
@@ -233,7 +235,9 @@ impl TenantRuntime {
                     Who::Player(eid) => g.players.get(&eid).map(|p| p.uuid),
                     Who::Console => None,
                 };
-                Ok(known(&home, g, id).iter().map(|name| self.line_about(g, name)).collect())
+                let all = known(&home, g, id);
+                let head = count(all.len(), "World", "Worlds");
+                Ok([head].into_iter().chain(all.iter().map(|name| self.line_about(g, name).row())).collect())
             }
             WorldDo::Info => {
                 let world = match (text(0), me(g)) {
@@ -251,17 +255,29 @@ impl TenantRuntime {
                         let other = found.ok_or("This player is not here")?;
                         let may = who == Who::Player(other) || matches!(who, Who::Console) || matches!(who, Who::Player(eid) if g.allows(eid, WORLDS));
                         if !may {
-                            return Err(format!("You need {WORLDS} to send somebody else"));
+                            return Err(say!("You need {} to send somebody else", Name(WORLDS)));
                         }
                         other
                     }
                     (_, Who::Player(eid)) => eid,
-                    (_, Who::Console) => return Err("Say who goes there: world tp <world> <player>".into()),
+                    (_, Who::Console) => return Err(say!("Say who goes there: `/world tp <world> <player>`")),
                 };
                 let to = g.arrival(named);
                 self.send_to(g, eid, to);
                 let name = g.players.get(&eid).map_or("", |p| p.username.as_str());
-                if who == Who::Player(eid) { one(format!("You are in {first} now")) } else { one(format!("{name} is in {first} now")) }
+                if who == Who::Player(eid) { one(say!("You are in {} now", Name(first))) } else { one(say!("{} is in {} now", name, Name(first))) }
+            }
+            WorldDo::Spawn => {
+                let Who::Player(eid) = who else { return Err(nowhere()) };
+                let world = me(g).ok_or_else(nowhere)?.0.world;
+                let permission = of_world(world.name());
+                if !g.allows(eid, WORLDS) && !g.allows(eid, &permission) {
+                    return Err(say!("You need {} to go to the spawn of {}", Name(&permission), Name(world.name())));
+                }
+                let to = g.arrival(world);
+                let at = on_ground(g.world_for_mut(to.dim), to.at);
+                self.send_to(g, eid, SpawnPlace { at, ..to });
+                one(say!("You are at the spawn of {} now", Name(world.name())))
             }
             WorldDo::Create => {
                 let mut config = WorldConfig::of_type(text(1).as_deref().unwrap_or("normal")).ok_or("There is no such type")?;
@@ -288,20 +304,20 @@ impl TenantRuntime {
                 open(g)?;
                 self.change_world(g, named, |c| c.loaded = false)?;
                 self.close_world(g, named);
-                one(format!("{first} is closed. `world load {first}` opens it again"))
+                one(say!("{} is closed. `/world load {}` opens it again", Name(&first), &first))
             }
             WorldDo::Load => {
                 if g.worlds.has(named) {
-                    return Err(format!("{first} is loaded already"));
+                    return Err(say!("{} is loaded already", Name(first)));
                 }
                 self.load_world(g, &home, named)?;
-                one(format!("{first} is open"))
+                one(say!("{} is open", Name(first)))
             }
             WorldDo::SetSpawn => {
                 let (dim, at) = me(g).ok_or_else(nowhere)?;
                 let world = dim.world;
                 if dim != g.entry(world) {
-                    return Err(format!("Players come into {}, so the spawn has to be there", describe(g.entry(world))));
+                    return Err(say!("Players come into {}, so the spawn has to be there", Name(describe(g.entry(world)))));
                 }
                 if world.is_first() {
                     let p = at.block();
@@ -311,7 +327,7 @@ impl TenantRuntime {
                 } else {
                     self.change_world(g, world, |c| c.spawn = Some(at))?;
                 }
-                one(format!("Who goes to {} comes in at {at} now", world.name()))
+                one(say!("Who goes to {} comes in at {} now", Name(world.name()), Name(at)))
             }
             WorldDo::Set | WorldDo::Unset | WorldDo::Rule => {
                 let name = text(1).unwrap_or_default();
@@ -321,7 +337,7 @@ impl TenantRuntime {
                     open(g)?;
                     let own = g.worlds.realm(named).and_then(|r| r.config.own.rule(idx)).is_some();
                     let from = if own || named.is_first() { "" } else { ", as in the whole Instance" };
-                    return one(format!("{name} is {} in {first}{from}", g.rules(g.entry(named)).display(idx)));
+                    return one(say!("{} is {} in {}{}", Name(name), Name(g.rules(g.entry(named)).display(idx)), Name(first), from));
                 }
                 let new = match (rule, &value) {
                     (Some(idx), Some(v)) => Some(GameRules::value_of(idx, v).ok_or_else(|| wrong_value(idx))?),
@@ -333,9 +349,9 @@ impl TenantRuntime {
                             g.gamerules.set(idx, v);
                             g.survival_dirty = true;
                             self.sync_rule(g, idx);
-                            one(format!("{name} is {} in the whole Instance now, except where a World has its own", g.rules(g.entry(named)).display(idx)))
+                            one(say!("{} is {} in the whole Instance now, except where a World has its own", Name(name), Name(g.rules(g.entry(named)).display(idx))))
                         }
-                        _ => Err(format!("{}. Change it in {} and type `network reload`", is_first(), instance.config.display())),
+                        _ => Err(say!("{}. Change it in {} and type `/network reload`", is_first(), Name(instance.config.display()))),
                     };
                 }
                 self.change_config(g, &home, named, |c| match rule {
@@ -346,8 +362,8 @@ impl TenantRuntime {
                     None => c.own.set(&name, value.as_deref()),
                 })?;
                 match value {
-                    Some(v) => one(format!("{name} is {v} in {first} now")),
-                    None => one(format!("{first} has the {name} of the Instance now")),
+                    Some(v) => one(say!("{} is {} in {} now", Name(name), Name(v), Name(first))),
+                    None => one(say!("{} has the {} of the Instance now", Name(first), Name(name))),
                 }
             }
             WorldDo::InstanceSpawn => {
@@ -356,7 +372,7 @@ impl TenantRuntime {
                 g.settings.spawn = Some(place);
                 g.access_dirty = true;
                 let every = if instance.always_spawn_on_join { "Everybody who joins comes" } else { "New players and those who die without a bed come" };
-                one(format!("The spawn is at {place} now. {every} here"))
+                one(say!("The spawn is at {} now. {} here", Name(place), every))
             }
             WorldDo::NoInstanceSpawn => {
                 if g.settings.spawn.take().is_none() {
@@ -368,10 +384,10 @@ impl TenantRuntime {
         }
     }
 
-    fn line_about(&self, g: &TenantInner, name: &str) -> String {
+    fn line_about(&self, g: &TenantInner, name: &str) -> Message {
         let world = World::named(name);
         if !g.worlds.has(world) {
-            return format!("{name}: not loaded");
+            return say!("{}{}", Name(name), Quiet(": not loaded"));
         }
         let players = g.players.values().filter(|p| p.dimension.world == world).count();
         let there = match players {
@@ -380,12 +396,12 @@ impl TenantRuntime {
             n => format!("{n} players"),
         };
         match g.worlds.realm(world) {
-            None => format!("{name}: the first World, {there}"),
-            Some(r) => format!("{name}: {}{}, {there}", r.config.type_name(), made_from(&r.config)),
+            None => say!("{}{} the first World, {}", Name(name), Quiet(":"), Detail(there)),
+            Some(r) => say!("{}{} {}{}, {}", Name(name), Quiet(":"), r.config.type_name(), made_from(&r.config), Detail(there)),
         }
     }
 
-    fn describe_world(&self, g: &TenantInner, instance: &Instance, world: World) -> Vec<String> {
+    fn describe_world(&self, g: &TenantInner, instance: &Instance, world: World) -> Vec<Message> {
         let mut out = vec![self.line_about(g, world.name())];
         if !g.worlds.has(world) {
             return out;
@@ -393,7 +409,7 @@ impl TenantRuntime {
         let dim = g.entry(world);
         let own = g.worlds.realm(world).map(|r| &r.config.own);
         let seed = g.worlds.realm(world).map_or(g.meta.seed, |r| r.config.seed);
-        out.push(format!("Seed {}. Spawn at {}", seed as i64, g.arrival(world).at));
+        out.push(say!("Seed {}. Spawn at {}", Detail(seed as i64), Detail(g.arrival(world).at)).row());
         let shown = |name: &str| match name {
             "difficulty" => super::config::DIFFICULTIES[usize::from(g.difficulty(dim).min(3))].to_string(),
             "pvp" => g.pvp(dim).to_string(),
@@ -404,18 +420,18 @@ impl TenantRuntime {
         };
         let mine = |name: &str| own.is_some_and(|o| o.get(name).is_some());
         let (different, same): (Vec<&str>, Vec<&str>) = SETTINGS.into_iter().partition(|n| mine(n));
-        let list = |names: &[&str]| names.iter().map(|n| format!("{n} {}", shown(n))).collect::<Vec<_>>().join(", ");
-        let rules: Vec<String> = own.iter().flat_map(|o| &o.gamerules).map(|(i, v)| format!("{} {}", RULES[*i].0, GameRules::shown(*i, *v))).collect();
-        let different: Vec<String> = (!different.is_empty()).then(|| list(&different)).into_iter().chain(rules).collect();
+        let one = |name: &str, value: String| say!("{} {}", name, Detail(value));
+        let rules = own.iter().flat_map(|o| &o.gamerules).map(|(i, v)| one(RULES[*i].0, GameRules::shown(*i, *v)));
+        let different: Vec<Message> = different.into_iter().map(|n| one(n, shown(n))).chain(rules).collect();
         if !different.is_empty() {
-            out.push(format!("Its own: {}", different.join(", ")));
+            out.push(say!("{} {}", Name("Its own:"), joined(different, ", ")).row());
         }
         if !same.is_empty() {
-            out.push(format!("From the Instance: {}", list(&same)));
+            out.push(say!("{} {}", Name("From the Instance:"), joined(same.into_iter().map(|n| one(n, shown(n))), ", ")).row());
         }
         if world.is_first() {
             if let Some(s) = g.instance_spawn() {
-                out.push(format!("Spawn of the Instance at {s}{}", if instance.always_spawn_on_join { ", for everybody who joins" } else { "" }));
+                out.push(say!("Spawn of the Instance at {}{}", Detail(s), if instance.always_spawn_on_join { ", for everybody who joins" } else { "" }).row());
             }
         }
         out

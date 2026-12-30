@@ -92,7 +92,7 @@ pub fn plan(operators: &Operators, permissions: &Permissions) -> Vec<String> {
     }
     if !lines.is_empty() {
         lines.insert(0, "Operators become ranks. Everybody keeps what they could do where they could do it:".into());
-        lines.push("Nobody becomes an admin of the whole Network. Do that with `op <player>` in the console".into());
+        lines.push("Nobody becomes an admin of the whole Network. Do that with /op <player> in the console".into());
     }
     lines
 }

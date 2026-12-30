@@ -1,0 +1,130 @@
+{
+  "category": "item_uses",
+  "checks": {
+    "back_dig": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.select(half, top)"
+      ]
+    },
+    "back_use": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.update(half, bottom)"
+      ]
+    },
+    "both": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, {\"minecraft:wheat\": \"age\", \"minecraft:oak_stairs\": \"half\"})"
+      ]
+    },
+    "new": {
+      "kind": "exact",
+      "value": [
+        "arguments.nbtpath.nothing_found(SelectedItem.components)"
+      ]
+    },
+    "not_broken": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "stairs_dig_0": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.select(facing, east)"
+      ]
+    },
+    "stairs_dig_1": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.select(half, bottom)"
+      ]
+    },
+    "stairs_dig_2": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.select(shape, straight)"
+      ]
+    },
+    "stairs_then_0": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.update(facing, north)"
+      ]
+    },
+    "stairs_then_1": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.update(half, top)"
+      ]
+    },
+    "stairs_then_2": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.update(shape, inner_left)"
+      ]
+    },
+    "stairs_use_0": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.update(facing, south)"
+      ]
+    },
+    "stairs_use_1": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.update(facing, west)"
+      ]
+    },
+    "stairs_use_2": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.update(facing, east)"
+      ]
+    },
+    "state": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(OracleA, {\"minecraft:oak_stairs\": \"half\"})"
+      ]
+    },
+    "stone_dig": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.empty(minecraft:stone)"
+      ]
+    },
+    "stone_use": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.empty(minecraft:stone)"
+      ]
+    },
+    "survival": {
+      "kind": "exact",
+      "value": []
+    },
+    "wheat_dig": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.select(age, 0)"
+      ]
+    },
+    "wheat_use": {
+      "kind": "exact",
+      "value": [
+        "item.minecraft.debug_stick.update(age, 0)"
+      ]
+    }
+  },
+  "content_sha256": "c979b1dc6b2d1afc61d8927977eacbbc22d52ab0d319d10c6f68166bf53707cc",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T19:46:03.954738+00:00",
+  "scenario_id": "use_debug_stick",
+  "scenario_sha256": "c4050efd9cedac2228e560da7a7d227fd02a43a5e1a1f70e2cb0106fb81e4d8c",
+  "schema_version": 1
+}

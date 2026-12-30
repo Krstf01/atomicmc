@@ -1,0 +1,58 @@
+{
+  "category": "rules",
+  "checks": {
+    "bedrock": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "charged": {
+      "kind": "exact",
+      "value": [
+        "commands.data.entity.query(entity.minecraft.wither, 0)"
+      ]
+    },
+    "exploded": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "free": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "grows": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "not_yet": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    },
+    "sound": {
+      "kind": "exact",
+      "value": true
+    },
+    "whole": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass"
+      ]
+    }
+  },
+  "content_sha256": "5ce3f14e4495daaa07cdde4f4f07ffd23a6553a8b1790814d27e55739fd682e8",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T19:48:13.309294+00:00",
+  "scenario_id": "rules_wither",
+  "scenario_sha256": "406e392cb4c606f5975eaa7dd792561cafb54dede2e07492f2605e8fd939e9e2",
+  "schema_version": 1
+}

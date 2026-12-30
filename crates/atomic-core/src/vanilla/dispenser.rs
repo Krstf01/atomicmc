@@ -271,6 +271,9 @@ impl TenantRuntime {
                 };
                 let mut ok = true;
                 if self.fire_fits(g, dim, front, dir) {
+                    if !self.may_light(g, dim, front, atomic_plugin_api::FireCause::Dispenser, None) {
+                        return (s, optional(false));
+                    }
                     let fire = behavior::fire_state(g.world_for_mut(dim), front);
                     self.set_state(g, dim, &interner, front, fire, 3);
                     g.block_event(dim, Event::BlockPlace, front, -1);

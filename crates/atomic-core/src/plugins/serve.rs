@@ -2,6 +2,7 @@
 
 use super::engine::Desk;
 use super::{Letter, Map, Plugin, Return, Sidebar, gone, values};
+use crate::messages::Message;
 use crate::permissions::Place;
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
 use crate::transfers::{Answer as Waits, Arrival, Group, TransferRequest};
@@ -293,7 +294,7 @@ impl InWorld<'_> {
         };
         let (op, back) = self.operation()?;
         let plugin = self.plugin().config.name.clone();
-        let say = Arc::new(move |line: &str| tracing::info!("{plugin}: {line}"));
+        let say = Arc::new(move |line: Message| tracing::info!("{plugin}: {}", line.plain()));
         let done = Box::new(move |result: Result<atomic_plugin_api::WorldInfo, String>| {
             back.send(result.map_err(failed).and_then(|info| serde_json::to_value(info).map_err(|e| failed(e.to_string()))));
         });
@@ -302,7 +303,7 @@ impl InWorld<'_> {
             Ok(new) => self.rt.make_world(self.g, &home, world.name(), new, how),
             Err(source) => self.rt.clone_world(self.g, &home, source, world.name(), how),
         }
-        .map_err(failed)?;
+        .map_err(|why| failed(why.plain()))?;
         ok(op)
     }
 
@@ -339,7 +340,7 @@ impl InWorld<'_> {
         let comp = self.rt.compression;
         if self.g.plugins.as_ref().is_some_and(|c| c.deciding) && changes_the_game(&request) {
             return Err(unavailable(
-                "The game cannot be changed while damage or an explosion is being decided. \
+                "The game cannot be changed while damage, an explosion or some kinds of fire are being decided. \
                  Do it a tick later: spawn(async { wait(1).await; ... })",
             ));
         }
@@ -577,11 +578,11 @@ impl InWorld<'_> {
             Request::MakeWorld { world, from } => self.make_world(world, from),
             Request::ResetWorld { world } => {
                 let (home, own) = self.open_world(world)?;
-                self.rt.reset_world(self.g, &home, own).map_err(failed).and_then(|_| ok(()))
+                self.rt.reset_world(self.g, &home, own).map_err(|why| failed(why.plain())).and_then(|_| ok(()))
             }
             Request::DeleteWorld { world } => {
                 let (home, own) = self.open_world(world)?;
-                self.rt.delete_world(self.g, &home, own).map_err(failed).and_then(|_| ok(()))
+                self.rt.delete_world(self.g, &home, own).map_err(|why| failed(why.plain())).and_then(|_| ok(()))
             }
             Request::Wait { ticks } => {
                 let plugin = self.plugin;

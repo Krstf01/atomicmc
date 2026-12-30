@@ -719,6 +719,26 @@ impl TenantRuntime {
         if blocked {
             return back(g);
         }
+        let cells: Vec<(i32, BlockPos, BlockPos)> = g
+            .riding
+            .passengers(root)
+            .iter()
+            .filter_map(|r| {
+                let p = g.players.get(r)?;
+                let cell = |x: f64, y: f64, z: f64| BlockPos::new(x.floor() as i32, y.floor() as i32, z.floor() as i32);
+                Some((*r, cell(p.x, p.y, p.z), cell(p.x + x - v.pos[0], p.y + y - v.pos[1], p.z + z - v.pos[2])))
+            })
+            .collect();
+        for &(r, from, to) in &cells {
+            let may = self.may_move(g, r, from, to);
+            // A plugin may have taken somebody off, or put it all elsewhere.
+            if g.driver(root) != Some(eid) || body(g, root).is_none_or(|b| b.pos != v.pos || b.dim != v.dim) {
+                return;
+            }
+            if !may {
+                return back(g);
+            }
+        }
         if let Some(b) = g.vehicles.iter_mut().find(|b| b.entity_id == root) {
             (b.x, b.y, b.z, b.yaw, b.pitch) = (x, y, z, yaw, pitch);
         } else if let Some(m) = g.mobs.iter_mut().find(|m| m.entity_id == root) {
@@ -736,6 +756,9 @@ impl TenantRuntime {
         }
         for r in g.riding.passengers(root).to_vec() {
             self.seat_rider(g, root, r);
+        }
+        for (r, from, to) in cells {
+            self.player_moved(g, r, from, to);
         }
     }
 }
