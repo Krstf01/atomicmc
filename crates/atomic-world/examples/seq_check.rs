@@ -51,27 +51,32 @@ fn main() {
                 }
                 by.insert((p.x, p.y, p.z), (f, (*cx, *cz)));
             }
-            for (p, s) in &d.blocks {
-                let c = Arc::make_mut(chunks.get_mut(&(p.x >> 4, p.z >> 4)).unwrap());
-                c.column.set((((p.y - c.min_y) << 8) | ((p.z & 15) << 4) | (p.x & 15)) as usize, *s);
+            let mut changed = HashMap::new();
+            for (p, s) in d.blocks.iter() {
+                let k = (p.x >> 4, p.z >> 4);
+                let c = changed.entry(k).or_insert_with(|| chunks[&k].column());
+                c.set((((p.y - dim.min_y()) << 8) | ((p.z & 15) << 4) | (p.x & 15)) as usize, s);
+            }
+            for (k, c) in changed {
+                Arc::make_mut(chunks.get_mut(&k).unwrap()).set_column(&c);
             }
         }
         let name = atomic_data::block_state::state_to_string;
         let mut stats: BTreeMap<&str, (usize, (i32, i32, i32), (i32, i32), u16, u16)> = BTreeMap::new();
         let (mut wrong, mut exact) = (0, 0);
         for (k, o) in &keys {
-            let c = &chunks[k];
+            let c = chunks[k].column();
             let mut bad = 0;
             for i in 0..vol {
                 let p = (k.0 * 16 + (i & 15) as i32, (i >> 8) as i32 + dim.min_y(), k.1 * 16 + (i >> 4 & 15) as i32);
                 let want = u16::from_le_bytes([data[o + i * 2], data[o + i * 2 + 1]]);
-                if want != c.column.get(i) {
+                if want != c.get(i) {
                     bad += 1;
                     let (f, by) = by.get(&p).copied().unwrap_or(("-", (0, 0)));
                     if verbose.as_deref() == Some(f) {
-                        println!("  {p:?} by {by:?} want {} got {}", name(want), name(c.column.get(i)));
+                        println!("  {p:?} by {by:?} want {} got {}", name(want), name(c.get(i)));
                     }
-                    stats.entry(f).or_insert((0, p, by, want, c.column.get(i))).0 += 1;
+                    stats.entry(f).or_insert((0, p, by, want, c.get(i))).0 += 1;
                 }
             }
             wrong += bad;

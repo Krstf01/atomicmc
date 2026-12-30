@@ -120,7 +120,7 @@ impl BiomeRegion<'_> {
 
 /// Bound of the per-generator biome cache (1.5 KB per overworld chunk).
 const BIOME_CACHE: usize = 2048;
-/// Bound of the carved chunk cache (50 to 100 KB per overworld chunk). The 3x3 chunks somebody
+/// Bound of the carved chunk cache (10 to 15 KB per overworld chunk). The 3x3 chunks somebody
 /// lands on look at the 17x17 around them.
 const TERRAIN_CACHE: usize = 640;
 const CORNER_CACHE: usize = 32_768;
@@ -541,7 +541,7 @@ impl Generator {
     fn decorated(&self, cx: i32, cz: i32) -> Decorated {
         let carved = self.carved(cx, cz);
         let mut c = Decorated {
-            column: carved.column.clone(),
+            column: carved.column(),
             block_entities: Vec::new(),
             entities: Vec::new(),
             post_process: carved.post_process.clone(),
@@ -555,9 +555,9 @@ impl Generator {
         for (x, z) in near {
             let d = self.decoration(x, z);
             for (p, st) in d.blocks.iter().filter(|b| mine(&b.0)) {
-                c.column.set(((p.y - min_y) << 8 | (p.z & 15) << 4 | p.x & 15) as usize, *st);
+                c.column.set(((p.y - min_y) << 8 | (p.z & 15) << 4 | p.x & 15) as usize, st);
                 if !c.block_entities.is_empty() {
-                    c.block_entities.retain(|b| b.pos != *p);
+                    c.block_entities.retain(|b| b.pos != p);
                 }
             }
             c.block_entities.extend(d.block_entities.iter().filter(|b| mine(&b.pos)).cloned());
