@@ -41,6 +41,7 @@ pub mod drift;
 pub mod drops;
 pub mod equipment;
 pub mod enchants;
+pub mod english;
 pub mod entity_data;
 pub mod entity_nbt;
 pub mod entity_state;
