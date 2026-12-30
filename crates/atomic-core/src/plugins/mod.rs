@@ -391,6 +391,16 @@ impl PluginHost {
         self.rooms.lock().get(id).and_then(Weak::upgrade)
     }
 
+    /// Where somebody is.
+    pub(crate) fn find_player(&self, id: Uuid) -> Option<Arc<Room>> {
+        self.rooms.lock().values().filter_map(Weak::upgrade).find(|r| r.players.lock().iter().any(|p| p.0 == id))
+    }
+
+    /// An Instance is gone for good.
+    pub(crate) fn forget_room(&self, id: &str) {
+        self.rooms.lock().remove(id);
+    }
+
     /// Everybody on the Network.
     pub(crate) fn online(&self) -> u32 {
         self.rooms.lock().values().filter_map(Weak::upgrade).map(|r| r.players.lock().len() as u32).sum()

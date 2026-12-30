@@ -73,6 +73,21 @@ impl PluginHost {
         names
     }
 
+    /// A place is gone for good, and with it what was switched off there. `loading` is held meanwhile.
+    pub(crate) fn forget_place(&self, at: &At) {
+        self.lists.lock().remove(at);
+        let set = self.set();
+        if !set.plugins.iter().any(|p| p.config.off.contains(at)) {
+            return;
+        }
+        // It is still the same set for every copy that runs.
+        let without = |p: &Arc<Plugin>| {
+            let off = p.config.off.iter().filter(|o| *o != at).cloned().collect();
+            Arc::new(Plugin { config: PluginConfig { off, ..p.config.clone() }, ..Plugin::clone(p) })
+        };
+        self.put(Set { number: set.number, plugins: set.plugins.iter().map(without).collect() });
+    }
+
     /// Plugins somebody switched off, and where.
     pub fn switched_off(&self) -> Vec<(At, String)> {
         self.lists.lock().iter().flat_map(|(at, l)| l.off.iter().map(|n| (at.clone(), n.clone()))).collect()
@@ -81,7 +96,7 @@ impl PluginHost {
 
 impl Layout {
     /// Load the plugins of the configuration for the first time, and make sure that all of them work.
-    pub fn start_plugins(&self, configs: Vec<PluginConfig>, lists: AllLists) -> Result<(), String> {
+    pub fn start_plugins(self: &Arc<Self>, configs: Vec<PluginConfig>, lists: AllLists) -> Result<(), String> {
         let set = self.plugins.prepare(configs)?;
         self.permissions.declare(self.check_plugins(&set, &self.map())?);
         self.plugins.know(lists);
@@ -101,7 +116,7 @@ impl Layout {
     }
 
     /// Load everything anew. If anything is wrong, the plugins that run stay.
-    pub fn reload_plugins(&self) -> Result<String, String> {
+    pub fn reload_plugins(self: &Arc<Self>) -> Result<String, String> {
         let _one = self.plugins.loading.lock();
         let (found, map) = self.configured_plugins(&Edited::new())?;
         let set = self.plugins.prepare(found.plugins)?;
@@ -126,7 +141,13 @@ impl Layout {
     pub(crate) fn may_change_plugins(&self, player: Uuid, at: &At) -> bool {
         let at = self.plugins_at(at.clone());
         let has = |place: Option<&Place>| self.permissions.has(player, PLUGINS, place);
-        (at != At::Network || has(None)) && self.permissions.places().filter(|p| at.covers(Some(p))).all(|p| has(Some(&p)))
+        let whole = match &at {
+            At::Network => has(None),
+            // Also if it has no Instance at the moment.
+            At::Service(name) => has(Some(&Place { id: String::new(), service: name.clone(), instance: String::new() })),
+            At::Instance(_) => true,
+        };
+        whole && self.permissions.places().filter(|p| at.covers(Some(p))).all(|p| has(Some(&p)))
     }
 
     /// The file that has the plugins of a place.
@@ -176,6 +197,10 @@ impl Layout {
         }
         let parts: Vec<String> = inside.iter().filter(|(_, l)| has(&l.on)).map(|(a, _)| self.permissions.shown(a)).collect();
         if parts.is_empty() {
+            if matches!(at, At::Instance(id) if self.instance(id).is_some_and(|i| i.made.is_some())) {
+                let place = self.permissions.shown(at);
+                return Err(format!("{place} was made from a Template, so it has the plugins of its Service and none of its own. Load {name} there"));
+            }
             edits.push(Edit { at: at.clone(), list: ON, add: true });
         } else if edits.is_empty() {
             let (parts, whole) = (parts.join(" and "), self.permissions.shown(at));
@@ -215,7 +240,7 @@ impl Layout {
     /// Load, unload or reload one plugin. `at` is where; all others go on, and so does this one elsewhere. A reload
     /// concerns all Instances the plugin is installed for, because they have the same file and settings. `may` says
     /// whether whoever asks may change a place. If anything is wrong, nothing changes.
-    pub fn change_plugin(&self, name: &str, change: Change, at: At, may: &dyn Fn(&At) -> bool) -> Result<String, String> {
+    pub fn change_plugin(self: &Arc<Self>, name: &str, change: Change, at: At, may: &dyn Fn(&At) -> bool) -> Result<String, String> {
         let _one = self.plugins.loading.lock();
         let at = self.plugins_at(at);
         let shown = |at: &At| self.permissions.shown(at);
@@ -224,7 +249,15 @@ impl Layout {
         };
         let running = self.plugins.set();
         let map = self.map();
-        let here = |c: &PluginConfig| c.name == name && map.places.iter().any(|p| at.covers(Some(p)) && c.reaches(p));
+        // A Service can be without Instances until a plugin makes some. What is installed for it still routes players.
+        let vacant = |at: &At| !map.places.iter().any(|p| at.covers(Some(p)));
+        let waits = |c: &PluginConfig| {
+            let (own, within) = (c.at(), |a: &At, b: &At| self.permissions.within(a, b));
+            vacant(&own) && within(&at, &own) || vacant(&at) && within(&own, &at) && !c.off.iter().any(|o| within(o, &at))
+        };
+        let here = |c: &PluginConfig| {
+            c.name == name && (waits(c) || map.places.iter().any(|p| at.covers(Some(p)) && c.reaches(p)))
+        };
         if change != Change::Load && !running.plugins.iter().any(|p| here(&p.config)) {
             return Err(format!("{name} does not run in {}", shown(&at)));
         }
@@ -253,7 +286,7 @@ impl Layout {
         let (found, _) = self.configured_plugins(&files)?;
 
         // What runs nowhere any more is read again, because its file may be another one by now.
-        let idle = |c: &PluginConfig| !map.places.iter().any(|p| c.reaches(p));
+        let idle = |c: &PluginConfig| !vacant(&c.at()) && !map.places.iter().any(|p| c.reaches(p));
         let mut plugins = Vec::with_capacity(running.plugins.len() + 1);
         for plugin in &running.plugins {
             if plugin.config.name != name {
@@ -319,7 +352,7 @@ impl Layout {
     }
 
     fn reload_plugin(
-        &self, name: &str, running: &Set, here: &dyn Fn(&PluginConfig) -> bool, allowed: &dyn Fn(&At) -> Result<(), String>,
+        self: &Arc<Self>, name: &str, running: &Set, here: &dyn Fn(&PluginConfig) -> bool, allowed: &dyn Fn(&At) -> Result<(), String>,
     ) -> Result<String, String> {
         let (found, map) = self.configured_plugins(&Edited::new())?;
         let (old, mut plugins): (Vec<_>, Vec<_>) = running.plugins.iter().cloned().partition(|p| here(&p.config));

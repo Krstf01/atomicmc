@@ -34,6 +34,17 @@ pub trait PlayerExt {
     /// Instance.
     fn transfer(&self, destination: &str) -> Operation<Moved, TransferError>;
 
+    /// Like [`transfer`](Self::transfer), but the player arrives at this place instead of where the destination would put
+    /// them. Fails with [`Unavailable`](TransferError::Unavailable) when the World of the place is not open there, and
+    /// then the player stays where they are. Since 1.5.
+    fn transfer_to(&self, destination: &str, place: Position) -> Operation<Moved, TransferError>;
+
+    /// Bring the player to another one, wherever that one is: in this Instance, in another World, or in another Instance
+    /// within reach of the plugin. Where the other one is counts at the moment of arrival. If they leave the Network
+    /// first, this fails with [`TargetLeft`](TransferError::TargetLeft) and the player stays, or comes back to, where they
+    /// were. For other Instances everything counts that counts for [`transfer`](Self::transfer). Since 1.5.
+    fn teleport_to(&self, target: &Player) -> Operation<Moved, TransferError>;
+
     /// Whether the player has a permission in this Instance.
     fn has(&self, permission: &str) -> bool;
 
@@ -103,7 +114,15 @@ impl PlayerExt for Player {
     }
 
     fn transfer(&self, destination: &str) -> Operation<Moved, TransferError> {
-        Operation::start(&Request::Transfer { player: self.id, destination: destination.into() })
+        Operation::start(&Request::Transfer { player: self.id, destination: destination.into(), at: None })
+    }
+
+    fn transfer_to(&self, destination: &str, place: Position) -> Operation<Moved, TransferError> {
+        Operation::start(&Request::Transfer { player: self.id, destination: destination.into(), at: Some(place) })
+    }
+
+    fn teleport_to(&self, target: &Player) -> Operation<Moved, TransferError> {
+        Operation::start(&Request::TeleportTo { player: self.id, target: target.id })
     }
 
     fn has(&self, permission: &str) -> bool {

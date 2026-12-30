@@ -5,11 +5,13 @@ use super::typed::{self, Needs, Next, Owner, Value, World, Wrong};
 use crate::layout::Layout;
 use crate::permissions::{Actor, At, PLUGINS, Permissions, WORLDS, of_command, of_world};
 use crate::worlds::commands::Who;
-use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime, TransferRequest};
 use crate::plugins::Change;
+use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime};
+use crate::transfers::TransferRequest;
 use crate::vanilla::brigadier;
 use crate::vanilla::commands::syntax_error;
 use atomic_plugin_api::Suggestion;
+use std::sync::Arc;
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::{encode_entity_event, encode_system_chat_text};
 use atomic_protocol::text::Text;
@@ -143,7 +145,7 @@ fn plugin_change(what: Do, values: &[Option<Value>]) -> Option<(String, Change, 
 }
 
 /// Run `plugins load`, `plugins unload` or `plugins reload` of the console.
-pub fn console_plugins(layout: &Layout, line: &str) -> Result<String, String> {
+pub fn console_plugins(layout: &Arc<Layout>, line: &str) -> Result<String, String> {
     let line = line.trim().trim_start_matches('/');
     let parsed = typed::parse(builtin::plugins(), &Console(&layout.permissions), line).map_err(|w| w.message.to_plain())?;
     let Some(Owner::Server(what)) = parsed.spec.run else { return Err("Not here".into()) };
@@ -302,7 +304,7 @@ impl TenantRuntime {
         let current = here.home.place().address();
         match values.first() {
             Some(Some(to)) => {
-                here.p.request_transfer(TransferRequest { destination: to.text().into(), answer: None, closing: false });
+                here.p.request_transfer(TransferRequest::to(to.text()));
                 g.outcome = (true, 1);
             }
             _ => {

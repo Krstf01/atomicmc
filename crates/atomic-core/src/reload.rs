@@ -7,7 +7,8 @@ use crate::layout::{CommandSettings, Instance, Layout, Routing, Structure};
 use crate::panel::tenant_root_dir;
 use crate::permissions::{At, Place};
 use crate::plugins::{Map, Plugin, Set};
-use crate::tenant::{TenantInner, TenantRuntime, TransferRequest};
+use crate::tenant::{TenantInner, TenantRuntime};
+use crate::transfers::TransferRequest;
 use crate::worlds::config::{SETTINGS, WorldConfig};
 use crate::worlds::load::{Found, MAPS};
 use crate::worlds::save::{BLOCKS, STATE};
@@ -64,6 +65,7 @@ fn routing(r: &Routing) -> String {
         Routing::Fixed(name) => format!("fixed to {name}"),
         Routing::FewestPlayers => "fewest_players".into(),
         Routing::Random => "random".into(),
+        Routing::Plugin { plugin, handler } => format!("plugin {plugin}/{handler}"),
     }
 }
 
@@ -101,12 +103,14 @@ fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edit
         ("seed", seed(old.seed), seed(new.seed)),
         ("level_type", level(old), level(new)),
     ];
-    let changed = settings.into_iter().filter(|(_, old, new)| old != new);
+    let features = a.features.all().into_iter().zip(b.features.all()).map(|((name, old), (_, new))| (name, on(old), on(new)));
+    let changed = settings.into_iter().chain(features).filter(|(_, old, new)| old != new);
     changed
         .map(|(name, old, new)| {
             let note = match name {
                 "seed" | "level_type" => " (only for a world that does not exist yet)",
                 "hardcore" => " (players see it when they join again)",
+                "feature_world_generation" => " (from the next time the Instance wakes up)",
                 _ => "",
             };
             format!("{name} {old} → {new}{note}")
@@ -278,7 +282,7 @@ fn located(s: &Structure) -> Located<'_> {
 
 impl Layout {
     /// Read all configuration again and take it over, or only say what would change.
-    pub fn reload(&self, preview: bool) -> Vec<String> {
+    pub fn reload(self: &Arc<Self>, preview: bool) -> Vec<String> {
         let mut lines = self.try_reload(preview).unwrap_or_else(|why| vec![format!("Nothing changed. {why}")]);
         if lines.is_empty() {
             lines.push("Nothing has changed in the files".into());
@@ -291,7 +295,7 @@ impl Layout {
         lines
     }
 
-    fn try_reload(&self, preview: bool) -> Result<Vec<String>, String> {
+    fn try_reload(self: &Arc<Self>, preview: bool) -> Result<Vec<String>, String> {
         let _one = self.plugins.loading.lock();
         let source = self.source.as_ref().ok_or("There is no configuration to read again")?;
         let old = self.now();
@@ -496,6 +500,8 @@ impl TenantRuntime {
         now.spawn_animals = set.spawn_animals;
         now.allow_nether = set.allow_nether;
         now.spawn_protection = set.spawn_protection;
+        self.follow_features(g, new.settings.features);
+        let (now, set) = (&mut g.settings, &new.settings);
         if now.view_distance != set.view_distance {
             now.view_distance = set.view_distance;
             self.sync_view(g);
@@ -540,7 +546,7 @@ impl TenantRuntime {
             }
             let folder = new.more_worlds.join(name);
             self.saver.0.forget(&folder);
-            match Found::read(&folder, name) {
+            match Found::read(&folder, name, g.features().world_generation) {
                 Ok(found) => self.add_world(g, found),
                 Err(why) => tracing::error!("The World {name} stays closed. {why}"),
             }
@@ -549,7 +555,7 @@ impl TenantRuntime {
 
     /// The configuration has this Instance no more. If its folder is gone, what is left to save goes to `removed` until
     /// the Instance comes back.
-    fn close(&self, removed: Option<PathBuf>) {
+    pub(crate) fn close(&self, removed: Option<PathBuf>) {
         let Some(home) = &self.home else { return };
         if home.closing.swap(true, Ordering::Relaxed) {
             return;
@@ -585,7 +591,7 @@ impl TenantRuntime {
         let stays = |p: &&crate::tenant::ConnectedPlayer| p.control.as_ref().is_some_and(|c| !c.busy.load(Ordering::Acquire));
         for p in g.players.values().filter(stays) {
             let destination = home.layout.now().entry_service.clone();
-            p.request_transfer(TransferRequest { destination, answer: None, closing: true });
+            p.request_transfer(TransferRequest { destination, at: None, answer: None, closing: true });
         }
     }
 }

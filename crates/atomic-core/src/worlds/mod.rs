@@ -14,6 +14,7 @@ pub mod save;
 pub mod schematic;
 pub mod vanilla;
 
+use crate::features::{Settled, terrain};
 use crate::mob::fight::Fight;
 use crate::mob::wanderers::Visits;
 use crate::tenant::TenantInner;
@@ -38,7 +39,11 @@ pub struct Realm {
     pub dims: [Option<Box<TenantWorld>>; 3],
     /// Terrain from files, by kind.
     pub maps: [Option<Arc<WorldMap>>; 3],
+    /// Its terrain is not generated any more.
+    pub(crate) settled: Option<Settled>,
     pub day_time: i64,
+    /// Somebody chose the time while the sun stands still.
+    pub time_chosen: bool,
     pub weather: Weather,
     pub raining: bool,
     pub thundering: bool,
@@ -57,7 +62,9 @@ impl Realm {
             config,
             dims: Default::default(),
             maps,
+            settled: None,
             day_time: 1000,
+            time_chosen: false,
             weather: Weather::default(),
             raining: false,
             thundering: false,
@@ -76,11 +83,9 @@ impl Realm {
 
     /// The shared terrain of a dimension.
     pub fn source(&self, kind: DimensionKind) -> Arc<WorldSource> {
-        let (seed, level) = (self.config.seed, self.config.level);
-        match (&self.dims[kind as usize], &self.maps[kind as usize]) {
-            (Some(w), _) => w.source.clone(),
-            (None, Some(map)) => WorldSource::with_map(kind, seed, level, map.clone()),
-            (None, None) => WorldSource::get(kind, seed, level),
+        match &self.dims[kind as usize] {
+            Some(w) => w.source.clone(),
+            None => terrain(kind, self.config.seed, self.config.level, self.maps[kind as usize].as_ref(), self.settled.as_ref()),
         }
     }
 
@@ -101,6 +106,8 @@ pub struct Worlds {
     pub first: TenantWorld,
     pub nether: Option<Box<TenantWorld>>,
     pub end: Option<Box<TenantWorld>>,
+    /// The terrain of the first World is not generated any more.
+    pub(crate) settled: Option<Settled>,
     /// By name.
     pub more: Vec<Realm>,
     /// Stands in for a World that is gone, so that whoever still has one of its positions finds nothing there.
@@ -108,8 +115,8 @@ pub struct Worlds {
 }
 
 impl Worlds {
-    pub fn new(first: TenantWorld) -> Self {
-        Self { first, nether: None, end: None, more: Vec::new(), nowhere: None }
+    pub fn new(first: TenantWorld, settled: Option<Settled>) -> Self {
+        Self { first, nether: None, end: None, settled, more: Vec::new(), nowhere: None }
     }
 
     pub fn realm(&self, world: World) -> Option<&Realm> {
@@ -150,7 +157,7 @@ impl Worlds {
 
     /// A dimension, made ready if nobody was there yet.
     pub fn get_mut(&mut self, dim: Dimension) -> &mut TenantWorld {
-        let Self { first, nether, end, more, nowhere } = self;
+        let Self { first, nether, end, settled, more, nowhere } = self;
         let loot = first.loot.clone();
         if dim.world.is_first() {
             let (seed, level) = (first.seed, first.source.level);
@@ -159,7 +166,7 @@ impl Worlds {
                 DimensionKind::TheNether => nether,
                 DimensionKind::TheEnd => end,
             };
-            return other.get_or_insert_with(|| Box::new(TenantWorld::at(dim, WorldSource::get(dim.kind, seed, level)).with_loot(loot)));
+            return other.get_or_insert_with(|| Box::new(TenantWorld::at(dim, terrain(dim.kind, seed, level, None, settled.as_ref())).with_loot(loot)));
         }
         match more.iter_mut().find(|r| r.world == dim.world) {
             Some(realm) => {
@@ -182,7 +189,7 @@ impl Worlds {
         match (self.get(dim), self.realm(dim.world)) {
             (Some(w), _) => w.source.clone(),
             (None, Some(realm)) => realm.source(dim.kind),
-            (None, None) => WorldSource::get(dim.kind, self.first.seed, self.first.source.level),
+            (None, None) => terrain(dim.kind, self.first.seed, self.first.source.level, None, self.settled.as_ref()),
         }
     }
 

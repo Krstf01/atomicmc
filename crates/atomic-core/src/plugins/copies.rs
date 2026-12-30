@@ -183,6 +183,7 @@ fn describe(call: &Call) -> String {
         Call::Job { name, .. } => format!("job {name}"),
         Call::Export { name, .. } => format!("export {name}"),
         Call::Message { topic, .. } => format!("message {topic}"),
+        Call::Route { name, .. } => format!("router {name}"),
         Call::MenuClick { .. } => "menu click".into(),
         Call::MenuClosed { .. } => "menu closed".into(),
         Call::FigureClick { .. } => "figure click".into(),

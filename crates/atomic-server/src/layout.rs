@@ -1,5 +1,7 @@
 use crate::migrate::{self, Operators};
 use atomic_core::disk::Disk;
+use atomic_core::features::Features;
+use atomic_core::instances::{self, Made, TEMPLATES};
 use atomic_core::layout::{self, Commanded, CommandSettings, Configured, Edited, Instance, Layout, Routing, Service, Structure};
 use atomic_core::looks::{DEFAULT_CHAT, Format};
 use atomic_core::panel::TenantSettings;
@@ -97,6 +99,12 @@ struct Gameplay {
     /// What players run and say goes into the log.
     log_commands: bool,
     log_chat: bool,
+    /// Parts of the game that do not run at all when they are off.
+    feature_world_generation: bool,
+    feature_combat: bool,
+    feature_weather: bool,
+    feature_time_cycle: bool,
+    feature_mob_ai: bool,
     /// Where new players come in. `/setspawn` writes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     spawn: Option<SpawnTable>,
@@ -128,6 +136,11 @@ impl Default for Gameplay {
             always_spawn_on_join: false,
             log_commands: true,
             log_chat: true,
+            feature_world_generation: true,
+            feature_combat: true,
+            feature_weather: true,
+            feature_time_cycle: true,
+            feature_mob_ai: true,
             spawn: None,
             operators: None,
         }
@@ -177,6 +190,13 @@ impl Gameplay {
                 spawn_animals: self.spawn_animals,
                 allow_nether: self.allow_nether,
                 spawn_protection: self.spawn_protection,
+                features: Features {
+                    world_generation: self.feature_world_generation,
+                    combat: self.feature_combat,
+                    weather: self.feature_weather,
+                    time_cycle: self.feature_time_cycle,
+                    mob_ai: self.feature_mob_ai,
+                },
                 ..TenantSettings::default()
             },
             commanded: Commanded::new(CommandSettings {
@@ -185,6 +205,7 @@ impl Gameplay {
                 gamemode,
                 spawn: self.spawn.as_ref().map(SpawnTable::place).transpose()?,
             }),
+            made: None,
         })
     }
 }
@@ -265,7 +286,11 @@ struct Network {
 #[serde(deny_unknown_fields)]
 struct ServiceFile {
     routing: Route,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     instance: Option<String>,
+    /// `plugin/router`, for the plugin that chooses the Instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    handler: Option<String>,
     /// Only for those with the permission to join one of its Instances.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     private: bool,
@@ -283,12 +308,16 @@ enum Route {
     Fixed,
     FewestPlayers,
     Random,
+    Plugin,
 }
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 struct InstanceFile {
     storage_id: Option<String>,
+    /// The server made it from this one for a plugin. Nobody writes this by hand.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    template: Option<String>,
     /// Only for those with the permission to join it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     private: bool,
@@ -316,6 +345,10 @@ pub struct Loaded {
     pub online_mode: bool,
     pub logs: crate::log::Settings,
     missing: Missing,
+    /// Ids of Instances that ended with the last run of the server.
+    ended: Vec<String>,
+    /// What is wrong with Instances that plugins made. The server starts without them.
+    notes: Vec<String>,
 }
 
 /// What the files do not have yet, although the server needs it.
@@ -343,7 +376,24 @@ impl Missing {
 }
 
 /// Options of the command line, which count more than the files.
-pub type Adjust = Box<dyn Fn(&mut Loaded) + Send + Sync>;
+pub struct Adjust {
+    /// Those about each Instance, also of Instances that are made later.
+    pub instance: Box<dyn Fn(&mut Instance) + Send + Sync>,
+    pub server: Box<dyn Fn(&mut Loaded) + Send + Sync>,
+}
+
+impl Adjust {
+    pub fn nothing() -> Self {
+        Self { instance: Box::new(|_| {}), server: Box::new(|_| {}) }
+    }
+
+    pub fn apply(&self, loaded: &mut Loaded) {
+        for instance in loaded.services.values_mut().flat_map(|service| service.instances.values_mut()) {
+            (self.instance)(Arc::get_mut(instance).expect("nobody else has it yet"));
+        }
+        (self.server)(loaded);
+    }
+}
 
 impl Loaded {
     /// The settings that only count when the server starts.
@@ -390,14 +440,24 @@ impl Loaded {
             tracing::info!("{line}");
         }
         let (again, started) = (root.to_owned(), self.at_start());
+        let adjust = Arc::new(adjust);
+        let (own, templates) = (adjust.clone(), root.join(TEMPLATES));
+        let open: instances::OpenInstance = Box::new(move |folder: &Path, new: Option<(&str, &str)>, private: bool| {
+            let (mut instance, ..) = open_made(&templates, folder, new, private, &Edited::new()).map_err(|e| e.to_string())?;
+            (own.instance)(&mut instance);
+            Ok(instance)
+        });
         let source = Box::new(move |files: &Edited| {
             let mut loaded = read_all(&again, files).map_err(|e| e.to_string())?;
-            adjust(&mut loaded);
+            adjust.apply(&mut loaded);
             Ok(loaded.configured(again.clone(), &started))
         });
         let structure = Structure { entry_service: self.entry_service, motd: self.motd, services: self.services };
         let plugins = PluginHost::new(&root.join("state"), disk);
-        let layout = Arc::new(Layout::new(self.network, root.to_owned(), structure, store_settings, permissions, plugins, Some(source)));
+        let mut layout = Layout::new(self.network, root.to_owned(), structure, store_settings, permissions, plugins, Some(source));
+        (layout.open_instance, layout.ended) = (Some(open), self.ended);
+        self.notes.iter().for_each(|note| tracing::warn!("{note}"));
+        let layout = Arc::new(layout);
         layout.start_plugins(self.plugins, self.lists)?;
         Ok(layout)
     }
@@ -599,7 +659,9 @@ pub fn load(root: &Path) -> Result<Loaded> {
     if !any {
         begin(root)?;
     }
+    let ended = instances::tidy(root);
     let mut loaded = read_all(root, &Edited::new())?;
+    loaded.ended = ended;
     std::mem::take(&mut loaded.missing).add()?;
     Ok(loaded)
 }
@@ -665,7 +727,7 @@ fn load_standalone(root: &Path, server: &Path, files: &Edited) -> Result<Loaded>
         .map_err(|error| format!("{}: {error}", server.display()))?;
     let folders = ["plugins", "scripts", "worlds/survival", "schematics", "imports", "holograms", "state", "logs"].map(|f| root.join(f)).to_vec();
     let instances = BTreeMap::from([("main".into(), Arc::new(instance))]);
-    let service = Service { routing: Routing::Fixed("main".into()), instances };
+    let service = Service { routing: Routing::Fixed("main".into()), private: false, instances };
     Ok(Loaded {
         network: false,
         entry_service: "survival".into(),
@@ -679,12 +741,19 @@ fn load_standalone(root: &Path, server: &Path, files: &Edited) -> Result<Loaded>
         online_mode: config.online_mode,
         logs: config.logs,
         missing: Missing { folders, ..Missing::default() },
+        ended: Vec::new(),
+        notes: Vec::new(),
     })
 }
 
 fn configured_directories(root: &Path, config_file: &str) -> Result<BTreeMap<String, PathBuf>> {
     let mut paths = BTreeMap::new();
-    for entry in fs::read_dir(root)? {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(paths),
+        Err(e) => return Err(format!("{}: {e}", root.display()).into()),
+    };
+    for entry in entries {
         let entry = entry?;
         let path = entry.path();
         if !path.is_dir() || !path.join(config_file).try_exists()? {
@@ -795,20 +864,49 @@ fn load_network(root: &Path, config: Network, files: &Edited) -> Result<Loaded> 
             missing.folders.extend(["plugins", "scripts", "worlds/survival"].map(|f| instance_path.join(f)));
             instances.insert(instance_name, Arc::new(instance));
         }
-        if instances.is_empty() {
-            return Err(format!("Service {name:?} has no configured Instances").into());
+        // Plugins fill one that has none.
+        if instances.is_empty() && !matches!(file.routing, Route::Plugin) {
+            return Err(format!("Service {name:?} has no configured Instances. Only a Service with routing = \"plugin\" can do without").into());
         }
-        let routing = match (file.routing, file.instance) {
-            (Route::Fixed, Some(target)) if instances.contains_key(&target) => Routing::Fixed(target),
-            (Route::Fixed, _) => {
+        let routing = match (file.routing, file.instance, file.handler) {
+            (Route::Fixed, Some(target), None) if instances.contains_key(&target) => Routing::Fixed(target),
+            (Route::Fixed, _, None) => {
                 return Err(format!("Service {name:?} needs an existing Instance in the instance setting").into());
             }
-            (Route::FewestPlayers, None) => Routing::FewestPlayers,
-            (Route::Random, None) => Routing::Random,
-            _ => return Err(format!("Service {name:?} can only set instance with fixed routing").into()),
+            (Route::FewestPlayers, None, None) => Routing::FewestPlayers,
+            (Route::Random, None, None) => Routing::Random,
+            (Route::Plugin, None, Some(both)) => match both.split_once('/') {
+                Some((plugin, handler)) if !plugin.is_empty() && !handler.is_empty() => Routing::Plugin { plugin: plugin.into(), handler: handler.into() },
+                _ => return Err(format!("Service {name:?}: handler is the name of a plugin and that of its router, such as \"bedwars/arena\"").into()),
+            },
+            (Route::Plugin, None, None) => return Err(format!("Service {name:?} needs a handler for plugin routing, such as \"bedwars/arena\"").into()),
+            (_, Some(_), _) => return Err(format!("Service {name:?} can only set instance with fixed routing").into()),
+            (_, _, Some(_)) => return Err(format!("Service {name:?} can only set handler with plugin routing").into()),
         };
-        missing.folders.push(service_path.join("plugins"));
-        services.insert(name, Service { routing, instances });
+        missing.folders.extend(["plugins", "instances"].map(|f| service_path.join(f)));
+        services.insert(name, Service { routing, private, instances });
+    }
+    // Ids of those that plugins make are never used twice, so nobody has to remember them.
+    let (configured, mut notes) = (ids.clone(), Vec::new());
+    for persistent in [false, true] {
+        for (service, name, folder) in instances::folders(root, persistent).into_iter().filter(|f| f.2.join(instances::CONFIG).is_file()) {
+            let mut add = || -> Result<()> {
+                let Some(to) = services.get_mut(&service) else { return Err(format!("there is no Service {service}").into()) };
+                let (mut instance, template, off) = open_made(&root.join(TEMPLATES), &folder, None, to.private, files)?;
+                instance.made = Some(Made { template: template.ok_or("it was not made from a Template")?, persistent });
+                if to.instances.contains_key(&name) || !ids.insert(instance.storage_id.clone()) {
+                    return Err("there is another Instance with its name or storage_id".into());
+                }
+                let at = At::Instance(instance.storage_id.clone());
+                lists.insert(at.clone(), Lists { on: Vec::new(), off: off.clone() });
+                switched.push((at, service.clone(), off));
+                to.instances.insert(name.clone(), Arc::new(instance));
+                Ok(())
+            };
+            if let Err(why) = add() {
+                notes.push(format!("{service}/{name} in {} stays closed: {why}", folder.display()));
+            }
+        }
     }
     lists.insert(At::Network, Lists { on: config.plugins, off: config.plugins_off });
     for plugin in &mut plugins {
@@ -824,8 +922,8 @@ fn load_network(root: &Path, config: Network, files: &Edited) -> Result<Loaded> 
     if !services.contains_key(&config.entry_service) {
         return Err(format!("entry_service {:?} does not name a configured Service", config.entry_service).into());
     }
-    if !ids.is_subset(&known) {
-        let all: String = ids.union(&known).map(|id| format!("{id}\n")).collect();
+    if !configured.is_subset(&known) {
+        let all: String = configured.union(&known).map(|id| format!("{id}\n")).collect();
         missing.known_ids = Some((known_file, all));
     }
     missing.folders.extend(["plugins", "scripts", "schematics", "imports", "holograms", "templates", "state", "runtime", "logs"].map(|f| root.join(f)));
@@ -842,7 +940,46 @@ fn load_network(root: &Path, config: Network, files: &Edited) -> Result<Loaded> 
         online_mode: config.online_mode,
         logs: config.logs,
         missing,
+        ended: Vec::new(),
+        notes,
     })
+}
+
+/// An Instance that is not from the configuration, its Template and its `plugins_off`. With an id and the name of a
+/// Template, its file is written first.
+fn open_made(
+    templates: &Path,
+    folder: &Path,
+    new: Option<(&str, &str)>,
+    private: bool,
+    files: &Edited,
+) -> Result<(Instance, Option<String>, Vec<String>)> {
+    let path = folder.join(instances::CONFIG);
+    if let Some((id, template)) = new {
+        let from = templates.join(template).join(instances::CONFIG);
+        let source = match fs::read_to_string(&from) {
+            Ok(source) => source,
+            // The settings are those of any new Instance then.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => return Err(format!("{}: {e}", from.display()).into()),
+        };
+        let source = source.strip_prefix('\u{feff}').unwrap_or(&source);
+        let file: InstanceFile = toml::from_str(source).map_err(|e| format!("{}: {e}", from.display()))?;
+        if !file.plugins.is_empty() || !file.plugins_off.is_empty() || !file.plugin.is_empty() {
+            let why = "a Template cannot have plugins of its own. Enable them for the Service, and all of its Instances have them";
+            return Err(format!("{}: {why}", from.display()).into());
+        }
+        let mut document: toml_edit::DocumentMut = source.parse()?;
+        document.remove("storage_id");
+        document.remove("template");
+        let header = "# The server made this from a Template, for a plugin.";
+        fs::write(&path, format!("{header}\nstorage_id = \"{id}\"\ntemplate = \"{template}\"\n\n{document}"))?;
+    }
+    let file: InstanceFile = read_edited(&path, files)?;
+    let id = file.storage_id.ok_or_else(|| format!("{} has no storage_id", path.display()))?;
+    validate_storage_id(&id)?;
+    let instance = file.gameplay.instance(id, folder.join("worlds/survival"), path.clone(), private || file.private);
+    Ok((instance.map_err(|e| format!("{}: {e}", path.display()))?, file.template, file.plugins_off))
 }
 
 pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
@@ -892,6 +1029,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
             &ServiceFile {
                 routing: Route::Fixed,
                 instance: Some("main".into()),
+                handler: None,
                 private: false,
                 plugins: Vec::new(),
                 plugins_off: Vec::new(),
@@ -918,6 +1056,7 @@ pub fn upgrade(root: &Path, preview: bool) -> Result<()> {
             &instance_config,
             &InstanceFile {
                 storage_id: Some(STANDALONE_ID.into()),
+                template: None,
                 private: false,
                 plugins: config.plugins,
                 plugins_off: config.plugins_off,

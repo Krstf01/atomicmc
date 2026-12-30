@@ -229,7 +229,7 @@ impl TenantRuntime {
         }
         let effective = effective_difficulty(g, dim);
         let rod = name(g.world_for_mut(dim).get_block(BlockPos::new(at.x, at.y - 1, at.z))) == "lightning_rod";
-        let trap = g.rules(dim).get_bool(rule::DO_MOB_SPAWNING) && g.world_for_mut(dim).rand_f64() < effective as f64 * 0.01 && !rod;
+        let trap = g.mobs_come(dim) && g.world_for_mut(dim).rand_f64() < effective as f64 * 0.01 && !rod;
         if trap {
             if let Ok(n) = super::nbt::parse_snbt_compound("{SkeletonTrap:1b}") {
                 self.summon_entity(g, dim, "skeleton_horse", (at.x as f64, at.y as f64, at.z as f64), &n);

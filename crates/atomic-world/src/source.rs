@@ -142,6 +142,53 @@ impl Heightmaps {
     }
 }
 
+/// Chunks of a dimension, as bit maps of 32x32 each.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Land(FxHashMap<(i32, i32), Box<[u32; 32]>>);
+
+impl Land {
+    #[inline]
+    pub fn has(&self, c: ChunkPos) -> bool {
+        self.0.get(&(c.x >> 5, c.z >> 5)).is_some_and(|b| b[(c.z & 31) as usize] >> (c.x & 31) & 1 != 0)
+    }
+
+    pub fn insert(&mut self, c: ChunkPos) {
+        self.0.entry((c.x >> 5, c.z >> 5)).or_default()[(c.z & 31) as usize] |= 1 << (c.x & 31);
+    }
+
+    /// Everything of a map that has these numbers.
+    pub fn insert_map(&mut self, x: i32, z: i32, bits: &[u32]) {
+        let all = self.0.entry((x, z)).or_default();
+        all.iter_mut().zip(bits).for_each(|(a, b)| *a |= b);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.values().all(|b| b.iter().all(|v| *v == 0))
+    }
+
+    fn chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
+        let all = self.0.iter().flat_map(|((x, z), b)| (0..1024).filter(|i| b[i >> 5] >> (i & 31) & 1 != 0).map(move |i| (x * 32 + (i & 31) as i32, z * 32 + (i >> 5) as i32)));
+        all.map(|(x, z)| ChunkPos::new(x, z))
+    }
+
+    /// With the holes filled that are up to four chunks wide. Its edge stays where it is.
+    pub fn without_holes(&self) -> Self {
+        let around = |c: ChunkPos| (-2..=2).flat_map(move |x| (-2..=2).map(move |z| ChunkPos::new(c.x + x, c.z + z)));
+        let mut wide = Self::default();
+        self.chunks().flat_map(around).for_each(|c| wide.insert(c));
+        let mut out = self.clone();
+        wide.chunks().filter(|c| around(*c).all(|n| wide.has(n))).for_each(|c| out.insert(c));
+        out
+    }
+
+    /// The maps with their numbers, always in the same order.
+    pub fn maps(&self) -> Vec<(i32, i32, Vec<u32>)> {
+        let mut all: Vec<_> = self.0.iter().map(|((x, z), b)| (*x, *z, b.to_vec())).collect();
+        all.sort_unstable();
+        all
+    }
+}
+
 /// A finished chunk as generated: never changes, shared by all tenants.
 #[derive(Clone)]
 pub struct BaseChunk {
@@ -310,11 +357,17 @@ impl BaseChunk {
         })
     }
 
-    /// `FlatLevelGeneratorSettings` default: bedrock, two dirt, grass block in plains.
+    /// `FlatLevelGeneratorSettings` default: bedrock, two dirt, grass block in plains. The other dimensions have what
+    /// they are made of instead.
     fn flat(dim: DimensionKind, interner: &SectionInterner) -> Self {
         let st = |n: &str| atomic_data::default_state_by_name(n).unwrap();
-        let layers = [st("bedrock"), st("dirt"), st("dirt"), st("grass_block")];
-        let plains = crate::worldgen::biome::biome_id("plains");
+        let (below, top, biome) = match dim {
+            DimensionKind::Overworld => ("dirt", "grass_block", "plains"),
+            DimensionKind::TheNether => ("netherrack", "netherrack", "nether_wastes"),
+            DimensionKind::TheEnd => ("end_stone", "end_stone", "the_end"),
+        };
+        let layers = [st("bedrock"), st(below), st(below), st(top)];
+        let plains = crate::worldgen::biome::biome_id(biome);
         let mut dense = [blocks::AIR; SECTION_VOLUME];
         for (y, s) in layers.iter().enumerate() {
             dense[y << 8..(y + 1) << 8].fill(*s);
@@ -338,6 +391,21 @@ impl BaseChunk {
             block_entities: Box::default(),
             entities: Box::default(),
             light,
+        }
+    }
+
+    /// Bedrock everywhere.
+    fn solid(dim: DimensionKind, interner: &SectionInterner) -> Self {
+        let section = interner.intern(ChunkSection::new_uniform(atomic_data::default_state_by_name("bedrock").unwrap(), 0));
+        let top = [dim.max_y() as i16 + 1; 256];
+        BaseChunk {
+            spawning: Arc::default(),
+            sections: vec![section; dim.num_sections()].into_boxed_slice(),
+            heights: Box::new(Heightmaps { world_surface: top, ocean_floor: top, motion_blocking: top, motion_blocking_no_leaves: top }),
+            block_entities: Box::default(),
+            entities: Box::default(),
+            light: no_light(),
+            ticking: Box::default(),
         }
     }
 
@@ -385,8 +453,8 @@ impl Drop for WorldSource {
     }
 }
 
-/// The last one is the map, 0 without.
-type Key = (DimensionKind, u64, LevelType, u64);
+/// The last ones are the map, 0 without, and whether it is settled.
+type Key = (DimensionKind, u64, LevelType, u64, bool);
 type ChunkKey = (u64, i32, i32);
 
 struct Cached {
@@ -697,11 +765,12 @@ pub struct WorldSource {
     pub seed: u64,
     pub level: LevelType,
     solid: bool,
+    /// No terrain is generated any more, see [`Self::settled`].
+    settled: bool,
+    /// The chunks that were there before, and where they come from.
+    old: Option<(Land, Arc<WorldSource>)>,
     id: u64,
     generator: OnceLock<Generator>,
-    /// Every chunk that is alike, and those with the platform of an empty World.
-    flat: OnceLock<Arc<BaseChunk>>,
-    platform: OnceLock<[Arc<BaseChunk>; 4]>,
     /// Chunks that come from a file. The rest is around them.
     map: Option<Arc<WorldMap>>,
     spawn: OnceLock<BlockPos>,
@@ -719,101 +788,151 @@ fn now_ms() -> u64 {
 impl WorldSource {
     /// The shared source of a dimension. Cheap: the generator is built on first use.
     pub fn get(dim: DimensionKind, seed: u64, level: LevelType) -> Arc<Self> {
-        Self::shared(dim, seed, level, None)
+        Self::shared(dim, seed, level, None, false)
     }
 
     /// Like [`Self::get`] around the chunks of a map.
     pub fn with_map(dim: DimensionKind, seed: u64, level: LevelType, map: Arc<WorldMap>) -> Arc<Self> {
-        Self::shared(dim, seed, level, Some(map))
+        Self::shared(dim, seed, level, Some(map), false)
     }
 
-    fn shared(dim: DimensionKind, seed: u64, level: LevelType, map: Option<Arc<WorldMap>>) -> Arc<Self> {
-        static IDS: AtomicU64 = AtomicU64::new(1);
-        let key = (dim, seed, level, map.as_ref().map_or(0, |m| m.id));
-        let mut e = registry().entry(key).or_default();
-        if let Some(s) = e.value().upgrade() {
-            return s;
+    /// A dimension without a generator. What was there before, `land`, stays as it is, also if the server has to make
+    /// it again. Everything else is empty in an empty World and flat in all others, whatever the dimension.
+    pub fn settled(dim: DimensionKind, seed: u64, level: LevelType, map: Option<Arc<WorldMap>>, land: Land) -> Arc<Self> {
+        let generated = level == LevelType::Normal || dim != DimensionKind::Overworld;
+        if !generated || land.is_empty() {
+            return Self::shared(dim, seed, level, map, true);
         }
-        let s = Arc::new_cyclic(|me| WorldSource {
+        let before = Self::shared(dim, seed, level, map.clone(), false);
+        Arc::new_cyclic(|me| {
+            let mut s = Self::new(me, dim, seed, level, map, true);
+            s.old = Some((land, before));
+            s
+        })
+    }
+
+    fn new(me: &Weak<Self>, dim: DimensionKind, seed: u64, level: LevelType, map: Option<Arc<WorldMap>>, settled: bool) -> Self {
+        static IDS: AtomicU64 = AtomicU64::new(1);
+        WorldSource {
             me: me.clone(),
             dim,
             seed,
             level,
             solid: false,
+            settled,
+            old: None,
             id: IDS.fetch_add(1, Ordering::Relaxed),
             generator: OnceLock::new(),
-            flat: OnceLock::new(),
-            platform: OnceLock::new(),
             map,
             spawn: OnceLock::new(),
             in_flight: Mutex::default(),
             last_used_ms: AtomicU64::new(0),
-        });
+        }
+    }
+
+    fn shared(dim: DimensionKind, seed: u64, level: LevelType, map: Option<Arc<WorldMap>>, settled: bool) -> Arc<Self> {
+        let key = (dim, seed, level, map.as_ref().map_or(0, |m| m.id), settled);
+        let mut e = registry().entry(key).or_default();
+        if let Some(s) = e.value().upgrade() {
+            return s;
+        }
+        let s = Arc::new_cyclic(|me| Self::new(me, dim, seed, level, map, settled));
         *e.value_mut() = Arc::downgrade(&s);
         s
     }
 
     /// Bedrock everywhere: what lies around the few chunks of a scratch world.
     pub fn solid(dim: DimensionKind) -> Arc<Self> {
-        static S: OnceLock<Vec<Arc<WorldSource>>> = OnceLock::new();
-        let make = |dim: DimensionKind| {
-            let st = atomic_data::default_state_by_name("bedrock").unwrap();
-            let section = SectionInterner::global().intern(ChunkSection::new_uniform(st, 0));
-            let top = [dim.max_y() as i16 + 1; 256];
-            let base = BaseChunk {
-                spawning: Arc::default(),
-                sections: vec![section; dim.num_sections()].into_boxed_slice(),
-                heights: Box::new(Heightmaps {
-                    world_surface: top,
-                    ocean_floor: top,
-                    motion_blocking: top,
-                    motion_blocking_no_leaves: top,
-                }),
-                block_entities: Box::default(),
-                entities: Box::default(),
-                light: no_light(),
-                ticking: Box::default(),
-            };
-            Arc::new(WorldSource {
-                me: Weak::new(),
-                dim,
-                seed: 0,
-                level: LevelType::Flat,
-                solid: true,
-                id: 0,
-                generator: OnceLock::new(),
-                flat: OnceLock::from(Arc::new(base)),
-                platform: OnceLock::new(),
-                map: None,
-                spawn: OnceLock::new(),
-                in_flight: Mutex::default(),
-                last_used_ms: AtomicU64::new(0),
-            })
+        static S: OnceLock<[Arc<WorldSource>; 3]> = OnceLock::new();
+        let make = |dim| {
+            let mut s = Self::new(&Weak::new(), dim, 0, LevelType::Flat, None, false);
+            (s.solid, s.id) = (true, 0);
+            Arc::new(s)
         };
-        let all = S.get_or_init(|| vec![make(DimensionKind::Overworld), make(DimensionKind::TheNether), make(DimensionKind::TheEnd)]);
-        all.iter().find(|s| s.dim == dim).unwrap().clone()
+        let all = S.get_or_init(|| [DimensionKind::Overworld, DimensionKind::TheNether, DimensionKind::TheEnd].map(make));
+        all[dim as usize].clone()
     }
 
     fn is_flat(&self) -> bool {
         // Only the overworld is flat or empty; the other dimensions of such a world generate normally.
-        self.solid || self.level != LevelType::Normal && self.dim == DimensionKind::Overworld
+        self.solid || self.settled || self.level != LevelType::Normal && self.dim == DimensionKind::Overworld
     }
 
-    /// A chunk of a flat or empty dimension, unless it is from the map.
+    /// Where a chunk comes from that was there before no more were generated.
+    #[inline]
+    fn before(&self, p: ChunkPos) -> Option<&Arc<WorldSource>> {
+        self.old.as_ref().filter(|(land, _)| land.has(p)).map(|(_, source)| source)
+    }
+
+    /// Whether no terrain is generated here, see [`Self::settled`].
+    pub fn is_settled(&self) -> bool {
+        self.settled
+    }
+
+    /// Whether some of its terrain was generated, although no more is.
+    pub fn has_land(&self) -> bool {
+        self.old.is_some()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.level == LevelType::Empty && !self.solid
+    }
+
+    fn has_platform(&self) -> bool {
+        self.is_empty() && self.map.is_none() && self.dim == DimensionKind::Overworld
+    }
+
+    /// A chunk of a flat or empty dimension, unless it is from the map. They are the same in all Worlds.
     fn plain(&self, p: ChunkPos) -> Option<Arc<BaseChunk>> {
+        type Same = [OnceLock<Arc<BaseChunk>>; 3];
+        static FLAT: Same = [const { OnceLock::new() }; 3];
+        static EMPTY: Same = [const { OnceLock::new() }; 3];
+        static SOLID: Same = [const { OnceLock::new() }; 3];
+        static PLATFORM: OnceLock<[Arc<BaseChunk>; 4]> = OnceLock::new();
         if !self.is_flat() || self.in_map(p) {
             return None;
         }
-        let interner = SectionInterner::global();
-        let empty = self.level == LevelType::Empty && !self.solid;
-        if empty && self.map.is_none() && (-1..=0).contains(&p.x) && (-1..=0).contains(&p.z) {
-            let corner = |i: usize| Arc::new(BaseChunk::empty(self.dim, ChunkPos::new((i >> 1) as i32 - 1, (i & 1) as i32 - 1), interner));
-            let all = self.platform.get_or_init(|| std::array::from_fn(corner));
+        let (interner, dim) = (SectionInterner::global(), self.dim);
+        if self.has_platform() && (-1..=0).contains(&p.x) && (-1..=0).contains(&p.z) {
+            let corner = |i: usize| Arc::new(BaseChunk::empty(dim, ChunkPos::new((i >> 1) as i32 - 1, (i & 1) as i32 - 1), interner));
+            let all = PLATFORM.get_or_init(|| std::array::from_fn(corner));
             return Some(all[((p.x + 1) << 1 | (p.z + 1)) as usize].clone());
         }
-        // Far from the platform.
-        let make = || if empty { BaseChunk::empty(self.dim, ChunkPos::new(9, 9), interner) } else { BaseChunk::flat(self.dim, interner) };
-        Some(self.flat.get_or_init(|| Arc::new(make())).clone())
+        let i = dim as usize;
+        let same = match (self.solid, self.is_empty()) {
+            (true, _) => SOLID[i].get_or_init(|| Arc::new(BaseChunk::solid(dim, interner))),
+            // Far from the platform.
+            (_, true) => EMPTY[i].get_or_init(|| Arc::new(BaseChunk::empty(dim, ChunkPos::new(9, 9), interner))),
+            _ => FLAT[i].get_or_init(|| Arc::new(BaseChunk::flat(dim, interner))),
+        };
+        Some(same.clone())
+    }
+
+    /// Two chunks with the same one look the same, whichever World they are from.
+    pub(crate) fn look(&self, p: ChunkPos) -> (DimensionKind, u64, LevelType, u64, i32, i32) {
+        if let Some(before) = self.before(p) {
+            return before.look(p);
+        }
+        if !self.is_flat() || self.in_map(p) {
+            return (self.dim, self.seed, self.level, self.map.as_ref().map_or(0, |m| m.id), p.x, p.z);
+        }
+        // The numbers of maps are small.
+        let (level, map) = match (self.solid, self.is_empty()) {
+            (true, _) => (LevelType::Flat, u64::MAX),
+            (_, true) => (LevelType::Empty, if self.has_platform() { 0 } else { u64::MAX }),
+            _ => (LevelType::Flat, 0),
+        };
+        (self.dim, 0, level, map, p.x, p.z)
+    }
+
+    /// Whether nothing of it was ever generated.
+    pub fn is_flat_all_over(&self) -> bool {
+        self.is_flat() && !self.has_land()
+    }
+
+    /// Whether any chunks come from a file.
+    pub fn has_map(&self) -> bool {
+        self.map.is_some()
     }
 
     /// Whether a chunk comes from a file.
@@ -821,19 +940,31 @@ impl WorldSource {
         self.map.as_ref().is_some_and(|m| m.has(p))
     }
 
-    /// Number of the map in the caches, 0 without.
-    pub(crate) fn map_id(&self) -> u64 {
-        self.map.as_ref().map_or(0, |m| m.id)
-    }
-
-    /// The vanilla generator; `None` for superflat and empty dimensions.
+    /// The vanilla generator; `None` for superflat and empty dimensions, and where no terrain is generated any more.
     pub fn generator(&self) -> Option<&Generator> {
         (!self.is_flat()).then(|| self.generator.get_or_init(|| Generator::new(self.dim, self.seed as i64)))
+    }
+
+    /// The generator a chunk was made by, which knows the structures there.
+    pub fn generator_at(&self, p: ChunkPos) -> Option<&Generator> {
+        self.before(p).map_or_else(|| self.generator(), |before| before.generator())
+    }
+
+    /// `ChunkGenerator.getSeaLevel`
+    pub fn sea_level(&self) -> i32 {
+        match self.generator() {
+            Some(g) => g.noise.sea_level,
+            None if self.has_land() => self.dim.sea_level(),
+            None => -63,
+        }
     }
 
     /// Mark this source as used by a ticking tenant, so idle trimming keeps its caches warm.
     #[inline]
     pub fn touch(&self) {
+        if let Some((_, before)) = &self.old {
+            before.touch();
+        }
         self.last_used_ms.store(now_ms(), Ordering::Relaxed);
     }
 
@@ -848,11 +979,17 @@ impl WorldSource {
 
     /// The chunk if it is ready.
     pub fn cached(&self, p: ChunkPos) -> Option<Arc<BaseChunk>> {
+        if let Some(before) = self.before(p) {
+            return before.cached(p);
+        }
         self.plain(p).or_else(|| cache().get(&self.key(p)))
     }
 
     /// A finished chunk from memory or disk.
     fn known(&self, p: ChunkPos) -> Option<Arc<BaseChunk>> {
+        if let Some(before) = self.before(p) {
+            return before.known(p);
+        }
         if let Some(c) = self.cached(p) {
             return Some(c);
         }
@@ -869,6 +1006,9 @@ impl WorldSource {
 
     /// The chunk, generated on the calling thread if needed.
     pub fn chunk(&self, p: ChunkPos) -> Arc<BaseChunk> {
+        if let Some(before) = self.before(p) {
+            return before.chunk(p);
+        }
         if let Some(c) = self.known(p) {
             return c;
         }
@@ -893,6 +1033,9 @@ impl WorldSource {
 
     /// Start generating a chunk in the background; the chunk itself if it is already there.
     pub fn request(&self, p: ChunkPos) -> Option<Arc<BaseChunk>> {
+        if let Some(before) = self.before(p) {
+            return before.request(p);
+        }
         if let Some(c) = self.cached(p) {
             return Some(c);
         }
@@ -912,12 +1055,18 @@ impl WorldSource {
 
     /// Structures with mobs of their own that touch a chunk. Waits for them, unlike [`Self::spawn_structures_now`].
     fn spawn_structures(&self, p: ChunkPos, c: &BaseChunk) -> Option<Arc<References>> {
+        if let Some(before) = self.before(p) {
+            return before.spawn_structures(p, c);
+        }
         let g = self.generator()?;
         Some(c.spawning.structures.get_or_init(|| g.spawn_references(p.x, p.z)).clone())
     }
 
     /// The same for the simulation: `None` until they are known, see [`Live`].
     pub(crate) fn spawn_structures_now(&self, p: ChunkPos, c: &Arc<BaseChunk>) -> Option<Arc<References>> {
+        if let Some(before) = self.before(p) {
+            return before.spawn_structures_now(p, c);
+        }
         static NONE: OnceLock<Arc<References>> = OnceLock::new();
         if let Some(s) = c.spawning.structures.get() {
             return Some(s.clone());
@@ -946,6 +1095,11 @@ impl WorldSource {
     /// Generate several chunks in parallel and wait for them.
     pub fn chunks(&self, list: &[ChunkPos]) -> Vec<Arc<BaseChunk>> {
         use rayon::prelude::*;
+        if let Some((land, before)) = &self.old {
+            let there: Vec<ChunkPos> = list.iter().copied().filter(|p| land.has(*p)).collect();
+            let mut there = before.chunks(&there).into_iter();
+            return list.iter().map(|p| land.has(*p).then(|| there.next()).flatten().unwrap_or_else(|| self.chunk(*p))).collect();
+        }
         let known: Vec<Option<Arc<BaseChunk>>> = list.iter().map(|p| self.known(*p)).collect();
         let missing: Vec<ChunkPos> = list.iter().zip(&known).filter(|c| c.1.is_none()).map(|c| *c.0).collect();
         if missing.is_empty() {
@@ -1012,6 +1166,9 @@ impl WorldSource {
 
     /// Initial world spawn (`MinecraftServer.setInitialSpawn`).
     pub fn spawn(&self) -> BlockPos {
+        if let Some((_, before)) = &self.old {
+            return before.spawn();
+        }
         if let Some(p) = self.spawn.get() {
             return *p;
         }
@@ -1031,7 +1188,7 @@ impl WorldSource {
     }
 
     fn find_spawn(&self) -> BlockPos {
-            if self.level == LevelType::Empty && self.is_flat() && self.map.is_none() {
+            if self.is_empty() && self.is_flat() && self.map.is_none() {
                 return BlockPos::new(0, PLATFORM_Y + 1, 0);
             }
             let centre = match self.generator() {
@@ -1107,4 +1264,42 @@ pub fn surface_spawn(
 /// Whether a section holds nothing but air.
 pub fn is_empty_section(s: &ChunkSection) -> bool {
     s.non_air_count == 0 && matches!(s.storage, SectionStorage::Uniform(_))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_generated_stays_and_the_rest_is_flat() {
+        use DimensionKind::*;
+        let seed = 0x5E77_1ED;
+        let (here, there) = (ChunkPos::new(-3, 40), ChunkPos::new(-2, 40));
+        let mut land = Land::default();
+        land.insert(here);
+        assert!(land.has(here) && !land.has(there) && !land.is_empty());
+        let mut again = Land::default();
+        land.maps().iter().for_each(|(x, z, bits)| again.insert_map(*x, *z, bits));
+        assert_eq!(land, again);
+
+        let before = WorldSource::get(TheNether, seed, LevelType::Normal);
+        let settled = WorldSource::settled(TheNether, seed, LevelType::Normal, None, land.clone());
+        assert!(Arc::ptr_eq(&settled.chunk(here), &before.chunk(here)));
+        assert_eq!(settled.look(here), before.look(here));
+        assert_ne!(settled.look(there), before.look(there));
+        assert!(settled.generator().is_none() && settled.generator_at(there).is_none() && settled.generator_at(here).is_some());
+        assert!(settled.has_land() && settled.sea_level() == TheNether.sea_level());
+        let all = settled.chunks(&[there, here, there]);
+        assert!(Arc::ptr_eq(&all[1], &before.chunk(here)) && Arc::ptr_eq(&all[0], &all[2]));
+        assert!(all[0].heights.world_surface.iter().all(|y| *y == 4));
+
+        // Nothing of an overworld that is flat anyway has to be remembered.
+        let flat = WorldSource::settled(Overworld, seed, LevelType::Flat, None, land);
+        assert!(!flat.has_land() && Arc::ptr_eq(&flat, &WorldSource::settled(Overworld, seed, LevelType::Flat, None, Land::default())));
+        // The other dimensions of an empty World are empty as well, and no seed makes a difference.
+        let empty = |seed| WorldSource::settled(TheEnd, seed, LevelType::Empty, None, Land::default());
+        assert!(is_empty_section(&empty(1).chunk(ChunkPos::new(0, 0)).sections[0]));
+        assert!(Arc::ptr_eq(&empty(1).chunk(here), &empty(2).chunk(there)));
+        assert_eq!(empty(1).look(here), empty(2).look(here));
+    }
 }

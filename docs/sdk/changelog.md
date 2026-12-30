@@ -4,13 +4,30 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 
 | Version | ABI | Servers | Reference at that version | Schema |
 | --- | --- | --- | --- | --- |
-| 1.4 | 1 | after 1.21.8-195 | [reference](reference.md) | [1.4.json](schema/1.4.json) |
+| 1.5 | 1 | after 1.21.8-205 | [reference](reference.md) | [1.5.json](schema/1.5.json) |
+| 1.4 | 1 | after 1.21.8-195 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-205/docs/sdk/reference.md) | [1.4.json](schema/1.4.json) |
 | 1.3 | 1 | after 1.21.8-164 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-195/docs/sdk/reference.md) | [1.3.json](schema/1.3.json) |
 | 1.2 | 1 | after 1.21.8-107 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-164/docs/sdk/reference.md) | [1.2.json](schema/1.2.json) |
 | 1.1 | 1 | after 1.21.8-104 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-107/docs/sdk/reference.md) | [1.1.json](schema/1.1.json) |
 | 1.0 | 1 | since the first release with plugins | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-104/docs/sdk/reference.md) | [1.0.json](schema/1.0.json) |
 
 When a new version comes out, its row links to the reference at the tag of the last release that had it, so that the documentation of every version stays available.
+
+## 1.5
+
+Plugins can make Instances while the server runs, choose who goes where, and bring players to each other across Instances. Plugins built with an older version work as before.
+
+- **New:** the module `instances` with `create`, `reset` and `retire`, for [Instances made from a Template](reference.md#instances-made-by-plugins), and `create_now`, `reset_now` and `retire_now` for jobs.
+- **New:** `app.router(name, choose)` [chooses the Instance](reference.md#choosing-the-instance-of-a-service) for everybody who goes to a Service with `routing = "plugin"`.
+- **New:** `player.teleport_to(&other)` brings a player to another one, wherever that one is, and `player.transfer_to(destination, position)` to a certain place in another Instance.
+- **New:** `network::transfer_all(&players, destination)` keeps a group together.
+- **New:** `arg::network_player(name)` finds and completes everybody who is on the Network.
+- **New:** `TransferError::TargetLeft`. A `match` on `TransferError` without `_` needs a line for it when you build a plugin anew.
+- **New:** `InstanceInfo` has a `template` and `.address()`.
+
+The prelude has the module `instances` and the types `NewInstance` and `Route` now. If your plugin has something of its own with these names, yours is still the one that counts.
+
+Servers with 1.5 can [switch parts of the game off](../features.md). Where that is done, plugins do not hear of what does not happen: without `feature_combat` there is no `PlayerDamage`, and `EntityAttack` only when a player in creative mode takes away something like a boat or an item frame. `worlds::create` fails for the types `normal`, `nether` and `end` without `feature_world_generation`.
 
 ## 1.4
 

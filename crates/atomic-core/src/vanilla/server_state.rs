@@ -325,6 +325,9 @@ pub struct ServerState {
     pub board: super::scoreboard::Scoreboard,
     #[serde(default)]
     pub weather: super::weather::Weather,
+    /// Somebody chose the time while the sun stands still.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub time_chosen: bool,
     /// Biomes changed by commands: dimension, chunk, section, one name or 64.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub painted: Vec<(u8, i32, i32, u8, Vec<String>)>,
@@ -374,6 +377,7 @@ impl ServerState {
             && self.board.is_empty()
             && self.painted.is_empty()
             && self.weather == Default::default()
+            && !self.time_chosen
             && self.storage.is_empty()
             && self.raids.is_empty()
             && self.fight.is_none()

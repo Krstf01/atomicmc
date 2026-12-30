@@ -170,6 +170,9 @@ pub struct TenantSurvivalSave {
     /// Chunks that got their first mobs: 32x32 bit maps.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub populated: Vec<(u8, i32, i32, Vec<u32>)>,
+    /// The terrain of the first World is not generated any more; this is what there was when that ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub land: Option<Vec<crate::features::Row>>,
     /// Random sequences of loot tables: name and state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sequences: Vec<(String, u64, u64)>,
@@ -267,6 +270,7 @@ pub fn save_survival_state(
         && save.nether_deltas.is_empty()
         && save.end_deltas.is_empty()
         && save.sections.is_empty()
+        && save.land.is_none()
     {
         return Ok(());
     }

@@ -503,7 +503,7 @@ fn middle(p: BlockPos) -> [f64; 3] {
 }
 
 fn sea_level(c: &Cx) -> i32 {
-    c.w().source.generator().map_or(-63, |g| g.noise.sea_level)
+    c.w().source.sea_level()
 }
 
 fn lie(c: &mut Cx, on: bool) {

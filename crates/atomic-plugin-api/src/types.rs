@@ -95,6 +95,16 @@ pub struct InstanceInfo {
     pub max_players: u32,
     /// Whether it runs. Nobody is in an Instance that sleeps.
     pub awake: bool,
+    /// The Template a plugin made it from. There is none for those of the configuration. Since 1.5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<String>,
+}
+
+impl InstanceInfo {
+    /// `survival/main`, as [`transfer`](Request::Transfer) takes it. Since 1.5.
+    pub fn address(&self) -> String {
+        format!("{}/{}", self.service, self.instance)
+    }
 }
 
 /// How an Instance is doing.

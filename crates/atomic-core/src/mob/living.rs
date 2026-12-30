@@ -106,7 +106,7 @@ pub fn tick(c: &mut Cx, no_ai: bool) {
     if !c.sync() {
         return;
     }
-    if !stand {
+    if !stand && c.g.features().combat {
         super::life::sun_burn(c);
     }
     if !no_ai && c.name() == "fox" {
@@ -199,7 +199,7 @@ fn base_tick(c: &mut Cx) -> bool {
     if c.m().sleeping().is_some_and(|p| !super::brain::is_bed(c.state(p))) {
         c.rt.mob_wakes(c.g, c.i);
     }
-    if !first && c.m().sleeping().is_none() && in_wall(c) && !c.hurt_me(1.0, "in_wall") {
+    if !first && c.g.features().combat && c.m().sleeping().is_none() && in_wall(c) && !c.hurt_me(1.0, "in_wall") {
         return false;
     }
     // Air
@@ -502,9 +502,14 @@ fn server_ai_step(c: &mut Cx) {
     if c.name() == "wandering_trader" {
         super::wanderers::step(c);
     }
-    c.tick_selector(true, full);
-    if !c.sync() {
-        return;
+    if c.g.features().combat {
+        c.tick_selector(true, full);
+        if !c.sync() {
+            return;
+        }
+    } else {
+        // Nobody to fight, so nobody to look for.
+        c.set_target(None);
     }
     c.tick_selector(false, full);
     if !c.sync() {
