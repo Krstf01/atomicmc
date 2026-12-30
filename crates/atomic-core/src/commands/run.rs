@@ -10,6 +10,7 @@ use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime};
 use crate::transfers::TransferRequest;
 use crate::vanilla::brigadier;
 use crate::vanilla::commands::syntax_error;
+use crate::vanilla::english::english;
 use atomic_plugin_api::Suggestion;
 use std::sync::Arc;
 use atomic_protocol::ids::play_cb;
@@ -123,7 +124,7 @@ pub fn console(permissions: &Permissions, line: &str) -> Option<Result<Vec<Strin
         return None;
     }
     let run = || {
-        let parsed = typed::parse(builtin::managing(), &world, line).map_err(|w| w.message.to_plain())?;
+        let parsed = typed::parse(builtin::managing(), &world, line).map_err(|w| english(&w.message))?;
         let Some(Owner::Server(what)) = parsed.spec.run else { return Err("Not here".to_string()) };
         builtin::manage(permissions, &Actor::Console, what, &parsed.values, None)
     };
@@ -147,7 +148,7 @@ fn plugin_change(what: Do, values: &[Option<Value>]) -> Option<(String, Change, 
 /// Run `plugins load`, `plugins unload` or `plugins reload` of the console.
 pub fn console_plugins(layout: &Arc<Layout>, line: &str) -> Result<String, String> {
     let line = line.trim().trim_start_matches('/');
-    let parsed = typed::parse(builtin::plugins(), &Console(&layout.permissions), line).map_err(|w| w.message.to_plain())?;
+    let parsed = typed::parse(builtin::plugins(), &Console(&layout.permissions), line).map_err(|w| english(&w.message))?;
     let Some(Owner::Server(what)) = parsed.spec.run else { return Err("Not here".into()) };
     let done = match plugin_change(what, &parsed.values) {
         None => layout.reload_plugins(),

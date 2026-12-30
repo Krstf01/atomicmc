@@ -6,6 +6,7 @@
 use super::words::{Words, hex};
 use crate::vanilla::cmd_items::parse_item_arg;
 use crate::vanilla::entity_data::VANILLA_ENTITY_TYPES;
+use crate::vanilla::english::english;
 use crate::vanilla::nbt::{Compound, parse_snbt_compound};
 use crate::vanilla::server_state::FORMATS;
 use crate::worlds::config::Spot;
@@ -753,7 +754,7 @@ impl Npc {
         let slot = one_of("The slot", slot, &SLOTS)?;
         match item.filter(|i| *i != "none") {
             Some(item) => {
-                parse_item_arg(item).map_err(|e| format!("{item}: {}", e.to_plain()))?;
+                parse_item_arg(item).map_err(|e| format!("{item}: {}", english(&e)))?;
                 self.equipment.insert(slot, item.into());
             }
             None => drop(self.equipment.remove(&slot)),
@@ -960,7 +961,7 @@ fn read_lines(v: &toml::Value) -> Result<Vec<Line>, String> {
 /// `player_head (Notch)` as well as everything `/give` understands.
 fn item(s: &str) -> Result<ItemStack, String> {
     let s = s.trim();
-    let bad = |e: atomic_protocol::text::Text| format!("{s}: {}", e.to_plain());
+    let bad = |e: atomic_protocol::text::Text| format!("{s}: {}", english(&e));
     let Some((name, who)) = s.strip_suffix(')').and_then(|s| s.split_once('(')) else {
         let (name, more) = s.split_at(s.find(['[', ' ']).unwrap_or(s.len()));
         return parse_item_arg(&format!("{}{}", name.to_ascii_lowercase(), more.trim())).map_err(bad);

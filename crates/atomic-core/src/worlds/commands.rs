@@ -8,6 +8,7 @@ use crate::commands::typed::{self, Arg, Kind, Needs, Owner, Spec, Value};
 use crate::layout::Instance;
 use crate::permissions::{Permissions, SPAWN, WORLDS, of_world};
 use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime};
+use crate::vanilla::english::english;
 use crate::vanilla::gamerules::{GameRules, RULES};
 use atomic_plugin_api::{ArgKind, ArgValue};
 use atomic_protocol::packets::{encode_default_spawn_position, encode_set_simulation_distance, encode_system_chat_text};
@@ -201,7 +202,7 @@ impl TenantRuntime {
         match parsed {
             Ok((Some(Owner::Server(Do::World(what))), values)) => self.world_command(g, Who::Console, what, &values, say).unwrap_or_else(|why| vec![why]),
             Ok(_) => Vec::new(),
-            Err(wrong) => vec![wrong.message.to_plain()],
+            Err(wrong) => vec![english(&wrong.message)],
         }
     }
 

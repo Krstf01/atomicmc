@@ -8,6 +8,7 @@ use crate::commands::builtin::{Do, unquoted};
 use crate::commands::typed::{self, Arg, Kind, Needs, Owner, Spec, Value};
 use crate::permissions::{CONSOLE_ACTIONS, HOLOGRAMS, NPCS};
 use crate::tenant::{TenantInner, TenantRuntime};
+use crate::vanilla::english::english;
 use crate::vanilla::entity_nbt::item_nbt;
 use crate::vanilla::nbt::{Tag, to_snbt};
 use crate::worlds::commands::ConsoleAt;
@@ -580,7 +581,7 @@ impl TenantRuntime {
                 self.scene_command(g, by, what, &values, pick, say).unwrap_or_else(|why| vec![why])
             }
             Ok(_) => Vec::new(),
-            Err(wrong) => vec![wrong.message.to_plain()],
+            Err(wrong) => vec![english(&wrong.message)],
         }
     }
 
