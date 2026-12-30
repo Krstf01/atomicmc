@@ -141,7 +141,13 @@ impl Layout {
     pub(crate) fn may_change_plugins(&self, player: Uuid, at: &At) -> bool {
         let at = self.plugins_at(at.clone());
         let has = |place: Option<&Place>| self.permissions.has(player, PLUGINS, place);
-        (at != At::Network || has(None)) && self.permissions.places().filter(|p| at.covers(Some(p))).all(|p| has(Some(&p)))
+        let whole = match &at {
+            At::Network => has(None),
+            // Also if it has no Instance at the moment.
+            At::Service(name) => has(Some(&Place { id: String::new(), service: name.clone(), instance: String::new() })),
+            At::Instance(_) => true,
+        };
+        whole && self.permissions.places().filter(|p| at.covers(Some(p))).all(|p| has(Some(&p)))
     }
 
     /// The file that has the plugins of a place.

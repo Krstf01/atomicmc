@@ -8,19 +8,22 @@ use crate::hypervisor::Hypervisor;
 use crate::layout::{Instance, Layout, Structure, places};
 use crate::permissions::{At, in_order};
 use crate::scene::config::{HOLOGRAMS, NPCS};
+use crate::template_maps;
 use crate::tenant::TenantRuntime;
 use crate::worlds::config::FILE as WORLD;
 use crate::worlds::load::MAPS;
-use crate::worlds::make::{link, rename};
+use crate::worlds::make::rename;
 use crate::worlds::save::{BLOCKS, STATE};
 use atomic_plugin_api::{Error, ErrorCode, InstanceInfo, NewInstance};
 use atomic_storage::AtomicStore;
 use atomic_world::World;
+use atomic_world::world_map::WorldMap;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Weak};
+use std::time::Instant;
 
 pub const TEMPLATES: &str = "templates";
 /// Instances that end with the server.
@@ -33,6 +36,10 @@ pub const CONFIG: &str = "instance.toml";
 pub const RETIRED: &str = "instance.toml.retired";
 /// Instances under way at the same time.
 const AT_ONCE: usize = 64;
+/// What the folder of an Instance is called while it is made, before its name.
+const NEW: &str = ".new-";
+/// The same once it is complete and takes the place of another one, which is on its way out.
+const NEXT: &str = ".next-";
 
 /// How an Instance came to be that is not from the configuration.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,26 +108,33 @@ fn begin<T: 'static>(then: Then<T>, work: impl FnOnce(Then<T>) + Send + 'static)
     aside(move || work(then));
 }
 
-/// Everything a new Instance has from its Template. Terrain is the same file, which nobody ever changes.
-fn copy(from: &Path, to: &Path) -> Result<(), String> {
-    let said = |e: std::io::Error, path: &Path| format!("{}: {e}", path.display());
-    std::fs::create_dir_all(to.join("worlds")).map_err(|e| said(e, to))?;
+/// Everything a new Instance has from its Template.
+fn copy(root: &Path, template: &str, to: &Path) -> Result<(), String> {
+    let from = root.join(TEMPLATES).join(template);
+    if !from.is_dir() {
+        return Err(format!("There is no Template {template:?} in {TEMPLATES}/"));
+    }
+    std::fs::create_dir_all(to.join("worlds")).map_err(failed_to(to))?;
     let worlds = from.join("worlds");
-    for entry in std::fs::read_dir(&worlds).into_iter().flatten().flatten() {
-        let (folder, name) = (entry.path(), entry.file_name());
-        if !name.to_str().is_some_and(World::valid_name) || !folder.join(WORLD).is_file() {
-            continue;
-        }
-        let to = to.join("worlds").join(&name);
-        std::fs::create_dir_all(&to).map_err(|e| said(e, &to))?;
+    let entries = match std::fs::read_dir(&worlds) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(failed_to(&worlds)(e)),
+    };
+    for entry in entries {
+        let folder = entry.map_err(failed_to(&worlds))?.path();
+        let name = folder.file_name().and_then(|n| n.to_str()).filter(|n| World::valid_name(n));
+        let Some(name) = name.filter(|_| folder.join(WORLD).is_file()) else { continue };
+        let to = to.join("worlds").join(name);
+        std::fs::create_dir_all(&to).map_err(failed_to(&to))?;
         for file in [WORLD, STATE, BLOCKS, NPCS, HOLOGRAMS] {
             match std::fs::copy(folder.join(file), to.join(file)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(said(e, &folder.join(file))),
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed_to(&folder.join(file))(e)),
                 _ => {}
             }
         }
-        for map in MAPS.iter().filter(|m| folder.join(m).exists()) {
-            link(&folder.join(map), &to.join(map))?;
+        for map in MAPS {
+            template_maps::give(root, template, name, map, &to.join(map))?;
         }
     }
     Ok(())
@@ -182,7 +196,26 @@ pub fn tidy(root: &Path) -> Vec<String> {
         [RUNTIME, MANAGED].iter().flat_map(|f| std::fs::read_dir(root.join(f)).into_iter().flatten().flatten())
     {
         let all = std::fs::read_dir(service.path()).into_iter().flatten().flatten();
-        all.filter(|e| e.file_name().to_string_lossy().starts_with(".new-")).for_each(|e| remove(&e.path()));
+        for entry in all {
+            let (path, name) = (entry.path(), entry.file_name());
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with(NEW) {
+                remove(&path);
+            } else if let Some(name) = name.strip_prefix(NEXT) {
+                // The server ended in the middle of a reset. The new one counts once the old one is marked as gone.
+                let old = path.with_file_name(name);
+                if old.join(CONFIG).is_file() || path.starts_with(root.join(RUNTIME)) {
+                    remove(&path);
+                    continue;
+                }
+                let service = service.file_name();
+                let service = service.to_string_lossy();
+                let away = if old.exists() { put_away(root, &service, name, &old).map(drop) } else { Ok(()) };
+                if let Err(why) = away.and_then(|()| rename(&path, &old)) {
+                    tracing::error!("{service}/{name} could not be made anew. {why}");
+                }
+            }
+        }
     }
     for (_, _, folder) in folders(root, false) {
         // Only what the server made itself.
@@ -204,6 +237,7 @@ pub fn tidy(root: &Path) -> Vec<String> {
             }
         }
     }
+    template_maps::tidy(root);
     gone
 }
 
@@ -289,44 +323,60 @@ impl Layout {
 
     /// Make an Instance. Takes a moment, so not in the middle of the game.
     pub(crate) fn make_instance(&self, new: &NewInstance, taken: &Taken) -> Outcome<InstanceInfo> {
-        let begun = std::time::Instant::now();
+        let begun = Instant::now();
+        let made = self.prepare_instance(new, taken).and_then(|temp| {
+            self.show_instance(new, taken, &temp).inspect_err(|_| {
+                remove(&temp);
+                remove(&folder_of(&self.root, new.persistent, &taken.service, &taken.name));
+            })
+        });
+        let instance = made.map_err(failed)?;
+        let took = begun.elapsed().as_millis();
+        tracing::info!("New Instance {} from the Template {} in {took} ms", taken.address(), new.template);
+        Ok(self.describe(&taken.service, &taken.name, &instance))
+    }
+
+    /// Everything of a new Instance in a folder that nobody sees yet, or nothing at all.
+    fn prepare_instance(&self, new: &NewInstance, taken: &Taken) -> Result<PathBuf, String> {
         let (service, name) = (&taken.service, &taken.name);
-        let open = self.open_instance.as_ref().ok_or_else(|| failed("no Network"))?;
-        let folder = folder_of(&self.root, new.persistent, service, name);
-        let temp = folder.with_file_name(format!(".new-{name}"));
+        let open = self.open_instance.as_ref().ok_or("There is no Network")?;
+        let temp = folder_of(&self.root, new.persistent, service, name).with_file_name(format!("{NEW}{name}"));
         // Never the id of one that had this name before: nothing of it may come back.
         let id = format!("{service}.{name}.{:012x}", rand::random::<u64>() >> 16);
-        let private = self.now().services.get(service).is_some_and(|s| s.private);
-        let prepare = || -> Result<(), String> {
-            remove(&temp);
-            copy(&self.root.join(TEMPLATES).join(&new.template), &temp)?;
-            open(&temp, Some((&id, &new.template)), private).map(drop)
-        };
+        remove(&temp);
+        let done = copy(&self.root, &new.template, &temp);
+        let done = done.and_then(|()| open(&temp, Some((&id, &new.template)), false));
+        done.map(|_| temp.clone()).inspect_err(|_| remove(&temp))
+    }
+
+    /// Make an Instance part of the Network that is complete in another folder.
+    fn show_instance(&self, new: &NewInstance, taken: &Taken, temp: &Path) -> Result<Arc<Instance>, String> {
+        let (service, name) = (&taken.service, &taken.name);
+        let open = self.open_instance.as_ref().ok_or("There is no Network")?;
+        let folder = folder_of(&self.root, new.persistent, service, name);
         // `network reload` does not see the folder before it is part of the Network.
-        let appear = || -> Result<Arc<Instance>, String> {
-            let _one = self.plugins.loading.lock();
-            if !self.now().services.contains_key(service) {
-                return Err(format!("There is no Service {service} any more"));
-            }
-            rename(&temp, &folder)?;
-            let made = Some(Made { template: new.template.clone(), persistent: new.persistent });
-            let instance = Arc::new(Instance { made, ..open(&folder, None, private)? });
-            self.change(|s| {
-                s.services.get_mut(service).map(|s| s.instances.insert(name.clone(), instance.clone()));
-            });
-            Ok(instance)
+        let _one = self.plugins.loading.lock();
+        let Some(private) = self.now().services.get(service).map(|s| s.private) else {
+            return Err(format!("There is no Service {service} any more"));
         };
-        let instance = prepare().and_then(|()| appear()).map_err(|why| {
-            remove(&temp);
-            remove(&folder);
-            failed(why)
-        })?;
-        tracing::info!(
-            "New Instance {service}/{name} from the Template {} in {} ms",
-            new.template,
-            begun.elapsed().as_millis()
-        );
-        Ok(self.describe(service, name, &instance))
+        rename(temp, &folder)?;
+        let made = Some(Made { template: new.template.clone(), persistent: new.persistent });
+        let instance = Arc::new(Instance { made, ..open(&folder, None, private)? });
+        self.add_instance(taken, &instance);
+        Ok(instance)
+    }
+
+    /// `loading` is held meanwhile.
+    fn add_instance(&self, taken: &Taken, instance: &Arc<Instance>) {
+        self.change(|s| {
+            s.services.get_mut(&taken.service).map(|s| s.instances.insert(taken.name.clone(), instance.clone()));
+        });
+    }
+
+    /// An Instance does not come back.
+    fn forget_instance(&self, gone: &Instance) {
+        let _one = self.plugins.loading.lock();
+        self.plugins.forget_place(&At::Instance(gone.storage_id.clone()));
     }
 
     /// Whether this is an Instance that plugins may take away, and its name for as long as that lasts.
@@ -359,31 +409,33 @@ impl Layout {
         ))
     }
 
-    /// Take an Instance out of the Network, send its players away, and do away with its files once it sleeps.
-    pub(crate) fn retire_instance(
+    /// Take an Instance out of the Network, send its players away, and do away with its files once it sleeps. `next` is
+    /// the folder of the one that comes instead.
+    fn retire_instance(
         self: &Arc<Self>,
         taken: Taken,
-        then: impl FnOnce(Taken, Outcome<()>) + Send + 'static,
+        next: Option<PathBuf>,
+        then: impl FnOnce(Taken, Result<Gone, String>) + Send + 'static,
     ) {
         let (service, name) = (taken.service.clone(), taken.name.clone());
         let one = self.plugins.loading.lock();
         let Some(instance) = self.now().services.get(&service).and_then(|s| s.instances.get(&name)).cloned() else {
             drop(one);
-            return then(taken, error(ErrorCode::Gone, format!("There is no Instance {service}/{name} any more")));
+            return then(taken, Err(format!("There is no Instance {service}/{name} any more")));
         };
         let folder = instance.config.parent().map(Path::to_path_buf).unwrap_or_default();
-        // A restart in the middle of this must not bring it back.
-        if let Err(why) = rename(&instance.config, &folder.join(RETIRED)) {
+        // A restart in the middle of this must not bring it back, but the next one if there is one.
+        let ready = next.map_or(Ok(()), |from| rename(&from, &from.with_file_name(format!("{NEXT}{name}"))));
+        if let Err(why) = ready.and_then(|()| rename(&instance.config, &folder.join(RETIRED))) {
             drop(one);
-            return then(taken, Err(failed(why)));
+            return then(taken, Err(why));
         }
         self.change(|s| {
             s.services.get_mut(&service).map(|s| s.instances.remove(&name));
         });
-        self.plugins.forget_place(&At::Instance(instance.storage_id.clone()));
         drop(one);
         let persistent = instance.made.as_ref().is_some_and(|m| m.persistent);
-        let (layout, id) = (self.clone(), instance.storage_id.clone());
+        let (layout, id, old) = (self.clone(), instance.storage_id.clone(), instance.clone());
         let clean = move || {
             if let Some(server) = layout.hypervisor() {
                 server.saver.settle(AtomicStore::tenant_hash(&id));
@@ -392,16 +444,22 @@ impl Layout {
                 }
             }
             layout.plugins.forget_room(&id);
-            let done = if persistent {
-                put_away(&layout.root, &taken.service, &taken.name, &folder).map(|to| {
-                    tracing::info!("{} is gone. If somebody misses it, its folder is {}", taken.address(), to.display())
-                })
+            let mut gone = Gone { instance: old, folder: folder.clone(), stuck: None };
+            if persistent {
+                match put_away(&layout.root, &taken.service, &taken.name, &folder) {
+                    Ok(to) => {
+                        let address = taken.address();
+                        tracing::info!("{address} is gone. If somebody misses it, its folder is {}", to.display());
+                        gone.folder = to;
+                    }
+                    Err(why) => gone.stuck = Some(why),
+                }
             } else {
                 remove(&folder);
                 tracing::info!("{} is gone", taken.address());
-                Ok(())
-            };
-            then(taken, done.map_err(failed));
+            }
+            WorldMap::forget(&folder);
+            then(taken, Ok(gone));
         };
         let awake = self.hypervisor().and_then(|s| {
             s.active_tenants
@@ -425,28 +483,113 @@ impl Layout {
     pub(crate) fn retire_instance_aside(self: &Arc<Self>, address: String, then: Then<()>) {
         let layout = self.clone();
         begin(then, move |then| match layout.plan_retirement(&address) {
-            Ok((taken, _)) => layout.retire_instance(taken, |taken, result| {
-                drop(taken);
-                then(result);
-            }),
-            Err(why) => then(Err(why)),
-        });
-    }
-
-    /// Take one away and make it again, with the same address.
-    pub(crate) fn reset_instance_aside(self: &Arc<Self>, address: String, then: Then<InstanceInfo>) {
-        let layout = self.clone();
-        begin(then, move |then| match layout.plan_retirement(&address) {
-            Ok((taken, new)) => {
+            Ok((taken, _)) => {
                 let again = layout.clone();
-                layout.retire_instance(taken, move |taken, gone| {
-                    let result = gone.and_then(|()| again.make_instance(&new, &taken));
+                layout.retire_instance(taken, None, move |taken, result| {
+                    let result = result.and_then(|gone| {
+                        again.forget_instance(&gone.instance);
+                        gone.stuck.map_or(Ok(()), Err)
+                    });
                     drop(taken);
-                    then(result);
+                    then(result.map_err(failed));
                 });
             }
             Err(why) => then(Err(why)),
         });
+    }
+
+    /// Take one away and make it again, with the same address. The new one is complete before anything happens to the old
+    /// one, which stays if there is a mistake in the Template.
+    pub(crate) fn reset_instance_aside(self: &Arc<Self>, address: String, then: Then<InstanceInfo>) {
+        let layout = self.clone();
+        begin(then, move |then| match layout.plan_retirement(&address) {
+            Ok((taken, new)) => {
+                let begun = Instant::now();
+                let temp = match layout.prepare_instance(&new, &taken) {
+                    Ok(temp) => temp,
+                    Err(why) => {
+                        drop(taken);
+                        return then(Err(failed(format!("{why}. {address} stays as it is"))));
+                    }
+                };
+                let next = temp.with_file_name(format!("{NEXT}{}", taken.name));
+                remove(&next);
+                let again = layout.clone();
+                layout.retire_instance(taken, Some(temp.clone()), move |taken, gone| {
+                    let result = match gone {
+                        Ok(gone) => again.replace_instance(&new, &taken, gone, &next),
+                        Err(why) => {
+                            remove(&temp);
+                            remove(&next);
+                            Err(why)
+                        }
+                    };
+                    if result.is_ok() {
+                        let took = begun.elapsed().as_millis();
+                        tracing::info!("{address} is made anew from the Template {} in {took} ms", new.template);
+                    }
+                    drop(taken);
+                    then(result.map_err(failed));
+                });
+            }
+            Err(why) => then(Err(why)),
+        });
+    }
+}
+
+/// An Instance that was taken away.
+struct Gone {
+    instance: Arc<Instance>,
+    /// Where its files are, if it is persistent.
+    folder: PathBuf,
+    /// Why its folder is still where it was.
+    stuck: Option<String>,
+}
+
+impl Layout {
+    /// The new one, in the folder `next`, takes the place of the old one. If it cannot, the old one is there again.
+    fn replace_instance(
+        &self,
+        new: &NewInstance,
+        taken: &Taken,
+        old: Gone,
+        next: &Path,
+    ) -> Result<InstanceInfo, String> {
+        let shown = old.stuck.clone().map_or(Ok(()), Err).and_then(|()| self.show_instance(new, taken, next));
+        let why = match shown {
+            Ok(instance) => {
+                self.forget_instance(&old.instance);
+                return Ok(self.describe(&taken.service, &taken.name, &instance));
+            }
+            Err(why) => why,
+        };
+        let address = taken.address();
+        let home = old.instance.config.parent().unwrap_or(Path::new(""));
+        let _one = self.plugins.loading.lock();
+        if !new.persistent {
+            remove(next);
+            remove(home);
+            return Err(format!("{why}. {address} is gone"));
+        }
+        if !self.now().services.contains_key(&taken.service) {
+            remove(next);
+            return Err(format!("{why}. The folder of {address} is {}", old.folder.display()));
+        }
+        let back = || -> Result<(), String> {
+            if old.folder != home {
+                // The new one may have come this far.
+                remove(home);
+                rename(&old.folder, home)?;
+            }
+            rename(&home.join(RETIRED), &old.instance.config)
+        };
+        if let Err(e) = back() {
+            tracing::error!("{address} stays closed until the server starts again. {e}");
+            return Err(format!("{why}. {address} stays closed until the server starts again: {e}"));
+        }
+        remove(next);
+        self.add_instance(taken, &old.instance);
+        Err(format!("{why}. {address} is as it was"))
     }
 }
 

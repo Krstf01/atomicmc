@@ -30,7 +30,8 @@ pub fn create(new: NewInstance) -> Operation<InstanceInfo> {
 }
 
 /// Make an Instance as it was in the beginning. Its players go to the entry Service first. The new one has the same
-/// address and nothing else of the old one: what plugins kept in memory is gone, too.
+/// address and nothing else of the old one: what plugins kept in memory is gone, too. If the Template has a mistake, this
+/// fails with `Failed` and the Instance stays as it is.
 pub fn reset(instance: &str) -> Operation<InstanceInfo> {
     Operation::start(&Request::ResetInstance { instance: instance.into(), now: false })
 }

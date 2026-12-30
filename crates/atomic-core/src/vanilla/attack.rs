@@ -113,12 +113,20 @@ impl TenantRuntime {
             self.set_camera(g, eid, Some(target));
             return;
         }
-        if !g.features().combat {
+        let combat = g.features().combat;
+        if !combat {
             // Buttons of map makers are no fight.
             if g.generic_entities.iter().any(|e| e.entity_id == target && e.kind() == "interaction") {
                 self.note_interaction(g, eid, target, "attack");
+                return;
             }
-            return;
+            // Neither is building.
+            let thing = g.vehicles.iter().any(|v| v.entity_id == target)
+                || g.generic_entities.iter().any(|e| e.entity_id == target)
+                || g.mobs.iter().any(|m| m.entity_id == target && super::armor_stand::is_stand(m));
+            if mode != 1 || !thing {
+                return;
+            }
         }
         if g.players.contains_key(&target) && !g.pvp(dim) {
             return;
@@ -134,7 +142,7 @@ impl TenantRuntime {
         let spin = p.moves.spin;
         let weapon = spin.map_or(p.inventory.hotbar_slot(p.held_slot), |s| s.1);
         let fall = p.vitals.fall_distance as f64;
-        let smashes = name(&weapon) == "mace" && fall > 1.5 && !p.is_gliding;
+        let smashes = combat && name(&weapon) == "mace" && fall > 1.5 && !p.is_gliding;
         let kind = damage_id(if smashes { "mace_smash" } else { "player_attack" });
         let scale = strength_scale(p, now);
         let mut f = if spin.is_some() { 8.0 } else { player_attribute(p, "attack_damage") as f32 };
@@ -453,7 +461,7 @@ impl TenantRuntime {
 
     /// `VehicleEntity.hurtServer`
     pub(crate) fn hurt_vehicle(&self, g: &mut TenantInner, id: i32, amount: f32, tags: u64, by: Option<i32>, interner: &SectionInterner) -> bool {
-        if g.harmless(tags) {
+        if g.harmless_to_things(tags, by) {
             return false;
         }
         let creative = by.and_then(|b| g.players.get(&b)).is_some_and(|p| p.gamemode == 1);
@@ -560,7 +568,7 @@ impl TenantRuntime {
 
     /// Damage to frames, paintings, knots and crystals.
     pub(crate) fn hurt_thing(&self, g: &mut TenantInner, id: i32, tags: u64, by: Option<i32>, interner: &SectionInterner) -> bool {
-        if g.harmless(tags) {
+        if g.harmless_to_things(tags, by) {
             return false;
         }
         let Some(e) = g.generic_entities.iter().find(|e| e.entity_id == id) else { return false };

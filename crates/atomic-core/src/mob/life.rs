@@ -199,11 +199,11 @@ impl TenantRuntime {
         let attacker = from.by;
         let none = MobHurt::default();
         let tags = damage_tags(dtype);
+        if armor_stand::is_stand(&g.mobs[idx]) {
+            return if g.harmless_to_things(tags, attacker) { none } else { self.hurt_stand(g, idx, tags, attacker) };
+        }
         if g.harmless(tags) {
             return none;
-        }
-        if armor_stand::is_stand(&g.mobs[idx]) {
-            return self.hurt_stand(g, idx, tags, attacker);
         }
         if super::dragon::is_dragon(&g.mobs[idx]) && from.part != Some(u8::MAX) {
             return self.hurt_dragon(g, idx, amount, dtype, from);

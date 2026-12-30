@@ -213,8 +213,8 @@ fn setup(app: &mut App) -> Result<()> {
         }
     });
     app.before::<EntityAttack>(|e: &mut Before<EntityAttack>| {
-        if e.entity.is("cow") {
-            e.deny("Leave the cow alone");
+        if e.entity.is("cow") || e.entity.is("chest_minecart") {
+            e.deny(format!("Leave the {} alone", e.entity.kind.trim_start_matches("minecraft:")));
         }
     });
     app.before::<EntityUse>(|e| {

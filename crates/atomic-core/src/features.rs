@@ -127,6 +127,13 @@ impl TenantInner {
         !self.settings.features.combat && tags & tag::BYPASSES_INVULNERABILITY == 0
     }
 
+    /// The same for what does not live, such as boats and paintings. Builders still take it away: a player in creative
+    /// with a blow of their own.
+    pub(crate) fn harmless_to_things(&self, tags: u64, by: Option<i32>) -> bool {
+        let builds = || by.and_then(|b| self.players.get(&b)).is_some_and(|p| p.gamemode == 1);
+        self.harmless(tags) && !(tags & tag::IS_PLAYER_ATTACK != 0 && builds())
+    }
+
     /// Whether the sun moves.
     pub(crate) fn sun_moves(&self, dim: Dimension) -> bool {
         self.settings.features.time_cycle && self.rules(dim).get_bool(rule::DO_DAYLIGHT_CYCLE)

@@ -28,9 +28,10 @@ If you switch it on again, terrain appears where it was flat. What was built the
 
 Nobody can hit anybody or anything, and nothing takes damage: neither players nor mobs, armor stands, boats, paintings or item frames, whether from weapons, falls, fire, hunger, drowning or explosions. Mobs do not look for somebody to attack, and monsters do not burn in the sun.
 
+- **Builders can still take things away.** A player in creative mode breaks armor stands, boats, minecarts, item frames, paintings, leash knots and end crystals with a blow, as always.
 - Explosions still break blocks and push. Items on the ground still burn, so lava still gets rid of them.
 - The void, `/kill` and plugins that set the health to 0 still kill, as they do in creative mode. Otherwise somebody who falls out of the World would fall forever.
-- Plugins do not hear of `EntityAttack` and `PlayerDamage`, because neither happens. `EntityUse`, the other mouse button, works as always, and [NPCs](npcs.md) hear of both.
+- Plugins do not hear of `PlayerDamage`, because there is none, and of `EntityAttack` only when a builder takes one of those things away. `EntityUse`, the other mouse button, works as always, and [NPCs](npcs.md) hear of both.
 - `pvp = false` is the smaller switch: it only keeps players from hurting each other.
 
 ## `feature_weather`

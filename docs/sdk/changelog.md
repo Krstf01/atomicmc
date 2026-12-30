@@ -27,7 +27,7 @@ Plugins can make Instances while the server runs, choose who goes where, and bri
 
 The prelude has the module `instances` and the types `NewInstance` and `Route` now. If your plugin has something of its own with these names, yours is still the one that counts.
 
-Servers with 1.5 can [switch parts of the game off](../features.md). Where that is done, plugins do not hear of what does not happen: there is no `EntityAttack` and no `PlayerDamage` without `feature_combat`. `worlds::create` fails for the types `normal`, `nether` and `end` without `feature_world_generation`.
+Servers with 1.5 can [switch parts of the game off](../features.md). Where that is done, plugins do not hear of what does not happen: without `feature_combat` there is no `PlayerDamage`, and `EntityAttack` only when a player in creative mode takes away something like a boat or an item frame. `worlds::create` fails for the types `normal`, `nether` and `end` without `feature_world_generation`.
 
 ## 1.4
 

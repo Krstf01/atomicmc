@@ -20,6 +20,7 @@ pub mod permissions;
 pub mod plugins;
 pub mod reload;
 pub mod survival_persist;
+mod template_maps;
 pub mod tenant;
 pub mod transfers;
 pub mod usage;

@@ -42,7 +42,8 @@ Good to know:
 - Every Instance has a first World called `survival`, which is made new and cannot come from a Template. Put your map into another World, and let `spawn` lead there. With `feature_world_generation = false` the first World costs next to nothing.
 - A Template cannot have `plugins`. Enable them in the `service.toml` or `network.toml`; all Instances of the Service have them then.
 - Changing a Template changes nothing about Instances that exist already.
-- Terrain in `.map` files is not copied. All Instances of a Template use the same file and share it in memory, so each further arena needs less than a megabyte with a player in it. If the files are on another drive than the rest, they are copied after all.
+- **You can put another `.map` file into a Template whenever you like**, also while the server runs. New Instances have it, and those you reset. All others keep the one they were made with.
+- The server copies each version of a `.map` file once, into `state/maps`. All Instances with that version use the same copy and share it in memory, so each further arena needs less than a megabyte with a player in it. A copy goes when nobody needs it any more.
 
 ## Where they are
 
@@ -50,13 +51,16 @@ Good to know:
 | --- | --- |
 | `runtime/<service>/<name>/` | Instances that end with the server. When it starts, it deletes them. |
 | `state/managed/<service>/<name>/` | Persistent ones. They are there again after a restart, with everything that happened in them. |
+| `state/maps/` | The terrain of the Templates, see above. Leave these files alone. |
 | `state/removed/instances/` | Persistent ones that a plugin has taken away, in case somebody misses them. Delete them when you like. |
 
 Do not put anything of your own into `runtime/`. Back `state/` up, as always.
 
 They belong to a Service you configured, count for its `routing`, and appear in `/instance`. An Instance that is empty sleeps like any other. The names of your own Instances always win: if there is a persistent one of the same name, it stays closed, and the log says so. The same happens if you remove its Service; nothing is lost, and it is back when the Service is.
 
-When a plugin takes an Instance away, its players go to the entry Service.
+When a plugin takes an Instance away, its players go to the entry Service. When it resets one, the new Instance is made first. If that does not work, for example because of a mistake in the Template, the old one stays as it is, with everybody in it.
+
+[`/plugins unload`](plugins.md#a-single-plugin) works in them as well, and counts until the Instance is reset or taken away. `/plugins load` only brings back what was unloaded there: whatever else should run in them has to be loaded for their Service.
 
 ## Let a plugin choose the Instance
 

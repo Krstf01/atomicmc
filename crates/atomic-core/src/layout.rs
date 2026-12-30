@@ -194,6 +194,7 @@ impl Layout {
         network: bool, root: PathBuf, structure: Structure, store_settings: StoreSettings, permissions: Permissions, plugins: PluginHost,
         source: Option<Source>,
     ) -> Self {
+        permissions.know_services(structure.services.keys().cloned().collect());
         let structure = RwLock::new(Arc::new(structure));
         Self {
             network,
@@ -217,6 +218,7 @@ impl Layout {
     }
 
     pub(crate) fn put(&self, structure: Arc<Structure>) {
+        self.permissions.know_services(structure.services.keys().cloned().collect());
         *self.structure.write() = structure;
     }
 

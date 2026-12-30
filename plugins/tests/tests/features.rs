@@ -149,6 +149,50 @@ fn without_combat_nobody_is_hurt() {
 }
 
 #[test]
+fn without_combat_builders_still_take_things_away() {
+    let server = lobby(json!({ "feature_combat": false, "level_type": "flat" })).plugin(probe()).start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    assert!(server.run(LOBBY, "gamemode creative Alice"));
+    assert!(server.run(LOBBY, "fill 0 -60 3 3 -58 3 stone"));
+    for line in [
+        "summon armor_stand 1 -60 1",
+        "summon oak_boat -1 -60 1",
+        "summon minecart -1 -60 -1",
+        "summon chest_minecart 0 -60 -1",
+        "summon item_frame 1 -59 2 {Facing:2b,Item:{id:\"minecraft:diamond\",count:1}}",
+        "summon painting 2 -59 2 {facing:2b}",
+        "summon pig 1 -60 -1 {NoAI:1b}",
+    ] {
+        assert!(server.run(LOBBY, line), "{line}");
+    }
+    server.tick(70);
+    let things = || {
+        let all = server.entities(LOBBY).into_iter();
+        all.filter(|e| e.player.is_none() && !e.is("item")).collect::<Vec<_>>()
+    };
+    let all = things();
+    assert_eq!(all.len(), 7, "{all:?}");
+    let hit = |p: &Player, name: &str| {
+        assert!(server.run(LOBBY, &format!("tp {name} 0.5 -60 0.5")));
+        for _ in 0..3 {
+            things().iter().for_each(|e| p.attack(e));
+            server.tick(15);
+        }
+        things().into_iter().map(|e| e.kind).collect::<Vec<_>>()
+    };
+    assert_eq!(hit(&bob, "Bob").len(), 7, "only in creative");
+    assert!(server.run(LOBBY, "summon tnt 1 -60 -4 {fuse:1}"));
+    server.tick(5);
+    assert_eq!(things().len(), 7, "an explosion is no builder");
+    let mut left = hit(&alice, "Alice");
+    left.sort();
+    // Plugins that protect what is built are still asked.
+    assert_eq!(left, ["minecraft:chest_minecart", "minecraft:pig"]);
+    assert!(alice.heard("Leave the chest_minecart alone"));
+    assert!(run(&server, "execute if entity @e[type=pig,nbt={Health:10.0f}]").0);
+}
+
+#[test]
 fn combat_comes_back_with_a_reload() {
     let folder = Folder::new();
     let server = lobby(json!({ "feature_combat": false, "difficulty": "normal" })).root(&folder.0).start();

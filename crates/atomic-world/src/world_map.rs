@@ -27,7 +27,7 @@ use std::time::SystemTime;
 const MAGIC: &[u8; 16] = b"ATOMICMAP1.21.8\n";
 const ENTRY: usize = 20;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Entry {
     chunk: ChunkPos,
     at: u64,
@@ -38,13 +38,17 @@ struct Entry {
 pub struct WorldMap {
     /// Different for every file, also if a new one has the path of an old one.
     pub(crate) id: u64,
-    /// Every place the file is known to be at. Instances made from one Template have the same file, and folders can get
-    /// another name while it is open.
-    paths: RwLock<Vec<PathBuf>>,
-    who: Option<Identity>,
+    known: RwLock<Known>,
     index: Box<[Entry]>,
     /// Whether somebody has heard that it cannot be read.
     told: AtomicBool,
+}
+
+struct Known {
+    /// Every place the file is known to be at. Instances made from one Template have the same file, and folders can get
+    /// another name while it is open.
+    paths: Vec<PathBuf>,
+    who: Option<Identity>,
 }
 
 fn order(c: ChunkPos) -> (i32, i32) {
@@ -58,6 +62,25 @@ fn broken(path: &Path) -> Error {
 /// Volume, number on it, length and age of a file. The same for all hard links to it.
 type Identity = (u64, u64, u64, Option<SystemTime>);
 
+/// A name for a file with what is in it now: another one once somebody wrote into it or put another file there.
+pub fn version(f: &File) -> Result<String> {
+    let m = f.metadata()?;
+    let (volume, number, len, age) = identity(f).unwrap_or((0, 0, m.len(), m.modified().ok()));
+    let age = age.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |t| t.as_nanos());
+    Ok(format!("{volume:x}-{number:x}-{len:x}-{age:x}"))
+}
+
+/// In how many places a file is, if the system tells.
+pub fn links(path: &Path) -> Option<u64> {
+    links_to(&File::open(path).ok()?)
+}
+
+#[cfg(unix)]
+fn links_to(f: &File) -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    Some(f.metadata().ok()?.nlink())
+}
+
 #[cfg(unix)]
 fn identity(f: &File) -> Option<Identity> {
     use std::os::unix::fs::MetadataExt;
@@ -66,15 +89,30 @@ fn identity(f: &File) -> Option<Identity> {
 }
 
 #[cfg(windows)]
-fn identity(f: &File) -> Option<Identity> {
+fn about(f: &File) -> Option<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
-    let m = f.metadata().ok()?;
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
     // SAFETY: the file is open, and `info` is there for the whole call.
     let known = unsafe { GetFileInformationByHandle(f.as_raw_handle(), &mut info) } != 0;
+    known.then_some(info)
+}
+
+#[cfg(windows)]
+fn links_to(f: &File) -> Option<u64> {
+    Some(about(f)?.nNumberOfLinks.into())
+}
+
+#[cfg(windows)]
+fn identity(f: &File) -> Option<Identity> {
+    let (m, info) = (f.metadata().ok()?, about(f)?);
     let number = u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow);
-    known.then(|| (u64::from(info.dwVolumeSerialNumber), number, m.len(), m.modified().ok()))
+    Some((u64::from(info.dwVolumeSerialNumber), number, m.len(), m.modified().ok()))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn links_to(_: &File) -> Option<u64> {
+    None
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -102,9 +140,22 @@ impl WorldMap {
         Ok(new)
     }
 
+    /// Every open map forgets a folder that is gone for good, so that those many Instances use do not remember all of them.
+    pub fn forget(folder: &Path) {
+        let all: Vec<_> = opened().lock().values().filter_map(Weak::upgrade).collect();
+        for map in all {
+            map.known.write().paths.retain(|p| !p.starts_with(folder));
+        }
+    }
+
     fn read(path: &Path, who: Option<Identity>) -> Result<Arc<Self>> {
         static IDS: AtomicU64 = AtomicU64::new(1);
-        let mut f = File::open(path)?;
+        let index = Self::index_of(&mut File::open(path)?, path)?;
+        let known = RwLock::new(Known { paths: vec![path.to_owned()], who });
+        Ok(Arc::new(Self { id: IDS.fetch_add(1, Ordering::Relaxed), known, index, told: AtomicBool::new(false) }))
+    }
+
+    fn index_of(f: &mut File, path: &Path) -> Result<Box<[Entry]>> {
         let mut head = [0u8; 28];
         f.read_exact(&mut head).map_err(|_| broken(path))?;
         let at = u64::from_le_bytes(head[16..24].try_into().unwrap_or_default());
@@ -129,7 +180,7 @@ impl WorldMap {
         if !index.is_sorted_by_key(|e| order(e.chunk)) {
             return Err(broken(path));
         }
-        Ok(Arc::new(Self { id: IDS.fetch_add(1, Ordering::Relaxed), paths: RwLock::new(vec![path.to_owned()]), who, index: index.into(), told: AtomicBool::new(false) }))
+        Ok(index.into())
     }
 
     fn find(&self, c: ChunkPos) -> Option<&Entry> {
@@ -150,31 +201,50 @@ impl WorldMap {
 
     /// The same file is there, too.
     pub fn moved(&self, path: PathBuf) {
-        let mut paths = self.paths.write();
-        paths.retain(|p| *p != path);
-        paths.insert(0, path);
+        let mut known = self.known.write();
+        known.paths.retain(|p| *p != path);
+        known.paths.insert(0, path);
+        drop(known);
         self.told.store(false, Ordering::Relaxed);
     }
 
-    /// Open it wherever it still is.
+    /// Open it wherever it still is. Another file may be in one of its places by now, which must not be taken for it.
     fn file(&self) -> Result<File> {
-        let paths = self.paths.read().clone();
-        let mut why = None;
+        let (first, who) = {
+            let known = self.known.read();
+            (known.paths.first().cloned(), known.who)
+        };
+        let Some(first) = first else { return Err(ErrorKind::NotFound.into()) };
+        let mut why = match File::open(&first) {
+            Ok(f) if identity(&f) == who => return Ok(f),
+            Ok(_) => Error::new(ErrorKind::InvalidData, format!("{} is another file now", first.display())),
+            Err(e) => e,
+        };
+        let paths = self.known.read().paths.clone();
         for path in &paths {
             match File::open(path) {
-                // Something else may have the name of a folder that was there before.
-                Ok(f) if why.is_some() && identity(&f) != self.who => {}
-                Ok(f) => {
-                    if why.is_some() {
-                        // The folders before this one are gone.
-                        self.paths.write().retain(|p| p == path || p.exists());
-                    }
+                Ok(f) if identity(&f) == who => {
+                    let mut known = self.known.write();
+                    known.paths.retain(|p| p != path && p.exists());
+                    known.paths.insert(0, path.clone());
                     return Ok(f);
                 }
-                Err(e) => why = Some(e),
+                Ok(_) => {}
+                Err(e) => why = e,
             }
         }
-        Err(why.unwrap_or_else(|| ErrorKind::NotFound.into()))
+        // Somebody may have touched it, or brought it back from a backup.
+        for path in &paths {
+            let Ok(mut f) = File::open(path) else { continue };
+            if identity(&f).map(|i| i.2) == who.map(|w| w.2) && Self::index_of(&mut f, path).is_ok_and(|index| index == self.index) {
+                let mut known = self.known.write();
+                known.who = identity(&f);
+                known.paths.retain(|p| p != path);
+                known.paths.insert(0, path.clone());
+                return Ok(f);
+            }
+        }
+        Err(why)
     }
 
     /// A chunk of it. If it cannot be read, somebody is told once.
@@ -195,7 +265,7 @@ impl WorldMap {
     }
 
     fn place(&self) -> PathBuf {
-        self.paths.read().first().cloned().unwrap_or_default()
+        self.known.read().paths.first().cloned().unwrap_or_default()
     }
 }
 
@@ -425,10 +495,57 @@ mod tests {
         let (a, b, c) = (source(&one), source(&two), source(&copy));
         assert!(Arc::ptr_eq(&a, &b) && !Arc::ptr_eq(&a, &c));
         a.chunk(ChunkPos::new(0, 0));
-        // One of the Instances goes away, and something else gets its name.
+        // One of the Instances goes away, and another map gets its name.
         std::fs::remove_file(&two).unwrap();
+        let mut w = MapWriter::create(&two).unwrap();
+        w.add(ChunkPos::new(1, 0), &finish(kind, &RawChunk { sections: vec![no_section(); kind.num_sections()], ..Default::default() }, &near)).unwrap();
+        w.finish().unwrap();
         assert_ne!(b.block(BlockPos::new(16, 64, 0)), 0);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_map_is_found_wherever_the_same_file_is() {
+        let kind = DimensionKind::Overworld;
+        let dir = std::env::temp_dir().join(format!("atomic-map-found-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("gone")).unwrap();
+        let (one, two, gone) = (dir.join("one.map"), dir.join("two.map"), dir.join("gone/one.map"));
+        let write = |path: &Path, name: &str, chunks: i32| {
+            let mut dense = [0u16; 4096];
+            dense[..256].fill(atomic_data::default_state_by_name(name).unwrap());
+            let mut raw = RawChunk { sections: vec![no_section(); kind.num_sections()], ..Default::default() };
+            raw.sections[8] = section(&dense, void());
+            let mut near = [raw.sections.as_slice(); 9];
+            near[4] = &raw.sections;
+            let mut w = MapWriter::create(path).unwrap();
+            for x in 0..chunks {
+                w.add(ChunkPos::new(x, 0), &finish(kind, &raw, &near)).unwrap();
+            }
+            w.finish().unwrap();
+        };
+        write(&one, "stone", 2);
+        assert_eq!(links(&one).unwrap_or(1), 1);
+        let version_of = |path: &Path| version(&File::open(path).unwrap()).unwrap();
+        let first = version_of(&one);
+        std::fs::hard_link(&one, &gone).unwrap();
+        assert_eq!((links(&one).unwrap_or(2), version_of(&gone)), (2, first.clone()));
+        let map = WorldMap::open(&one).unwrap();
+        assert!(Arc::ptr_eq(&map, &WorldMap::open(&gone).unwrap()));
+        assert_eq!(map.known.read().paths.len(), 2);
+        WorldMap::forget(&dir.join("gone"));
+        assert_eq!(map.known.read().paths, [one.clone()]);
+
+        // The same file again from somewhere else, as from a backup.
+        std::fs::copy(&one, &two).unwrap();
         std::fs::remove_file(&one).unwrap();
+        std::fs::rename(&two, &one).unwrap();
+        assert!(map.load(ChunkPos::new(1, 0)).unwrap().is_ok());
+        // Another one is none of its business.
+        write(&one, "dirt", 3);
+        assert_ne!(version_of(&one), first);
+        assert!(map.load(ChunkPos::new(1, 0)).unwrap().is_err());
+        map.moved(gone);
+        assert!(map.load(ChunkPos::new(1, 0)).unwrap().is_ok());
         let _ = std::fs::remove_dir_all(dir);
     }
 

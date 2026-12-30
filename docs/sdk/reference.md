@@ -988,7 +988,7 @@ Messages also go to the plugin's own Instance.
 | Function | What it does |
 | --- | --- |
 | `instances::create(NewInstance::new(service, template))` | Makes one. `.await` gives its `InstanceInfo`. |
-| `instances::reset(address)` | Makes one of them anew. It has the same address, and nothing else of the old one. |
+| `instances::reset(address)` | Makes one of them anew, from the Template as it is now. It has the same address, and nothing else of the old one. |
 | `instances::retire(address)` | Takes one of them away. Done once everybody has left. |
 | `instances::create_now(...)`, `instances::reset_now(...)`, `instances::retire_now(...)` | The same for [jobs](#17-background-jobs) and [routers](#choosing-the-instance-of-a-service), which wait for the result. |
 
@@ -1023,8 +1023,9 @@ app.after::<PlayerDeath>(|_| {
 What to expect:
 
 - **A new Instance sleeps** until the first player comes, and then your plugin starts there like everywhere else. Put what its copy has to know into [storage](#14-storage) under the address before you send players.
-- Making one takes some milliseconds beside the game, however large the map is.
+- Making one takes some milliseconds beside the game, however large the map is. Only the first one after the owner changed a map takes longer, because the server copies the file.
 - **From the moment you retire or reset one**, nobody can go there. Its players go to the entry Service, and those who cannot are disconnected with the reason. Blocks, players and memory of the old one are gone; `on_stop` runs before.
+- **A reset makes the new Instance first.** If that fails, the old one stays as it is and nobody has to leave. Should something go wrong after that, a persistent one is brought back, and one that is not persistent is gone. The message says so.
 - If the copy in an Instance retires that same Instance, it never hears the result, because it ends with it.
 - A persistent Instance you retire is moved to `state/removed/instances`. All others are deleted.
 - The plugins of the Service run in it. Those of the owner's other Instances do not.
@@ -1035,7 +1036,7 @@ What to expect:
 | `Invalid` | The name is taken, or cannot be one. |
 | `Forbidden` | The Instance is one of the configuration, which only the owner takes away, or the plugin has no such reach. |
 | `Busy` | 64 of them are under way already, or this one is being reset or retired. |
-| `Failed` | The Template has a mistake. The message says which. Nothing is left behind. |
+| `Failed` | The Template has a mistake, or a file cannot be written. The message says which. `create` leaves nothing behind, and `reset` the old Instance. |
 | `Unavailable` | A standalone server has only one Instance. Also if `create` is used in a job, or `create_now` in the game. |
 
 ### Choosing the Instance of a Service
