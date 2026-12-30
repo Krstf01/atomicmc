@@ -2,6 +2,8 @@
 
 Everything the console shows is in `logs/` as well, together with what you type there: who comes and goes, deaths, what players [run and say](../server_architecture.md#running-phase-1), messages of plugins, and errors, even one that ends the server.
 
+Texts of the game are in English here, such as `Krstf01 was slain by Zombie`. Players see them in their own language.
+
 | File | What is in it |
 | --- | --- |
 | `logs/latest.log` | Everything since the last start |
