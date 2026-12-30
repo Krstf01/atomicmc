@@ -456,7 +456,7 @@ impl<W: World> Line<'_, W> {
                 }
                 "--service" => {
                     let name = take("the name of a Service")?;
-                    if !self.world.permissions().places().any(|p| p.service == name) {
+                    if !self.world.permissions().services().contains(&name) {
                         return wrong(value, say!("There is no Service {}", Name(name)));
                     }
                     At::Service(name)
@@ -501,10 +501,8 @@ impl<W: World> Line<'_, W> {
             Kind::Options { time } => {
                 let start = typed.rfind(' ').map_or(0, |i| i + 1);
                 let before = typed[..start].split_whitespace().next_back().unwrap_or("");
-                let mut services: Vec<String> = permissions.places().map(|p| p.service.clone()).collect();
-                services.dedup();
                 let words: Vec<String> = match before {
-                    "--service" => services,
+                    "--service" => permissions.services().into_iter().collect(),
                     "--instance" => permissions.places().map(|p| p.address()).collect(),
                     "--for" => ["1h", "1d", "7d", "30d"].map(String::from).to_vec(),
                     _ => FLAGS[..if *time { 4 } else { 3 }].iter().filter(|f| !typed.contains(**f)).map(|f| (*f).into()).collect(),

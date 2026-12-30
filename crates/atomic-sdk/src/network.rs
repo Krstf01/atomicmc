@@ -6,7 +6,7 @@
 //! copy there, which uses the same functions as it does here.
 
 use crate::rt::ask;
-use crate::{InstanceInfo, Operation, Result};
+use crate::{Arrived, InstanceInfo, Operation, Player, Result};
 use atomic_plugin_api::Request;
 pub use atomic_plugin_api::Located;
 use serde::Serialize;
@@ -20,6 +20,14 @@ pub fn instances() -> Result<Vec<InstanceInfo>> {
 /// Everybody within reach, and where they are.
 pub fn players() -> Result<Vec<Located>> {
     ask(&Request::NetworkPlayers)
+}
+
+/// Send players of this Instance to a Service or an Instance together. A Service chooses once for all of them, so they end
+/// up in the same Instance, and nobody goes if there is no room for everybody. The result says for each player how it
+/// went, in the same order. A plugin of an Instance can do this too, for its destinations under `transfers`. Since 1.5.
+pub fn transfer_all<'a>(players: impl IntoIterator<Item = &'a Player>, destination: &str) -> Operation<Vec<Arrived>> {
+    let players = players.into_iter().map(|p| p.id).collect();
+    Operation::start(&Request::TransferGroup { players, destination: destination.into() })
 }
 
 /// Tell the copy of this plugin in another Instance, which hears it through

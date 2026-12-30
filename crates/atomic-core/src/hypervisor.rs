@@ -212,6 +212,9 @@ impl Hypervisor {
         layout: Option<Arc<crate::layout::Layout>>,
     ) -> Result<Arc<Self>, atomic_storage::StorageError> {
         let store = Arc::new(AtomicStore::open(&config.data_dir, config.storage_shards)?);
+        for id in layout.iter().flat_map(|layout| &layout.ended) {
+            store.delete_tenant(AtomicStore::tenant_hash(id))?;
+        }
         crate::vanilla::components::install();
         let protocol_assets = Arc::new(SharedProtocolAssets::build(config.compression_threshold));
         let interner = Arc::new(SectionInterner::new());
@@ -340,30 +343,14 @@ impl Hypervisor {
         let _ = panel::save_ops_and_bans(&data_dir, host, access);
     }
 
-    /// The Instance behind an address, for somebody who may go to those that are open to them.
-    pub(crate) fn route_instance(&self, address: &str, player: uuid::Uuid) -> Option<Arc<crate::layout::Instance>> {
-        let layout = self.layout.as_ref()?;
-        let players = |instance: &crate::layout::Instance| {
-            let id = AtomicStore::tenant_hash(&instance.storage_id);
-            self.active_tenants.get(&id).map_or(0, |tenant| {
-                tenant.inner.lock().players.len() + tenant.joining.load(Ordering::Relaxed)
-            })
-        };
-        layout.route(address, players, |service, name, instance| layout.open_to(player, service, name, instance))
-    }
-
-    pub(crate) fn entry_host(&self, raw_host: &str, player: uuid::Uuid) -> String {
-        self.layout.as_ref().and_then(|layout| self.route_instance(&layout.now().entry_service, player))
-            .map_or_else(|| raw_host.to_owned(), |instance| instance.storage_id.clone())
-    }
-
     /// Answer Minecraft Server List Ping (`Status`) WITHOUT waking a frozen tenant!
     pub fn status_for_host(&self, raw_host: &str) -> (String, usize, usize) {
         if let Some(layout) = self.layout.as_ref().map(|layout| layout.now()) {
             let service = &layout.services[&layout.entry_service];
+            // The plugin of a Service may not have made any yet.
             let instance = match &service.routing {
-                crate::layout::Routing::Fixed(name) => &service.instances[name],
-                _ => service.instances.values().next().expect("validated service"),
+                crate::layout::Routing::Fixed(name) => service.instances.get(name),
+                _ => service.instances.values().next(),
             };
             let (online, capacity) = layout.services.values().flat_map(|service| service.instances.values())
                 .fold((0, 0), |(online, capacity), instance| {
@@ -371,7 +358,8 @@ impl Hypervisor {
                         .map_or(0, |tenant| tenant.online_players() as usize);
                     (online + players, capacity + usize::from(instance.max_players))
                 });
-            return (layout.motd.as_ref().unwrap_or(&instance.motd).clone(), online, capacity);
+            let motd = layout.motd.as_ref().or(instance.map(|i| &i.motd));
+            return (motd.map_or_else(|| "An AtomicMC Network".into(), String::clone), online, capacity);
         }
         let host = self.resolve_host(raw_host);
         let h = AtomicStore::tenant_hash(&host);
@@ -455,7 +443,7 @@ impl Hypervisor {
                     world_age: 0,
                     time_of_day: 1000,
                     motd: format!("AtomicMC Tenant [{host}]"),
-                    level_type: managed.as_ref().map_or(self.config.level_type, |instance| instance.level_type) as u8,
+                    level_type: managed.as_ref().map_or(self.config.level_type, |instance| instance.first_level()) as u8,
                 };
                 (m, true)
             }
@@ -478,12 +466,14 @@ impl Hypervisor {
             settings.spawn_animals = instance.settings.spawn_animals;
             settings.allow_nether = instance.settings.allow_nether;
             settings.spawn_protection = instance.settings.spawn_protection;
+            settings.features = instance.settings.features;
             settings.online_mode = self.config.online_mode;
             layout.command_settings(instance).apply(&mut settings, &mut meta.gamemode);
             // Ranks took their place.
             access.ops.clear();
         }
-        if is_new {
+        // One that ends with the server is only saved when it falls asleep.
+        if is_new && !managed.as_ref().is_some_and(|i| i.made.as_ref().is_some_and(|m| !m.persistent)) {
             let _ = self.store.save_tenant_meta(h, &meta);
         }
         let survival_save = if is_new { None } else { survival_persist::load_survival_state(data_dir, &host) };
@@ -622,15 +612,17 @@ impl Hypervisor {
             tick_sub.mob_ai_ns += res.timings.mob_ai_ns;
             tick_sub.items_ns += res.timings.items_ns;
 
-            if !res.dirty_deltas.is_empty() {
-                let _ = self.store.append_block_deltas(h, &res.dirty_deltas);
-            }
-            self.keep_sections(h, &res.dirty_sections);
-            if let Some(m) = res.meta_snapshot {
-                let _ = self.store.save_tenant_meta(h, &m);
-            }
-            if let Some((settings, lists, gamemode)) = res.access {
-                self.keep_access(tenant, &settings, &lists, gamemode);
+            if !tenant.is_discarded() {
+                if !res.dirty_deltas.is_empty() {
+                    let _ = self.store.append_block_deltas(h, &res.dirty_deltas);
+                }
+                self.keep_sections(h, &res.dirty_sections);
+                if let Some(m) = res.meta_snapshot {
+                    let _ = self.store.save_tenant_meta(h, &m);
+                }
+                if let Some((settings, lists, gamemode)) = res.access {
+                    self.keep_access(tenant, &settings, &lists, gamemode);
+                }
             }
             if res.should_hibernate {
                 let removed = self
@@ -638,6 +630,7 @@ impl Hypervisor {
                     .remove_if(&h, |_, t| t.online_players() == 0 && t.joining.load(Ordering::Relaxed) == 0);
                 if removed.is_some() {
                     self.total_hibernations.fetch_add(1, Ordering::Relaxed);
+                    tenant.asleep();
                 }
             }
         }
@@ -712,7 +705,8 @@ impl Hypervisor {
 
     /// Flush all active tenants to disk cleanly (used on shutdown).
     pub fn flush_all_active(&self) {
-        for entry in self.active_tenants.iter() {
+        // Nobody reads again what ends with the server.
+        for entry in self.active_tenants.iter().filter(|t| !t.is_discarded() && !t.ends_with_the_server()) {
             let t = entry.value();
             let mut guard = t.inner.lock();
             let deltas = guard.worlds.first.take_dirty_deltas();

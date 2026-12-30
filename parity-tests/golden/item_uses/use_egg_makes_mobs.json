@@ -1,0 +1,18 @@
+{
+  "category": "item_uses",
+  "checks": {
+    "blazes": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    }
+  },
+  "content_sha256": "fc51a6a2cad9a852d464b02146a9ae6f1a120dea4116f4dbdad2aa7324452c2a",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T16:45:04.076353+00:00",
+  "scenario_id": "use_egg_makes_mobs",
+  "scenario_sha256": "cfd48d32812b5a6fcc6803adc150a5ddc98a19a015723efba2a4d99b9c772a12",
+  "schema_version": 1
+}

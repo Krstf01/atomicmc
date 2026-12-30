@@ -826,6 +826,23 @@ impl TenantRuntime {
         }
     }
 
+    /// `BaseSpawner.setEntityId`: a spawn egg was used on it.
+    pub(crate) fn set_spawner(&self, g: &mut TenantInner, dim: Dimension, pos: BlockPos, kind: &str) {
+        let e = g.block_entity_extra.get(&(dim, pos)).cloned().unwrap_or_default();
+        let known = e.get("SpawnData").and_then(Tag::as_compound).cloned();
+        let mut data = known.or_else(|| pick_potential(g, dim, &e)).unwrap_or_default();
+        let mut entity = data.get("entity").and_then(Tag::as_compound).cloned().unwrap_or_default();
+        entity.put("id", Tag::String(format!("minecraft:{kind}")));
+        data.put("entity", Tag::Compound(entity));
+        let x = g.block_entity_extra.entry((dim, pos)).or_default();
+        x.put("SpawnData", Tag::Compound(data));
+        // Otherwise the next round would bring the old mobs back.
+        x.put("SpawnPotentials", Tag::List(Vec::new()));
+        g.block_entities.entry((dim, pos)).or_insert(BlockEntityState::Generic);
+        g.block_changed(dim, pos);
+        g.survival_dirty = true;
+    }
+
     /// `BaseSpawner.delay`
     fn spawner_delay(&self, g: &mut TenantInner, dim: Dimension, pos: BlockPos, e: &Compound) -> i32 {
         let num = |k: &str, d: f64| e.get(k).and_then(Tag::as_f64).unwrap_or(d) as i32;

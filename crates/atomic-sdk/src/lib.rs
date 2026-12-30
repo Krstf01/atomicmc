@@ -31,6 +31,7 @@ mod commands;
 pub mod edit;
 mod events;
 mod figures;
+pub mod instances;
 mod menu;
 pub mod network;
 mod player;
@@ -44,9 +45,9 @@ pub mod worlds;
 pub use app::{App, Export, Job};
 pub use atomic_plugin_api as api;
 pub use atomic_plugin_api::{
-    Access, Alignment, Billboard, Block, BlockPos, Caller, Click, ClickAction, ClickDo, ClickOn, ClickOrder, CommandResult, Dimension, Entity,
+    Access, Alignment, Arrived, Billboard, Block, BlockPos, Caller, Click, ClickAction, ClickDo, ClickOn, ClickOrder, CommandResult, Dimension, Entity,
     EquipmentSlot, Error, ErrorCode, GameMode, Hand, Hologram, Line, LookAt, Npc, Origin, Page, Pose, SavedFigure,
-    InstanceInfo, InstanceName, Item, Level, Load, Moved, Player, PlayerId, PlayerInfo, Position, RankInfo, Registry, Scope, Snapshot,
+    InstanceInfo, InstanceName, Item, Level, Load, Moved, NewInstance, Player, PlayerId, PlayerInfo, Position, RankInfo, Registry, Route, Scope, Snapshot,
     Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource,
 };
 pub use commands::{Command, CommandContext, Commands, Outcome};
@@ -74,8 +75,8 @@ pub mod prelude {
     pub use crate::{
         Access, App, Area, Before, Billboard, Block, BlockPos, Click, ClickDo, ClickOn, CommandContext, Dimension, DimensionExt, EquipmentSlot,
         Error, ErrorCode, FigureClick, FigureExt, Hologram, Line, Npc, Pose, Shown,
-        Export, GameMode, Hand, Item, Job, Load, Menu, MenuClick, OpenMenu, Player, PlayerExt, PlayerId, PlayerInfo, Position,
-        Result, Scope, Snapshot, Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource, arg, edit, holograms, network, npcs, server, spawn,
+        Export, GameMode, Hand, Item, Job, Load, Menu, MenuClick, NewInstance, OpenMenu, Player, PlayerExt, PlayerId, PlayerInfo, Position,
+        Result, Route, Scope, Snapshot, Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource, arg, edit, holograms, instances, network, npcs, server, spawn,
         storage, wait, worlds,
     };
     pub use crate::{debug, error, info, warn};

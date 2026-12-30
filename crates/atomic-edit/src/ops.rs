@@ -425,6 +425,9 @@ fn work_out(i: &Input) -> Result<Output> {
         A::Regenerate { seed: other, biomes } => {
             let shape = region()?;
             let source = match other {
+                Some(_) if w.source.is_settled() => {
+                    return Err("No terrain is generated here, because feature_world_generation is off".into());
+                }
                 Some(s) => WorldSource::get(w.dim, *s as u64, w.source.level),
                 None => w.source.clone(),
             };

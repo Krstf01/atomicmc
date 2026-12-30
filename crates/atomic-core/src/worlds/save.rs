@@ -46,6 +46,11 @@ impl Changes {
         self.blocks.is_empty() && self.sections.is_empty()
     }
 
+    /// The chunks that have some.
+    pub fn chunks(&self) -> impl Iterator<Item = ChunkPos> + '_ {
+        self.blocks.iter().map(|(p, _)| ChunkPos::from_block(p.x, p.z)).chain(self.sections.iter().map(|s| s.0))
+    }
+
     pub fn load(self, w: &mut atomic_world::overlay::TenantWorld) {
         w.load_deltas(&self.blocks);
         w.load_sections(self.sections);
@@ -67,6 +72,12 @@ pub struct WorldSave {
     pub entities: Vec<String>,
     /// Chunks that got their first mobs and block entities: 32x32 bit maps.
     pub populated: Vec<(u8, i32, i32, Vec<u32>)>,
+    /// The terrain is not generated any more; this is what there was when that ended.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub land: Option<Vec<crate::features::Row>>,
+    /// Somebody chose the time while the sun stands still.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub time_chosen: bool,
     pub painted: Painted,
 }
 
@@ -101,6 +112,8 @@ impl TenantInner {
                 border: r.border,
                 fight: r.fight.clone(),
                 populated: self.populated.save(world),
+                land: r.settled.as_ref().map(crate::features::Settled::rows),
+                time_chosen: r.time_chosen,
                 painted: crate::vanilla::cmd_more::keep_painted(r.dims.iter().flatten().map(|w| &**w)),
                 ..Default::default()
             };

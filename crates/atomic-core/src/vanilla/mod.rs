@@ -27,6 +27,7 @@ pub mod cmd_place;
 pub mod cmd_world;
 pub mod command_blocks;
 pub mod commands;
+mod compass;
 pub mod components;
 pub mod components_in;
 pub mod contact;

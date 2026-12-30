@@ -700,7 +700,7 @@ impl TenantWorld {
         let (qx, qy, qz) = match self.source.generator() {
             Some(g) => crate::worldgen::biome::zoom(g.noise.zoom_seed, p),
             // One biome everywhere, unless a command painted others.
-            None if self.painted.is_empty() => (p.x >> 2, p.y >> 2, p.z >> 2),
+            None if self.painted.is_empty() && !self.source.has_land() => (p.x >> 2, p.y >> 2, p.z >> 2),
             None => crate::worldgen::biome::zoom(crate::worldgen::biome::obfuscate_seed(self.seed as i64), p),
         };
         let c = ChunkPos::new(qx >> 2, qz >> 2);
@@ -1569,7 +1569,7 @@ impl SharedChunkWireCache {
     }
 
     pub fn get_or_encode_unmodified(&self, source: &WorldSource, pos: ChunkPos, compression: Option<usize>) -> Bytes {
-        let key = (source.dim, source.seed, source.level, source.map_id(), pos.x, pos.z);
+        let key = source.look(pos);
         if let Some(hit) = self.map.get(&key) {
             self.hits.fetch_add(1, Ordering::Relaxed);
             return hit.value().clone();

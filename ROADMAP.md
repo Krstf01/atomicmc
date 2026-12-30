@@ -9,6 +9,8 @@ AtomicMC aims to deliver a faithful Minecraft Java 1.21.8 Survival server that c
 - [x] Scaffold a standalone server on first launch, upgrade it into a Network, and move between persistent Instances with a command.
 - [x] Manage ranks and permissions for a server or a whole Network, with scopes, inheritance, and explanations.
 - [x] Extend servers with sandboxed plugins through an experimental, documented SDK, and test them against the real server.
+- [x] Let plugins make, reset and retire Instances from Templates, and route players to them.
+- [x] Switch off terrain generation, combat, weather, the daylight cycle or the AI of mobs where an Instance does not need them.
 - [x] Play across all three dimensions with crafting, combat, mobs, redstone, and Survival progression.
 - [x] Implement the End fight and respawn mechanics and exercise them in the Paper differential harness.
 - [x] Publish reproducible density workloads and run the full behavioral suite against Paper goldens.

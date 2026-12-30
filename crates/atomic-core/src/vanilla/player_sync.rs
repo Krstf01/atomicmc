@@ -254,7 +254,7 @@ pub fn list_players<'a>(rt: &TenantRuntime, players: impl Iterator<Item = &'a Co
 
 /// `ServerPlayer.createCommonSpawnInfo`
 pub fn spawn_info<'a>(g: &TenantInner, dim: Dimension, gamemode: u8, prev: i8, death: Option<(Dimension, atomic_protocol::types::BlockPos)>, cooldown: u16) -> SpawnInfo<'a> {
-    let flat = dim.is_overworld() && g.source_for(dim).generator().is_none();
+    let flat = dim.is_overworld() && g.source_for(dim).is_flat_all_over();
     SpawnInfo {
         dim_type_id: dim.dimension_type_id(),
         dim_name: dim.registry_name(),

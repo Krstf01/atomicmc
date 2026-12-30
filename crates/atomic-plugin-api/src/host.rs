@@ -61,8 +61,14 @@ pub enum Request {
     /// unless there are enough.
     Take { player: PlayerId, item: Item, all_or_nothing: bool },
 
-    /// Send a player to a Service or Instance → operation, done with a [`Moved`] or a [`TransferError`].
-    Transfer { player: PlayerId, destination: String },
+    /// Send a player to a Service or Instance → operation, done with a [`Moved`] or a [`TransferError`]. They arrive at
+    /// the place `at`, which is there since 1.5, or where the destination puts them.
+    Transfer { player: PlayerId, destination: String, #[serde(default, skip_serializing_if = "Option::is_none")] at: Option<Position> },
+    /// Bring a player to another one, wherever that one is by then → operation, done with a [`Moved`] or a
+    /// [`TransferError`]. Since 1.5.
+    TeleportTo { player: PlayerId, target: PlayerId },
+    /// Send several players to the same Instance → operation, done with a list of [`Arrived`]. Since 1.5.
+    TransferGroup { players: Vec<PlayerId>, destination: String },
 
     /// Rows of nine slots. Replaces whatever the player has open → number of the menu.
     OpenMenu { player: PlayerId, title: Text, rows: u8, items: Vec<Option<Item>> },
@@ -151,11 +157,70 @@ pub enum Request {
 
     /// Network and Service plugins: the Instances within reach → list of [`InstanceInfo`](crate::InstanceInfo).
     Instances,
+    /// Network and Service plugins: make an Instance → operation, done with its [`InstanceInfo`](crate::InstanceInfo).
+    /// With `now`, which only works in a job or a router, that is the answer. Since 1.5.
+    CreateInstance { new: NewInstance, #[serde(default)] now: bool },
+    /// Network and Service plugins: make an Instance anew out of its Template → like `create_instance`. Its players go to
+    /// the entry Service first. Since 1.5.
+    ResetInstance { instance: String, #[serde(default)] now: bool },
+    /// Network and Service plugins: take an Instance away that a plugin made → operation, done with null once everybody
+    /// has left. Its players go to the entry Service. Since 1.5.
+    RetireInstance { instance: String, #[serde(default)] now: bool },
     /// Network and Service plugins: everybody within reach → list of [`Located`].
     NetworkPlayers,
     /// Network and Service plugins: tell the copy of this plugin in another Instance → operation, done
     /// with its answer.
     SendMessage { instance: String, topic: String, payload: Value },
+}
+
+/// An Instance to make out of a folder in `templates/`. Since 1.5.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct NewInstance {
+    /// The Service it belongs to, which has to be there already.
+    pub service: String,
+    pub template: String,
+    /// Up to 32 lower case letters, digits, `-` and `_`. The server finds one otherwise, such as `lighthouse-12`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Whether it is still there after the server restarted.
+    #[serde(default)]
+    pub persistent: bool,
+}
+
+impl NewInstance {
+    /// One that is gone when the server restarts.
+    pub fn new(service: impl Into<String>, template: impl Into<String>) -> Self {
+        Self { service: service.into(), template: template.into(), name: None, persistent: false }
+    }
+
+    pub fn named(self, name: impl Into<String>) -> Self {
+        Self { name: Some(name.into()), ..self }
+    }
+
+    /// Keep it, with everything that happens in it, until a plugin retires it.
+    pub fn persistent(self) -> Self {
+        Self { persistent: true, ..self }
+    }
+}
+
+/// Somebody is on the way to a Service. Since 1.5.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Route {
+    pub service: String,
+    /// All of them go to the same Instance.
+    pub players: Vec<crate::Player>,
+    /// Address of the Instance they come from. There is none when somebody joins the Network.
+    pub from: Option<String>,
+}
+
+/// How somebody of a group got on. Since 1.5.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct Arrived {
+    pub player: PlayerId,
+    pub result: Result<Moved, TransferError>,
 }
 
 /// What a new World is made of. Since 1.1.
@@ -222,6 +287,8 @@ pub enum TransferError {
     Busy,
     /// The player left before it was done.
     PlayerLeft,
+    /// The one to teleport to is not on the Network any more. Since 1.5.
+    TargetLeft,
     /// The destination could not be loaded, or this server has no Network.
     Unavailable,
 }
@@ -238,6 +305,7 @@ impl std::fmt::Display for TransferError {
             Self::NotWhitelisted => "You are not whitelisted on this server",
             Self::Busy => "You are already on your way",
             Self::PlayerLeft => "The player left",
+            Self::TargetLeft => "The player you want to go to has left",
             Self::Unavailable => "The destination is not available right now",
         })
     }

@@ -13,6 +13,7 @@
 //! | [`choice_by`] | a type of the plugin | the name of one of its things |
 //! | [`custom`] | a type of the plugin | whatever the plugin understands |
 //! | [`player`] | [`Player`] | somebody in this Instance |
+//! | [`network_player`] | [`Player`] | anybody who is on the Network right now |
 //! | [`known_player`] | [`Player`] | anybody who ever joined |
 //! | [`destination`] | `String` | `survival` or `survival/main` |
 //! | [`item`], [`block`] | `String`, [`Block`] | `diamond`, `oak_log[axis=y]` |
@@ -272,6 +273,25 @@ pub fn choice_by<T: 'static>(
             None => fail(format!("There is no {what} named {typed}")),
         },
         move |sender, _| Ok(parts.0(sender)?.iter().map(&parts.1).collect()),
+    )
+}
+
+/// Anybody who is on the Network right now, for [`teleport_to`](crate::PlayerExt::teleport_to). A plugin of a Service finds
+/// those in its Service, and one of an Instance those who are here. Since 1.5.
+pub fn network_player(name: &str) -> Custom<Player> {
+    fn all() -> Vec<Player> {
+        match crate::network::players() {
+            Ok(all) => all.into_iter().map(|l| l.player).collect(),
+            Err(_) => crate::server::players(),
+        }
+    }
+    custom(
+        name,
+        |_, typed| match all().into_iter().find(|p| p.name.eq_ignore_ascii_case(typed)) {
+            Some(found) => Ok(found),
+            None => fail(format!("{typed} is not online")),
+        },
+        |_, _| Ok(all().into_iter().map(|p| p.name).collect()),
     )
 }
 
