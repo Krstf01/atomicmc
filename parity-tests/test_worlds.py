@@ -244,6 +244,34 @@ class WorldsTest(layout.ServerTest):
         self.wait(admin, lambda c: not any(shown(c)[k] for k in counts if k != "minecraft:item"), "Everything is gone")
         self.command(admin, "execute if entity @e[type=!player,type=!item]", "commands.execute.conditional.fail")
 
+    def test_selectors_only_find_what_is_loaded(self):
+        admin = self.begin(gameplay='gamemode = "creative"\n')
+        self.make("world create farms flat 42", "farms")
+        found, none = "commands.execute.conditional.pass", "commands.execute.conditional.fail"
+        far = "execute in atomicmc:farms run"
+        # One in another World, one far away, and one here.
+        self.command(admin, f"{far} forceload add 4000 4000", "commands.forceload.added.single")
+        self.command(admin, "forceload add 4000 4000", "commands.forceload.added.single")
+        self.command(admin, f"{far} summon pig 4000 -60 4000 {{Tags:[other],NoAI:1b}}", "commands.summon.success")
+        self.command(admin, "summon pig 4000 -60 4000 {Tags:[far],NoAI:1b}", "commands.summon.success")
+        self.command(admin, "summon pig 3 -60 3 {Tags:[near],NoAI:1b}", "commands.summon.success")
+        for tag in ("other", "far", "near"):
+            self.command(admin, f"execute if entity @e[tag={tag}]", found)
+        self.command(admin, f"{far} forceload remove all", "commands.forceload.removed.all")
+        self.command(admin, "forceload remove all", "commands.forceload.removed.all")
+        for tag, answer in (("other", none), ("far", none), ("near", found)):
+            self.command(admin, f"execute if entity @e[tag={tag}]", answer)
+        self.command(admin, "kill @e[type=pig]", "commands.kill.success.single")
+        # They are still there when somebody comes.
+        self.command(admin, "tp @s 4000 -60 4000", "commands.teleport.success")
+        self.command(admin, "execute if entity @e[tag=far]", found)
+        self.command(admin, "execute if entity @e[tag=near]", none)
+        self.command(admin, f"{far} forceload add 4000 4000", "commands.forceload.added.single")
+        self.command(admin, "execute if entity @e[tag=other]", found)
+        # Where something arrives is loaded for a while.
+        self.command(admin, "execute in minecraft:the_nether positioned 8 100 8 run tp @e[tag=far] ~ ~ ~", "commands.teleport.success")
+        self.command(admin, "execute if entity @e[tag=far]", found)
+
     def test_clients_see_what_is_there(self):
         admin = self.begin(gameplay='gamemode = "creative"\n')
         kinds = {"minecraft:tnt": 6, "minecraft:item": 2, "minecraft:falling_block": 1, "minecraft:oak_boat": 1, "minecraft:armor_stand": 1}

@@ -139,6 +139,7 @@ impl TenantRuntime {
                 self.follow_player(g, e.eid);
             }
             _ => {
+                g.arrived(dim, pos.0, pos.2);
                 match e.kind {
                     EntityKind::Mob => {
                         if let Some(m) = g.mobs.iter_mut().find(|m| m.entity_id == e.eid) {

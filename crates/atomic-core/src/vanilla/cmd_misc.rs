@@ -352,7 +352,8 @@ pub(crate) fn mob_on_ground(g: &TenantInner, idx: usize) -> bool {
     if let Some(a) = &m.ai {
         return a.on_ground;
     }
-    let Some(w) = g.world_for(m.dimension) else { return false };
+    // Land that is not there would be made for this, while everybody waits.
+    let Some(w) = g.world_for(m.dimension).filter(|w| w.is_ready(atomic_world::ChunkPos::from_block(m.x.floor() as i32, m.z.floor() as i32))) else { return false };
     let s = if m.is_baby { 0.5 } else { 1.0 };
     let bb = atomic_world::physics::Aabb::of_entity(m.x, m.y - 0.01, m.z, m.def().width as f64 * s, 0.01);
     !atomic_world::physics::block_collisions(w, &bb).is_empty()
