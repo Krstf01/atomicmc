@@ -57,6 +57,14 @@ fn figures(p: &mut Commands) {
             Ok(())
         }
     };
+    let with_none = |kept: &Kept, f: fn(&Player, Shown<Npc>, Shown<Hologram>) -> Result<()>| {
+        let kept = kept.clone();
+        move |cx: &CommandContext, ()| {
+            let Some((npc, board)) = *kept.borrow() else { return fail("nothing is shown") };
+            cx.reply(debug(f(&cx.player, npc, board)));
+            Ok(())
+        }
+    };
     let all = kept.clone();
     p.command("figures").run(move |cx, ()| {
         let at = cx.player.info()?.position;
@@ -113,6 +121,35 @@ fn figures(p: &mut Commands) {
         Hologram::new().line("Only {NAME}").show_to(&cx.player, at)?;
         cx.reply(debug(Hologram::new().line("{NOPE}").show(at)));
         cx.reply(debug(Npc::new("nobody").show(at)));
+        Ok(())
+    });
+    p.command("flood").run(with_none(&kept, |who, _, board| {
+        for n in 0..70 {
+            board.set_for(who, &format!("n{n}"), "x");
+        }
+        board.set("another", "x");
+        Ok(())
+    }));
+    let own = Rc::new(RefCell::new(None::<Shown<Hologram>>));
+    p.command("own").arg(arg::text("dx").optional()).run(move |cx, (dx,): (Option<String>,)| {
+        let at = cx.player.info()?.position;
+        match (dx, *own.borrow()) {
+            (Some(dx), Some(shown)) => shown.move_to(Position { x: at.x + dx.parse::<f64>()?, ..at })?,
+            _ => {}
+        }
+        if own.borrow().is_none() {
+            let shown = Hologram::new().line("Up").line("{own}").line("Down").show(at)?;
+            shown.set_for(&cx.player, "own", "mine");
+            *own.borrow_mut() = Some(shown);
+        }
+        cx.reply("ok");
+        Ok(())
+    });
+    p.command("runs").arg(arg::text("line")).run(|cx, (line,)| {
+        let at = cx.player.info()?.position;
+        let npc = |name: &str| Npc::new("pig").line(name).action(ClickDo::Console(line.clone()));
+        npc("Shown").show(at)?;
+        cx.reply(debug(npcs::save("runs", &npc("Kept"), at)));
         Ok(())
     });
     p.command("save").arg(arg::word("name")).run(|cx, (name,)| {

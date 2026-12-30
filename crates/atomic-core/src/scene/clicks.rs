@@ -3,10 +3,11 @@
 use super::commands::{self, By};
 use super::config::{Action, ORDERS, place, sound};
 use super::words::{See, Values, Words};
-use super::{Npc, Sort};
-use crate::permissions::NPCS;
+use super::{Name, Npc, Scene, Sort};
+use crate::permissions::{NPCS, duration};
 use crate::tenant::{TenantInner, TenantRuntime, TransferRequest};
 use crate::vanilla::args::Source;
+use crate::vanilla::server_state::now_ms;
 use crate::worlds::places::SpawnPlace;
 use atomic_plugin_api::{Call, Click, Event, EventKind, HologramClick, NpcClick, Phase, Text};
 use atomic_protocol::ids::play_cb;
@@ -19,6 +20,8 @@ use uuid::Uuid;
 
 /// Clients send one click in up to four packets.
 const ONE_CLICK: Duration = Duration::from_millis(120);
+/// The longest cooldown, in seconds.
+const LONGEST: f64 = 1.0e6;
 /// How far away something can be clicked, beyond its own size.
 const REACH: f64 = 7.0;
 
@@ -28,14 +31,16 @@ struct Later {
     /// What was clicked, and where it is.
     key: u32,
     dim: Dimension,
+    /// Whether it belongs to a plugin, which may do less than the console.
+    of_plugin: bool,
     action: Action,
 }
 
 #[derive(Default)]
 pub struct Clicks {
     later: Vec<Later>,
-    /// Until when somebody cannot click something again.
-    rests: FxHashMap<(u32, Uuid), Instant>,
+    /// When somebody has clicked what has a cooldown. It is saved with the Instance, like what they got for it.
+    rests: FxHashMap<Name, FxHashMap<Uuid, u64>>,
     /// Which action comes next, for those that take turns.
     turns: FxHashMap<(u32, Uuid), usize>,
 }
@@ -46,8 +51,48 @@ impl Clicks {
     }
 
     pub fn forget(&mut self, key: u32) {
-        self.rests.retain(|k, _| k.0 != key);
         self.turns.retain(|k, _| k.0 != key);
+    }
+
+    /// What has a new name goes on resting.
+    pub fn carry(&mut self, from: &Name, to: Name) {
+        let rests = self.rests.remove(from).unwrap_or_default();
+        self.rests.insert(to, rests);
+    }
+
+    /// It is gone, and another one of this name is something else.
+    pub fn end_rests(&mut self, gone: impl Fn(&Name) -> bool) {
+        self.rests.retain(|name, _| !gone(name));
+    }
+}
+
+/// How long something still rests, in milliseconds.
+fn left(cooldown: f64, clicked: u64, now: u64) -> u64 {
+    ((cooldown * 1000.0) as u64).saturating_sub(now.saturating_sub(clicked))
+}
+
+/// The rests of one thing: its World, whether it is a hologram, its name, and who clicked it when.
+pub type SavedRests = (String, bool, String, Vec<(Uuid, u64)>);
+
+impl Scene {
+    /// Those who still have to wait, to be saved.
+    pub fn save_rests(&self) -> Vec<SavedRests> {
+        let now = now_ms();
+        let one = |(name, all): (&Name, &FxHashMap<Uuid, u64>)| {
+            // A World that is not loaded may come back.
+            let cooldown = self.cooldown(name).unwrap_or(LONGEST);
+            let all = all.iter().filter(|(_, clicked)| left(cooldown, **clicked, now) > 0);
+            let all: Vec<(Uuid, u64)> = all.map(|(who, clicked)| (*who, *clicked)).collect();
+            (!all.is_empty()).then(|| (name.0.name().into(), name.1 == Sort::Hologram, name.2.clone(), all))
+        };
+        self.clicks.rests.iter().filter_map(one).collect()
+    }
+
+    pub fn load_rests(&mut self, saved: Vec<SavedRests>) {
+        for (world, hologram, name, all) in saved.into_iter().filter(|s| World::valid_name(&s.0)) {
+            let sort = if hologram { Sort::Hologram } else { Sort::Npc };
+            self.clicks.rests.insert((World::named(&world), sort, name), all.into_iter().collect());
+        }
     }
 }
 
@@ -76,18 +121,20 @@ impl TenantRuntime {
         let all: Vec<Action> =
             t.pages.get(page).map(|p| p.actions.iter().filter(fits).cloned().collect()).unwrap_or_default();
         let (cooldown, order) = (t.common.cooldown, ORDERS[t.common.order]);
-        let clicked = [Click::Left, Click::Right, Click::ShiftLeft, Click::ShiftRight][click - 1];
-        let (sort, name, shown) = (t.sort, t.name.clone(), t.own.is_some());
+        let click = [Click::Left, Click::Right, Click::ShiftLeft, Click::ShiftRight][click - 1];
+        let (sort, name): (Sort, Name) = (t.sort, (t.world, t.sort, t.name.clone()));
+        let (shown, of_plugin) = (t.own.is_some(), t.own.is_some() || t.common.plugin.is_some());
         let own = t.own.and_then(|id| g.scene.own.get(&id).map(|o| (id, (o.plugin(), o.watched))));
         if let Some(p) = g.players.get_mut(&eid) {
             p.scene.clicked = Some((pkt.entity_id, now));
         }
-        if let Some(name) = chosen {
-            let said = Text::new(format!("You are working on the NPC {name} now"));
-            g.scene.chosen.insert(Some(uuid), (world, name));
+        if let Some(chosen) = chosen {
+            let said = Text::new(format!("You are working on the NPC {chosen} now"));
+            g.scene.chosen.insert(Some(uuid), (world, chosen));
             self.tell_text(g, eid, &said, false);
             return true;
         }
+        let figure = own.map(|(id, _)| id);
         let own = own.filter(|(_, o)| o.1).map(|(id, o)| (id, o.0));
         let kind = if sort == Sort::Npc { EventKind::NpcClick } else { EventKind::HologramClick };
         let hears = |phase| own.is_none() && !shown && g.plugins.as_ref().is_some_and(|c| c.hears(kind, phase));
@@ -96,17 +143,24 @@ impl TenantRuntime {
             return true;
         }
         let who = (key, uuid);
-        if let Some(left) = g.scene.clicks.rests.get(&who).and_then(|until| until.checked_duration_since(now)) {
-            let said = Text::new(format!("Wait {} s", left.as_secs_f64().ceil())).color("gray");
-            self.tell_text(g, eid, &said, true);
+        let clock = now_ms();
+        let rests = match figure {
+            Some(id) => g.scene.own.get(&id).map(|o| &o.rests),
+            None => g.scene.clicks.rests.get(&name),
+        };
+        let clicked = rests.and_then(|all| all.get(&uuid));
+        let left = clicked.map_or(0, |clicked| left(cooldown, *clicked, clock)).div_ceil(1000);
+        if left > 0 {
+            let left = if left < 60 { format!("{left} s") } else { duration(left) };
+            self.tell_text(g, eid, &Text::new(format!("Wait {left}")).color("gray"), true);
             return true;
         }
         let event = (before || after).then(|| -> Option<Event> {
             let (player, world) = (Self::plugin_player(g, eid)?, crate::plugins::values::api_world(dim));
-            let (page, click) = (page as u32 + 1, clicked);
+            let page = page as u32 + 1;
             Some(match sort {
-                Sort::Npc => NpcClick { player, world, name, click }.into(),
-                Sort::Hologram => HologramClick { player, world, name, page, click }.into(),
+                Sort::Npc => NpcClick { player, world, name: name.2.clone(), click }.into(),
+                Sort::Hologram => HologramClick { player, world, name: name.2.clone(), page, click }.into(),
             })
         });
         let event = event.flatten();
@@ -115,14 +169,8 @@ impl TenantRuntime {
                 return true;
             }
         }
-        if cooldown > 0.0 {
-            let rests = &mut g.scene.clicks.rests;
-            if rests.len() > 4096 {
-                rests.retain(|_, until| *until > now);
-            }
-            rests.insert(who, now + Duration::from_secs_f64(cooldown));
-        }
         // What asks for a permission counts for everything after it.
+        let none_of_it = all.is_empty();
         let mut may = Vec::with_capacity(all.len());
         for a in all {
             if a.verb() == "permission" {
@@ -133,6 +181,19 @@ impl TenantRuntime {
                 may.push(a);
             }
         }
+        // Who is not allowed to do anything here can come back as soon as they are.
+        let happens = !may.is_empty() || own.is_some() || none_of_it && (before || after);
+        if cooldown > 0.0 && happens {
+            let rests = match figure.and_then(|id| g.scene.own.get_mut(&id)) {
+                Some(own) => &mut own.rests,
+                None => g.scene.clicks.rests.entry(name).or_default(),
+            };
+            if rests.len() >= 1024 && rests.len().is_power_of_two() {
+                rests.retain(|_, clicked| self::left(cooldown, *clicked, clock) > 0);
+            }
+            rests.insert(uuid, clock);
+            g.survival_dirty |= !shown;
+        }
         if order != "all" && !may.is_empty() {
             let turn = g.scene.clicks.turns.entry(who).or_default();
             let one = if order == "random" { rand::random::<usize>() } else { *turn } % may.len();
@@ -140,15 +201,21 @@ impl TenantRuntime {
             may = vec![may.swap_remove(one)];
         }
         let tick = g.tick_rate.server_ticks;
-        let later =
-            may.into_iter().map(|action| Later { due: tick + u64::from(action.delay), player: uuid, key, dim, action });
+        let later = may.into_iter().map(|action| Later {
+            due: tick + u64::from(action.delay),
+            player: uuid,
+            key,
+            dim,
+            of_plugin,
+            action,
+        });
         g.scene.clicks.later.extend(later);
         if let Some(event) = event.filter(|_| after) {
             self.happened(g, event);
         }
         if let (Some((figure, plugin)), Some(player)) = (own, Self::plugin_player(g, eid)) {
             let page = page as u32 + 1;
-            self.tell_plugin(g, plugin, &Call::FigureClick { figure, player, click: clicked, page });
+            self.tell_plugin(g, plugin, &Call::FigureClick { figure, player, click, page });
         }
         true
     }
@@ -194,7 +261,7 @@ impl TenantRuntime {
                     .replace("{UUID}", &p.uuid.to_string())
                     .replace("{WORLD}", p.dimension.world.name());
                 if l.action.verb() == "console" {
-                    return self.console_line(g, eid, &line);
+                    return self.console_line(g, eid, &line, l.of_plugin);
                 }
                 g.exec_source = None;
                 g.pending_dim_teleports.clear();
@@ -259,8 +326,12 @@ impl TenantRuntime {
         }
     }
 
-    /// Run something as the console would, where a player is.
-    fn console_line(&self, g: &mut TenantInner, eid: i32, line: &str) {
+    /// Run something as the console would, where a player is. What belongs to a plugin has the rights of a command block,
+    /// like everything else a plugin runs, so ranks and the commands of the server are out of its reach.
+    fn console_line(&self, g: &mut TenantInner, eid: i32, line: &str, of_plugin: bool) {
+        if of_plugin {
+            return self.command_there(g, eid, line);
+        }
         let say = std::sync::Arc::new(|said: &str| tracing::info!("{said}"));
         if commands::is_one(line) {
             self.scene_line(g, By::Console, line, say).iter().for_each(|l| tracing::info!("{l}"));
@@ -275,6 +346,11 @@ impl TenantRuntime {
             answer.unwrap_or_else(|why| vec![why]).iter().for_each(|l| tracing::info!("{l}"));
             return;
         }
+        self.command_there(g, eid, line);
+    }
+
+    /// Run a vanilla command where a player is, with the rights of a command block.
+    fn command_there(&self, g: &mut TenantInner, eid: i32, line: &str) {
         let Some(p) = g.players.get(&eid) else { return };
         let source = Source {
             entity: None,

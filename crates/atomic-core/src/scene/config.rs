@@ -368,7 +368,12 @@ impl Action {
             "next_page" | "previous_page" if value == "true" => "",
             _ => value,
         };
-        Ok(Self { click, verb, value: value.into(), ..Self::default() })
+        // Names of holograms and Worlds are lower case, however somebody types them.
+        let value = match name {
+            "page" | "next_page" | "previous_page" | "teleport" => value.to_ascii_lowercase(),
+            _ => value.into(),
+        };
+        Ok(Self { click, verb, value, ..Self::default() })
     }
 
     pub fn verb(&self) -> &'static str {
@@ -494,11 +499,17 @@ pub trait Entry: Clone + Default + PartialEq {
     const SETTINGS: &'static [Setting];
     fn at(&mut self) -> (&mut Spot, &mut DimensionKind);
     fn common(&self) -> &Common;
+    fn actions(&self) -> impl Iterator<Item = &Action>;
     fn set_own(&mut self, name: &str, value: Option<&str>) -> Known;
     /// As it stands in the file; `None` when it is as usual.
     fn get(&self, name: &str) -> Option<String>;
     fn read_more(&mut self, key: &str, value: &toml::Value) -> Known;
     fn write_more(&self, t: &mut Table);
+
+    /// Whether a click on it runs something as the console.
+    fn runs_console(&self) -> bool {
+        self.actions().any(|a| a.verb() == "console")
+    }
 
     fn place(&self) -> (Spot, DimensionKind) {
         let mut own = self.clone();
@@ -631,6 +642,10 @@ impl Entry for Npc {
         &self.common
     }
 
+    fn actions(&self) -> impl Iterator<Item = &Action> {
+        self.actions.iter()
+    }
+
     fn set_own(&mut self, name: &str, value: Option<&str>) -> Known {
         let d = Self::default();
         match name {
@@ -757,6 +772,10 @@ impl Entry for Hologram {
 
     fn common(&self) -> &Common {
         &self.common
+    }
+
+    fn actions(&self) -> impl Iterator<Item = &Action> {
+        self.pages.iter().flat_map(|p| &p.actions)
     }
 
     fn set_own(&mut self, name: &str, value: Option<&str>) -> Known {

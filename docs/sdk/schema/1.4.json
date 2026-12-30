@@ -7305,7 +7305,7 @@
             ]
           },
           {
-            "description": "The console runs a command, where the player is.",
+            "description": "Runs a vanilla command where the player is, with the rights of a command block, like `server::run_command`.",
             "type": "object",
             "properties": {
               "console": {

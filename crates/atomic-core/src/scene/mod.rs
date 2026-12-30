@@ -46,6 +46,9 @@ pub enum Sort {
     Hologram,
 }
 
+/// What something is called: its World, and its name there.
+pub type Name = (World, Sort, String);
+
 /// A file with NPCs or holograms.
 pub struct Shelf<T> {
     pub all: BTreeMap<String, T>,
@@ -80,7 +83,7 @@ struct Place {
 pub struct Scene {
     pub worlds: BTreeMap<World, Folder>,
     things: FxHashMap<u32, Thing>,
-    names: FxHashMap<(World, Sort, String), u32>,
+    names: FxHashMap<Name, u32>,
     places: FxHashMap<Dimension, Vec<Place>>,
     entities: FxHashMap<i32, u32>,
     /// Those that turn their head or have a text that changes.
@@ -274,6 +277,11 @@ impl Scene {
         self.own.values_mut().for_each(|o| o.leave(world));
     }
 
+    /// A World was deleted, and another one of this name is something else.
+    pub fn forget_world(&mut self, world: World) {
+        self.clicks.end_rests(|n| n.0 == world);
+    }
+
     /// The Worlds, that of somebody first.
     fn worlds_from(&self, here: World) -> impl Iterator<Item = (World, &Folder)> {
         let own = self.worlds.get(&here).map(|f| (here, f));
@@ -292,6 +300,14 @@ impl Scene {
 
     pub fn get<T: Kept>(&self, world: World, name: &str) -> Option<&T> {
         T::shelf(self.worlds.get(&world)?).all.get(name)
+    }
+
+    /// How long something rests after a click, if it is there.
+    fn cooldown(&self, (world, sort, name): &Name) -> Option<f64> {
+        match sort {
+            Sort::Npc => self.get::<Npc>(*world, name).map(|n| n.common.cooldown),
+            Sort::Hologram => self.get::<Hologram>(*world, name).map(|h| h.common.cooldown),
+        }
     }
 
     /// Names for suggestions. Those of another World have it in front if they would be somebody else here.
@@ -443,7 +459,10 @@ impl TenantRuntime {
         shelf.text = text;
         match entry {
             Some(e) => drop(shelf.all.insert(name.into(), e)),
-            None => drop(shelf.all.remove(name)),
+            None => {
+                shelf.all.remove(name);
+                g.scene.clicks.end_rests(|n| *n == (world, T::SORT, name.into()));
+            }
         }
         self.know_scene::<T>(g, world);
         self.rebuild(g, T::SORT, world, name);
@@ -493,11 +512,7 @@ impl TenantRuntime {
             }
             let key = thing.key;
             // Clicks that are still to come belong to it.
-            let rests = was.common.cooldown == thing.common.cooldown;
-            let mut clicks = std::mem::take(&mut g.scene.clicks);
-            if !rests {
-                clicks.forget(key);
-            }
+            let clicks = std::mem::take(&mut g.scene.clicks);
             g.scene.remove(key);
             g.scene.clicks = clicks;
             g.scene.add(thing);

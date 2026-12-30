@@ -187,7 +187,7 @@ pub enum ClickOn {
 pub enum ClickDo {
     /// The player runs a command, with their own permissions.
     Command(String),
-    /// The console runs a command, where the player is.
+    /// Runs a vanilla command where the player is, with the rights of a command block, like `server::run_command`.
     Console(String),
     /// A line in the chat.
     Message(String),

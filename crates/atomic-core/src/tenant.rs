@@ -720,6 +720,7 @@ impl TenantInner {
                     s.board = self.scoreboard.clone();
                     (!s.is_empty()).then_some(s)
                 },
+                rests: self.scene.save_rests(),
                 ..Default::default()
             },
         }
@@ -839,6 +840,8 @@ impl TenantRuntime {
         let mut state = survival_save.as_ref().and_then(|s| s.state.clone()).unwrap_or_default();
         state.weather.prepare();
         let sequences = survival_save.as_ref().map_or(Vec::new(), |s| s.sequences.clone());
+        let mut scene = crate::scene::Scene::default();
+        scene.load_rests(survival_save.as_ref().map_or(Vec::new(), |s| s.rests.clone()));
         let populated = crate::mob::spawner::Populated::load(
             spawn_ambient_mobs && settings.ambient_mobs,
             survival_save.as_ref().map_or(&[], |s| &s.populated),
@@ -969,7 +972,7 @@ impl TenantRuntime {
                 waypoint_ends: Vec::new(),
             piston_moved: Vec::new(),
             inhabited: FxHashMap::default(),
-            scene: Default::default(),
+            scene,
             }),
         });
         if !saved_entities.is_empty() || !saved_be_extra.is_empty() || !saved_rules.is_empty() {

@@ -21,6 +21,7 @@ Plugins can show, change and save [NPCs and holograms](figures.md). Plugins buil
 - **New:** places of your own such as `{coins}` in their lines, for everybody and for each player.
 - **New:** the modules `npcs` and `holograms` with `save`, `get`, `list` and `delete`, for those in the files of the Worlds.
 - **New:** the events `NpcClick` and `HologramClick`.
+- **New:** calls that return nothing, such as `player.title(..)` or `shown.set(..)`, write a warning to the log when an argument makes no sense. Each one comes once.
 - **New for tests:** `player.figures()`, `player.figure(text)` and `player.click_figure(&figure, click)`.
 
 The prelude has more names now. If your plugin has a type of its own called `Npc`, `Hologram` or `Line`, yours is still the one that counts.

@@ -3,11 +3,13 @@
 use crate::app::App;
 use crate::menu::MenuClick;
 use crate::{Error, Result, tasks};
-use atomic_plugin_api::{ArgValue, Call, Caller, Event, EventKind, EventReply, Phase, Player, Request, Suggestion};
+use atomic_plugin_api::{
+    ArgValue, Call, Caller, ErrorCode, Event, EventKind, EventReply, Level, Phase, Player, Request, Suggestion,
+};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 type Args = Vec<Option<ArgValue>>;
@@ -73,9 +75,16 @@ pub(crate) fn ask<T: DeserializeOwned>(request: &Request) -> Result<T> {
     serde_json::from_slice::<Result<T>>(&border::ask(&request))?
 }
 
-/// For requests that can only fail when the player is gone, which hardly any plugin cares about.
+/// For requests that can only fail when the player is gone, which hardly any plugin cares about, or by a mistake of the
+/// plugin. That is in the log then, but only once, because it may happen in every tick.
 pub(crate) fn tell(request: &Request) {
-    let _: Result<Value> = ask(request);
+    thread_local! {
+        static KNOWN: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+    }
+    let Err(e) = ask::<Value>(request) else { return };
+    if e.code == ErrorCode::Invalid && KNOWN.with_borrow_mut(|k| k.len() < 100 && k.insert(e.message.clone())) {
+        let _: Result<Value> = ask(&Request::Log { level: Level::Warn, message: format!("Nothing changed. {e}") });
+    }
 }
 
 pub fn alloc(len: usize) -> *mut u8 {

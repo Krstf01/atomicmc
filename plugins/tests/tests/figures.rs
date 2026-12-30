@@ -91,6 +91,69 @@ fn what_a_plugin_shows_can_change_without_a_flicker() {
 }
 
 #[test]
+fn a_figure_has_64_values() {
+    let server = network().plugin(probe()).start();
+    let alice = server.join("Alice");
+    alice.command("probe figures");
+    server.tick(6);
+    does(&server, &alice, "probe coins 5");
+    // There is no room for all of them, and those that are there go on.
+    does(&server, &alice, "probe flood");
+    does(&server, &alice, "probe coins 7");
+    assert_eq!(lines(&alice)[1][1], "7 of Alice");
+    answers(&alice, "probe change New", "ok");
+    server.tick(1);
+    assert_eq!(lines(&alice)[1], ["New", "7 of Alice"]);
+}
+
+#[test]
+fn lines_stay_together_when_somebody_leaves() {
+    let server = network().plugin(probe()).start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    does(&server, &alice, "probe own");
+    assert_eq!(lines(&alice), [["Up", "mine", "Down"]]);
+    let before = bob.figure("Up");
+    assert_eq!((before.lines.len(), before.lines[2].as_str()), (3, "Down"));
+    // The only one with a value of their own goes, and what comes after that is the same for everybody else.
+    alice.leave();
+    does(&server, &bob, "probe own 2");
+    let carl = server.join("Carl");
+    server.tick(6);
+    does(&server, &bob, "probe own 3");
+    let after = bob.figure("Up");
+    assert_eq!((&after.lines, after.entity, after.spawned), (&before.lines, before.entity, 1));
+    assert_eq!((carl.figure("Up").lines, carl.figure("Up").position), (after.lines, after.position));
+}
+
+/// Let an NPC that is shown and one that is saved run a line of the console, and click both.
+fn runs(server: &Server, p: &Player, line: &str) {
+    does(server, p, &format!("probe runs {line}"));
+    for name in ["Shown", "Kept"] {
+        pause();
+        p.click_figure(&p.figure(name), Click::Right);
+        server.tick(2);
+    }
+    // Takes away the first one.
+    server.console("plugins reload");
+    server.tick(6);
+}
+
+#[test]
+fn a_plugin_is_not_the_console() {
+    let server = network().plugin(probe()).start();
+    let alice = server.join("Alice");
+    runs(&server, &alice, "give {NAME} minecraft:emerald 2");
+    assert_eq!(alice.state().count("emerald"), 4);
+    for line in ["rank grant Alice admin", "perm user allow Alice *", "op Alice", "npc create mine --instance lobby/main"] {
+        runs(&server, &alice, line);
+    }
+    let why = server.console("perm why Alice atomicmc.permissions.manage --instance lobby/main").join(" ");
+    assert!(why.contains("denied"), "{why}");
+    let all = server.console("npc list --instance lobby/main").join(" ");
+    assert!(all.contains("runs") && !all.contains("mine"), "{all}");
+}
+
+#[test]
 fn a_glide_goes_on_for_who_comes_later() {
     let server = network().plugin(probe()).start();
     let alice = server.join("Alice");

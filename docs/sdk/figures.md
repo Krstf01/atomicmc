@@ -86,7 +86,7 @@ Hologram::new()
 | `.permission(name)` | | Only those who have it see it |
 | `.value(name, text)` | | A [value](#values) and what stands there at first. The field is `values` |
 | `.action(action)` | | What the [server does](#clicks) on a click. The field is `actions` |
-| `.cooldown(seconds)` | `0.0` | Before the same player can click again |
+| `.cooldown(seconds)` | `0.0` | Before the same player can click again. For saved ones, this goes on over a restart |
 | `.order(ClickOrder::Random)` | `All` | Which actions happen. `Sequential` is one after the other |
 | `.clickable(bool)` | `false` | Saved holograms and things such as armor stands can only be clicked with an action, or with this. Players and mobs always can, and `.on_click` does it by itself |
 
@@ -134,6 +134,8 @@ app.after::<EntityDeath>(move |e| {
 
 This is the best way to text that changes. Everybody gets it in the next tick, only if it is different, and only this text is sent. A value can be a `Text` with colors. What was set for a player counts until they leave the Instance; set it again in `PlayerJoin`.
 
+A figure can have 64 names, those with `.value(...)` and those that were only set. One more changes nothing, and there is a warning in the log.
+
 `change` puts something else in its place. If only the words are different, nobody sees a flicker, and values that were set stay.
 
 ## Clicks
@@ -160,7 +162,8 @@ npcs::save("mine-gate", &gate, at)?;
 
 | `ClickDo` | |
 | --- | --- |
-| `Command(line)`, `Console(line)` | The player or the console runs a command |
+| `Command(line)` | The player runs a command, with their own permissions |
+| `Console(line)` | Runs a vanilla command where the player is, with the rights of a command block, like [`server::run_command`](reference.md#13-the-instance-server). So it cannot do `/op`, `/rank` or `/npc`, unlike the `console` of `/npc action add` |
 | `Message(text)`, `Actionbar(text)`, `Title(text)`, `Sound(name)` | |
 | `Teleport("x y z yaw pitch world")`, `Connect("survival/main")` | |
 | `Require(permission)` | Nothing after it happens without this permission |

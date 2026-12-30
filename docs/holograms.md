@@ -105,7 +105,7 @@ Actions work as for [NPCs](npcs.md#what-a-click-does): commands, messages, sound
 | `view_distance` | `48` | Blocks. Who is farther away gets nothing |
 | `update_interval` | `20` | Ticks |
 | `permission` | | Only those who have it see the hologram |
-| `cooldown`, `order` | `0`, `all` | Of its actions |
+| `cooldown`, `order` | `0`, `all` | [Of its actions](npcs.md#what-a-click-does) |
 | `clickable` | `false` | Can be clicked even without an action, for [plugins](sdk/figures.md) |
 | `plugin` | | The plugin that may change it, besides [people](npcs.md#plugins) |
 | `shown` | `true` | `false` hides it from everybody |
@@ -162,7 +162,7 @@ actions = [{ click = "any", next_page = true }]
 
 ## Permission
 
-`atomicmc.holograms.manage` is for everything with `/holo`.
+`atomicmc.holograms.manage` is for everything with `/holo` but actions that run commands as the console. Those need `atomicmc.actions.console`, as they do [for NPCs](npcs.md#permission).
 
 ## What it costs
 

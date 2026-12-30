@@ -176,6 +176,9 @@ pub struct TenantSurvivalSave {
     /// Teams, boss bars, world border, force loaded chunks, scoreboard.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state: Option<Box<crate::vanilla::server_state::ServerState>>,
+    /// Who has to wait before they can click an NPC or a hologram again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rests: Vec<crate::scene::clicks::SavedRests>,
 }
 
 /// What a world hands over to be saved, as it was cheapest to copy.

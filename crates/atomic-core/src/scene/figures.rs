@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 /// Figures one plugin can show in an Instance at the same time.
 const MOST: usize = 10_000;
-/// Values one figure can have for everybody, and for each player.
+/// Names of values one figure can have.
 const VALUES: usize = 64;
 const PAGES: usize = 64;
 /// Ticks in which displays glide to a new place unless a plugin says otherwise. Mobs take as long.
@@ -51,6 +51,8 @@ pub struct Own {
     key: Option<u32>,
     audience: Audience,
     pub values: Values,
+    /// When somebody has clicked it, if it has a cooldown.
+    pub(super) rests: FxHashMap<Uuid, u64>,
     /// Whether the plugin hears of clicks.
     pub watched: bool,
     until: Option<u64>,
@@ -199,13 +201,15 @@ fn write_actions(all: &[Action]) -> Value {
 
 fn read_values(all: &std::collections::BTreeMap<String, api::Text>) -> Result<Values, String> {
     check_values(all)?;
-    Ok(Values { all: all.clone(), ..Values::default() })
+    Ok(Values::of(all.clone()))
+}
+
+fn few(values: usize) -> Result<(), String> {
+    if values > VALUES { Err(format!("A figure can have up to {VALUES} values")) } else { Ok(()) }
 }
 
 fn check_values(all: &std::collections::BTreeMap<String, api::Text>) -> Result<(), String> {
-    if all.len() > VALUES {
-        return Err(format!("There can be up to {VALUES} values"));
-    }
+    few(all.len())?;
     match all.keys().find(|n| n.starts_with('/') || !crate::commands::typed::valid_name(n)) {
         Some(n) => Err(format!("{n:?} cannot be the name of a value. Use lower case letters, digits, - and _")),
         None => Ok(()),
@@ -363,8 +367,18 @@ impl TenantRuntime {
                 let id = g.plugins.as_mut().map(|c| c.number()).ok_or_else(|| gone("No plugins"))?;
                 let audience = Audience { only: only.is_some(), some: only.iter().map(|p| p.0).collect() };
                 let world = dim.world;
-                let own =
-                    Own { plugin, what, world, key: None, audience, values, watched: false, until: None, glides: None };
+                let own = Own {
+                    plugin,
+                    what,
+                    world,
+                    key: None,
+                    audience,
+                    values,
+                    rests: FxHashMap::default(),
+                    watched: false,
+                    until: None,
+                    glides: None,
+                };
                 g.scene.own.insert(id, own);
                 self.rebuild_own(g, id);
                 ok(id)
@@ -383,10 +397,9 @@ impl TenantRuntime {
                     (What::Hologram(_), What::Hologram(h)) => h.common.clickable |= own.watched,
                     _ => return Err(invalid("An NPC cannot become a hologram, nor the other way round")),
                 }
+                few(own.values.count_with(new.names())).map_err(invalid)?;
                 // What was set meanwhile stays.
-                for (name, value) in new.all {
-                    own.values.all.entry(name).or_insert(value);
-                }
+                own.values.add(new);
                 own.what = what;
                 self.rebuild_own(g, id);
                 ok(())
@@ -476,7 +489,7 @@ impl TenantRuntime {
                 check_name(&figure_name)?;
                 let dim = values::dimension(g, at.world, at.dimension)?;
                 let (what, values) = read(figure, spot(&at)?, dim).map_err(invalid)?;
-                if !values.all.is_empty() {
+                if !values.is_empty() {
                     return Err(invalid(
                         "What is saved has no values of its own, because it is there without the plugin",
                     ));
@@ -536,22 +549,13 @@ impl TenantRuntime {
         player: Option<Uuid>,
         values: std::collections::BTreeMap<String, api::Text>,
     ) -> Result<(), Error> {
-        g.scene.own_of(plugin, id)?;
+        // Before anything is different, or it would never work again.
+        few(g.scene.own_of(plugin, id)?.values.count_with(values.keys())).map_err(invalid)?;
         self.renew_own(g, id);
         let own = g.scene.own_of(plugin, id)?;
-        // A name that is new, or different for somebody for the first time, changes how texts are made.
-        let new = |n: &String| !own.values.has(n) || player.is_some() && !own.values.is_personal(n);
-        let anew = values.keys().any(new);
-        let to = match player {
-            Some(who) => own.values.each.entry(who).or_default(),
-            None => &mut own.values.all,
-        };
-        to.extend(values);
-        if to.len() > VALUES {
-            return Err(invalid(format!("There can be up to {VALUES} values")));
-        }
         let key = own.key;
-        if anew {
+        // A name that is new, or different for somebody for the first time, changes how texts are made.
+        if own.values.set(player, values) {
             self.rebuild_own(g, id);
         } else if let Some(key) = key {
             g.scene.freshen(key);
@@ -682,7 +686,7 @@ impl TenantRuntime {
     pub(crate) fn figures_forget(&self, g: &mut TenantInner, who: Uuid) {
         let mut over = Vec::new();
         for (id, own) in &mut g.scene.own {
-            own.values.each.remove(&who);
+            own.values.forget(&who);
             if own.audience.some.remove(&who) && own.audience.only && own.audience.some.is_empty() {
                 over.push(*id);
             }

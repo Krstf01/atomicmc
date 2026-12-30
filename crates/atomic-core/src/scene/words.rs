@@ -322,7 +322,7 @@ impl Words {
 
     /// Put the values of a plugin into places such as `{coins}`.
     pub fn take_values(&mut self, values: &Values) {
-        if values.all.is_empty() && values.each.is_empty() {
+        if values.is_empty() {
             return;
         }
         for span in std::mem::take(&mut self.spans) {
@@ -425,17 +425,67 @@ impl Words {
 /// What a plugin has put in place of its own names, for everybody and for some.
 #[derive(Clone, Debug, Default)]
 pub struct Values {
-    pub all: BTreeMap<String, Text>,
-    pub each: FxHashMap<Uuid, BTreeMap<String, Text>>,
+    all: BTreeMap<String, Text>,
+    each: FxHashMap<Uuid, BTreeMap<String, Text>>,
+    /// Every name there ever was, and whether somebody had a value of their own. That decides which texts are apart, so
+    /// it stays when they leave: the others go on seeing the same entities.
+    names: BTreeMap<String, bool>,
 }
 
 impl Values {
+    pub fn of(all: BTreeMap<String, Text>) -> Self {
+        let names = all.keys().map(|n| (n.clone(), false)).collect();
+        Self { all, names, ..Self::default() }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &String> {
+        self.names.keys()
+    }
+
     pub fn has(&self, name: &str) -> bool {
-        self.all.contains_key(name) || self.is_personal(name)
+        self.names.contains_key(name)
     }
 
     pub fn is_personal(&self, name: &str) -> bool {
-        self.each.values().any(|v| v.contains_key(name))
+        self.names.get(name).copied().unwrap_or(false)
+    }
+
+    /// How many names there would be with these.
+    pub fn count_with<'a>(&self, more: impl Iterator<Item = &'a String>) -> usize {
+        self.names.len() + more.filter(|n| !self.has(n)).count()
+    }
+
+    /// Set some, for everybody or for one. Says whether texts have to be made anew for them.
+    pub fn set(&mut self, who: Option<Uuid>, values: BTreeMap<String, Text>) -> bool {
+        let mut anew = false;
+        for name in values.keys() {
+            match self.names.get_mut(name) {
+                Some(personal) => anew |= who.is_some() && !std::mem::replace(personal, true),
+                None => {
+                    self.names.insert(name.clone(), who.is_some());
+                    anew = true;
+                }
+            }
+        }
+        match who {
+            Some(who) => self.each.entry(who).or_default().extend(values),
+            None => self.all.extend(values),
+        }
+        anew
+    }
+
+    /// Values for those names that have none yet.
+    pub fn add(&mut self, mut more: Values) {
+        more.all.retain(|n, _| !self.all.contains_key(n));
+        self.set(None, more.all);
+    }
+
+    pub fn forget(&mut self, who: &Uuid) {
+        self.each.remove(who);
     }
 
     fn get(&self, who: &Uuid, name: &str) -> Option<&Text> {
@@ -772,8 +822,8 @@ mod tests {
 
     #[test]
     fn plugins_have_places_of_their_own() {
-        let mut values = Values::default();
-        values.all.insert("coins".into(), Text::new("5"));
+        let one = |text: &str| BTreeMap::from([("coins".to_string(), Text::new(text))]);
+        let mut values = Values::of(one("5"));
         let mut w = Words::parse("&6You have {coins} of {cions}{coins}").unwrap();
         w.take_values(&values);
         let vars = |w: &Words| w.spans.iter().filter(|s| matches!(s.piece, Piece::Var(Var::Own(..)))).count();
@@ -781,11 +831,15 @@ mod tests {
         assert!(w.plain().contains(" of {cions}"));
         let told = Nature { told: true, ..Nature::default() };
         assert!(w.nature() == told && told.is_quiet() && !told.is_still());
-        values.each.entry(Uuid::nil()).or_default().insert("coins".into(), Text::new("6"));
+        assert!(!values.set(None, one("5")) && values.set(Some(Uuid::nil()), one("6")));
+        assert!(!values.set(Some(Uuid::nil()), one("6")) && !values.set(None, one("5")));
         let mut w = Words::parse("<rainbow>{coins}</rainbow>").unwrap();
         w.take_values(&values);
         assert!(w.nature().personal);
         assert_eq!(values.get(&Uuid::nil(), "coins").unwrap().plain(), "6");
         assert_eq!(values.get(&Uuid::max(), "coins").unwrap().plain(), "5");
+        values.forget(&Uuid::nil());
+        assert_eq!(values.get(&Uuid::nil(), "coins").unwrap().plain(), "5");
+        assert!(values.is_personal("coins"));
     }
 }

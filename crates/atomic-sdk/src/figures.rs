@@ -97,7 +97,7 @@ impl<T: FigureType> Shown<T> {
     }
 
     /// Say what stands for a place such as `{coins}` in its lines, for everybody. Only what is
-    /// different is sent, and only to those who see it.
+    /// different is sent, and only to those who see it. A figure can have 64 names; one more is a warning in the log.
     pub fn set(&self, name: &str, value: impl Into<Text>) {
         let values = BTreeMap::from([(name.to_string(), value.into())]);
         tell(&Request::SetFigureValues { id: self.id, player: None, values });
