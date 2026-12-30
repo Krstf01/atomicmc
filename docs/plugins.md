@@ -76,7 +76,7 @@ In the game, `load` and `unload` are about the Instance you are in. For another 
 
 ## The reference plugins
 
-Their source is in [`plugins/`](../plugins). All but `profiler`, `tpsbar` and `worldedit` come with the [example Network](example-network.md) in every release; [build](../plugins/README.md#build-and-test) those three yourself.
+Their source is in [`plugins/`](../plugins). All but `anticheat`, `profiler`, `tpsbar` and `worldedit` come with the [example Network](example-network.md) in every release; [build](../plugins/README.md#build-and-test) those four yourself.
 
 ### economy
 
@@ -165,6 +165,27 @@ Permissions: `profiler.tps` for `/tps` and `/mspt`, `profiler.use` for `/profile
 | `fill` | `"mspt"` | What the length and color of the bar show: `"mspt"` or `"tps"`. |
 
 Permissions: `tpsbar.use`, and `tpsbar.others` for the bar of somebody else. The rank `admin` has both.
+
+### anticheat
+
+Stops players who fly or speed with a cheating client but stay below the limits of the game itself, which are as wide as on Paper. It puts them back to where they last stood. It needs a server with SDK 1.8. Install it on the Network, a Service or an Instance.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `tolerance` | `1.0` | Blocks a player may be off, added up, from 0.5 to 50. Less is stricter. Raise it if honest players with bad connections are put back. |
+| `pull_back` | `true` | Without it, players are only reported. |
+| `kick_after` | `0` | Kick who is caught in this many different seconds of a minute. 0 never kicks. |
+| `alerts` | `true` | Tell everybody with `anticheat.alerts` in the chat. The log always has it. Each player is reported at most every 10 seconds. |
+| `bypass` | `true` | Leave those with `anticheat.bypass` alone. **The rank `admin` has it**, so switch this off to try the plugin yourself. |
+
+It looks at walking, jumping, falling, horses, boats and the like, and clients that run faster than time. It only knows about movement, so it does not notice reach, automatic fighting or seeing through walls. It is lenient where the server cannot tell what moves a player:
+
+- Whoever glides with an elytra only has a limit to their speed.
+- In and next to water, lava, ladders, slime, honey, cobwebs, beds and pistons, slow movements are free, and so are those next to boats, minecarts and shulkers.
+- For two seconds after a hit or an explosion, players may move as far as it can have thrown them.
+- Boats that go up a little and then sink slowly get further than they should.
+
+Permissions: `anticheat.bypass` and `anticheat.alerts`. The rank `admin` has both.
 
 ### worldedit
 

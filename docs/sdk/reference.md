@@ -1,6 +1,6 @@
 # Plugin SDK reference
 
-Everything the SDK can do, in one file. It describes **SDK version 1.6** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
+Everything the SDK can do, in one file. It describes **SDK version 1.8** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
 
 People may prefer to start with the [tutorial](tutorial.md). Coding agents can work from this file alone.
 
@@ -322,7 +322,7 @@ Handlers run in order, and each sees the changes of those before it. The `after`
 
 If a handler crashes, or runs into its [time limit](#22-limits), what it was asked about **does not happen**. A plugin that protects something does not let everything through because of a bug.
 
-While `PlayerDamage`, `Explosion`, and `BlockFire` caused by `Lightning`, `Explosion`, `Fireball` or `Dispenser` are being decided, the game is in the middle of its own work. The handler can look at everything, tell players something, use storage and start operations, but requests that change the game fail with `Unavailable`. Do them a tick later:
+While `PlayerDamage`, `Explosion`, `ImpossibleMove`, and `BlockFire` caused by `Lightning`, `Explosion`, `Fireball` or `Dispenser` are being decided, the game is in the middle of its own work. The handler can look at everything, tell players something, use storage and start operations, but requests that change the game fail with `Unavailable`. Do them a tick later:
 
 ```rust,setup
 app.before::<PlayerDamage>(|e| {
@@ -365,10 +365,13 @@ app.before::<PlayerDamage>(|e| {
 | `PistonMove` | before | A piston extends or retracts, with blocks or without. Denied, it stays as it is until something next to it changes. Since 1.6. | `world`, `dimension`, `pos`, `block` (the piston), `extends: bool`, `blocks: Vec<BlockPos>` (those that move, where they are now), `to: Vec<BlockPos>` (where they go, in the same order), `breaks: Vec<BlockPos>` (those that break because they are in the way) |
 | `LiquidFlow` | before | Water or lava flows into another block. Denied, it stays out until something next to it changes. Since 1.6. | `world`, `dimension`, `from`, `to`, `block` (what is there now), `liquid: Block` (as it will be there) |
 | `BlockFire` | before | Fire starts, spreads, or burns a block. Not for the fire under end crystals in the End. Since 1.6. | `world`, `dimension`, `pos`, `block` (what is there now), `burns: bool` (the fire consumes `block`; otherwise it appears in the air), `cause`: `FireCause::Fire`, `Lava`, `Lightning`, `Explosion`, `Fireball`, `Dispenser` or `Player`, `from: Option<BlockPos>` (the fire or lava it comes from), `player: Option<Player>` (who lit it) |
+| `ImpossibleMove` | before | A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up without a jump, or not down although nothing holds them. Denied, they go back to where they last stood in order. Not for players in creative or spectator mode. Since 1.8. | `player`, `vehicle: Option<Entity>` (what they steer), `from`, `to`: `Position`, `beyond: f64` (blocks that this movement is too far), `total: f64` (what has added up lately, at most 100), `too_often: bool` (the client moves more often than time passes for) |
 
 An `Entity` has `id` (a number, while it is loaded), `uuid`, `kind` such as `minecraft:zombie`, `position`, and `player: Option<Player>` when it is one. `entity.is("zombie")` compares the kind.
 
 `PlayerMove`, `PistonMove`, `LiquidFlow` and `BlockFire` come far more often than the others. A server without a handler for them does not notice them, but every handler runs each time: many players, a flood or a forest fire mean hundreds of calls in a tick. Decide by position first, and do not ask the server for anything before that.
+
+Do not act on every `ImpossibleMove`. The server does not see everything that moves a player, so honest ones get a few with a small `total`. Each movement in order takes 0.02 off it, and denying one halves it. The plugin [`anticheat`](../plugins.md#anticheat) waits until it is more than 1. Without a handler the server does not look for such movements at all.
 
 What plugins do themselves fires no block events, though water they place flows, and fire they light spreads, like any other. Commands they run have the usual consequences: `/damage` asks about the damage.
 

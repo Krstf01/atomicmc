@@ -1,6 +1,6 @@
 //! What happens in an Instance.
 
-use crate::{Block, BlockPos, Click, Dimension, World, Entity, Hand, Item, Player, PlayerId, Text};
+use crate::{Block, BlockPos, Click, Dimension, Entity, Hand, Item, Player, PlayerId, Position, Text, World};
 use serde::{Deserialize, Serialize};
 
 /// When a handler hears of an event.
@@ -350,6 +350,24 @@ events! {
         /// Who lit it.
         player: Option<Player>,
     }
+
+    /// A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up
+    /// without a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they
+    /// last stood in order. Honest players get a few of these with a small `total`, because the server does not see
+    /// everything that moves them. Since 1.8.
+    ImpossibleMove {
+        player: Player,
+        /// What they steer, if anything.
+        vehicle: Option<Entity>,
+        from: Position,
+        to: Position,
+        /// How many blocks this movement goes beyond what is possible.
+        beyond: f64,
+        /// What has added up lately. Movements in order take 0.02 off each, and denying one halves it. At most 100.
+        total: f64,
+        /// The client moves more often than time passes for.
+        too_often: bool,
+    }
 }
 
 impl Event {
@@ -373,6 +391,7 @@ impl Event {
             Event::NpcClick(e) => e.player.id,
             Event::HologramClick(e) => e.player.id,
             Event::PlayerMove(e) => e.player.id,
+            Event::ImpossibleMove(e) => e.player.id,
             Event::BlockFire(e) => e.player.as_ref()?.id,
             Event::EntityDeath(_) | Event::Explosion(_) | Event::PistonMove(_) | Event::LiquidFlow(_) => return None,
         })
@@ -385,7 +404,7 @@ impl EventKind {
         use EventKind::*;
         match self {
             BlockBreak | BlockPlace | BlockUse | ItemUse | ItemDrop | PlayerDamage | Chat | NpcClick | HologramClick | PlayerMove => (true, true),
-            EntityUse | EntityAttack | PlayerCommand | Explosion | PistonMove | LiquidFlow | BlockFire => (true, false),
+            EntityUse | EntityAttack | PlayerCommand | Explosion | PistonMove | LiquidFlow | BlockFire | ImpossibleMove => (true, false),
             EntityDeath | PlayerDeath | PlayerRespawn | PlayerJoin | PlayerLeave => (false, true),
         }
     }

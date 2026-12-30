@@ -204,6 +204,7 @@ impl TenantRuntime {
             if let Some(p) = g.players.get_mut(&eid) {
                 let at = [p.x, p.y, p.z];
                 p.moves.thrown(at, by, by == Some("wind_charge"));
+                p.moves.watch.pushed(kb);
             }
         }
 

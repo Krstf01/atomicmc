@@ -31,9 +31,9 @@ atomic-server plugin new my-plugin
 | [The interface](abi.md) | How plugins and the server talk, for SDKs in other languages. |
 | [Design notes](design.md) | Why it is the way it is, with measurements. |
 
-The [reference plugins](../../plugins) are complete examples: a wallet, a shop, spawn protection, a lobby compass, a scoreboard, a profiler, a TPS bar and a world editor. The [example Network](../example-network.md) runs all but the last three.
+The [reference plugins](../../plugins) are complete examples: a wallet, a shop, spawn protection, a lobby compass, a scoreboard, a profiler, a TPS bar, a world editor and an anti-cheat. The [example Network](../example-network.md) runs all but the last four.
 
-This is SDK version **1.6**, which is experimental.
+This is SDK version **1.8**, which is experimental.
 
 ## For coding agents
 

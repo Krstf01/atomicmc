@@ -86,3 +86,4 @@ pub mod waypoints;
 pub mod weather;
 pub mod vehicle;
 pub mod villager;
+pub mod watch;

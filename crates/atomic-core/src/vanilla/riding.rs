@@ -50,7 +50,7 @@ pub(crate) struct Body {
 }
 
 impl Body {
-    fn bb(&self) -> Aabb {
+    pub(super) fn bb(&self) -> Aabb {
         Aabb::of_entity(self.pos[0], self.pos[1], self.pos[2], self.w, self.h)
     }
 }
@@ -401,6 +401,7 @@ impl TenantInner {
     fn set_link(&mut self, rider: i32, vehicle: Option<i32>) {
         if let Some(p) = self.players.get_mut(&rider) {
             p.riding_vehicle = vehicle;
+            p.moves.watch.forget();
         } else if let Some(m) = self.mobs.iter_mut().find(|m| m.entity_id == rider) {
             m.vehicle = vehicle;
         }
@@ -753,6 +754,18 @@ impl TenantRuntime {
         if (after != to || new != old) && new_collision(w, &old, &new) {
             return back(g);
         }
+        if let Some(safe) = self.believes_ride(g, eid, root, to, &new) {
+            set_pos(g, root, safe);
+            for r in g.riding.passengers(root).to_vec() {
+                self.seat_rider(g, root, r);
+            }
+            if let Some(p) = g.players.get_mut(&eid) {
+                p.moves.mount = Some(Mount::at(root, safe));
+                let _ = p.tx.try_send(encode_move_vehicle_cb(safe[0], safe[1], safe[2], v.yaw, 0.0, comp));
+            }
+            return;
+        }
+        let Some(w) = g.world_for(v.dim) else { return };
         mount.last_good = to;
         mount.floating = floats && !mount.held && delta[1] >= -0.03125 && no_blocks_around(w, &new);
         if delta[1] != 0.0 {

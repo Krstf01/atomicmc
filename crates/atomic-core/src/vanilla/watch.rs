@@ -1,0 +1,271 @@
+//! Movements that Paper lets through although no player can make them: flying and speeding by a client
+//! that stays below its limits. The server only measures them, and only while a plugin listens to
+//! `ImpossibleMove`. What becomes of them is up to the plugin.
+//!
+//! A client tells where it goes once per tick, so each movement follows from the one before: what is
+//! left of its speed after friction and gravity, and what keys can add to it. The distance beyond that
+//! adds up. Honest players come out a little over it now and then, for reasons the server does not
+//! see, and it is forgotten.
+
+use super::attributes::{self as at, attr, AttrHolder};
+use super::living::player_attributes;
+use super::player_move::{bb, now_ticks, on_pos, send_teleport};
+use super::riding;
+use crate::combat::effect_id;
+use crate::plugins::listens;
+use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
+use atomic_data::state_bits;
+use atomic_plugin_api::{EventKind, Phase};
+use atomic_protocol::types::BlockPos;
+use atomic_world::overlay::TenantWorld;
+use atomic_world::physics::{block_collisions, Aabb};
+use atomic_world::vredstone::tagged;
+
+/// Blocks a movement in order takes off the distance that added up.
+const FORGIVEN: f64 = 0.02;
+/// More than this does not add up, so that whoever is let through is in order again some day
+const MOST: f64 = 100.0;
+/// How long a client may take to do what the server told it, in ticks.
+const PUSHED_FOR: i64 = 40;
+/// Movements a client may be ahead of time, and those it may catch up on after a break.
+const AHEAD: i64 = 10;
+const BEHIND: i64 = -60;
+/// Ticks without a movement after which the one before says nothing any more
+const SILENT: i64 = 40;
+
+/// What is known about how a player moves.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Watch {
+    /// The movement before, if there was one, and when it came
+    last: Option<[f64; 3]>,
+    at: i64,
+    /// Whether it began on the ground, and how slippery that is
+    ground: bool,
+    slip: f64,
+    /// Where it last stood
+    safe: Option<[f64; 3]>,
+    /// Blocks it is off
+    off: f64,
+    /// Movements it is ahead of time
+    ahead: i64,
+    /// What the server pushed it with, and until when that counts
+    push: [f64; 2],
+    push_until: i64,
+}
+
+impl Watch {
+    /// The server makes the client move that fast.
+    pub fn pushed(&mut self, v: [f64; 3]) {
+        let now = now_ticks();
+        if now > self.push_until {
+            self.push = [0.0; 2];
+        }
+        self.push = [self.push[0] + (v[0] * v[0] + v[2] * v[2]).sqrt(), self.push[1] + v[1].max(0.0)];
+        self.push_until = now + PUSHED_FOR;
+    }
+
+    /// Adds up how far it is beyond what it can do.
+    fn count(&mut self, off: f64) {
+        self.off = if off > 0.0 { (self.off + off).min(MOST) } else { (self.off - FORGIVEN).max(0.0) };
+    }
+
+    /// It is somewhere else now, or moves in another way: what comes next has nothing before it.
+    pub fn forget(&mut self) {
+        self.last = None;
+        self.safe = None;
+    }
+
+    /// Counts a movement; whether there were more than time has passed for.
+    fn hurries(&mut self, now: i64) -> bool {
+        let passed = if self.at == 0 { 0 } else { now - self.at };
+        self.ahead = (self.ahead - passed).max(BEHIND) + 1;
+        if passed > SILENT {
+            self.last = None;
+        }
+        self.at = now;
+        self.ahead > AHEAD
+    }
+}
+
+/// How far `d` is beyond where something with the speed `v` can slow down to.
+fn beyond(d: [f64; 3], v: [f64; 3], keeps: f64) -> f64 {
+    let off = |k: usize| {
+        let to = v[k] * keeps;
+        d[k] - d[k].clamp(to.min(0.0), to.max(0.0))
+    };
+    (off(0).powi(2) + off(2).powi(2)).sqrt()
+}
+
+/// Whether something carries what stands there.
+fn stands(w: &TenantWorld, b: &Aabb) -> bool {
+    let under = Aabb { min: [b.min[0], b.min[1] - 0.01, b.min[2]], max: [b.max[0], b.min[1] + 1.0e-4, b.max[2]] };
+    !block_collisions(w, &under).is_empty()
+}
+
+/// Blocks near that move players in ways of their own.
+fn odd_blocks(w: &TenantWorld, b: &Aabb) -> bool {
+    let r = |k: usize, lo: f64, hi: f64| (b.min[k] - lo).floor() as i32..=(b.max[k] + hi).floor() as i32;
+    r(0, 0.5, 0.5).any(|x| {
+        r(1, 1.5, 0.5).any(|y| {
+            r(2, 0.5, 0.5).any(|z| {
+                let st = w.get_block(BlockPos::new(x, y, z));
+                state_bits::fluid_kind(st) != 0 || tagged(st, "climbable") || tagged(st, "trapdoors") || tagged(st, "shulker_boxes") || {
+                    let n = atomic_data::block_def_for_state(st).name;
+                    n.ends_with("_bed") || n.contains("piston") || matches!(n, "slime_block" | "honey_block" | "cobweb" | "powder_snow" | "scaffolding" | "bubble_column" | "sweet_berry_bush")
+                }
+            })
+        })
+    })
+}
+
+/// Entities near that one can stand on, and whether there are any that push.
+fn odd_entities(g: &TenantInner, eid: i32, p: &ConnectedPlayer) -> (bool, bool) {
+    let near = |dim, x: f64, y: f64, z: f64, r: f64| dim == p.dimension && (x - p.x).abs() < r && (y - p.y).abs() < r + 3.0 && (z - p.z).abs() < r;
+    let carries = g.vehicles.iter().any(|v| near(v.dimension, v.x, v.y, v.z, 2.0))
+        || g.mobs.iter().any(|m| match m.def().name {
+            "happy_ghast" => near(m.dimension, m.x, m.y, m.z, 5.0),
+            "shulker" => near(m.dimension, m.x, m.y, m.z, 2.0),
+            _ => false,
+        });
+    let pushes = carries
+        || g.mobs.iter().any(|m| near(m.dimension, m.x, m.y, m.z, 1.5))
+        || g.players.values().any(|o| o.entity_id != eid && near(o.dimension, o.x, o.y, o.z, 1.0));
+    (carries, pushes)
+}
+
+impl TenantRuntime {
+    /// Whether a player may move from where it is to `to`, which plugins decide when it cannot have
+    /// done so. If not, it is sent back to where it last stood.
+    pub(super) fn believes(&self, g: &mut TenantInner, eid: i32, to: [f64; 3]) -> bool {
+        if !listens(g, EventKind::ImpossibleMove, Phase::Before) {
+            return true;
+        }
+        let Some(p) = g.players.get(&eid) else { return true };
+        let from = [p.x, p.y, p.z];
+        let d = [0, 1, 2].map(|k| to[k] - from[k]);
+        let now = now_ticks();
+        let mut s = p.moves.watch;
+        let gap = now - s.at;
+        let hurries = s.hurries(now);
+        let Some(w) = g.world_for(p.dimension) else { return true };
+        let old = bb(p);
+        let new = old.moved(d);
+        let free = matches!(p.gamemode, 1 | 3) || p.sleep.bed.is_some() || p.vitals.is_dead || p.moves.spin.is_some();
+        let (stood, lands) = (stands(w, &old), stands(w, &new));
+        let below = on_pos(w, &old, from, true, 0.500_001f32 as f64);
+        let slip = atomic_data::block_def_for_state(w.get_block(below)).slipperiness as f64;
+        let mut off = 0.0;
+        if let Some(last) = s.last.filter(|_| !free) {
+            // What the movement before leaves of itself, and what keys add to it
+            let keeps = if s.ground { s.slip * 0.91 } else { 0.91 };
+            let sprints = if p.vitals.is_sprinting { 1.3 } else { 1.0 };
+            let over = |speed: f64, jump: f64, step: f64, gravity: f64| {
+                let hops = stood && d[1] > 0.0;
+                let keys = if stood { speed * 0.216_000_02 / slip.powi(3) } else { 0.02 * sprints } + if hops && p.vitals.is_sprinting { 0.2 } else { 0.0 };
+                let falls = (last[1] - gravity) * 0.98;
+                let up = if stood { jump.max(step) } else if lands { falls.max(step) } else { falls };
+                ((beyond(d, last, keeps) - keys - 0.003).max(0.0), (d[1] - up - 0.003).max(0.0))
+            };
+            if p.is_gliding {
+                off = ((d[0] * d[0] + d[2] * d[2]).sqrt() - 4.0).max(0.0);
+            } else {
+                if over(0.1 * sprints, 0.42, 0.6, 0.08) != (0.0, 0.0) {
+                    let all = player_attributes(p);
+                    let of = |a: u8| at::compute_value(AttrHolder::Player, a, at::get(&all, a));
+                    let fx = &p.vitals.effects;
+                    let jump = of(attr::JUMP_STRENGTH) + 0.1 * fx.level(effect_id::JUMP_BOOST) as f64;
+                    let gravity = if fx.has(effect_id::SLOW_FALLING) { of(attr::GRAVITY).min(0.01) } else { of(attr::GRAVITY) };
+                    let (flat_off, up_off) = over(of(attr::MOVEMENT_SPEED).max(0.1 * sprints), jump, of(attr::STEP_HEIGHT), gravity);
+                    off = flat_off + up_off;
+                    let pushed = if now <= s.push_until { s.push } else { [0.0; 2] };
+                    let flat = (d[0] * d[0] + d[2] * d[2]).sqrt();
+                    let was = (last[0] * last[0] + last[2] * last[2]).sqrt();
+                    let (carried, shoved) = if off > 0.0 && flat < 0.7 && d[1] < 1.0 { odd_entities(g, eid, p) } else { (false, false) };
+                    if off == 0.0 {
+                    } else if fx.has(effect_id::LEVITATION) && d[1] < 0.06 * fx.level(effect_id::LEVITATION) as f64
+                        || pushed != [0.0; 2] && flat <= was + pushed[0] + 0.3 && d[1] <= last[1].max(0.0) + pushed[1] + 0.1
+                        || carried
+                        || shoved && up_off == 0.0
+                        || flat < 0.7 && d[1] < 1.0 && odd_blocks(w, &old)
+                    {
+                        off = 0.0;
+                    } else if gap >= 10 && last.iter().chain(&d).all(|v| v.abs() < 0.05) {
+                        // It tells once in a while that it still hangs there.
+                        off = off.max(0.35);
+                    }
+                }
+            }
+        }
+        if hurries && !free {
+            off += 0.2;
+            s.ahead = s.ahead.min(AHEAD + 5);
+        }
+        s.count(off);
+        (s.last, s.ground, s.slip) = (Some(d), stood, slip);
+        if stood && s.off == 0.0 {
+            s.safe = Some(from);
+        }
+        let Some(p) = g.players.get_mut(&eid) else { return true };
+        p.moves.watch = s;
+        if off == 0.0 || self.may_defy(g, eid, None, from, to, off, s.off, hurries) {
+            return g.players.contains_key(&eid);
+        }
+        let Some(p) = g.players.get_mut(&eid) else { return false };
+        let safe = s.safe.unwrap_or(from);
+        let rot = (p.yaw, p.pitch);
+        send_teleport(p, safe, rot, 0, self.compression());
+        p.moves.watch = Watch { safe: Some(safe), last: None, off: s.off / 2.0, ..s };
+        false
+    }
+
+    /// The same for what somebody rides. Mounts leap and boats slide on ice, so all there is is a
+    /// limit to their speed, and that they fall. Where it has to go back to, if it may not.
+    pub(super) fn believes_ride(&self, g: &mut TenantInner, eid: i32, root: i32, to: [f64; 3], new: &Aabb) -> Option<[f64; 3]> {
+        if !listens(g, EventKind::ImpossibleMove, Phase::Before) {
+            return None;
+        }
+        let mut s = g.players.get(&eid).map(|p| p.moves.watch).unwrap_or_default();
+        let now = now_ticks();
+        let hurries = s.hurries(now);
+        let Some((w, v)) = riding::body(g, root).and_then(|v| Some((g.world_for(v.dim)?, v))) else { return None };
+        let d = [0, 1, 2].map(|k| to[k] - v.pos[k]);
+        let mob = g.mobs.iter().find(|m| m.entity_id == root);
+        let most = match mob {
+            Some(m) if v.kind == "camel" => 2.4f64.max(crate::mob::attribute(m, attr::MOVEMENT_SPEED) * 8.0),
+            Some(m) => 0.5 + crate::mob::attribute(m, attr::MOVEMENT_SPEED) * 3.1,
+            None => {
+                let under = BlockPos::new(v.pos[0].floor() as i32, (v.pos[1] - 0.1).floor() as i32, v.pos[2].floor() as i32);
+                let ice = (-1..=1).any(|x| (-1..=1).any(|z| atomic_data::block_def_for_state(w.get_block(BlockPos::new(under.x + x, under.y, under.z + z))).slipperiness > 0.8));
+                if ice || s.last.is_some_and(|l| l[0].hypot(l[2]) * 1.05 >= d[0].hypot(d[2]) && s.off == 0.0) { 4.0 } else { 0.9 }
+            }
+        };
+        let pushed = if now <= s.push_until { s.push } else { [0.0; 2] };
+        let mut off = (d[0].hypot(d[2]) - most - pushed[0]).max(0.0);
+        let leashed = g.leash_tag(root).is_some();
+        if let Some(last) = s.last.filter(|_| v.kind != "happy_ghast" && !leashed && super::player_move::no_blocks_around(w, new)) {
+            let falls = if mob.is_some() { (last[1] - riding::gravity(g, root)) * 0.98 } else { last[1] - riding::gravity(g, root) };
+            // From the ground it can leap, which a boat cannot.
+            let leaps = mob.filter(|_| stands(w, &v.bb())).map_or(falls, |m| crate::mob::attribute(m, attr::JUMP_STRENGTH).max(0.42) + 0.6);
+            off += (d[1] - leaps.max(falls) - pushed[1] - 0.01).max(0.0);
+        }
+        if hurries {
+            off += 0.2;
+            s.ahead = s.ahead.min(AHEAD + 5);
+        }
+        s.count(off);
+        s.last = Some(d);
+        if s.off == 0.0 && stands(w, new) {
+            s.safe = Some(to);
+        }
+        let from = v.pos;
+        let Some(p) = g.players.get_mut(&eid) else { return Some(from) };
+        p.moves.watch = s;
+        if off == 0.0 || self.may_defy(g, eid, Some(root), from, to, off, s.off, hurries) {
+            return None;
+        }
+        if let Some(p) = g.players.get_mut(&eid) {
+            p.moves.watch = Watch { last: None, off: s.off / 2.0, ..s };
+        }
+        Some(s.safe.unwrap_or(from))
+    }
+}

@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "anticheat"
+version = "1.0.0"
+dependencies = [
+ "atomic-sdk",
+ "serde",
+]
+
+[[package]]
 name = "atomic-plugin-api"
 version = "0.1.0"
 dependencies = [
