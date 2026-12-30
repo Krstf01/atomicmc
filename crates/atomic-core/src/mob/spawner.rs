@@ -18,7 +18,7 @@ use atomic_world::worldgen::random::{slime_chunk_random, RandomSource, WorldgenR
 use atomic_world::worldgen::structure::References;
 use atomic_world::worldgen::{biome, data};
 use atomic_world::{blocks, ChunkPos, Dimension, DimensionKind, World};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
@@ -329,6 +329,46 @@ fn spawn_box(kind: u16, p: [f64; 3]) -> Aabb {
     Aabb::of_entity(p[0], p[1], p[2], w, h)
 }
 
+/// How many mobs of a category every player still has room for. Asked for every chunk around every
+/// player, so in a form that several players are compared at once.
+struct Rooms {
+    /// Smallest and largest block coordinate within 136 blocks of each player.
+    x: [Vec<i32>; 2],
+    z: [Vec<i32>; 2],
+    left: Vec<i32>,
+}
+
+impl Rooms {
+    fn new(players: &[(f64, f64, f64)], left: impl Iterator<Item = i32>) -> Self {
+        let within = |at: fn(&(f64, f64, f64)) -> f64| {
+            [players.iter().map(|p| (at(p) - 136.0).ceil() as i32).collect(), players.iter().map(|p| (at(p) + 136.0).floor() as i32).collect()]
+        };
+        Rooms { x: within(|p| p.0), z: within(|p| p.2), left: left.collect() }
+    }
+
+    /// Of the player near the middle of a chunk with the least room; `i32::MAX` without any.
+    fn at(&self, c: ChunkPos) -> i32 {
+        let (x, z) = (c.x * 16 + 8, c.z * 16 + 8);
+        let mut least = i32::MAX;
+        let (x0, x1, z0, z1) = (&self.x[0], &self.x[1], &self.z[0], &self.z[1]);
+        for ((((x0, x1), z0), z1), left) in x0.iter().zip(x1).zip(z0).zip(z1).zip(&self.left) {
+            let near = (*x0 <= x) & (x <= *x1) & (*z0 <= z) & (z <= *z1);
+            least = least.min(if near { *left } else { i32::MAX });
+        }
+        least
+    }
+
+    /// `n` mobs came to a chunk.
+    fn take(&mut self, c: ChunkPos, n: i32) {
+        let (x, z) = (c.x * 16 + 8, c.z * 16 + 8);
+        for (i, left) in self.left.iter_mut().enumerate() {
+            if (self.x[0][i]..=self.x[1][i]).contains(&x) && (self.z[0][i]..=self.z[1][i]).contains(&z) {
+                *left -= n;
+            }
+        }
+    }
+}
+
 impl TenantRuntime {
     /// One mob from the natural spawner, spawners, eggs and splitting.
     pub(crate) fn spawn_mob_at(&self, g: &mut TenantInner, kind: &str, dim: Dimension, p: [f64; 3], yaw: f32) -> Option<i32> {
@@ -537,6 +577,7 @@ impl TenantRuntime {
             }
             let range = g.view_distance(dim).clamp(2, 8);
             let mut chunks: Vec<ChunkPos> = Vec::new();
+            let mut known = FxHashSet::default();
             for p in &players {
                 let c = ChunkPos::from_block(p.0.floor() as i32, p.2.floor() as i32);
                 for x in -range..=range {
@@ -544,7 +585,7 @@ impl TenantRuntime {
                         let q = ChunkPos::new(c.x + x, c.z + z);
                         let (dx, dz) = ((q.x * 16 + 8) as f64 - p.0, (q.z * 16 + 8) as f64 - p.2);
                         // playerIsCloseEnoughForSpawning: 128 blocks from the chunk centre
-                        if dx * dx + dz * dz < 16384.0 && (players.len() == 1 || !chunks.contains(&q)) {
+                        if dx * dx + dz * dz < 16384.0 && (players.len() == 1 || known.insert(q)) {
                             chunks.push(q);
                         }
                     }
@@ -561,25 +602,17 @@ impl TenantRuntime {
                 if !allowed || now % cat.3 != 0 {
                     continue;
                 }
+                let mut rooms = Rooms::new(&players, count.iter().map(|c| cat.2 - c[ci]));
                 let start = r.int(chunks.len() as i32) as usize;
                 for k in 0..chunks.len() {
                     let c = chunks[(start + k) % chunks.len()];
-                    let mut room = i32::MAX;
-                    for (i, p) in players.iter().enumerate() {
-                        if ((c.x * 16 + 8) as f64 - p.0).abs() <= 136.0 && ((c.z * 16 + 8) as f64 - p.2).abs() <= 136.0 {
-                            room = room.min(cat.2 - count[i][ci]);
-                        }
-                    }
+                    let room = rooms.at(c);
                     if room <= 0 || room == i32::MAX {
                         continue;
                     }
                     let made = self.spawn_in_chunk(g, dim, c, ci, room, &players, &light, &mut r, ready[(start + k) % chunks.len()], &mut refs_cache);
                     if made > 0 {
-                        for (i, p) in players.iter().enumerate() {
-                            if ((c.x * 16 + 8) as f64 - p.0).abs() <= 136.0 && ((c.z * 16 + 8) as f64 - p.2).abs() <= 136.0 {
-                                count[i][ci] += made;
-                            }
-                        }
+                        rooms.take(c, made);
                     }
                 }
             }
@@ -923,4 +956,27 @@ fn mobs_at(
 pub fn kind_at(g: &TenantInner, dim: Dimension, p: [f64; 3]) -> u8 {
     let p = BlockPos::new(p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32);
     g.world_for(dim).map_or(2, |w| super::villagers::kind_of_biome(w.biome(p)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rooms_are_those_of_the_players_nearby() {
+        let mut r = Rng(7);
+        let mut at = |n: i32| (0..n).map(|_| (r.f64() * 900.0 - 450.0, 70.0, r.f64() * 900.0 - 450.0)).collect::<Vec<_>>();
+        let players = at(37);
+        let mut count: Vec<i32> = (0..37).map(|i| i * 3 % 11).collect();
+        let mut rooms = Rooms::new(&players, count.iter().map(|c| 10 - c));
+        for (x, z) in (-30..30).flat_map(|x| (-30..30).map(move |z| (x, z))) {
+            let near = |p: &(f64, f64, f64)| ((x * 16 + 8) as f64 - p.0).abs() <= 136.0 && ((z * 16 + 8) as f64 - p.2).abs() <= 136.0;
+            let least = players.iter().zip(&count).filter(|p| near(p.0)).map(|p| 10 - p.1).min().unwrap_or(i32::MAX);
+            assert_eq!(rooms.at(ChunkPos::new(x, z)), least);
+            if (x + z) % 7 == 0 {
+                rooms.take(ChunkPos::new(x, z), 2);
+                players.iter().zip(&mut count).filter(|p| near(p.0)).for_each(|p| *p.1 += 2);
+            }
+        }
+    }
 }

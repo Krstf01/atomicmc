@@ -1,10 +1,12 @@
 //! `ServerWaypointManager`: where the locator bar points.
 
-use super::living::player_attribute;
+use super::attributes::{self as at, AttrHolder};
+use super::living::player_attributes;
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::types::{build_packet, PacketWriter};
 use atomic_world::ChunkPos;
+use rustc_hash::{FxHashMap, FxHashSet};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -34,16 +36,23 @@ fn distance(a: &ConnectedPlayer, b: &ConnectedPlayer) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
-/// `doesSourceIgnoreReceiver`, negated.
-fn visible(source: &ConnectedPlayer, receiver: &ConnectedPlayer) -> bool {
+/// How far a player is seen, and how far they see others.
+fn ranges(p: &ConnectedPlayer) -> [f64; 2] {
+    let own = player_attributes(p);
+    ["waypoint_transmit_range", "waypoint_receive_range"]
+        .map(|name| at::attr_id(name).map_or(0.0, |id| at::compute_value(AttrHolder::Player, id, at::get(&own, id))))
+}
+
+/// `doesSourceIgnoreReceiver`, negated. `range` is the shorter one of what `source` sends and
+/// `receiver` gets.
+fn visible(source: &ConnectedPlayer, receiver: &ConnectedPlayer, range: f64) -> bool {
     if receiver.gamemode == 3 {
         return source.vitals.death_time < 20;
     }
     source.gamemode != 3
         && source.vitals.death_time < 20
         && receiver.vitals.death_time < 20
-        && distance(source, receiver)
-            < player_attribute(source, "waypoint_transmit_range").min(player_attribute(receiver, "waypoint_receive_range"))
+        && distance(source, receiver) < range
 }
 
 /// `makeWaypointConnectionWith`
@@ -135,23 +144,32 @@ impl TenantRuntime {
         for p in g.players.values() {
             seen.push((p.entity_id, state(p)));
         }
-        let moved: Vec<i32> = seen.iter().filter(|s| !g.waypoint_ends.contains(s)).map(|s| s.0).collect();
+        // Both are in the order of the players.
+        let same = seen.len() == g.waypoint_ends.len() && seen.iter().zip(&g.waypoint_ends).all(|(a, b)| a.0 == b.0);
+        let was: FxHashMap<i32, _> = if same { FxHashMap::default() } else { g.waypoint_ends.iter().copied().collect() };
+        let stayed = |i: usize, s: &(i32, _)| if same { g.waypoint_ends[i].1 == s.1 } else { was.get(&s.0) == Some(&s.1) };
+        let moved: FxHashSet<i32> = seen.iter().enumerate().filter(|(i, s)| !stayed(*i, s)).map(|(_, s)| s.0).collect();
         g.waypoint_ends = seen;
-        let mut old = std::mem::take(&mut g.waypoints);
-        let mut now = Vec::new();
+        // Without a move everything stays as it is, but whoever left still goes.
+        let range: FxHashMap<i32, [f64; 2]> =
+            if moved.is_empty() { FxHashMap::default() } else { g.players.iter().map(|(id, p)| (*id, ranges(p))).collect() };
+        let mut old: Vec<Option<Waypoint>> = std::mem::take(&mut g.waypoints).into_iter().map(Some).collect();
+        let place: FxHashMap<(i32, i32), usize> =
+            old.iter().enumerate().filter_map(|(i, w)| w.map(|w| ((w.receiver, w.source), i))).collect();
+        let mut now = Vec::with_capacity(old.len());
         for r in g.players.values() {
             let on = g.rules(r.dimension).get_bool(super::gamerules::rule::LOCATOR_BAR);
             for s in g.players.values() {
                 if s.entity_id == r.entity_id || s.dimension != r.dimension {
                     continue;
                 }
-                let known = old.iter().position(|w| w.receiver == r.entity_id && w.source == s.entity_id).map(|i| old.swap_remove(i));
+                let known = place.get(&(r.entity_id, s.entity_id)).and_then(|i| old[*i].take());
                 let idle = !moved.contains(&r.entity_id) && !moved.contains(&s.entity_id);
                 if !on || idle {
                     now.extend(known);
                     continue;
                 }
-                if !visible(s, r) {
+                if !visible(s, r, range[&s.entity_id][0].min(range[&r.entity_id][1])) {
                     if known.is_some() {
                         send(r, UNTRACK, s.uuid, None, None, None);
                     }
@@ -175,7 +193,7 @@ impl TenantRuntime {
                 now.push(Waypoint { receiver: r.entity_id, source: s.entity_id, uuid: s.uuid, shown });
             }
         }
-        for w in old {
+        for w in old.into_iter().flatten() {
             if let Some(r) = g.players.get(&w.receiver) {
                 send(r, UNTRACK, w.uuid, None, None, None);
             }
