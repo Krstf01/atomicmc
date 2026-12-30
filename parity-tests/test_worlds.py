@@ -553,6 +553,57 @@ class WorldsTest(layout.ServerTest):
         path.write_text(path.read_text(encoding="utf-8").replace("[gameplay]", '[gameplay]\nspawn = { world = "lobby", x = 1, y = 2 }'), encoding="utf-8")
         self.console("network reload", "Nothing changed")
 
+    def test_going_to_the_spawn_of_a_world(self):
+        admin = self.begin(gameplay='gamemode = "creative"\n')
+        self.console("world spawn", "Only somebody in the game can do this")
+
+        def goes(client, world, x, y, z):
+            self.command(client, "world spawn", f"You are at the spawn of {world} now")
+            client.drain(0.3)
+            for there, wanted in zip(client.pos, (x, y, z)):
+                self.assertAlmostEqual(there, wanted, places=3)
+
+        def spawn_at(x, y, z):
+            self.command(admin, f"tp @s {x} {y} {z}", "commands.teleport.success")
+            admin.drain(0.3)
+            self.command(admin, "world setspawn", "comes in at")
+
+        # In the first World, on the ground, in the air, inside blocks and above lava
+        self.command(admin, "setworldspawn 5 -60 5", "commands.setworldspawn.success")
+        goes(admin, "survival", 5.5, -60, 5.5)
+        self.command(admin, "setworldspawn 5 20 5", "commands.setworldspawn.success")
+        goes(admin, "survival", 5.5, -60, 5.5)
+        self.command(admin, "fill 4 -60 4 6 -56 6 stone", "commands.fill.success")
+        self.command(admin, "setworldspawn 5 -59 5", "commands.setworldspawn.success")
+        goes(admin, "survival", 5.5, -55, 5.5)
+        self.command(admin, "setblock 5 -56 5 lava", "commands.setblock.success")
+        self.command(admin, "setworldspawn 5 0 5", "commands.setworldspawn.success")
+        self.command(admin, "world spawn", "You are at the spawn of survival now")
+        admin.drain(0.3)
+        self.assertEqual(admin.pos[1], -55)
+        self.assertNotEqual((admin.pos[0], admin.pos[2]), (5.5, 5.5))
+        # From the Nether of a World to where players come into it
+        self.make("world create sky empty", "sky")
+        self.go(admin, "sky")
+        spawn_at(1.5, 64, 1.5)
+        self.command(admin, "execute in atomicmc:sky/the_nether run tp @s 100 100 100", "commands.teleport.success")
+        self.wait(admin, lambda c: c.dimension == "atomicmc:sky/the_nether", "In the Nether of sky")
+        self.command(admin, "world spawn", "You are at the spawn of sky now")
+        self.wait(admin, lambda c: c.dimension == "atomicmc:sky", "Back in sky")
+        goes(admin, "sky", 1.5, 64, 1.5)
+        # Nothing below it, but ground nearby, and then none at all
+        spawn_at(5.5, 80, 0.5)
+        goes(admin, "sky", 2.5, 64, 0.5)
+        spawn_at(100.5, 80, 0.5)
+        goes(admin, "sky", 100.5, 80, 0.5)
+        # It takes the permission for this World.
+        guest = self.connect("Guest")
+        self.command(guest, "world spawn", "command.unknown.command")
+        self.console("perm user allow Guest atomicmc.worlds.tp.sky", "Guest")
+        self.command(guest, "world spawn", "You need atomicmc.worlds.tp.survival")
+        self.console("perm user allow Guest atomicmc.worlds.tp.survival", "Guest")
+        self.command(guest, "world spawn", "You are at the spawn of survival now")
+
     def test_spawn_and_border_guard_their_own_world(self):
         admin = self.begin(gameplay='gamemode = "creative"\nspawn_protection = 4\n')
         self.make("world create farms flat", "farms")
