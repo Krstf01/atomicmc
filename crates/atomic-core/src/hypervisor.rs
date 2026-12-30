@@ -597,11 +597,14 @@ impl Hypervisor {
             let wall_ns = start.map_or(0, |s| s.elapsed().as_nanos() as u64);
             (index, result, wall_ns)
         };
-        let results: Vec<_> = if parallel {
-            self.tick_pool.install(|| active_list.par_iter().enumerate().map(&run_tenant).collect())
-        } else {
-            active_list.iter().enumerate().map(run_tenant).collect()
-        };
+        // One after the other, worlds still tick in the pool: it encodes the chunks they send.
+        let results: Vec<_> = self.tick_pool.install(|| {
+            if parallel {
+                active_list.par_iter().enumerate().map(&run_tenant).collect()
+            } else {
+                active_list.iter().enumerate().map(run_tenant).collect()
+            }
+        });
         let commit_start = profile_start.map(|_| Instant::now());
 
         let mut tick_sub = SubsystemTimings::default();
