@@ -223,6 +223,7 @@ impl TenantRuntime {
             "writable_book" => self.award_used(g, eid, &s),
             "map" => self.use_empty_map(g, eid, hand),
             "ender_eye" => self.throw_eye(g, eid, hand),
+            "knowledge_book" => self.read_knowledge(g, eid, hand, &s),
             "written_book" => {
                 if let Some(p) = g.players.get(&eid) {
                     let _ = p.tx.try_send(encode_open_book(hand as i32, self.compression));
@@ -251,6 +252,20 @@ impl TenantRuntime {
                 }
             }
         }
+    }
+
+    /// `KnowledgeBookItem.use`
+    fn read_knowledge(&self, g: &mut TenantInner, eid: i32, hand: u8, s: &ItemStack) {
+        self.consume_hand(g, eid, hand);
+        let list = s.component("recipes").and_then(|c| super::nbt::parse_snbt(&c).ok());
+        let Some(super::nbt::Tag::List(l)) = list else { return };
+        let names: Vec<&str> = l.iter().filter_map(super::nbt::Tag::as_str).map(|n| n.trim_start_matches("minecraft:")).collect();
+        // One recipe that does not exist spoils the book.
+        if names.is_empty() || names.iter().any(|n| super::recipes::by_id(n).is_none()) {
+            return;
+        }
+        self.award_recipes(g, eid, &names);
+        self.award_used(g, eid, s);
     }
 
     /// `Equippable.swapWithEquipmentSlot`.

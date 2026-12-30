@@ -180,6 +180,8 @@ pub struct LevelEnv {
     pub water_source_conversion: bool,
     pub lava_source_conversion: bool,
     pub do_fire_tick: bool,
+    /// Fire also burns where no player is near.
+    pub fire_far_away: bool,
     pub do_vines_spread: bool,
     pub do_mob_spawning: bool,
     pub raining: bool,
@@ -200,6 +202,7 @@ impl Default for LevelEnv {
             water_source_conversion: true,
             lava_source_conversion: false,
             do_fire_tick: true,
+            fire_far_away: true,
             do_vines_spread: true,
             do_mob_spawning: true,
             raining: false,
@@ -315,6 +318,8 @@ pub struct TenantWorld {
     pub chunks: FxHashMap<ChunkPos, ChunkOverlay>,
     /// Where chunks tick, and how far around: players, the world spawn, forced chunks.
     pub ticking: Vec<(ChunkPos, i32)>,
+    /// Where players are who are not just looking on (x and z).
+    pub players: Vec<[f64; 2]>,
     /// Heightmaps of changed chunks.
     tops: FxHashMap<ChunkPos, Box<Heightmaps>>,
     /// Light of chunks where it is not what was generated.
@@ -437,6 +442,7 @@ impl TenantWorld {
             source,
             pinned: FxHashMap::default(),
             ticking: Vec::new(),
+            players: Vec::new(),
             chunks: FxHashMap::default(),
             tops: FxHashMap::default(),
             lit: FxHashMap::default(),
@@ -923,6 +929,13 @@ impl TenantWorld {
         if self.lit.is_empty() {
             self.lit.shrink_to_fit();
         }
+    }
+
+    /// Whether fire and lava spread in a chunk: the game rules, and `anyPlayerCloseEnoughForSpawning`.
+    pub fn burns(&self, pos: BlockPos) -> bool {
+        let (x, z) = ((pos.x & !15) as f64 + 8.0, (pos.z & !15) as f64 + 8.0);
+        let near = || self.players.iter().any(|p| (p[0] - x).powi(2) + (p[1] - z).powi(2) < 16384.0);
+        self.env.do_fire_tick && (self.env.fire_far_away || near())
     }
 
     /// Whether reading the chunk is instant.

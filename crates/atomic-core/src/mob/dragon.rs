@@ -872,15 +872,7 @@ fn dies(c: &mut Cx) {
         c.rt.award_xp_locked(c.g, c.dim, at, (xp as f32 * 0.08).floor() as i32);
     }
     if time == 1 && !c.m().ext.as_ref().is_some_and(|e| e.silent) {
-        // Everybody hears it, from its side of the world.
-        let far = (c.g.view_distance(c.dim) as f64) * 16.0;
-        for q in c.g.players.values() {
-            let (dx, dz) = (p[0] - q.x, p[2] - q.z);
-            let l = dx * dx + dz * dz;
-            let (x, z) = if l > far * far { (q.x + dx / l.sqrt() * far, q.z + dz / l.sqrt() * far) } else { (p[0], p[2]) };
-            let b = BlockPos::new(x as i32, p[1] as i32, z as i32);
-            let _ = q.tx.try_send(atomic_protocol::packets::encode_level_event(1028, b, 0, true, c.rt.compression()));
-        }
+        c.g.global_event(c.dim, 1028, p, c.rt.compression());
     }
     let up = 0.1f32 as f64;
     c.mm().y += up;

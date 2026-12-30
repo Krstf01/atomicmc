@@ -904,10 +904,11 @@ pub fn create_ai(m: &WorldMob, now: u64) -> MobAi {
                 .t(4, nearest(Class::Is("iron_golem"), true));
         }
         "wither" => {
-            special = Special::Wither { next: [0; 2], idle: [0; 2], heads: [0; 2] };
+            special = Special::Wither { next: [0; 2], idle: [0; 2], heads: [0; 2], breaks: 0 };
             nav = NavKind::Flying;
             mv = MoveKind::Fly { max_turn: 10.0, hover: false };
-            b.g(2, ranged(1.0, 40, 20.0))
+            b.g(0, Goal::Special(S::WitherIdle))
+                .g(2, ranged(1.0, 40, 20.0))
                 .g(5, Goal::FlyAround { speed: 1.0, to: [0.0; 3] })
                 .g(6, look_at(Class::Player, 8.0))
                 .g(7, look_around())

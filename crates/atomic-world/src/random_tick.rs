@@ -403,7 +403,7 @@ fn copper_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
 // ---------------------------------------------------------------------------------------------
 
 fn lava_random_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos) {
-    if !w.env.do_fire_tick {
+    if !w.burns(pos) {
         return;
     }
     let n = w.rand_int(3);

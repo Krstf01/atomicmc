@@ -844,7 +844,7 @@ fn check_burn_out(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, chance: i32, 
 
 fn fire_tick(w: &mut TenantWorld, cx: &mut Cx, pos: BlockPos, st: u16) {
     schedule_fire(w, cx, pos, bid(st));
-    if !w.env.do_fire_tick {
+    if !w.burns(pos) {
         return;
     }
     if !can_survive(w, pos, st) {

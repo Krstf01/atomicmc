@@ -18,6 +18,17 @@ fn bare(s: &str) -> &str {
     s.strip_prefix("minecraft:").unwrap_or(s)
 }
 
+/// `PoiTypeTags`
+fn poi_tagged(name: &str, tag: &str) -> bool {
+    let job = !matches!(name, "home" | "meeting" | "beehive" | "bee_nest" | "nether_portal" | "lodestone" | "test_instance" | "lightning_rod");
+    match tag {
+        "acquirable_job_site" => job,
+        "village" => job || matches!(name, "home" | "meeting"),
+        "bee_home" => matches!(name, "beehive" | "bee_nest"),
+        _ => false,
+    }
+}
+
 impl TenantRuntime {
     /// False when `root` is not one of these commands.
     pub(crate) fn place_command(&self, g: &mut TenantInner, eid: i32, line: &str, root: &str, a: &[&str], interner: &SectionInterner) -> bool {
@@ -99,7 +110,10 @@ impl TenantRuntime {
         };
         let shown = format!("{}minecraft:{bare_name}", if tag { "#" } else { "" });
         let dir = if *kind == "biome" { "worldgen/biome" } else { "worldgen/structure" };
-        let wanted: Vec<&'static str> = if tag {
+        let poi = *kind == "poi";
+        let wanted: Vec<&'static str> = if poi {
+            super::suggest::POIS.into_iter().filter(|p| if tag { poi_tagged(p, bare_name) } else { *p == bare_name }).collect()
+        } else if tag {
             data::tag_entries(dir, bare_name)
         } else {
             data::list(dir).into_iter().map(|e| e.0).filter(|e| *e == bare_name).collect()
@@ -108,13 +122,11 @@ impl TenantRuntime {
             rt.cmd_failure(g, eid, Text::tr(format!("commands.locate.{kind}.{key}"), vec![n(&shown)]));
             Some(())
         };
-        if *kind == "poi" {
-            return fail(self, g, "not_found");
-        }
         if wanted.is_empty() {
-            if *kind == "biome" {
+            if *kind != "structure" {
                 let what = if tag { "argument.resource_tag.not_found" } else { "argument.resource.not_found" };
-                let msg = Text::tr(what, vec![n(format!("minecraft:{bare_name}")), n("minecraft:worldgen/biome")]);
+                let registry = if poi { "minecraft:point_of_interest_type" } else { "minecraft:worldgen/biome" };
+                let msg = Text::tr(what, vec![n(format!("minecraft:{bare_name}")), n(registry)]);
                 self.cmd_failure(g, eid, syntax_error(msg, line, line.len()));
                 return Some(());
             }
@@ -125,6 +137,9 @@ impl TenantRuntime {
         let found = if *kind == "biome" {
             let ids: Vec<u8> = wanted.iter().map(|b| biome::biome_id(b)).collect();
             live::locate_biome(w, at, &ids).map(|(p, b)| (p, biome::biome_name(b)))
+        } else if poi {
+            let name = |k: u8| if k == atomic_world::poi::LIGHTNING_ROD { "lightning_rod" } else { super::suggest::POIS[k as usize] };
+            w.closest_poi(at, 256, |k| wanted.contains(&name(k))).map(|p| (p.pos, name(p.kind)))
         } else {
             w.source.generator().and_then(|s| s.structures.locate(s, &wanted, at.x, at.z, 100))
         };

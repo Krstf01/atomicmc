@@ -319,7 +319,8 @@ const MAX_GENERATING: usize = 48;
 
 impl ChunkSender {
     /// Move finished chunks from `waiting` to `pending`, requesting the nearest missing ones.
-    pub fn poll_generation(&mut self, center: ChunkPos, view: i32, w: &mut TenantWorld) {
+    /// `may` says which chunks this player gets to see.
+    pub fn poll_generation(&mut self, center: ChunkPos, view: i32, w: &mut TenantWorld, may: impl Fn(ChunkPos) -> bool) {
         if self.waiting.is_empty() {
             return;
         }
@@ -332,6 +333,10 @@ impl ChunkSender {
         let mut i = 0;
         while i < self.waiting.len() && busy < MAX_GENERATING {
             let c = self.waiting[i];
+            if !may(c) {
+                i += 1;
+                continue;
+            }
             let ready = w.pinned.contains_key(&c)
                 || match w.source.request(c) {
                     Some(base) => {
@@ -1699,6 +1704,7 @@ impl TenantRuntime {
                 water_source_conversion: r.get_bool(rule::WATER_SOURCE_CONVERSION),
                 lava_source_conversion: r.get_bool(rule::LAVA_SOURCE_CONVERSION),
                 do_fire_tick: r.get_bool(rule::DO_FIRE_TICK),
+                fire_far_away: r.get_bool(rule::ALLOW_FIRE_TICKS_AWAY_FROM_PLAYER),
                 do_vines_spread: r.get_bool(rule::DO_VINES_SPREAD),
                 do_mob_spawning: r.get_bool(rule::DO_MOB_SPAWNING),
                 raining: guard.raining(dim),
@@ -2188,6 +2194,8 @@ impl TenantRuntime {
         self.respawn_player(&mut guard, entity_id, &interner);
         if over {
             self.set_gamemode(&mut guard, entity_id, 3);
+            guard.gamerules.set(crate::vanilla::gamerules::rule::SPECTATORS_GENERATE_CHUNKS, 0);
+            guard.survival_dirty = true;
         }
     }
 
@@ -2696,13 +2704,16 @@ impl TenantRuntime {
         let chunk_prepare = profile.then(Instant::now);
         {
             let mut fresh: Vec<(Dimension, ChunkPos)> = Vec::new();
+            let spectators_generate = guard.gamerules.get_bool(crate::vanilla::gamerules::rule::SPECTATORS_GENERATE_CHUNKS);
             let TenantInner { players, worlds, populated, .. } = &mut *guard;
             for p in players.values_mut() {
                 if p.chunk_sender.pending.is_empty() && p.chunk_sender.waiting.is_empty() {
                     continue;
                 }
                 let Some(w) = worlds.existing_mut(p.dimension) else { continue };
-                p.chunk_sender.poll_generation(p.center_chunk, p.view_distance, w);
+                // Spectators may have to do with what others have seen.
+                let (dim, all) = (p.dimension, p.gamemode != 3 || spectators_generate);
+                p.chunk_sender.poll_generation(p.center_chunk, p.view_distance, w, |c| all || populated.has(dim, c));
                 let Some(batch) = p.chunk_sender.next_batch(p.center_chunk) else { continue };
                 fresh.extend(batch.iter().filter(|c| !populated.has(p.dimension, **c)).map(|c| (p.dimension, *c)));
                 chunk_jobs.push((p.entity_id, p.chunk_sender.epoch, batch));
