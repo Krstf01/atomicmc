@@ -272,12 +272,12 @@ impl TenantRuntime {
                 let world = me(g).ok_or_else(nowhere)?.0.world;
                 let permission = of_world(world.name());
                 if !g.allows(eid, WORLDS) && !g.allows(eid, &permission) {
-                    return Err(format!("You need {permission} to go to the spawn of {}", world.name()));
+                    return Err(say!("You need {} to go to the spawn of {}", Name(&permission), Name(world.name())));
                 }
                 let to = g.arrival(world);
                 let at = on_ground(g.world_for_mut(to.dim), to.at);
                 self.send_to(g, eid, SpawnPlace { at, ..to });
-                one(format!("You are at the spawn of {} now", world.name()))
+                one(say!("You are at the spawn of {} now", Name(world.name())))
             }
             WorldDo::Create => {
                 let mut config = WorldConfig::of_type(text(1).as_deref().unwrap_or("normal")).ok_or("There is no such type")?;
