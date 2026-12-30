@@ -312,6 +312,7 @@ impl Layout {
             new.commanded = old.commanded.clone();
             new.known_worlds = old.known_worlds.clone();
         }
+        self.plugins.know(&found.plugins);
         let map = Map::of(Arc::new(found.structure));
         let new = map.structure.clone();
         let after = located(&new);

@@ -18,6 +18,7 @@ mod serve;
 pub mod storage;
 pub mod values;
 
+pub use copies::Change;
 pub use events::listens;
 pub use screen::Sidebar;
 pub(crate) use serve::refused;
@@ -61,6 +62,11 @@ impl PluginConfig {
         }
     }
 
+    /// Whether this is the same plugin at the same place, whatever its settings are.
+    pub(crate) fn same_place(&self, other: &Self) -> bool {
+        self.name == other.name && self.scope == other.scope && self.service == other.service && self.instance == other.instance
+    }
+
     /// `state/plugins/...`
     fn storage_file(&self, state: &Path) -> PathBuf {
         let folder = state.join("plugins");
@@ -88,6 +94,8 @@ pub struct Plugin {
     storage: Arc<Storage>,
     /// Tells whether the file is still the same.
     pub(crate) print: u64,
+    /// The set it was loaded for. It stays the same while later sets keep the plugin.
+    pub(crate) number: u64,
 }
 
 /// The Services and Instances as plugins get to see them.
@@ -109,7 +117,7 @@ impl Layout {
     }
 }
 
-/// All plugins as they were loaded together. Another load makes another set.
+/// All plugins that run. Another load makes another set, which may keep some of them as they are.
 #[derive(Default)]
 pub struct Set {
     pub number: u64,
@@ -118,7 +126,7 @@ pub struct Set {
 
 /// Something for a copy of a plugin, which it gets in the next tick of its Instance.
 pub enum Letter {
-    Complete { plugin: String, set: u64, op: u64, result: Result<Value, Error> },
+    Complete { plugin: String, number: u64, op: u64, result: Result<Value, Error> },
     Message { plugin: String, topic: String, from: String, payload: Value, answer: Option<Return> },
 }
 
@@ -127,14 +135,15 @@ pub enum Letter {
 pub struct Return {
     pub room: Weak<Room>,
     pub plugin: String,
-    pub set: u64,
+    /// [`Plugin::number`], so that a plugin loaded anew does not get what the last one waited for.
+    pub number: u64,
     pub op: u64,
 }
 
 impl Return {
     pub fn send(self, result: Result<Value, Error>) {
         if let Some(room) = self.room.upgrade() {
-            room.letters.lock().push(Letter::Complete { plugin: self.plugin, set: self.set, op: self.op, result });
+            room.letters.lock().push(Letter::Complete { plugin: self.plugin, number: self.number, op: self.op, result });
         }
     }
 }
@@ -251,6 +260,8 @@ pub struct PluginHost {
     storages: Mutex<BTreeMap<PathBuf, Arc<Storage>>>,
     rooms: Mutex<BTreeMap<String, Weak<Room>>>,
     pool: Pool,
+    /// Names in the configuration when it was read last, whether they run or not.
+    configured: Mutex<Vec<String>>,
     /// One load at a time, of plugins or of everything.
     pub(crate) loading: Mutex<()>,
     trace: Mutex<Option<Vec<Trace>>>,
@@ -281,6 +292,7 @@ impl PluginHost {
             storages: Mutex::default(),
             rooms: Mutex::default(),
             pool: Pool::default(),
+            configured: Mutex::default(),
             loading: Mutex::new(()),
             trace: Mutex::new(None),
         }
@@ -306,8 +318,29 @@ impl PluginHost {
         Ok(storage)
     }
 
+    /// Remember what the configuration has, for [`Self::names`].
+    pub(crate) fn know(&self, configs: &[PluginConfig]) {
+        let mut names: Vec<String> = configs.iter().map(|c| c.name.clone()).collect();
+        names.sort();
+        names.dedup();
+        *self.configured.lock() = names;
+    }
+
+    /// Names of the plugins that run, or of those that are configured and do not.
+    pub(crate) fn names(&self, running: bool) -> Vec<String> {
+        let set = self.set();
+        let mut loaded: Vec<String> = set.plugins.iter().map(|p| p.config.name.clone()).collect();
+        loaded.sort();
+        loaded.dedup();
+        if running {
+            return loaded;
+        }
+        self.configured.lock().iter().filter(|n| !loaded.contains(n)).cloned().collect()
+    }
+
     /// Everything in order, or the first thing that is not. Nothing changes until [`Self::put`].
     pub(crate) fn prepare(&self, configs: Vec<PluginConfig>) -> Result<Set, String> {
+        let number = self.number() + 1;
         let mut plugins: Vec<Arc<Plugin>> = Vec::with_capacity(configs.len());
         let mut modules: Vec<(PathBuf, Arc<Vec<u8>>)> = Vec::new();
         for config in configs {
@@ -328,9 +361,9 @@ impl PluginHost {
                 wasm.hash(&mut h);
                 h.finish()
             };
-            plugins.push(Arc::new(Plugin { module, storage, config, print }));
+            plugins.push(Arc::new(Plugin { module, storage, config, print, number }));
         }
-        Ok(Set { number: self.number() + 1, plugins })
+        Ok(Set { number, plugins })
     }
 
     pub(crate) fn put(&self, set: Set) {

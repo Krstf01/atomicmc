@@ -9,6 +9,9 @@ use std::sync::OnceLock;
 pub enum Do {
     Switch,
     Plugins,
+    LoadPlugin,
+    UnloadPlugin,
+    /// One of them, or all.
     ReloadPlugins,
     ReloadNetwork,
     RankList,
@@ -181,8 +184,14 @@ pub fn commands(network: bool) -> Vec<Spec> {
             all.push(spec);
         }
     }
-    let reload = run("reload", "Load the plugins and their configuration anew", Do::ReloadPlugins, vec![]);
-    let mut plugins = group("plugins", "Plugins of this Instance", vec![reload]);
+    let plugin = |running| arg("plugin", Kind::Plugin { running });
+    let one = Arg { optional: true, ..plugin(true) };
+    let changes = vec![
+        run("load", "Start a plugin of the configuration that does not run", Do::LoadPlugin, vec![plugin(false)]),
+        run("unload", "Stop a plugin. The others go on", Do::UnloadPlugin, vec![plugin(true)]),
+        run("reload", "Load a plugin and its configuration anew, or all of them", Do::ReloadPlugins, vec![one]),
+    ];
+    let mut plugins = group("plugins", "Plugins of this Instance", changes);
     plugins.run = Some(Owner::Server(Do::Plugins));
     plugins.needs = Needs::Permission(PLUGINS.into());
     all.push(plugins);
@@ -289,7 +298,7 @@ pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>]
         Do::UndelegateRank | Do::UndelegateUser => {
             Change::Undelegate { to: holder(what == Do::UndelegateRank)?, permission: text(1), at: at(2) }
         }
-        Do::Switch | Do::Plugins | Do::ReloadPlugins | Do::ReloadNetwork | Do::World(_) => return Err("Not here".into()),
+        Do::Switch | Do::Plugins | Do::LoadPlugin | Do::UnloadPlugin | Do::ReloadPlugins | Do::ReloadNetwork | Do::World(_) => return Err("Not here".into()),
     };
     p.change(actor, change).map(|did| vec![did])
 }

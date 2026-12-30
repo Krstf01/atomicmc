@@ -21,6 +21,8 @@ pub enum Kind {
     Options { time: bool },
     /// A World of the Instance, also one that is not loaded.
     World,
+    /// A plugin that runs, or one that is configured and does not. Whether it exists is found out when it is loaded.
+    Plugin { running: bool },
     /// Something in this folder of the server.
     File(&'static str),
 }
@@ -169,6 +171,10 @@ pub trait World {
     fn worlds(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Plugins that run, or those that are configured and do not.
+    fn plugins(&self, _running: bool) -> Vec<String> {
+        Vec::new()
+    }
     /// What there is in a folder of the server.
     fn files(&self, _folder: &str) -> Vec<String> {
         Vec::new()
@@ -312,6 +318,10 @@ impl<W: World> Line<'_, W> {
                 if !self.world.worlds().contains(&name) {
                     return wrong(from, format!("There is no World {name}"));
                 }
+                return Ok((text(name), end));
+            }
+            Kind::Plugin { .. } => {
+                let (name, end) = word(line, from)?;
                 return Ok((text(name), end));
             }
             // Names of files may have spaces.
@@ -485,6 +495,7 @@ impl<W: World> Line<'_, W> {
                 return (start, words.into_iter().map(Into::into).collect());
             }
             Kind::World => self.world.worlds().into_iter().map(Into::into).collect(),
+            Kind::Plugin { running } => self.world.plugins(*running).into_iter().map(Into::into).collect(),
             Kind::File(folder) => self.world.files(folder).into_iter().map(Into::into).collect(),
             Kind::Api(api) => match api {
                 ArgKind::Boolean => vec!["true".into(), "false".into()],

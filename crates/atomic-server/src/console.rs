@@ -2,6 +2,7 @@
 
 use atomic_core::layout::Layout;
 use atomic_core::permissions::Place;
+use atomic_core::plugins::Change;
 use atomic_core::Hypervisor;
 use std::sync::Arc;
 
@@ -11,12 +12,15 @@ pub struct Said {
     pub stop: bool,
 }
 
-const HELP: [&str; 13] = [
+const NO_PLUGINS: &str = "Plugins need server.toml or network.toml";
+
+const HELP: [&str; 14] = [
     "op <player>, deop <player> – make somebody an admin of the whole Network, or not any more",
     "rank ... – ranks: list, info, create, delete, grant, revoke, parent, prefix, suffix, weight",
     "perm ... – permissions: rank, user, why, restrict, delegate, history",
     "plugins – plugins and where they are installed",
-    "plugins reload – load all plugins and their configuration anew",
+    "plugins load <plugin>, plugins unload <plugin> – start or stop a single plugin while the others go on",
+    "plugins reload [plugin] – load a plugin and its configuration anew, or all of them",
     "network reload – read all configuration files again: settings, Services, Instances and plugins",
     "network reload --preview – only say what that would change",
     "world ... – Worlds: list, info, create, schematic, import, clone, tp, set, gamerule, reset, delete. In a Network, end with --instance survival/main",
@@ -27,11 +31,18 @@ const HELP: [&str; 13] = [
     "help – this list. `rank` or `perm` alone show how they go on",
 ];
 
-fn plugins(hv: &Hypervisor, reload: bool) -> Vec<String> {
-    let Some(layout) = &hv.layout else { return vec!["Plugins need server.toml or network.toml".into()] };
-    if reload {
-        return vec![layout.reload_plugins().unwrap_or_else(|e| format!("Nothing changed. {e}"))];
-    }
+/// Change one plugin, or load all of them anew.
+fn change_plugins(hv: &Hypervisor, name: Option<&str>, change: Change) -> Vec<String> {
+    let Some(layout) = &hv.layout else { return vec![NO_PLUGINS.into()] };
+    let done = match name {
+        Some(name) => layout.change_plugin(name, change),
+        None => layout.reload_plugins(),
+    };
+    vec![done.unwrap_or_else(|e| format!("Nothing changed. {e}"))]
+}
+
+fn plugins(hv: &Hypervisor) -> Vec<String> {
+    let Some(layout) = &hv.layout else { return vec![NO_PLUGINS.into()] };
     let set = layout.plugins.set();
     if set.plugins.is_empty() {
         return vec!["No plugins are configured".into()];
@@ -129,8 +140,12 @@ pub fn run(hv: &Hypervisor, line: &str) -> Said {
     let lines = match line.split_whitespace().collect::<Vec<_>>()[..] {
         [] => Vec::new(),
         ["help"] => HELP.map(String::from).to_vec(),
-        ["plugins"] => plugins(hv, false),
-        ["plugins", "reload"] => plugins(hv, true),
+        ["plugins"] => plugins(hv),
+        ["plugins", "reload"] => change_plugins(hv, None, Change::Reload),
+        ["plugins", "load", name] => change_plugins(hv, Some(name), Change::Load),
+        ["plugins", "unload", name] => change_plugins(hv, Some(name), Change::Unload),
+        ["plugins", "reload", name] => change_plugins(hv, Some(name), Change::Reload),
+        ["plugins", ..] => vec!["Usage: plugins [load <plugin>|unload <plugin>|reload [plugin]]".into()],
         ["network", "reload"] => network(hv, false),
         ["network", "reload", "--preview"] => network(hv, true),
         ["network", ..] => vec!["Usage: network reload [--preview]".into()],

@@ -8,7 +8,7 @@ A plugin is a single `.wasm` file. It runs on every system without a rebuild, on
 
 1. Put the file into a `plugins` folder.
 2. Add its name, without `.wasm`, to `plugins = [...]` in the configuration file of the place where it should run.
-3. Start the server, or type `plugins reload` into the console.
+3. Start the server, or type `plugins load <plugin>` into the console.
 
 A file that is not in a list does nothing.
 
@@ -44,6 +44,21 @@ The server checks all plugins before it opens its port. If a file is missing, a 
 `plugins reload` in the console, or `/plugins reload` with the permission `atomicmc.plugins.manage`, loads all plugins and their settings again while everybody keeps playing. If something is wrong, nothing changes and you see why. Open menus and sidebars of plugins close, and what a plugin only kept in memory is gone.
 
 To change other settings, Services or Instances at the same time, use [`network reload`](reload.md), which loads the plugins as well. `plugins reload` tells you to if the files have other Services or Instances than those that run.
+
+### A single plugin
+
+These leave all other plugins alone: they keep their memory, timers, menus and sidebars. In the game, put a `/` in front. They need the same permission.
+
+| Command | |
+| --- | --- |
+| `plugins load <plugin>` | Starts a plugin that is in the configuration and does not run, such as one you have just added. |
+| `plugins unload <plugin>` | Stops it. Its commands, menus, sidebar and timers go, and what it protected is not protected any more. |
+| `plugins reload <plugin>` | Reads its file and settings again and starts it anew. Use this after an update of the plugin. |
+
+- A plugin that is installed at several places changes at all of them.
+- `plugins unload` does not touch the configuration. The plugin is back after `plugins load`, a reload of everything with `plugins reload`, `network reload` or `--watch-plugins`, and a restart. To get rid of it for good, take it out of the list as well.
+- What a plugin has stored stays, also while it is unloaded.
+- Plugins that use the unloaded one get an error when they call it, as `shop` does without `economy`. If one of them cannot even start without it, nothing changes and you see which.
 
 `plugins` lists what is installed. `/plugins` in the game shows how the plugins of that Instance are doing.
 
@@ -180,7 +195,7 @@ Messages of plugins are in the [log](logs.md) with the name of the plugin and th
 | The log says | What to do |
 | --- | --- |
 | `crashed during ...` | A mistake in the plugin. It starts again by itself. Send the lines below the message to its author. |
-| `is off` | It crashed three times within a minute. It stays off in that Instance until `plugins reload`. **What it protected is not protected meanwhile.** |
+| `is off` | It crashed three times within a minute. It stays off in that Instance until `plugins reload <plugin>`. **What it protected is not protected meanwhile.** |
 | `took ... ms` | The game stood still that long because of this plugin. Tell its author. |
 | `may not touch money` | Add the plugin to `wallets` of `economy`. |
 

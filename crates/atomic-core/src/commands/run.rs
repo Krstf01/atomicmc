@@ -5,6 +5,7 @@ use super::typed::{self, Needs, Next, Owner, Value, World, Wrong};
 use crate::permissions::{Actor, Permissions, WORLDS, of_command, of_world};
 use crate::worlds::commands::Who;
 use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime, TransferRequest};
+use crate::plugins::Change;
 use crate::vanilla::brigadier;
 use crate::vanilla::commands::syntax_error;
 use atomic_plugin_api::Suggestion;
@@ -42,6 +43,10 @@ impl World for Here<'_> {
 
     fn worlds(&self) -> Vec<String> {
         crate::worlds::commands::known(self.home, self.g, Some(self.p.uuid))
+    }
+
+    fn plugins(&self, running: bool) -> Vec<String> {
+        self.home.layout.plugins.names(running)
     }
 
     fn files(&self, folder: &str) -> Vec<String> {
@@ -182,14 +187,29 @@ impl TenantRuntime {
             (Some(Owner::Server(what)), values) => {
                 let result = match what {
                     Do::Plugins => Ok(self.describe_plugins(g)),
-                    Do::ReloadPlugins => {
+                    Do::LoadPlugin | Do::UnloadPlugin | Do::ReloadPlugins => {
+                        let change = match what {
+                            Do::LoadPlugin => Change::Load,
+                            Do::UnloadPlugin => Change::Unload,
+                            _ => Change::Reload,
+                        };
+                        let name = values.into_iter().next().flatten().map(|v| v.text().to_string());
+                        let about = match (&name, change) {
+                            (Some(name), Change::Unload) => format!("Unloading {name} …"),
+                            (Some(name), _) => format!("Loading {name} …"),
+                            _ => "Loading the plugins …".into(),
+                        };
                         // Compiling takes a while, and nobody here should wait for it.
                         let (layout, tx, comp) = (here.home.layout.clone(), here.p.tx.clone(), self.compression);
                         std::thread::spawn(move || {
-                            let said = layout.reload_plugins().unwrap_or_else(|e| format!("Nothing changed. {e}"));
+                            let done = match &name {
+                                Some(name) => layout.change_plugin(name, change),
+                                None => layout.reload_plugins(),
+                            };
+                            let said = done.unwrap_or_else(|e| format!("Nothing changed. {e}"));
                             let _ = tx.try_send(encode_system_chat_text(&Text::lit(said), false, comp));
                         });
-                        Ok(vec!["Loading the plugins …".into()])
+                        Ok(vec![about])
                     }
                     Do::ReloadNetwork => {
                         let preview = matches!(values.first(), Some(Some(_)));

@@ -1,6 +1,6 @@
 //! `network reload`: what `docs/reload.md` promises.
 
-use atomic_test::{Plugin, Server, TestServer};
+use atomic_test::{Player, Plugin, Server, TestServer};
 use std::cell::RefCell;
 use std::fs;
 use std::io::ErrorKind;
@@ -435,5 +435,174 @@ fn plugins_belong_to_it() {
     server.trace();
     folder.edit(MAIN, "view_distance = 2", "view_distance = 3");
     reload(&server);
-    assert!(!server.trace().iter().any(|t| t.what == "setup" && t.thread.contains("tick")));
+    assert_eq!(stopped(&server), [""; 0]);
+}
+
+fn said(p: &Player, line: &str) -> String {
+    p.messages();
+    p.command(line);
+    p.messages().into_iter().map(|m| m.text).collect::<Vec<_>>().join("\n")
+}
+
+/// Copies that were told to stop since the last look.
+fn stopped(server: &Server) -> Vec<String> {
+    server.trace().into_iter().filter(|t| t.what == "stop").map(|t| t.plugin).collect()
+}
+
+/// The probe between two others, all in the folder of the Network.
+fn three_plugins() -> Folder {
+    let folder = Folder::network();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let _ = Plugin::build(repository.join("plugins/tests/probe"));
+    fs::create_dir_all(folder.0.join("plugins")).unwrap();
+    for name in ["economy", "scoreboard"] {
+        fs::copy(plugin(name), folder.0.join(format!("plugins/{name}.wasm"))).unwrap();
+    }
+    let probe = repository.join("plugins/target/wasm32-unknown-unknown/release/probe.wasm");
+    fs::copy(probe, folder.0.join("plugins/probe.wasm")).unwrap();
+    let table = "\n[plugin.scoreboard.config.layouts.lobby]\ntitle = \"S\"\nlines = [\"one\"]\n";
+    let text = folder.read("network.toml");
+    folder.write("network.toml", &format!("{text}plugins = [\"economy\", \"probe\", \"scoreboard\"]\n{table}"));
+    folder
+}
+
+#[test]
+fn one_plugin_goes_and_comes_while_the_others_go_on() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    assert!(said(&alice, "probe remember").contains("seen 1"));
+    server.tick(25);
+    server.settle();
+    assert!(alice.state().sidebar.is_some());
+    server.trace();
+
+    // One before the probe goes: the probe moves up in the list and keeps its memory and what it waits for.
+    alice.messages();
+    alice.command("probe job 300");
+    alice.command("probe wait 10");
+    alice.command("probe menu");
+    assert!(server.console("plugins unload economy")[0].starts_with("Unloaded economy"));
+    server.tick(2);
+    let state = alice.state();
+    assert!(!state.commands.contains(&"balance".into()) && state.commands.contains(&"probe".into()));
+    assert!(state.menu.is_some() && state.sidebar.is_some(), "those of others stay");
+    server.tick(12);
+    server.settle();
+    let heard: Vec<String> = alice.messages().into_iter().map(|m| m.text).collect();
+    // It goes on before the game itself does, so it counts one tick less.
+    assert!(heard.iter().any(|m| m == "waited 9") && heard.iter().any(|m| m.starts_with("job ok")), "{heard:?}");
+    assert!(said(&alice, "probe remember").contains("seen 2"));
+    assert_eq!(stopped(&server), ["economy"]);
+    assert!(!server.console("plugins").join("\n").contains("economy"));
+
+    // And comes back, in front of the others as the configuration has it.
+    assert_eq!(server.console("plugins load economy"), ["Loaded economy"]);
+    server.tick(2);
+    assert_eq!(stopped(&server), [""; 0]);
+    assert!(server.console("plugins")[0].starts_with("economy"));
+    assert!(alice.state().commands.contains(&"balance".into()));
+    assert!(said(&alice, "balance").contains("100"));
+    assert!(said(&alice, "probe remember").contains("seen 3"));
+
+    // What it showed goes with it, and only that.
+    alice.command("probe menu");
+    server.console("plugins unload scoreboard");
+    server.tick(2);
+    assert!(alice.state().sidebar.is_none() && alice.state().menu.is_some());
+    server.console("plugins unload probe");
+    server.tick(2);
+    assert!(alice.state().menu.is_none() && !alice.state().commands.contains(&"probe".into()));
+    assert_eq!(server.console("plugins").len(), 1);
+    // Everything is as configured after a reload of all.
+    assert_eq!(server.console("plugins reload"), ["Loaded economy, probe, scoreboard"]);
+    server.tick(2);
+    assert!(said(&alice, "probe remember").contains("seen 1"));
+}
+
+#[test]
+fn one_plugin_is_reloaded_with_its_settings() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    bob.command("instance survival");
+    server.settle();
+    for p in [&alice, &bob] {
+        assert!(said(p, "probe remember").contains("seen 1"));
+    }
+    server.trace();
+    folder.edit("network.toml", "\"one\"", "\"two\"");
+    assert_eq!(server.console("plugins reload scoreboard"), ["Reloaded scoreboard"]);
+    server.tick(25);
+    server.settle();
+    assert_eq!(alice.state().sidebar.unwrap().lines, ["two"]);
+    assert_eq!(stopped(&server), ["scoreboard"; 2], "once in each Instance");
+    for p in [&alice, &bob] {
+        assert!(said(p, "probe remember").contains("seen 2"));
+    }
+
+    // What an old copy began is not for the new one.
+    alice.messages();
+    alice.command("probe job 200");
+    server.console("plugins reload probe");
+    server.tick(2);
+    std::thread::sleep(Duration::from_millis(400));
+    server.settle();
+    server.tick(3);
+    assert!(!alice.heard("job ok"));
+    assert!(said(&alice, "probe remember").contains("seen 1"));
+
+    // A mistake changes nothing.
+    folder.write("network.toml", &format!("{}\n[plugin.probe.config]\nbrokn = 1\n", folder.read("network.toml")));
+    let lines = server.console("plugins reload probe");
+    assert!(lines[0].starts_with("Nothing changed") && lines[0].contains("brokn"), "{lines:?}");
+    assert!(said(&alice, "probe remember").contains("seen 2"));
+}
+
+#[test]
+fn plugins_are_changed_in_the_game() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    server.console("op Alice");
+    server.tick(2);
+    let change = |line: &str, says: &str| {
+        alice.messages();
+        alice.command(line);
+        server.wait_until(says, || {
+            server.tick(1);
+            alice.heard(says)
+        });
+        server.tick(2);
+    };
+    assert_eq!(alice.suggest("plugins unload "), ["economy", "probe", "scoreboard"]);
+    assert_eq!(alice.suggest("plugins load "), [""; 0]);
+    change("plugins unload probe", "Unloaded probe");
+    assert_eq!(alice.suggest("plugins load "), ["probe"]);
+    assert_eq!(alice.suggest("plugins reload "), ["economy", "scoreboard"]);
+    change("plugins unload probe", "Nothing changed. probe is not loaded. These are: economy, scoreboard");
+    change("plugins reload probe", "probe is not loaded");
+    change("plugins load economy", "economy is loaded already");
+    change("plugins load nope", "nope is in no list of plugins");
+    change("plugins load probe", "Loaded probe");
+    assert!(said(&alice, "probe remember").contains("seen 1"));
+    change("plugins reload economy", "Reloaded economy");
+    assert!(said(&alice, "probe remember").contains("seen 2"));
+    change("plugins reload", "Loaded economy, probe, scoreboard");
+    assert!(said(&alice, "probe remember").contains("seen 1"));
+
+    // A plugin that is new in the configuration needs no reload of the others.
+    let text = folder.read("network.toml");
+    folder.write("network.toml", &text.replace("\"economy\", ", ""));
+    change("plugins reload economy", "economy is in no list of plugins in the configuration any more");
+    change("plugins unload economy", "Unloaded economy");
+    folder.write("network.toml", &text);
+    change("plugins load economy", "Loaded economy");
+    assert!(said(&alice, "probe remember").contains("seen 2"));
+
+    // Only for those who may.
+    assert!(bob.suggest("plugins unload ").is_empty());
+    bob.command("plugins unload probe");
+    server.settle();
+    assert!(said(&alice, "probe remember").contains("seen 3"));
 }
