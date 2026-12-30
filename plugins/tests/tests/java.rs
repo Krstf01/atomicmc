@@ -87,11 +87,12 @@ fn the_server_survives_its_death() {
     assert!(after.len() == 1 && after[0].0 != before[0].0, "{before:?} {after:?}");
 }
 
-/// Prints what it costs. `--ignored --nocapture`
+/// Prints what it costs. `--ignored --nocapture`, and another command than /hello in `ATOMIC_JAVA_COMMAND`.
 #[test]
 #[ignore = "measures"]
 fn costs() {
     let Some(plugin) = demo("costs") else { return };
+    let command = std::env::var("ATOMIC_JAVA_COMMAND").unwrap_or_else(|_| "hello".into());
     for copies in [1, 5] {
         let begun = Instant::now();
         let mut setup = TestServer::new().plugin(plugin.clone());
@@ -118,7 +119,7 @@ fn costs() {
             for _ in 0..300 {
                 server.run("survival/w0", &format!("setblock {} {} {} minecraft:oak_log", at.x, at.y, at.z));
                 alice.break_block(at);
-                alice.command("hello");
+                alice.command(&command);
                 server.tick(1);
             }
             let mut by = std::collections::BTreeMap::<String, Vec<u64>>::new();
