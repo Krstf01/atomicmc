@@ -19,6 +19,7 @@ mod screen;
 mod serve;
 pub mod storage;
 pub mod values;
+mod zones;
 
 pub use change::{AllLists, Change, Lists};
 pub use events::listens;
@@ -112,6 +113,8 @@ pub struct Plugin {
     pub config: PluginConfig,
     module: engine::Module,
     storage: Arc<Storage>,
+    /// What it keeps until the server stops.
+    memory: Arc<Storage>,
     /// Tells whether the file is still the same.
     pub(crate) print: u64,
     /// The set it was loaded for. It stays the same while later sets keep the plugin.
@@ -119,6 +122,10 @@ pub struct Plugin {
 }
 
 impl Plugin {
+    fn store(&self, memory: bool) -> &Storage {
+        if memory { &self.memory } else { &self.storage }
+    }
+
     /// Whether copies of the other one can go on as copies of this one.
     fn is_same_load(&self, other: &Self) -> bool {
         self.number == other.number && self.config.same_place(&other.config)
@@ -284,7 +291,8 @@ pub struct PluginHost {
     state: PathBuf,
     disk: Arc<Disk>,
     set: RwLock<Arc<Set>>,
-    storages: Mutex<BTreeMap<PathBuf, Arc<Storage>>>,
+    /// On the disk and in memory, by the file.
+    storages: Mutex<BTreeMap<PathBuf, (Arc<Storage>, Arc<Storage>)>>,
     rooms: Mutex<BTreeMap<String, Weak<Room>>>,
     pool: Pool,
     /// What the configuration files said when they were read last.
@@ -334,15 +342,15 @@ impl PluginHost {
         self.set.read().number
     }
 
-    fn storage(&self, config: &PluginConfig) -> Result<Arc<Storage>, String> {
+    fn storage(&self, config: &PluginConfig) -> Result<(Arc<Storage>, Arc<Storage>), String> {
         let path = config.storage_file(&self.state);
         let mut all = self.storages.lock();
-        if let Some(storage) = all.get(&path) {
-            return Ok(storage.clone());
+        if let Some(both) = all.get(&path) {
+            return Ok(both.clone());
         }
-        let storage = Arc::new(Storage::open(&path, self.disk.clone())?);
-        all.insert(path, storage.clone());
-        Ok(storage)
+        let both = (Arc::new(Storage::open(&path, self.disk.clone())?), Arc::new(Storage::in_memory()));
+        all.insert(path, both.clone());
+        Ok(both)
     }
 
     /// Everything in order, or the first thing that is not. Nothing changes until [`Self::put`].
@@ -361,14 +369,14 @@ impl PluginHost {
                 }
             };
             let module = self.engine.load(&wasm).map_err(|e| bad(format!("{}: {e}", config.file.display())))?;
-            let storage = self.storage(&config).map_err(bad)?;
+            let (storage, memory) = self.storage(&config).map_err(bad)?;
             let print = {
                 use std::hash::{DefaultHasher, Hash, Hasher};
                 let mut h = DefaultHasher::new();
                 wasm.hash(&mut h);
                 h.finish()
             };
-            plugins.push(Arc::new(Plugin { module, storage, config, print, number }));
+            plugins.push(Arc::new(Plugin { module, storage, memory, config, print, number }));
         }
         Ok(Set { number, plugins })
     }

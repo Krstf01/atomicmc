@@ -84,6 +84,10 @@ enum Do {
     Hold { player: String, slot: u8 },
     /// Use what is in the hand.
     UseItem { player: String },
+    /// Let go of the use button: a drawn bow shoots.
+    ReleaseItem { player: String },
+    /// Turn the head.
+    Look { player: String, yaw: f32, pitch: f32 },
     /// Click a block with the use button.
     UseBlock { player: String, pos: [i32; 3], #[serde(default = "top")] face: i32 },
     /// Break a block: at once in creative mode, by digging otherwise.
@@ -324,6 +328,8 @@ impl Server {
             "gamemode": values::gamemode(p.gamemode),
             "health": p.vitals.health,
             "food": p.vitals.food,
+            "level": p.vitals.xp_level,
+            "experience": p.vitals.xp_progress,
             "held_slot": p.held_slot,
             "inventory": inventory,
             "menu": menu,
@@ -385,6 +391,8 @@ impl Server {
             Do::Suggest { player, line } => Ok(json!(self.client(&player)?.suggest(&line))),
             Do::Hold { player, slot } => self.act(&player, |c| c.hold(i16::from(slot))),
             Do::UseItem { player } => self.act(&player, |c| c.use_item(0)),
+            Do::ReleaseItem { player } => self.act(&player, |c| c.dig(5, atomic_protocol::types::BlockPos::new(0, 0, 0))),
+            Do::Look { player, yaw, pitch } => self.act(&player, |c| c.look(yaw, pitch)),
             Do::UseBlock { player, pos: [x, y, z], face } => {
                 self.act(&player, |c| c.use_block(atomic_protocol::types::BlockPos::new(x, y, z), face, 0))
             }

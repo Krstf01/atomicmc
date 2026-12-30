@@ -1,0 +1,26 @@
+[gameplay]
+motd = "The Bridge: Ember"
+# Two of them play, and the others watch.
+max_players = 20
+gamemode = "adventure"
+difficulty = "normal"
+view_distance = 7
+always_spawn_on_join = true
+spawn = { world = "arena", x = -37.5, y = 89.0, z = 0.5, yaw = -90.0 }
+
+feature_world_generation = false
+feature_weather = false
+feature_time_cycle = false
+feature_mob_ai = false
+spawn_monsters = false
+spawn_animals = false
+allow_nether = false
+
+tab_format_top = """
+
+&e&lTHE BRIDGE
+"""
+tab_format_bottom = """
+
+&7{PING} ms
+"""

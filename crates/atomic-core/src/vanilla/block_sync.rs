@@ -101,8 +101,13 @@ impl TenantInner {
 
     /// Send a hand again with the next look at the inventory, whatever the client believes to have there.
     pub(crate) fn resend_hand(&mut self, eid: i32, hand: u8) {
+        if let Some(p) = self.players.get(&eid) {
+            self.resend_slot(eid, if hand == 0 { 36 + p.held_slot as usize % 9 } else { 45 });
+        }
+    }
+
+    pub(crate) fn resend_slot(&mut self, eid: i32, slot: usize) {
         if let Some(p) = self.players.get_mut(&eid) {
-            let slot = if hand == 0 { 36 + p.held_slot as usize % 9 } else { 45 };
             // Nothing is ever equal to this, so it counts as different.
             let other = if p.inventory.slots[slot].is_empty() { ItemStack::new(1, 1) } else { ItemStack::EMPTY };
             p.own.set_remote(slot, other);

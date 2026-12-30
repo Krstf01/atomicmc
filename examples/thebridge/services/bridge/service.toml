@@ -1,0 +1,4 @@
+# The arenas. There are none here: the plugin makes one for each match out of templates/, and takes it away afterwards.
+# Who types /instance bridge gets to watch a match.
+routing = "plugin"
+handler = "thebridge/arena"

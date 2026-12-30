@@ -1,7 +1,8 @@
-use crate::rt::ask;
-use crate::{Block, BlockPos, Dimension, Position, Result, Space, World};
+use crate::rt::{ask, handlers, tell};
+use crate::{Block, BlockPos, Dimension, Player, Position, Result, Space, World};
 use atomic_plugin_api::Request;
 use serde::{Deserialize, Serialize};
+use std::rc::Rc;
 
 /// Blocks of a dimension of this Instance. Changes made here fire no events.
 pub trait DimensionExt {
@@ -18,6 +19,9 @@ pub trait DimensionExt {
 
     /// Read a box of up to 32,768 blocks in one go.
     fn read(&self, area: Area) -> Result<atomic_plugin_api::Area>;
+
+    /// Hear who goes into a box of any size and out of it. See [`Zone`]. Since 1.6.
+    fn watch(&self, area: Area) -> Result<Zone>;
 }
 
 /// The dimensions of the first World.
@@ -41,6 +45,10 @@ impl DimensionExt for Dimension {
     fn read(&self, area: Area) -> Result<atomic_plugin_api::Area> {
         World::FIRST.at(*self).read(area)
     }
+
+    fn watch(&self, area: Area) -> Result<Zone> {
+        World::FIRST.at(*self).watch(area)
+    }
 }
 
 /// The dimensions of any World, such as `position.space()`.
@@ -63,6 +71,52 @@ impl DimensionExt for Space {
 
     fn read(&self, area: Area) -> Result<atomic_plugin_api::Area> {
         ask(&Request::ReadArea { world: self.world, dimension: self.dimension, from: area.from, to: area.to })
+    }
+
+    fn watch(&self, area: Area) -> Result<Zone> {
+        let id = ask(&Request::WatchZone { world: self.world, dimension: self.dimension, from: area.from, to: area.to })?;
+        Ok(Zone { id })
+    }
+}
+
+/// A box the server watches for this plugin: a goal, the void below an arena, the door of a shop. Since 1.6.
+///
+/// ```
+/// # use atomic_sdk::prelude::*;
+/// # fn f() -> Result<()> {
+/// let goal = Area::new(BlockPos::new(-1, 60, 20), BlockPos::new(1, 62, 22));
+/// Dimension::Overworld.watch(goal)?.on_enter(|player| server::broadcast(format!("{} scored", player.name)));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// The plugin only runs when somebody crosses the border, so this is far cheaper than asking everybody where they are in
+/// every tick. It counts where the feet are. Who falls or flies right through within a tick is noticed, too; who is
+/// teleported past is not. It is there until the plugin stops, or its World is deleted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Zone {
+    id: u64,
+}
+
+impl Zone {
+    /// Do something when a player comes in, in place of what it did before. Those who are inside already come in in the
+    /// next tick. Handlers run at the beginning of a tick, when the player has moved.
+    pub fn on_enter(self, entered: impl Fn(&Player) + 'static) -> Self {
+        handlers(|h| h.zones.entry(self.id).or_default().entered = Some(Rc::new(entered)));
+        self
+    }
+
+    /// Do something when a player goes out, also by a teleport. Who leaves the Instance is a
+    /// [`PlayerLeave`](crate::event::PlayerLeave).
+    pub fn on_leave(self, left: impl Fn(&Player) + 'static) -> Self {
+        handlers(|h| h.zones.entry(self.id).or_default().left = Some(Rc::new(left)));
+        self
+    }
+
+    /// Stop watching it.
+    pub fn remove(self) {
+        tell(&Request::UnwatchZone { id: self.id });
+        handlers(|h| h.zones.remove(&self.id));
     }
 }
 

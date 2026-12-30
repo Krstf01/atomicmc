@@ -1,0 +1,23 @@
+[gameplay]
+motd = "The Bridge"
+max_players = 100
+gamemode = "adventure"
+difficulty = "peaceful"
+always_spawn_on_join = true
+spawn = { world = "lobby", x = 0.5, y = 85.0, z = 8.5, yaw = 180.0 }
+
+# Nothing of this happens in a lobby, so none of it costs anything.
+feature_world_generation = false
+feature_combat = false
+feature_weather = false
+feature_time_cycle = false
+feature_mob_ai = false
+
+tab_format_top = """
+
+&e&lTHE BRIDGE
+"""
+tab_format_bottom = """
+
+&7{NETWORK_ONLINE} online  &8|&7  {PING} ms
+"""

@@ -78,10 +78,12 @@ fn the_shop_needs_money() {
 | `player.expect(text)` | Panics unless one of these messages contains the text. |
 | `player.heard(text) -> bool` | The same without a panic. |
 | `player.suggest(line) -> Vec<String>` | What Tab proposes. |
-| `player.state()` | `instance`, `position`, `gamemode`, `health`, `food`, `held_slot`, `inventory`, `menu`, `sidebar`, `commands`, `shown_name`. |
+| `player.state()` | `instance`, `position`, `gamemode`, `health`, `food`, `level`, `experience`, `held_slot`, `inventory`, `menu`, `sidebar`, `commands`, `shown_name`. |
 | `player.state().count("diamond")` | How many they have. |
 | `player.instance()` | |
 | `player.hold(slot)`, `player.use_item()`, `player.drop_item()` | The hotbar slot, the use button, the drop key. |
+| `player.release_item()` | Lets go of the use button. A bow: `use_item()`, `server.tick(22)`, `release_item()`. To eat, `use_item()` and `server.tick(34)`. Since 1.6. |
+| `player.look(yaw, pitch)` | Turns the head: 0 is south, 90 west, and a pitch of 90 straight down. Since 1.6. |
 | `player.use_block(pos)`, `player.break_block(pos)` | Within reach, like in the game. |
 | `player.use_entity(&entity)`, `player.attack(&entity)` | |
 | `player.figures() -> Vec<Figure>` | The NPCs and holograms they see: `kind`, `name` of a saved one, `position`, `page`, `lines` as this player reads them, `entity`, `spawned`, how often the client had to make it, and `glide`, in how many ticks it moves a hologram. |
@@ -125,7 +127,8 @@ END
 | `command`, `suggest` | `player`, `line` | `suggest`: list of texts |
 | `chat` | `player`, `message` | |
 | `hold` | `player`, `slot` | |
-| `use_item` | `player` | |
+| `use_item`, `release_item` | `player` | |
+| `look` | `player`, `yaw`, `pitch` | |
 | `use_block` | `player`, `pos`: `[x, y, z]`, `face` (1, the top) | |
 | `break_block` | `player`, `pos` | |
 | `drop` | `player`, `all` (false) | |

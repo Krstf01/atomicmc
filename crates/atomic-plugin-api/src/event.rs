@@ -144,6 +144,25 @@ events! {
         item: Item,
     }
 
+    /// A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.6.
+    ItemConsume {
+        player: Player,
+        hand: Hand,
+        /// As it was before.
+        item: Item,
+    }
+
+    /// A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no
+    /// arrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.6.
+    ItemShoot {
+        player: Player,
+        hand: Hand,
+        /// The weapon.
+        item: Item,
+        /// How far a bow was drawn, from 0 to 1. Always 1 for the others.
+        power: f32,
+    }
+
     /// A player throws an item out of the inventory. Before and after. Denying it puts it back.
     ItemDrop {
         player: Player,
@@ -184,7 +203,9 @@ events! {
         attacker: Option<Entity>,
     }
 
-    /// A player dies. After only.
+    /// A player dies. Before and after; before only since 1.6. Denied, they live on with half a heart where they are, and
+    /// nobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is
+    /// about to die again soon.
     PlayerDeath {
         player: Player,
         cause: String,
@@ -272,6 +293,8 @@ impl Event {
             Event::BlockPlace(e) => e.player.id,
             Event::BlockUse(e) => e.player.id,
             Event::ItemUse(e) => e.player.id,
+            Event::ItemConsume(e) => e.player.id,
+            Event::ItemShoot(e) => e.player.id,
             Event::ItemDrop(e) => e.player.id,
             Event::EntityUse(e) => e.player.id,
             Event::EntityAttack(e) => e.player.id,
@@ -294,9 +317,10 @@ impl EventKind {
     pub fn phases(self) -> (bool, bool) {
         use EventKind::*;
         match self {
-            BlockBreak | BlockPlace | BlockUse | ItemUse | ItemDrop | PlayerDamage | Chat | NpcClick | HologramClick => (true, true),
+            BlockBreak | BlockPlace | BlockUse | ItemUse | ItemConsume | ItemShoot | ItemDrop | PlayerDamage | PlayerDeath | Chat | NpcClick
+            | HologramClick => (true, true),
             EntityUse | EntityAttack | PlayerCommand | Explosion => (true, false),
-            EntityDeath | PlayerDeath | PlayerRespawn | PlayerJoin | PlayerLeave => (false, true),
+            EntityDeath | PlayerRespawn | PlayerJoin | PlayerLeave => (false, true),
         }
     }
 

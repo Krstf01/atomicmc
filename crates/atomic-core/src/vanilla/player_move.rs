@@ -26,6 +26,8 @@ pub struct Moves {
     heard: [f64; 3],
     heard_rot: (f32, f32),
     just_teleported: bool,
+    /// Where the player was in the last tick, if they went from there by themselves. For the zones of plugins.
+    pub came_from: Option<[f64; 3]>,
     /// Movement packets this tick and how many are allowed.
     packets: i32,
     allowed: i32,
@@ -92,6 +94,7 @@ impl Moves {
             heard: p,
             heard_rot: (0.0, 0.0),
             just_teleported: false,
+            came_from: None,
             packets: 0,
             allowed: 1,
             last_tick: 0,
@@ -276,6 +279,7 @@ pub fn teleport_packet(p: &mut ConnectedPlayer, to: [f64; 3], rot: (f32, f32), r
     let m = &mut p.moves;
     m.teleport_id = if m.teleport_id == i32::MAX - 1 { 0 } else { m.teleport_id + 1 };
     m.awaiting = Some(at);
+    m.came_from = None;
     (m.first_good, m.last_good, m.old) = (at, at, at);
     (m.heard, m.heard_rot, m.just_teleported) = (at, (p.yaw, p.pitch), true);
     let id = m.teleport_id;
@@ -414,6 +418,7 @@ impl TenantRuntime {
                 return false;
             }
         }
+        p.moves.came_from.get_or_insert(from);
         (p.x, p.y, p.z, p.yaw, p.pitch) = (d[0], d[1], d[2], yaw, pitch);
         p.on_ground = on_ground;
         let dy = d[1] - from[1];

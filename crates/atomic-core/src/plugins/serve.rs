@@ -16,6 +16,7 @@ use atomic_plugin_api::{
 use atomic_world::World;
 use atomic_world::physics::ClipFluid;
 use atomic_protocol::ids::play_cb;
+use atomic_protocol::items::ItemStack;
 use atomic_protocol::packets::encode_system_chat_text;
 use atomic_protocol::types::{BlockPos, build_packet};
 use serde::Serialize;
@@ -86,9 +87,9 @@ pub(super) fn anywhere(
         Request::Names { of } => ok(names(*of)),
         Request::Now => ok(crate::vanilla::server_state::now_ms()),
         Request::Usage => crate::usage::now().map_or_else(|| Err(unavailable("The server cannot measure this on its system")), ok),
-        Request::StorageGet { keys } => ok(plugin.storage.get(keys)),
-        Request::StorageList { prefix, after, limit } => {
-            ok(plugin.storage.list(prefix, after.as_deref(), (*limit as usize).min(10_000)))
+        Request::StorageGet { keys, memory } => ok(plugin.store(*memory).get(keys)),
+        Request::StorageList { prefix, after, limit, memory } => {
+            ok(plugin.store(*memory).list(prefix, after.as_deref(), (*limit as usize).min(10_000)))
         }
         Request::Instances => {
             let map = map();
@@ -328,7 +329,7 @@ impl InWorld<'_> {
                 slot.count -= n as u8;
                 left -= n;
                 if slot.count == 0 {
-                    *slot = atomic_protocol::items::ItemStack::EMPTY;
+                    *slot = ItemStack::EMPTY;
                 }
             }
         }
@@ -340,7 +341,7 @@ impl InWorld<'_> {
         let comp = self.rt.compression;
         if self.g.plugins.as_ref().is_some_and(|c| c.deciding) && changes_the_game(&request) {
             return Err(unavailable(
-                "The game cannot be changed while damage or an explosion is being decided. \
+                "The game cannot be changed while damage, a death or an explosion is being decided. \
                  Do it a tick later: spawn(async { wait(1).await; ... })",
             ));
         }
@@ -437,6 +438,24 @@ impl InWorld<'_> {
                 self.player(player)?.vitals.food = food.clamp(0, 20);
                 ok(())
             }
+            Request::Restore { player } => {
+                let eid = self.eid(player)?;
+                self.rt.restore_player(self.g, eid).then_some(Value::Null).ok_or_else(|| unavailable("The player is dead and has to respawn"))
+            }
+            Request::SetExperience { player, level, progress } => {
+                if !progress.is_finite() {
+                    return Err(invalid("The progress is a number from 0 to 1"));
+                }
+                let v = &mut self.player(player)?.vitals;
+                (v.xp_level, v.xp_progress, v.dirty_xp) = (level.max(0), progress.clamp(0.0, 1.0), true);
+                ok(())
+            }
+            Request::SetCooldown { player, item, ticks } => {
+                let stack = values::stack(&Item::new(item))?;
+                let eid = self.eid(player)?;
+                self.rt.add_cooldown(self.g, eid, &stack, ticks.min(1 << 24) as i32);
+                ok(())
+            }
             Request::HasPermission { player, permission } => {
                 let eid = self.eid(player)?;
                 ok(self.g.allows(eid, &permission))
@@ -447,14 +466,23 @@ impl InWorld<'_> {
             }
             Request::SetSlot { player, slot, item } => {
                 let place = values::slot(slot).ok_or_else(|| invalid(format!("There is no slot {slot}. They go from 0 to 40")))?;
-                let stack = match &item {
-                    None => atomic_protocol::items::ItemStack::EMPTY,
-                    Some(item) => match values::stacks(item)?[..] {
-                        [stack] => stack,
-                        _ => return Err(invalid(format!("{} {} do not fit into one slot", item.count, item.id))),
-                    },
-                };
-                self.player(player)?.inventory.slots[place] = stack;
+                self.player(player)?.inventory.slots[place] = in_one_slot(item.as_ref())?;
+                self.g.survival_dirty = true;
+                ok(())
+            }
+            Request::SetInventory { player, items } => {
+                if items.len() > 41 {
+                    return Err(invalid("A player has 41 slots"));
+                }
+                let stacks = items.iter().map(|item| in_one_slot(item.as_ref())).collect::<Result<Vec<_>, _>>()?;
+                let eid = self.eid(player)?;
+                self.rt.put_grid_back(self.g, eid);
+                let inventory = &mut self.player(player)?.inventory;
+                inventory.slots[..5].fill(ItemStack::EMPTY);
+                inventory.cursor = ItemStack::EMPTY;
+                for (place, stack) in (0..=40).filter_map(values::slot).zip(stacks.into_iter().chain(std::iter::repeat(ItemStack::EMPTY))) {
+                    inventory.slots[place] = stack;
+                }
                 self.g.survival_dirty = true;
                 ok(())
             }
@@ -573,6 +601,14 @@ impl InWorld<'_> {
                     face: [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]][usize::from(h.face % 6)],
                 }))
             }
+            Request::WatchZone { world, dimension, from, to } => {
+                let dim = values::dimension(self.g, world, dimension)?;
+                self.g.watch_zone(self.plugin, dim, values::pos(from), values::pos(to)).and_then(ok)
+            }
+            Request::UnwatchZone { id } => {
+                self.g.unwatch_zone(self.plugin, id);
+                ok(())
+            }
             Request::RunCommand { line } => self.run_command(&line),
             Request::Worlds => ok(self.g.world_list().map(|w| values::world_info(self.g, w)).collect::<Vec<_>>()),
             Request::MakeWorld { world, from } => self.make_world(world, from),
@@ -601,7 +637,7 @@ impl InWorld<'_> {
                 self.g.plugins.as_mut().map(|c| c.jobs.insert(op, plugin));
                 ok(op)
             }
-            Request::StorageCommit { expect, write } => ok(self.plugin().storage.commit(&expect, write)?),
+            Request::StorageCommit { expect, write, memory } => ok(self.plugin().store(memory).commit(&expect, write)?),
             Request::CallExport { plugin, name, input } => self.rt.call_export(self.g, self.plugin, &plugin, &name, input),
             Request::SendMessage { instance, topic, payload } => {
                 let home = self.rt.home.as_ref().ok_or_else(|| unavailable("There is no Network"))?;
@@ -626,6 +662,15 @@ impl InWorld<'_> {
                 unreachable!("answered by anywhere")
             }
         }
+    }
+}
+
+/// What lies in a slot. An item that does not fit into one is a mistake.
+fn in_one_slot(item: Option<&Item>) -> Result<ItemStack, Error> {
+    let Some(item) = item else { return Ok(ItemStack::EMPTY) };
+    match values::stacks(item)?[..] {
+        [stack] => Ok(stack),
+        _ => Err(invalid(format!("{} {} do not fit into one slot", item.count, item.id))),
     }
 }
 
@@ -663,7 +708,7 @@ fn changes_the_game(request: &Request) -> bool {
     use Request::*;
     matches!(
         request,
-        Teleport { .. } | TeleportTo { .. } | SetGameMode { .. } | SetHealth { .. } | SetSlot { .. } | Give { .. } | Take { .. } | OpenMenu { .. }
+        Teleport { .. } | TeleportTo { .. } | SetGameMode { .. } | SetHealth { .. } | Restore { .. } | SetSlot { .. } | SetInventory { .. } | Give { .. } | Take { .. } | OpenMenu { .. }
             | CloseMenu { .. } | SetBlocks { .. } | Edit { .. } | Fill { .. } | RunCommand { .. } | MakeWorld { .. } | ResetWorld { .. } | DeleteWorld { .. }
     )
 }

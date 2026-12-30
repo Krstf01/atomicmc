@@ -18,6 +18,8 @@ struct Config {
     crash_on: Option<String>,
     /// Show an NPC in the setup, with this scale.
     greeter: Option<f64>,
+    /// Nobody dies.
+    immortal: bool,
 }
 
 pub const ECHO: Export<String, String> = Export::new("probe", "echo");
@@ -186,6 +188,8 @@ fn setup(app: &mut App) -> Result<()> {
     hear::<BlockPlace>(app, &log);
     hear::<BlockUse>(app, &log);
     hear::<ItemUse>(app, &log);
+    hear::<ItemConsume>(app, &log);
+    hear::<ItemShoot>(app, &log);
     hear::<ItemDrop>(app, &log);
     hear::<PlayerDamage>(app, &log);
     hear::<Chat>(app, &log);
@@ -217,6 +221,24 @@ fn setup(app: &mut App) -> Result<()> {
             e.deny(format!("Leave the {} alone", e.entity.kind.trim_start_matches("minecraft:")));
         }
     });
+    app.before::<ItemConsume>(|e| {
+        if e.item.is("bread") {
+            e.deny("Not the bread");
+        } else if e.item.is("cookie") {
+            let _ = e.player.set_inventory(vec![Some(Item::new("diamond"))]);
+        }
+    });
+    app.before::<ItemShoot>(|e| {
+        if e.power < 0.5 {
+            e.deny("Draw it further");
+        }
+    });
+    if config.immortal {
+        app.before::<PlayerDeath>(|e| {
+            e.deny(format!("saved from {}", e.cause));
+            let _ = storage::set("refused", &debug(e.player.restore()));
+        });
+    }
     app.before::<EntityUse>(|e| {
         if e.entity.is("minecraft:villager") {
             e.deny("Closed today");
@@ -547,6 +569,45 @@ fn setup(app: &mut App) -> Result<()> {
             cx.player.sidebar("Side", ["one", "two", "three"]);
             cx.player.sidebar("Side", ["one", "2"]);
         });
+        p.command("kit").run(|cx, ()| {
+            let kit = [Some(Item::new("stone_sword")), None, Some(Item::new("dirt").count(64))];
+            cx.player.set_inventory(kit.into())?;
+            cx.player.set_experience(7, 0.5)?;
+            cx.player.set_cooldown("bow", 40)?;
+            cx.player.title_for("Quick", "", [0, 10, 0]);
+            cx.player.sound_at("entity.pig.ambient", 0.5, 2.0);
+            cx.reply(debug(cx.player.set_inventory(vec![Some(Item::new("dirt").count(65))])));
+            cx.reply(debug(cx.player.set_inventory(vec![None; 42])));
+            cx.reply(debug(cx.player.set_cooldown("nonsense", 1)));
+            Ok(())
+        });
+        p.command("woke").run(|cx, ()| cx.reply(debug(memory::get::<u32>("woke"))));
+        p.command("restore").run(|cx, ()| cx.reply(debug(cx.player.restore())));
+        p.command("refused").run(|cx, ()| cx.reply(debug(storage::get::<String>("refused"))));
+        let zones = Rc::new(RefCell::new(Vec::<Zone>::new()));
+        let all = zones.clone();
+        p.command("zone").run(move |cx, ()| {
+            // One block high, in the way of who falls beside the spawn.
+            let area = Area::new(BlockPos::new(4, -57, -1), BlockPos::new(3, -57, 1));
+            let zone = Dimension::Overworld.watch(area)?;
+            zone.on_enter(|p| p.tell("in")).on_leave(|p| p.tell("out"));
+            all.borrow_mut().push(zone);
+            cx.reply("watching");
+            Ok(())
+        });
+        p.command("nozone").run(move |_, ()| zones.borrow_mut().drain(..).for_each(Zone::remove));
+        p.command("memory").run(|cx, ()| {
+            let n = memory::transaction(|tx| {
+                let n: u32 = tx.get("m/count")?.unwrap_or(0) + 1;
+                tx.set("m/count", &n)?;
+                Ok(n)
+            })?;
+            memory::set("m/more", &1)?;
+            memory::remove("m/more")?;
+            let disk = storage::keys("m/")?;
+            cx.reply(format!("memory {n} {:?} {:?} {:?} {disk:?}", memory::get::<u32>("m/count")?, memory::keys("m/")?, memory::all::<u32>("m/")?));
+            Ok(())
+        });
         p.command("hide").run(|cx, ()| cx.player.clear_sidebar());
         figures(p);
         p.command("life").run(|cx, ()| {
@@ -582,6 +643,22 @@ fn setup(app: &mut App) -> Result<()> {
             SEEN.with(|s| s.set(s.get() + 1));
             cx.reply(format!("seen {}", SEEN.with(Cell::get)));
         });
+    });
+    if !app.in_background() {
+        spawn(async {
+            wait(2).await;
+            let _ = memory::transaction(|tx| {
+                let n = tx.get::<u32>("woke")?.unwrap_or(0) + 1;
+                tx.set("woke", &n)
+            });
+        });
+    }
+    app.before::<ItemDrop>(|e| {
+        if e.item.is("stick") {
+            e.deny_silently();
+            let player = e.player.clone();
+            spawn(async move { player.tell("at once") });
+        }
     });
     info!("ready in {here}");
     Ok(())

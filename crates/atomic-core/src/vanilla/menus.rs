@@ -1580,6 +1580,13 @@ impl TenantRuntime {
         }
     }
 
+    /// Close a crafting table and the like, whose items go back to the player. Menus of plugins stay.
+    pub(crate) fn put_grid_back(&self, g: &mut TenantInner, eid: i32) {
+        if g.players.get(&eid).and_then(|p| p.menu.as_ref()).is_some_and(|m| !matches!(m.kind, Kind::Buttons { .. })) {
+            self.close_menu(g, eid, true, false);
+        }
+    }
+
     /// `handleBundleItemSelectedPacket`
     pub fn handle_select_bundle_item(&self, eid: i32, slot: i32, index: i32) {
         let g = &mut *self.inner.lock();

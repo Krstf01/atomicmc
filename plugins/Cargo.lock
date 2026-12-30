@@ -288,6 +288,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "thebridge"
+version = "1.0.0"
+dependencies = [
+ "atomic-sdk",
+ "serde",
+]
+
+[[package]]
 name = "tokio"
 version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

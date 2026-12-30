@@ -10,12 +10,13 @@ Small, complete plugins that only use the public [SDK](../docs/sdk/README.md). R
 | [spawn-protection](spawn-protection/src/lib.rs) | Denying events, permissions |
 | [lobby-compass](lobby-compass/src/lib.rs) | An item that does something, transfers to other Instances |
 | [scoreboard](scoreboard/src/lib.rs) | Background jobs, the sidebar, a configuration for each Instance |
+| [thebridge](thebridge/src/lib.rs) | A minigame in one plugin of the Network: a queue in memory, arenas out of Templates, zones, deaths that are none, levels and leaderboards |
 | [profiler](profiler/src/lib.rs) | Timings and usage of the server, a command that goes on over several ticks, boss bars |
 | [tpsbar](tpsbar/src/lib.rs) | A boss bar through vanilla commands, remembering what a player chose |
 | [worldedit](worldedit/src/lib.rs) | Large edits, tools in the hand, a table of a hundred commands that complete what is typed |
 | [worldedit-api](worldedit-api/src/lib.rs) | What it offers to others: selections, edits in the name of a player, and fences |
 
-[Running plugins](../docs/plugins.md) explains their settings, and the [example Network](../docs/example-network.md) uses all of them but `profiler`, `tpsbar` and `worldedit`.
+[Running plugins](../docs/plugins.md) explains their settings, and the [example Network](../docs/example-network.md) uses most of them. [The Bridge](../docs/thebridge.md) is a Network of its own.
 
 ## Build and test
 
@@ -32,6 +33,7 @@ ATOMIC_SERVER=../target/release/atomic-server cargo test
 ```
 
 - `tests/tests/network.rs` plays through the example Network.
+- `tests/tests/thebridge.rs` plays whole matches of The Bridge, from the lobby and back.
 - `tests/tests/permissions.rs` checks ranks and permissions the way players meet them.
 - `tests/tests/sdk.rs` tries every part of the SDK with the plugin in `tests/probe`.
 - `tests/tests/profiler.rs`, `tests/tests/tpsbar.rs` and `tests/tests/worldedit.rs` try these three plugins.

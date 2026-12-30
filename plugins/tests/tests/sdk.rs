@@ -184,6 +184,190 @@ fn fights_and_deaths() {
 }
 
 #[test]
+fn a_plugin_can_keep_somebody_alive() {
+    let server = network().plugin(probe().config(json!({ "immortal": true }))).start();
+    let alice = server.join("Alice");
+    server.run("lobby/main", "gamemode survival Alice");
+    server.run("lobby/main", "effect give Alice poison 60");
+    log(&alice);
+    alice.messages();
+    assert!(server.run("lobby/main", "damage Alice 100 fall"));
+    server.tick(1);
+    alice.expect("saved from minecraft:fall");
+    assert_eq!(alice.state().health, 1.0);
+    let heard = log(&alice);
+    assert!(heard.contains("PlayerDamage {") && !heard.contains("PlayerDeath"), "{heard}");
+    answers(&alice, "probe refused", "Unavailable");
+    assert!(server.run("lobby/main", "kill Alice"));
+    alice.expect("saved from minecraft:generic_kill");
+
+    answers(&alice, "probe restore", "ok ()");
+    server.tick(60);
+    let state = alice.state();
+    assert_eq!((state.health, state.food), (20.0, 20), "the poison is gone, too");
+}
+
+#[test]
+fn eating_shooting_and_a_whole_kit() {
+    let hungry = json!({ "difficulty": "easy", "spawn_monsters": false });
+    let server = network().gameplay("lobby/main", hungry).plugin(probe()).start();
+    let alice = server.join("Alice");
+    server.run("lobby/main", "gamemode survival Alice");
+    server.run("lobby/main", "effect give Alice hunger 5 255");
+    server.tick(100);
+    server.run("lobby/main", "effect clear Alice");
+    let hungry = alice.state().food;
+    assert!(hungry < 20);
+    for (item, left) in [("bread", 3), ("golden_apple", 2)] {
+        assert!(server.run("lobby/main", &format!("item replace entity Alice weapon.mainhand with {item} 3")));
+        alice.messages();
+        log(&alice);
+        alice.use_item();
+        server.tick(34);
+        assert_eq!(alice.state().count(item), left, "{item}");
+        let heard = log(&alice);
+        assert_eq!(heard.contains("ItemConsume {"), item != "bread", "{heard}");
+    }
+    assert!(alice.state().food > hungry);
+    // Something else is in the hand when it comes to that.
+    server.run("lobby/main", "effect give Alice hunger 5 255");
+    server.tick(100);
+    assert!(server.run("lobby/main", "item replace entity Alice weapon.mainhand with cookie 3"));
+    alice.use_item();
+    server.tick(34);
+    assert_eq!((alice.state().count("diamond"), alice.state().count("cookie")), (1, 0));
+
+    let arrows = || server.entities("lobby/main").iter().filter(|e| e.is("arrow")).count();
+    server.run("lobby/main", "clear Alice");
+    server.run("lobby/main", "item replace entity Alice weapon.mainhand with bow");
+    server.run("lobby/main", "give Alice arrow 5");
+    alice.look(0.0, -60.0);
+    alice.use_item();
+    server.tick(6);
+    alice.messages();
+    alice.release_item();
+    alice.expect("Draw it further");
+    assert_eq!((arrows(), alice.state().count("arrow")), (0, 5));
+    alice.use_item();
+    server.tick(22);
+    alice.release_item();
+    assert_eq!((arrows(), alice.state().count("arrow")), (1, 4));
+    server.tick(1);
+    let heard = log(&alice);
+    assert!(heard.contains("ItemShoot {") && heard.contains("power: 1.0"), "{heard}");
+
+    // Everything the player had is replaced at once.
+    let lines = said(&alice, "probe kit");
+    assert!(lines.iter().any(|l| l.contains("65 dirt do not fit into one slot")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.contains("41 slots")) && lines.iter().any(|l| l.contains("There is no item nonsense")), "{lines:?}");
+    assert!(lines.iter().any(|l| l == "Quick"), "{lines:?}");
+    let state = alice.state();
+    assert_eq!((state.level, state.experience), (7, 0.5));
+    assert!(state.inventory[0].as_ref().unwrap().is("stone_sword") && state.inventory[1].is_none());
+    assert_eq!((state.count("dirt"), state.inventory.iter().flatten().count()), (64, 2));
+
+    // The bow does not work for two seconds, unless somebody is made as new.
+    let shoots = || {
+        let before = arrows();
+        alice.use_item();
+        server.tick(22);
+        alice.release_item();
+        arrows() > before
+    };
+    server.run("lobby/main", "item replace entity Alice weapon.mainhand with bow");
+    server.run("lobby/main", "give Alice arrow 5");
+    assert!(!shoots());
+    server.tick(20);
+    assert!(shoots());
+    alice.command("probe kit");
+    server.run("lobby/main", "item replace entity Alice weapon.mainhand with bow");
+    server.run("lobby/main", "give Alice arrow 5");
+    alice.command("probe restore");
+    assert!(shoots());
+}
+
+#[test]
+fn zones_notice_who_comes_and_goes() {
+    let server = network().plugin(probe()).start();
+    let (alice, bob) = (server.join("Alice"), server.join("Bob"));
+    let to = |p: &Player, x: f64, y: f64| {
+        assert!(server.run("lobby/main", &format!("tp {} {x} {y} 0.5", p.name)));
+        server.tick(2);
+    };
+    let news = |p: &Player| p.messages().into_iter().filter(|m| m.text == "in" || m.text == "out").map(|m| m.text).collect::<Vec<_>>().join(" ");
+    server.run("lobby/main", "gamemode creative @a");
+    // They fall through before anybody watches.
+    to(&bob, 3.5, -55.0);
+    bob.move_to(3.5, -59.0, 0.5);
+    server.tick(2);
+    to(&alice, 3.5, -57.0);
+    bob.move_to(1.5, -59.0, 0.5);
+    alice.command("probe zone");
+    server.tick(1);
+    assert_eq!((news(&alice), news(&bob)), ("in".into(), String::new()), "who is there already comes in");
+    to(&alice, 3.5, -55.0);
+    assert_eq!(news(&alice), "out");
+
+    // From above to below within one tick, and beside it.
+    alice.move_to(3.5, -59.0, 0.5);
+    server.tick(1);
+    assert_eq!(news(&alice), "in out");
+    server.tick(3);
+    bob.move_to(0.5, -59.0, 0.5);
+    server.tick(1);
+    assert_eq!((news(&alice), news(&bob)), (String::new(), String::new()));
+    // A teleport does not go through anything.
+    to(&alice, 3.5, -55.0);
+    to(&alice, 3.5, -59.0);
+    assert_eq!(news(&alice), "");
+
+    // Another Instance has none of it, and in the end nobody is watched any more.
+    to(&alice, 3.5, -57.0);
+    assert_eq!(news(&alice), "in");
+    go(&server, &alice, "survival/main");
+    assert_eq!(news(&alice), "");
+    go(&server, &alice, "lobby/main");
+    to(&alice, 0.5, -57.0);
+    alice.messages();
+    alice.command("probe nozone");
+    to(&alice, 3.5, -57.0);
+    assert_eq!(news(&alice), "");
+}
+
+#[test]
+fn tasks_begin_at_once_and_after_a_crash() {
+    let server = network().plugin(probe()).start();
+    let alice = server.join("Alice");
+    server.tick(3);
+    answers(&alice, "probe woke", "Some(1)");
+    // In the handler of an event that is denied, with nothing happening afterwards.
+    assert!(server.run("lobby/main", "item replace entity Alice weapon.mainhand with stick"));
+    alice.messages();
+    alice.drop_item();
+    alice.expect("at once");
+    assert_eq!(alice.state().count("stick"), 1);
+
+    alice.command("probe crash");
+    server.tick(3);
+    answers(&alice, "probe woke", "Some(2)");
+}
+
+#[test]
+fn memory_is_shared_until_the_server_stops() {
+    let server = network().plugin(probe()).start();
+    let alice = server.join("Alice");
+    answers(&alice, "probe memory", r#"memory 1 Some(1) ["m/count"] [("m/count", 1)] []"#);
+    go(&server, &alice, "survival/main");
+    answers(&alice, "probe memory", "memory 2 Some(2)");
+    server.console("plugins reload");
+    server.tick(2);
+    answers(&alice, "probe memory", "memory 3 Some(3)");
+    server.restart();
+    let alice = server.join("Alice");
+    answers(&alice, "probe memory", "memory 1 Some(1)");
+}
+
+#[test]
 fn operators_do_not_hear_the_commands_of_plugins() {
     let server = TestServer::new().instance("survival/main").start();
     let alice = server.join("Alice");

@@ -96,6 +96,32 @@ impl TenantRuntime {
         self.happened(g, ItemDrop { player, item }.into());
     }
 
+    /// Also no if a plugin has put something else into the hand meanwhile.
+    pub(crate) fn may_consume(&self, g: &mut TenantInner, eid: i32, by: u8, stack: &ItemStack) -> bool {
+        let Some(player) = self.asker(g, EventKind::ItemConsume, eid) else { return true };
+        let Some(item) = values::item(stack) else { return true };
+        self.may_happen(g, ItemConsume { player, hand: hand(by), item }.into()).is_some() && self.hand_item(g, eid, by) == *stack
+    }
+
+    pub(crate) fn has_consumed(&self, g: &mut TenantInner, eid: i32, by: u8, item: &ItemStack) {
+        let Some(player) = self.teller(g, EventKind::ItemConsume, eid) else { return };
+        let Some(item) = values::item(item) else { return };
+        self.happened(g, ItemConsume { player, hand: hand(by), item }.into());
+    }
+
+    /// Also no if a plugin has put something else into the hand meanwhile.
+    pub(crate) fn may_shoot(&self, g: &mut TenantInner, eid: i32, by: u8, stack: &ItemStack, power: f32) -> bool {
+        let Some(player) = self.asker(g, EventKind::ItemShoot, eid) else { return true };
+        let Some(item) = values::item(stack) else { return true };
+        self.may_happen(g, ItemShoot { player, hand: hand(by), item, power }.into()).is_some() && self.hand_item(g, eid, by) == *stack
+    }
+
+    pub(crate) fn has_shot(&self, g: &mut TenantInner, eid: i32, by: u8, item: &ItemStack, power: f32) {
+        let Some(player) = self.teller(g, EventKind::ItemShoot, eid) else { return };
+        let Some(item) = values::item(item) else { return };
+        self.happened(g, ItemShoot { player, hand: hand(by), item, power }.into());
+    }
+
     pub(crate) fn may_use_entity(&self, g: &mut TenantInner, eid: i32, target: i32, by: u8) -> bool {
         let Some(player) = self.asker(g, EventKind::EntityUse, eid) else { return true };
         let Some(entity) = values::entity(g, target) else { return true };
@@ -134,6 +160,17 @@ impl TenantRuntime {
         let Some(player) = self.teller(g, EventKind::PlayerDamage, eid) else { return };
         let attacker = by.and_then(|a| values::entity(g, a));
         self.happened(g, PlayerDamage { player, amount, cause: format!("minecraft:{cause}"), attacker }.into());
+    }
+
+    /// Whether somebody whose health is gone dies of it. If a plugin says no, they have half a heart again.
+    pub(crate) fn may_die(&self, g: &mut TenantInner, eid: i32, cause: &str, by: Option<i32>) -> bool {
+        let Some(player) = self.asker(g, EventKind::PlayerDeath, eid) else { return true };
+        let attacker = by.and_then(|a| values::entity(g, a));
+        let dies = self.may_happen(g, PlayerDeath { player, cause: format!("minecraft:{cause}"), attacker }.into()).is_some();
+        if let Some(p) = g.players.get_mut(&eid).filter(|_| !dies) {
+            (p.vitals.is_dead, p.vitals.health) = (false, 1.0);
+        }
+        dies
     }
 
     pub(crate) fn player_died(&self, g: &mut TenantInner, eid: i32, cause: &str, by: Option<i32>) {
