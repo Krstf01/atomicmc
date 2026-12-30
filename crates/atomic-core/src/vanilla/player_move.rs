@@ -38,7 +38,12 @@ pub struct Moves {
     next_step: f32,
     /// Hovering without permission, and for how long.
     floating: bool,
-    floating_ticks: u16,
+    floating_ticks: u32,
+    /// `verticalCollisionBelow`: something stopped the last movement from below. The client also says
+    /// whether it stands on something, but that can be a lie.
+    held: bool,
+    /// What the player steers
+    pub mount: Option<Mount>,
     /// Position when blocks last acted on the player.
     old: [f64; 3],
     in_powder_snow: bool,
@@ -70,7 +75,59 @@ pub struct Moves {
     pub stuck: super::living::Stuck,
 }
 
+/// What the server remembers about the movement of a vehicle, for the one who steers it.
+#[derive(Debug, Clone, Copy)]
+pub struct Mount {
+    pub id: i32,
+    /// Position at the start of the tick and the last accepted one.
+    pub first_good: [f64; 3],
+    pub last_good: [f64; 3],
+    pub held: bool,
+    pub floating: bool,
+    floating_ticks: u32,
+}
+
+impl Mount {
+    pub fn at(id: i32, p: [f64; 3]) -> Self {
+        Mount { id, first_good: p, last_good: p, held: false, floating: false, floating_ticks: 0 }
+    }
+}
+
+/// The largest square of a distance: `d` from the start of the tick, and with one block to spare
+/// from where it is and from the last accepted place.
+pub fn farthest(d: [f64; 3], first: [f64; 3], now: [f64; 3], last: [f64; 3]) -> f64 {
+    let d2 = |a: [f64; 3]| (0..3).map(|i| (d[i] - a[i]).powi(2)).sum::<f64>();
+    d2(first).max(d2(now) - 1.0).max(d2(last) - 1.0)
+}
+
+/// `getMaximumFlyingTicks`: what falls slower may stay in the air for longer.
+pub fn longest_float(gravity: f64) -> u32 {
+    if gravity < 1.0e-5 { u32::MAX } else { (80.0 * (0.08 / gravity).max(1.0)).ceil() as u32 }
+}
+
+/// `noBlocksAround`
+pub fn no_blocks_around(w: &TenantWorld, b: &Aabb) -> bool {
+    let lo = [b.min[0] - 0.0625, b.min[1] - 0.0625 - 0.55, b.min[2] - 0.0625].map(|v| v.floor() as i32);
+    let hi = b.max.map(|v| (v + 0.0625).floor() as i32);
+    (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| blocks::is_air(w.get_block(BlockPos::new(x, y, z))))))
+}
+
 impl Moves {
+    /// Counts a movement packet; how many of this tick its distance is measured by.
+    pub fn count(&mut self, rests: bool) -> f64 {
+        self.packets += 1;
+        let now = now_ticks();
+        self.allowed = (self.allowed + (now - self.last_tick).clamp(0, 1000) as i32).max(1);
+        self.last_tick = now;
+        let n = if self.packets > self.allowed.max(5) { 1 } else { self.packets };
+        if rests {
+            self.allowed = 20;
+        } else {
+            self.allowed -= 1;
+        }
+        n as f64
+    }
+
     /// `getKnownMovement`: how far the client moved this tick.
     pub fn known(&self, at: [f64; 3]) -> [f64; 3] {
         [0, 1, 2].map(|k| at[k] - self.first_good[k])
@@ -101,6 +158,8 @@ impl Moves {
             next_step: 1.0,
             floating: false,
             floating_ticks: 0,
+            held: false,
+            mount: None,
             old: p,
             in_powder_snow: false,
             frozen: 0,
@@ -226,7 +285,7 @@ fn name_of(st: u16) -> &'static str {
 }
 
 /// `hasNewCollision`: blocks in the way that were not touched before.
-fn new_collision(w: &TenantWorld, old: &Aabb, new: &Aabb) -> bool {
+pub(super) fn new_collision(w: &TenantWorld, old: &Aabb, new: &Aabb) -> bool {
     block_collisions(w, &new.deflate(1.0e-7)).iter().any(|s| !s.intersects(&old.deflate(1.0e-7)))
 }
 
@@ -314,7 +373,7 @@ impl TenantRuntime {
     /// `handleMovePlayer`; false when the player stays where it was.
     pub(crate) fn move_player(&self, g: &mut TenantInner, eid: i32, to: [Option<f64>; 3], rot: Option<(f32, f32)>, on_ground: bool) -> bool {
         let comp = self.compression();
-        let normal = g.tick_rate.runs_normally();
+        let (normal, may_fly) = (g.tick_rate.runs_normally(), g.settings.allow_flight);
         let dim = g.players.get(&eid).map_or(Dimension::OVERWORLD, |p| p.dimension);
         let unchecked = |g: &TenantInner, n: &str| super::gamerules::GameRules::index_of(n).is_some_and(|i| g.rules(dim).get_bool(i));
         let (free, free_gliding) = (unchecked(g, "disablePlayerMovementCheck"), unchecked(g, "disableElytraMovementCheck"));
@@ -336,24 +395,15 @@ impl TenantRuntime {
             to[1].unwrap_or(p.y).clamp(-2.0e7, 2.0e7),
             to[2].unwrap_or(p.z).clamp(-3.0e7, 3.0e7),
         ];
-        let d2 = |a: [f64; 3]| (0..3).map(|i| (d[i] - a[i]).powi(2)).sum::<f64>();
-        let far = d2(p.moves.first_good).max(d2(from) - 1.0).max(d2(p.moves.last_good) - 1.0);
+        let far = farthest(d, p.moves.first_good, from, p.moves.last_good);
         if normal {
-            let m = &mut p.moves;
-            m.packets += 1;
-            let now = now_ticks();
-            m.allowed = (m.allowed + (now - m.last_tick).clamp(0, 1000) as i32).max(1);
-            m.last_tick = now;
-            let n = if m.packets > m.allowed.max(5) { 1 } else { m.packets };
-            if rot.is_none() && far <= 0.0 {
-                m.allowed = 20;
-            } else {
-                m.allowed -= 1;
-            }
+            let n = p.moves.count(rot.is_none() && far <= 0.0);
             // Walking and flying speed both come to one block per tick here.
-            let limit = (if p.is_gliding { 300.0 } else { 100.0f64 }).max((10.0 * n as f64).powi(2));
+            let limit = (if p.is_gliding { 300.0 } else { 100.0f64 }).max((10.0 * n).powi(2));
             if !free && !(p.is_gliding && free_gliding) && far > limit {
                 let (at, r) = (from, (p.yaw, p.pitch));
+                let [x, y, z] = [0, 1, 2].map(|i| d[i] - p.moves.first_good[i]);
+                tracing::warn!(instance = self.whereabouts(), "{} moved too quickly! {x},{y},{z}", p.username);
                 send_teleport(p, at, r, 0, comp);
                 return false;
             }
@@ -398,6 +448,9 @@ impl TenantRuntime {
         self.player_steps(g, eid, moved, after, on_ground);
         let Some(p) = g.players.get_mut(&eid) else { return false };
         if !allowed {
+            if wrong {
+                tracing::warn!(instance = self.whereabouts(), "{} moved wrongly!", p.username);
+            }
             send_teleport(p, from, (yaw, pitch), 0, comp);
             p.on_ground = on_ground;
             self.player_fell(g, eid, 0.0, on_ground);
@@ -417,11 +470,24 @@ impl TenantRuntime {
         (p.x, p.y, p.z, p.yaw, p.pitch) = (d[0], d[1], d[2], yaw, pitch);
         p.on_ground = on_ground;
         let dy = d[1] - from[1];
-        p.moves.floating = !was_grounded
+        let held = p.moves.held;
+        if delta[1] != 0.0 && !spectator {
+            p.moves.held = delta[1] < 0.0 && moved[1] != delta[1];
+        }
+        let hangs = !may_fly
+            && !held
             && dy >= -0.03125
             && !matches!(p.gamemode, 1 | 3)
             && !gliding
+            && p.moves.spin.is_none()
             && !p.vitals.effects.has(effect_id::LEVITATION);
+        p.moves.floating = false;
+        if hangs {
+            let floating = g.world_for(dim).is_some_and(|w| no_blocks_around(w, &new_box));
+            if let Some(p) = g.players.get_mut(&eid) {
+                p.moves.floating = floating;
+            }
+        }
         self.player_fell(g, eid, dy, on_ground);
         let Some(p) = g.players.get_mut(&eid) else { return true };
         if delta[1] > 0.0 {
@@ -702,31 +768,46 @@ impl TenantRuntime {
         }
     }
 
+    fn kick_for_flying(&self, p: &ConnectedPlayer, why: &str) {
+        tracing::warn!(instance = self.whereabouts(), "{} was kicked for {why}!", p.username);
+        self.disconnect_player(p, &Text::tr("multiplayer.disconnect.flying", vec![]));
+    }
+
+    /// The vehicle a player steers, as a new tick begins for it.
+    fn tick_mount(&self, g: &TenantInner, eid: i32) -> Option<Mount> {
+        g.players.get(&eid)?.riding_vehicle?;
+        let root = g.root_vehicle(eid);
+        if g.driver(root) != Some(eid) {
+            return None;
+        }
+        let at = super::riding::body(g, root)?.pos;
+        let old = g.players.get(&eid)?.moves.mount.filter(|m| m.id == root).unwrap_or(Mount::at(root, at));
+        Some(Mount { first_good: at, last_good: at, floating_ticks: if old.floating { old.floating_ticks + 1 } else { 0 }, ..old })
+    }
+
     /// `ServerGamePacketListenerImpl.tick` and the block part of `LivingEntity.aiStep`, once per tick.
     pub(crate) fn tick_player_moves(&self, g: &mut TenantInner) {
-        let may_fly = g.settings.allow_flight;
         let ids: Vec<i32> = g.players.keys().copied().collect();
         for eid in ids {
+            let mount = self.tick_mount(g, eid);
             let Some(p) = g.players.get_mut(&eid) else { continue };
             let at = [p.x, p.y, p.z];
             (p.moves.first_good, p.moves.last_good, p.moves.packets) = (at, at, 0);
-            if !may_fly && p.moves.floating && p.sleep.bed.is_none() && p.riding_vehicle.is_none() && !p.vitals.is_dead {
-                let (b, dim) = (bb(p), p.dimension);
-                let near = g.world_for(dim).is_some_and(|w| {
-                    let q = Aabb { min: [b.min[0] - 0.0625, b.min[1] - 0.55, b.min[2] - 0.0625], max: [b.max[0] + 0.0625, b.max[1] + 0.0625, b.max[2] + 0.0625] };
-                    let r = |lo: f64, hi: f64| lo.floor() as i32..=hi.floor() as i32;
-                    r(q.min[0], q.max[0]).any(|x| {
-                        r(q.min[1], q.max[1]).any(|y| r(q.min[2], q.max[2]).any(|z| !blocks::is_air(w.get_block(BlockPos::new(x, y, z)))))
-                    })
-                });
-                let Some(p) = g.players.get_mut(&eid) else { continue };
-                p.moves.floating_ticks = if near { 0 } else { p.moves.floating_ticks + 1 };
-                if p.moves.floating_ticks > 80 {
-                    self.disconnect_player(p, &Text::tr("multiplayer.disconnect.flying", vec![]));
+            p.moves.mount = mount;
+            if p.moves.floating && p.sleep.bed.is_none() && p.riding_vehicle.is_none() && !p.vitals.is_dead {
+                p.moves.floating_ticks += 1;
+                if p.moves.floating_ticks > longest_float(super::living::player_attribute(p, "gravity")) {
+                    self.kick_for_flying(p, "floating too long");
                     continue;
                 }
             } else {
-                p.moves.floating_ticks = 0;
+                (p.moves.floating, p.moves.floating_ticks) = (false, 0);
+            }
+            if p.moves.mount.is_some_and(|m| m.floating && m.floating_ticks > longest_float(super::riding::gravity(g, m.id))) {
+                if let Some(p) = g.players.get(&eid) {
+                    self.kick_for_flying(p, "floating a vehicle too long");
+                }
+                continue;
             }
             self.player_in_blocks(g, eid);
         }

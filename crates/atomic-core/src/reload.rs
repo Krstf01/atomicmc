@@ -88,6 +88,7 @@ fn differences(old: &Instance, new: &Instance, now: CommandSettings, edits: Edit
         ("whitelist", on(now.whitelist), on(then.whitelist)),
         ("pvp", on(a.pvp), on(b.pvp)),
         ("hardcore", on(a.hardcore), on(b.hardcore)),
+        ("allow_flight", on(a.allow_flight), on(b.allow_flight)),
         ("spawn_monsters", on(a.spawn_monsters), on(b.spawn_monsters)),
         ("spawn_animals", on(a.spawn_animals), on(b.spawn_animals)),
         ("allow_nether", on(a.allow_nether), on(b.allow_nether)),
@@ -496,6 +497,7 @@ impl TenantRuntime {
         let (now, set) = (&mut g.settings, &new.settings);
         now.pvp = set.pvp;
         let hardcore = std::mem::replace(&mut now.hardcore, set.hardcore) != set.hardcore;
+        now.allow_flight = set.allow_flight;
         now.spawn_monsters = set.spawn_monsters;
         now.spawn_animals = set.spawn_animals;
         now.allow_nether = set.allow_nether;

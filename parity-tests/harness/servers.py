@@ -102,6 +102,7 @@ class ManagedServer:
         difficulty: str = "normal",
         run_dir: str | None = None,
         spawn_protection: int = 0,
+        allow_flight: bool = True,
     ) -> None:
         self.target = target
         self.port = port
@@ -109,6 +110,7 @@ class ManagedServer:
         self.level_type = level_type
         self.difficulty = difficulty
         self.spawn_protection = spawn_protection
+        self.allow_flight = allow_flight
         self.own_dir = run_dir is None
         self.run_dir = run_dir or tempfile.mkdtemp(prefix=f"parity_{target}_{port}_")
         self.proc: subprocess.Popen | None = None
@@ -180,7 +182,7 @@ class ManagedServer:
                     "view-distance=4\n"
                     "simulation-distance=4\n"
                     "max-players=20\n"
-                    "allow-flight=true\n"
+                    f"allow-flight={str(self.allow_flight).lower()}\n"
                     f"level-seed={self.seed}\n"
                     f"level-type={lt_val}\n"
                     "generate-structures=true\n"
@@ -242,7 +244,7 @@ class ManagedServer:
         """What `server.properties` says for Paper. The file is only read when it is complete."""
         settings = {
             "difficulty": ["peaceful", "easy", "normal", "hard"].index(self.difficulty), "pvp": True, "hardcore": False,
-            "allow_flight": True, "whitelist_enabled": False, "spawn_protection": self.spawn_protection, "view_distance": 4,
+            "allow_flight": self.allow_flight, "whitelist_enabled": False, "spawn_protection": self.spawn_protection, "view_distance": 4,
             "hibernate_after_secs": 2, "ambient_mobs": True, "online_mode": False, "enable_command_block": True,
             "spawn_monsters": True, "spawn_animals": True, "allow_nether": True,
         }
@@ -259,8 +261,7 @@ class ManagedServer:
         os.makedirs(root, exist_ok=True)
         if not os.path.exists(os.path.join(root, "ops.json")):
             self._write_ops(os.path.join(root, "ops.json"))
-        if self.spawn_protection:
-            self._write_atomic_settings(root)
+        self._write_atomic_settings(root)
         metrics_port = self.port + 1000
         if wait_tcp("127.0.0.1", self.port, timeout=0.05):
             raise RuntimeError(f"Port {self.port} is taken, likely by a server a killed run left behind")

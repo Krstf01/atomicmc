@@ -1009,7 +1009,7 @@ fn dispatch_play_packet(
         }
         play_sb::MOVE_VEHICLE => {
             if let Ok((x, y, z, yaw, pitch, _on_ground)) = decode_move_vehicle_sb(payload) {
-                tenant.handle_move_vehicle(entity_id, x, y, z, yaw, pitch);
+                tenant.handle_move_vehicle(entity_id, [x, y, z], yaw, pitch);
             }
         }
         play_sb::CONTAINER_CLOSE => {

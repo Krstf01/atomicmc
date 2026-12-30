@@ -36,6 +36,7 @@ from .beasts import get_scenarios as get_beasts
 from .lying import get_scenarios as get_lying
 from .nether import get_scenarios as get_nether
 from .flying import get_scenarios as get_flying
+from .cheats import get_scenarios as get_cheats
 from .sculk import get_scenarios as get_sculk
 from .maps import get_scenarios as get_maps
 from .hurting import get_scenarios as get_hurting
@@ -99,6 +100,7 @@ def get_handwritten_scenarios() -> list[Scenario]:
     out.extend(get_lying())
     out.extend(get_nether())
     out.extend(get_flying())
+    out.extend(get_cheats())
     out.extend(get_components())
     out.extend(get_winds())
     out.extend(get_trials())

@@ -471,6 +471,30 @@ class LayoutTest(ServerTest):
         self.console("network reload", "spawn_protection 16 → 3")
         self.assertEqual([digs(guest, x) for x in (3, 4)], [False, True])
 
+    def test_who_hovers_is_kicked_unless_flight_is_allowed(self):
+        config = self.root / "server.toml"
+        config.write_text(
+            f'bind = "{HOST}:{PORT}"\nmetrics_bind = "{HOST}:{METRICS}"\n[gameplay]\nlevel_type = "flat"\n', encoding="utf-8")
+        self.start()
+
+        def stays_up():
+            player = self.connect("Flier")
+            x, y, z = player.pos
+            try:
+                for up in [5, 10, 15, 20, 25] + [30] * 110:
+                    player.send_move(x, y + up, z, on_ground=False)
+                    player.drain(0.05)
+            except OSError:
+                return False
+            finally:
+                player.close()
+            return True
+
+        self.assertFalse(stays_up())
+        config.write_text(config.read_text(encoding="utf-8") + "allow_flight = true\n", encoding="utf-8")
+        self.console("network reload", "allow_flight")
+        self.assertTrue(stays_up())
+
     def test_the_log_has_what_players_run_and_say(self):
         self.install_network(survival="", lobby="log_commands = false\nlog_chat = false\n")
         self.start()

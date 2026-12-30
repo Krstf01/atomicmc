@@ -3,14 +3,16 @@
 
 use atomic_world::sculk::Event;
 use super::nbt::Tag;
-use super::player_move::{relative, send_teleport};
+use super::attributes::attr;
+use super::player_move::{farthest, new_collision, no_blocks_around, relative, send_teleport, Mount};
 use crate::mob_ai::VehicleKind;
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_protocol::packets::*;
+use atomic_protocol::text::Text;
 use atomic_protocol::types::BlockPos;
 use atomic_world::fluids::{self, Fluid};
 use atomic_world::overlay::TenantWorld;
-use atomic_world::physics::{block_collisions, Aabb};
+use atomic_world::physics::{block_collisions, collide_with_step, Aabb};
 use atomic_world::section::SectionInterner;
 use atomic_world::vredstone::{tagged, Dir};
 use atomic_world::Dimension;
@@ -70,6 +72,15 @@ pub(crate) fn body(g: &TenantInner, id: i32) -> Option<Body> {
         return Some(Body { dim: v.dimension, pos: [v.x, v.y, v.z], yaw: v.yaw, w, h, kind: d.name, scale: 1.0, player: false, living: false, lift: [0.0; 2] });
     }
     None
+}
+
+/// `Entity.getGravity` of something to ride
+pub(super) fn gravity(g: &TenantInner, id: i32) -> f64 {
+    match g.mobs.iter().find(|m| m.entity_id == id) {
+        Some(m) if m.ext.as_ref().is_some_and(|x| x.no_gravity) => 0.0,
+        Some(m) => crate::mob::attribute(m, attr::GRAVITY),
+        None => 0.04,
+    }
 }
 
 fn set_pos(g: &mut TenantInner, id: i32, p: [f64; 3]) {
@@ -689,10 +700,14 @@ impl TenantRuntime {
     }
 
     /// `ServerGamePacketListenerImpl.handleMoveVehicle`
-    pub fn handle_move_vehicle(&self, eid: i32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32) {
+    pub fn handle_move_vehicle(&self, eid: i32, to: [f64; 3], yaw: f32, pitch: f32) {
         let g = &mut *self.inner.lock();
         let Some(p) = g.players.get(&eid) else { return };
-        if ![x, y, z, yaw as f64, pitch as f64].iter().all(|v| v.is_finite()) || p.moves.is_awaiting() || p.vitals.is_dead {
+        if !to.iter().all(|v| v.is_finite()) || !yaw.is_finite() || !pitch.is_finite() {
+            self.disconnect_player(p, &Text::tr("multiplayer.disconnect.invalid_vehicle_movement", vec![]));
+            return;
+        }
+        if p.moves.is_awaiting() || p.vitals.is_dead {
             return;
         }
         let root = g.root_vehicle(eid);
@@ -700,24 +715,51 @@ impl TenantRuntime {
             return;
         }
         let Some(v) = body(g, root) else { return };
+        let (step, grounded) = match g.mobs.iter().find(|m| m.entity_id == root) {
+            Some(m) => (crate::mob::attribute(m, attr::STEP_HEIGHT), m.ai.as_ref().is_some_and(|a| a.on_ground)),
+            None => (0.0, false),
+        };
+        let floats = !g.settings.allow_flight && v.kind != "happy_ghast" && gravity(g, root) > 0.0;
+        let Some(p) = g.players.get_mut(&eid) else { return };
+        let [x, y, z] = [to[0].clamp(-3.0e7, 3.0e7), to[1].clamp(-2.0e7, 2.0e7), to[2].clamp(-3.0e7, 3.0e7)];
+        let to = [x, y, z];
+        let mut mount = p.moves.mount.filter(|m| m.id == root).unwrap_or(Mount::at(root, v.pos));
+        let far = farthest(to, mount.first_good, v.pos, mount.last_good);
+        let n = p.moves.count(far <= 0.0);
+        let name = p.username.clone();
         let comp = self.compression();
         let back = |g: &TenantInner| {
             if let Some(p) = g.players.get(&eid) {
                 let _ = p.tx.try_send(encode_move_vehicle_cb(v.pos[0], v.pos[1], v.pos[2], v.yaw, 0.0, comp));
             }
         };
-        let d2 = (x - v.pos[0]).powi(2) + (y - v.pos[1]).powi(2) + (z - v.pos[2]).powi(2);
-        if d2 - 1.0 > 100.0 {
+        let kind = v.kind;
+        // Twice as far as somebody on foot
+        if far > (20.0 * n).powi(2) {
+            let [x, y, z] = [0, 1, 2].map(|i| to[i] - mount.first_good[i]);
+            tracing::warn!(instance = self.whereabouts(), "{kind} (vehicle of {name}) moved too quickly! {x},{y},{z}");
             return back(g);
         }
-        // Into a block it was not in before
-        let (old, new) = (v.bb().deflate(1.0e-5), Aabb::of_entity(x, y, z, v.w, v.h).deflate(1.0e-5));
-        let blocked = g.world_for(v.dim).is_some_and(|w| {
-            let hits = |b: &Aabb| block_collisions(w, b).iter().any(|c| c.intersects(b));
-            hits(&new) && !hits(&old)
-        });
-        if blocked {
+        let delta = [0, 1, 2].map(|i| to[i] - mount.last_good[i]);
+        let (old, new) = (v.bb(), Aabb::of_entity(x, y, z, v.w, v.h));
+        let Some(w) = g.world_for(v.dim) else { return };
+        let moved = if delta == [0.0; 3] { delta } else { collide_with_step(w, &old, delta, grounded, step) };
+        let after = [0, 1, 2].map(|i| v.pos[i] + moved[i]);
+        let off = (x - after[0]).powi(2) + (z - after[2]).powi(2);
+        if off > 0.0625 {
+            tracing::warn!(instance = self.whereabouts(), "{kind} (vehicle of {name}) moved wrongly! {}", off.sqrt());
             return back(g);
+        }
+        if (after != to || new != old) && new_collision(w, &old, &new) {
+            return back(g);
+        }
+        mount.last_good = to;
+        mount.floating = floats && !mount.held && delta[1] >= -0.03125 && no_blocks_around(w, &new);
+        if delta[1] != 0.0 {
+            mount.held = delta[1] < 0.0 && moved[1] != delta[1];
+        }
+        if let Some(p) = g.players.get_mut(&eid) {
+            p.moves.mount = Some(mount);
         }
         if let Some(b) = g.vehicles.iter_mut().find(|b| b.entity_id == root) {
             (b.x, b.y, b.z, b.yaw, b.pitch) = (x, y, z, yaw, pitch);

@@ -82,7 +82,7 @@ impl Default for TenantSettings {
             difficulty: 2,
             pvp: true,
             hardcore: false,
-            allow_flight: true,
+            allow_flight: false,
             whitelist_enabled: false,
             spawn_protection: 0,
             view_distance: 4,
