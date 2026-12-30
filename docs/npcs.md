@@ -53,7 +53,7 @@ If you make many skins, a key from mineskin.org makes it faster: set the environ
 | `<what>` | |
 | --- | --- |
 | `command world tp farms` | The player runs a command, with their own permissions |
-| `console give {NAME} bread 3` | The console runs a command, where the player is |
+| `console give {NAME} bread 3` | The console runs a command, where the player is. Whoever adds it needs a [permission](#permission) of its own |
 | `message &aHi {NAME}` | In the chat |
 | `actionbar <text>`, `title <text>` | Above the hotbar, or large. In a title, a <code>&#124;</code> begins the line below |
 | `sound entity.villager.yes 1 1.2` | With volume and pitch, if you like |
@@ -72,6 +72,8 @@ If you make many skins, a key from mineskin.org makes it faster: set the environ
 /npc set cooldown 5                     seconds before the same player can click again
 /npc set order random                   one of them; sequential for one after the other
 ```
+
+A cooldown can be up to 1,000,000 seconds, so `86400` makes a daily reward. It goes on when the NPC gets another name or place, when the player leaves and when the server restarts, and it ends when you remove the NPC. Whoever lacks the permission for everything that would happen does not have to wait.
 
 ## How it looks and stands
 
@@ -132,7 +134,11 @@ npc move 0.5 64 0.5 --id guide --instance survival/main
 
 ## Permission
 
-`atomicmc.npcs.manage` is for everything with `/npc`. Clicking an NPC needs none.
+`atomicmc.npcs.manage` is for everything with `/npc` but one thing. Clicking an NPC needs none.
+
+`atomicmc.actions.console` is for actions with `console`. The console can do everything, also `rank grant` and `op`, so whoever has this can make themselves an admin. That is why it only counts if it is granted for the whole Network. Without it, somebody can neither add such an action nor change an NPC that has one, only remove it. Files and the console need no permission.
+
+An action with `command` runs with the permissions of whoever clicks. If an admin does, it can do what an admin can. So `atomicmc.npcs.manage`, too, is only for people you trust.
 
 ## What it costs
 

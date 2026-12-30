@@ -135,6 +135,12 @@ impl TenantInner {
         }
     }
 
+    /// Whether a player has a permission for the whole Network.
+    pub(crate) fn allows_everywhere(&self, eid: i32, permission: &str) -> bool {
+        let (Some(p), Some(home)) = (self.players.get(&eid), &self.home) else { return false };
+        home.layout.permissions.has(p.uuid, permission, None)
+    }
+
     /// Whether a player may use a vanilla command.
     pub(crate) fn allows_command(&self, eid: i32, root: &str) -> bool {
         match &self.home {

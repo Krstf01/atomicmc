@@ -6,7 +6,7 @@ use super::config::{
 use super::{Kept, image};
 use crate::commands::builtin::{Do, unquoted};
 use crate::commands::typed::{self, Arg, Kind, Needs, Owner, Spec, Value};
-use crate::permissions::{HOLOGRAMS, NPCS};
+use crate::permissions::{CONSOLE_ACTIONS, HOLOGRAMS, NPCS};
 use crate::tenant::{TenantInner, TenantRuntime};
 use crate::vanilla::entity_nbt::item_nbt;
 use crate::vanilla::nbt::{Tag, to_snbt};
@@ -551,8 +551,11 @@ impl Values<'_> {
 }
 
 /// Whoever gives a command, and where.
+#[derive(Clone, Copy)]
 struct Giver {
     by: By,
+    /// Whether they may let a click run something as the console.
+    may_all: bool,
     id: Option<uuid::Uuid>,
     /// Where new things go.
     dim: Dimension,
@@ -595,15 +598,16 @@ impl TenantRuntime {
             Some(name) => return Err(format!("There is no World {name}, or it is not loaded")),
             None => None,
         };
-        let someone = match by {
-            By::Player(eid) => g.players.get(&eid),
-            By::Console => None,
+        let (someone, may_all) = match by {
+            By::Player(eid) => (g.players.get(&eid), g.allows_everywhere(eid, CONSOLE_ACTIONS)),
+            By::Console => (None, true),
         };
         let giver = match (someone, here) {
             (Some(p), None) => {
                 let at = Spot { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch }.rounded();
                 Giver {
                     by,
+                    may_all,
                     id: Some(p.uuid),
                     dim: p.dimension,
                     at,
@@ -613,7 +617,7 @@ impl TenantRuntime {
             }
             (p, here) => {
                 let to = g.arrival(here.unwrap_or(World::FIRST));
-                Giver { by, id: p.map(|p| p.uuid), dim: to.dim, at: to.at, is_there: false, eyes: 1.62 }
+                Giver { by, may_all, id: p.map(|p| p.uuid), dim: to.dim, at: to.at, is_there: false, eyes: 1.62 }
             }
         };
         let v = Values(values);
@@ -626,10 +630,44 @@ impl TenantRuntime {
         }
     }
 
+    /// Change, add or remove something for somebody. What runs commands as the console is not theirs to change if they
+    /// may not: they could take away what somebody has to have for it, or bring it to where others cannot go.
+    fn keep_for<T: Kept>(
+        &self,
+        g: &mut TenantInner,
+        w: &Giver,
+        world: World,
+        name: &str,
+        entry: Option<T>,
+    ) -> Result<(), String> {
+        let was = g.scene.get::<T>(world, name);
+        if !w.may_all && entry.as_ref().is_some_and(|e| e.runs_console() || was.is_some_and(T::runs_console)) {
+            return Err(format!(
+                "Only those with {CONSOLE_ACTIONS} for the whole Network can change what runs commands as the console"
+            ));
+        }
+        self.keep(g, world, name, entry)
+    }
+
+    /// Give something another name or World. Who has to wait goes on waiting.
+    fn rename<T: Kept>(
+        &self,
+        g: &mut TenantInner,
+        w: &Giver,
+        (world, name): (World, &str),
+        (to, new): (World, &str),
+        e: T,
+    ) -> Result<(), String> {
+        self.keep_for(g, w, to, new, Some(e))?;
+        g.scene.clicks.carry(&(world, T::SORT, name.into()), (to, T::SORT, new.into()));
+        self.keep_for::<T>(g, w, world, name, None)
+    }
+
     /// Change something that is there already.
     fn edit<T: Kept>(
         &self,
         g: &mut TenantInner,
+        w: &Giver,
         (world, name): &(World, String),
         f: impl FnOnce(&mut T) -> Said,
     ) -> Said {
@@ -638,7 +676,7 @@ impl TenantRuntime {
         let was = e.clone();
         let said = f(&mut e)?;
         if e != was {
-            self.keep(g, *world, name, Some(e))?;
+            self.keep_for(g, w, *world, name, Some(e))?;
         }
         Ok(said)
     }
@@ -667,16 +705,22 @@ impl TenantRuntime {
     }
 
     /// Give something a new place, in another World as well.
-    fn put<T: Kept>(&self, g: &mut TenantInner, (world, name): &(World, String), dim: Dimension, at: Spot) -> Said {
+    fn put<T: Kept>(
+        &self,
+        g: &mut TenantInner,
+        w: &Giver,
+        (world, name): &(World, String),
+        dim: Dimension,
+        at: Spot,
+    ) -> Said {
         let mut e = g.scene.get::<T>(*world, name).cloned().ok_or("It is gone")?;
         *e.at().0 = at;
         *e.at().1 = dim.kind;
-        if dim.world != *world {
+        if dim.world == *world {
+            self.keep_for(g, w, *world, name, Some(e))?;
+        } else {
             Self::free::<T>(g, dim.world, name)?;
-        }
-        self.keep(g, dim.world, name, Some(e))?;
-        if dim.world != *world {
-            self.keep::<T>(g, *world, name, None)?;
+            self.rename(g, w, (*world, name), (dim.world, name), e)?;
         }
         Ok(vec![format!("{name} is at {at} in {} now", describe(dim))])
     }
@@ -763,13 +807,13 @@ impl TenantRuntime {
                 if let Some(kind) = v.some(1) {
                     n.set("type", Some(&kind))?;
                 }
-                self.keep(g, here, &name, Some(n))?;
+                self.keep_for(g, w, here, &name, Some(n))?;
                 g.scene.chosen.insert(w.id, (here, name.clone()));
                 one(format!("The NPC {name} is there. You are working on it"))
             }
             NpcDo::Remove => {
                 let (world, name) = chosen(g)?;
-                self.keep::<Npc>(g, world, &name, None)?;
+                self.keep_for::<Npc>(g, w, world, &name, None)?;
                 g.scene.chosen.retain(|_, c| *c != (world, name.clone()));
                 one(format!("The NPC {name} is gone"))
             }
@@ -820,26 +864,25 @@ impl TenantRuntime {
                 };
                 let mut n = g.scene.get::<Npc>(world, &name).cloned().ok_or("It is gone")?;
                 (n.at, n.dim) = (Spot { pitch: 0.0, ..w.at }, w.dim.kind);
-                self.keep(g, here, &new, Some(n))?;
+                self.keep_for(g, w, here, &new, Some(n))?;
                 g.scene.chosen.insert(w.id, (here, new.clone()));
                 one(format!("{new} is like {name}. You are working on it"))
             }
             NpcDo::Id => {
                 let (world, name) = chosen(g)?;
                 let new = Self::free::<Npc>(g, world, &v.text(0))?;
-                let n = g.scene.get::<Npc>(world, &name).cloned();
-                self.keep(g, world, &new, n)?;
-                self.keep::<Npc>(g, world, &name, None)?;
+                let n = g.scene.get::<Npc>(world, &name).cloned().ok_or("It is gone")?;
+                self.rename(g, w, (world, &name), (world, &new), n)?;
                 g.scene.chosen.values_mut().filter(|c| **c == (world, name.clone())).for_each(|c| c.1.clone_from(&new));
                 one(format!("{name} is {new} now"))
             }
-            NpcDo::Rename => self.edit::<Npc>(g, &chosen(g)?, |n| {
+            NpcDo::Rename => self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                 let lines = v.words(0).map_or(Vec::new(), |t| t.split("\\n").map(String::from).collect());
                 let said = if lines.is_empty() { "It has no name any more" } else { "It has another name now" };
                 n.set_name(lines)?;
                 one(said.into())
             }),
-            NpcDo::Line(what) => self.edit::<Npc>(g, &chosen(g)?, |n| {
+            NpcDo::Line(what) => self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                 let mut l: Vec<Line> = n.name.iter().map(|t| Line { text: t.clone(), ..Line::default() }).collect();
                 let said = change_lines(&mut l, what, v)?;
                 n.set_name(l.into_iter().map(|l| l.text).collect())?;
@@ -850,7 +893,7 @@ impl TenantRuntime {
                 let (source, slim) = typed.strip_suffix(" slim").map_or((typed.as_str(), false), |s| (s.trim(), true));
                 let place = chosen(g)?;
                 let mut wrong = false;
-                self.edit::<Npc>(g, &place, |n| {
+                self.edit::<Npc>(g, w, &place, |n| {
                     wrong = n.kind != "player";
                     n.slim = slim;
                     n.set("skin", Some(source))?;
@@ -876,7 +919,7 @@ impl TenantRuntime {
             }
             NpcDo::Short(setting) => {
                 let value = v.some(0);
-                self.edit::<Npc>(g, &chosen(g)?, |n| {
+                self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                     let value = match (value, setting) {
                         (Some(value), _) => value,
                         (None, "look") => if n.look.is_some() { "false" } else { "true" }.into(),
@@ -892,12 +935,12 @@ impl TenantRuntime {
             }
             NpcDo::Set => {
                 let (name, value) = (v.text(0), v.text(1));
-                self.edit::<Npc>(g, &chosen(g)?, |n| {
+                self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                     n.set(&name, Some(&value))?;
                     one(format!("{name} is {value} now"))
                 })
             }
-            NpcDo::Unset => self.edit::<Npc>(g, &chosen(g)?, |n| {
+            NpcDo::Unset => self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                 n.set(&v.text(0), None)?;
                 one(format!("{} is as usual now", v.text(0)))
             }),
@@ -912,7 +955,7 @@ impl TenantRuntime {
                     .some(1)
                     .or_else(|| held.map(|i| item_text(&i)))
                     .ok_or("Take an item into your hand, or say which one. none takes it away")?;
-                self.edit::<Npc>(g, &chosen(g)?, |n| {
+                self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                     n.equip(&v.text(0), Some(&item))?;
                     one(if item == "none" {
                         format!("Nothing in {} now", v.text(0))
@@ -928,24 +971,24 @@ impl TenantRuntime {
             NpcDo::Here => {
                 there()?;
                 let place = chosen(g)?;
-                let said = self.put::<Npc>(g, &place, w.dim, Spot { pitch: 0.0, ..w.at })?;
+                let said = self.put::<Npc>(g, w, &place, w.dim, Spot { pitch: 0.0, ..w.at })?;
                 g.scene.chosen.insert(w.id, (here, place.1));
                 Ok(said)
             }
             NpcDo::Move => {
                 let place = chosen(g)?;
                 let (was, kind) = g.scene.get::<Npc>(place.0, &place.1).map(Entry::place).ok_or("It is gone")?;
-                self.put::<Npc>(g, &place, place.0.dimension(kind), moved(&v.text(0), was)?)
+                self.put::<Npc>(g, w, &place, place.0.dimension(kind), moved(&v.text(0), was)?)
             }
             NpcDo::Face => {
                 there()?;
-                self.edit::<Npc>(g, &chosen(g)?, |n| {
+                self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                     let yaw = crate::mob::yaw_to(w.at.x - n.at.x, w.at.z - n.at.z);
                     n.at = Spot { yaw, pitch: 0.0, ..n.at }.rounded();
                     one("It looks at you".into())
                 })
             }
-            NpcDo::Action(what) => self.edit::<Npc>(g, &chosen(g)?, |n| change_actions(&mut n.actions, what, v)),
+            NpcDo::Action(what) => self.edit::<Npc>(g, w, &chosen(g)?, |n| change_actions(&mut n.actions, what, v)),
             NpcDo::Reload => self.reload_all(g),
         }
     }
@@ -975,7 +1018,7 @@ impl TenantRuntime {
                     pages: vec![Page { lines, ..Page::default() }],
                     ..Hologram::default()
                 };
-                self.keep(g, here, &name, Some(h))?;
+                self.keep_for(g, w, here, &name, Some(h))?;
                 return one(format!("The hologram {name} is there. /holo line add {name} <text> goes on"));
             }
             HologramDo::List => {
@@ -1021,21 +1064,20 @@ impl TenantRuntime {
         match what {
             HologramDo::Create | HologramDo::List | HologramDo::Near | HologramDo::Reload => Ok(Vec::new()),
             HologramDo::Delete => {
-                self.keep::<Hologram>(g, place.0, &name, None)?;
+                self.keep_for::<Hologram>(g, w, place.0, &name, None)?;
                 one(format!("The hologram {name} is gone"))
             }
             HologramDo::Rename => {
                 let new = Self::free::<Hologram>(g, place.0, &v.text(0))?;
-                let h = g.scene.get::<Hologram>(place.0, &name).cloned();
-                self.keep(g, place.0, &new, h)?;
-                self.keep::<Hologram>(g, place.0, &name, None)?;
+                let h = g.scene.get::<Hologram>(place.0, &name).cloned().ok_or("It is gone")?;
+                self.rename(g, w, (place.0, &name), (place.0, &new), h)?;
                 one(format!("{name} is {new} now"))
             }
             HologramDo::Clone => {
                 let new = Self::free::<Hologram>(g, here, &v.text(0))?;
                 let mut h = g.scene.get::<Hologram>(place.0, &name).cloned().ok_or("It is gone")?;
                 (h.at, h.dim) = (Spot { yaw: h.at.yaw, pitch: h.at.pitch, ..above(h.from_bottom) }, w.dim.kind);
-                self.keep(g, here, &new, Some(h))?;
+                self.keep_for(g, w, here, &new, Some(h))?;
                 one(format!("{new} is like {name}"))
             }
             HologramDo::Info => {
@@ -1061,13 +1103,13 @@ impl TenantRuntime {
                 there()?;
                 let (at, up) =
                     g.scene.get::<Hologram>(place.0, &name).map(|h| (h.at, h.from_bottom)).ok_or("It is gone")?;
-                self.put::<Hologram>(g, &place, w.dim, Spot { yaw: at.yaw, pitch: at.pitch, ..above(up) })
+                self.put::<Hologram>(g, w, &place, w.dim, Spot { yaw: at.yaw, pitch: at.pitch, ..above(up) })
             }
             HologramDo::Move => {
                 let (was, kind) = g.scene.get::<Hologram>(place.0, &name).map(Entry::place).ok_or("It is gone")?;
-                self.put::<Hologram>(g, &place, place.0.dimension(kind), moved(&v.text(0), was)?)
+                self.put::<Hologram>(g, w, &place, place.0.dimension(kind), moved(&v.text(0), was)?)
             }
-            HologramDo::Center => self.edit::<Hologram>(g, &place, |h| {
+            HologramDo::Center => self.edit::<Hologram>(g, w, &place, |h| {
                 (h.at.x, h.at.z) = (h.at.x.floor() + 0.5, h.at.z.floor() + 0.5);
                 one(format!("{name} is in the middle of its block"))
             }),
@@ -1075,7 +1117,7 @@ impl TenantRuntime {
                 let (axis, other) = (v.text(0), v.text(1));
                 let other = g.scene.find::<Hologram>(here, &other)?;
                 let to = g.scene.get::<Hologram>(other.0, &other.1).map(|h| h.at).ok_or("It is gone")?;
-                self.edit::<Hologram>(g, &place, |h| {
+                self.edit::<Hologram>(g, w, &place, |h| {
                     for (a, at, to) in [('x', &mut h.at.x, to.x), ('y', &mut h.at.y, to.y), ('z', &mut h.at.z, to.z)] {
                         if axis.contains(a) {
                             *at = to;
@@ -1086,7 +1128,7 @@ impl TenantRuntime {
             }
             HologramDo::Face => {
                 there()?;
-                self.edit::<Hologram>(g, &place, |h| {
+                self.edit::<Hologram>(g, w, &place, |h| {
                     h.style.billboard = 0;
                     h.at = Spot { yaw: crate::mob::yaw_to(w.at.x - h.at.x, w.at.z - h.at.z), pitch: 0.0, ..h.at }
                         .rounded();
@@ -1096,9 +1138,9 @@ impl TenantRuntime {
                 })
             }
             HologramDo::Line(what) => {
-                self.edit::<Hologram>(g, &place, |h| one(change_lines(&mut h.pages[page_or_first].lines, what, v)?))
+                self.edit::<Hologram>(g, w, &place, |h| one(change_lines(&mut h.pages[page_or_first].lines, what, v)?))
             }
-            HologramDo::PageAdd => self.edit::<Hologram>(g, &place, |h| {
+            HologramDo::PageAdd => self.edit::<Hologram>(g, w, &place, |h| {
                 if h.pages.len() >= 100 {
                     return Err("100 pages are the most".into());
                 }
@@ -1107,7 +1149,7 @@ impl TenantRuntime {
                 let n = h.pages.len();
                 one(format!("{name}:{n} is there. /holo action add {name} any next_page turns pages with a click"))
             }),
-            HologramDo::PageRemove => self.edit::<Hologram>(g, &place, |h| {
+            HologramDo::PageRemove => self.edit::<Hologram>(g, w, &place, |h| {
                 let i = page.ok_or_else(|| format!("Say which page, such as {name}:2"))?;
                 if h.pages.len() == 1 {
                     return Err(format!("It is the only page. /holo delete {name} takes all of it away"));
@@ -1115,7 +1157,7 @@ impl TenantRuntime {
                 h.pages.remove(i);
                 one(format!("Page {} is gone", i + 1))
             }),
-            HologramDo::PageSwap => self.edit::<Hologram>(g, &place, |h| {
+            HologramDo::PageSwap => self.edit::<Hologram>(g, w, &place, |h| {
                 let (a, b) = (v.number(0).saturating_sub(1), v.number(1).saturating_sub(1));
                 numbered(&h.pages, a, "page")?;
                 numbered(&h.pages, b, "page")?;
@@ -1133,16 +1175,16 @@ impl TenantRuntime {
                 self.turn_page(g, eid, key, |_, _| page_or_first);
                 one(format!("You see page {} of {name}", page_or_first + 1))
             }
-            HologramDo::Set => self.edit::<Hologram>(g, &place, |h| {
+            HologramDo::Set => self.edit::<Hologram>(g, w, &place, |h| {
                 h.set(&v.text(0), Some(&v.text(1)))?;
                 one(format!("{} is {} now", v.text(0), v.text(1)))
             }),
-            HologramDo::Unset => self.edit::<Hologram>(g, &place, |h| {
+            HologramDo::Unset => self.edit::<Hologram>(g, w, &place, |h| {
                 h.set(&v.text(0), None)?;
                 one(format!("{} is as usual now", v.text(0)))
             }),
             HologramDo::Action(what) => {
-                self.edit::<Hologram>(g, &place, |h| change_actions(&mut h.pages[page_or_first].actions, what, v))
+                self.edit::<Hologram>(g, w, &place, |h| change_actions(&mut h.pages[page_or_first].actions, what, v))
             }
             HologramDo::ReadText => {
                 let root = self.home.as_ref().map(|h| h.layout.root.clone()).unwrap_or_default();
@@ -1157,7 +1199,7 @@ impl TenantRuntime {
                 if lines.len() > LINES {
                     return Err(format!("It has more than {LINES} lines"));
                 }
-                self.edit::<Hologram>(g, &place, |h| {
+                self.edit::<Hologram>(g, w, &place, |h| {
                     h.pages[page_or_first].lines = lines;
                     one(format!("{name} has the lines of this file"))
                 })
@@ -1168,6 +1210,7 @@ impl TenantRuntime {
                 let path =
                     if super::skins::is_address(&file) { None } else { Some(below(&home.layout.root, FILES, &file)?) };
                 let (layout, hash, id) = (home.layout.clone(), self.tenant_hash, self.host.clone());
+                let giver = *w;
                 let work = move || {
                     let bytes = match path {
                         Some(path) => std::fs::read(&path).map_err(|e| e.to_string()),
@@ -1183,7 +1226,7 @@ impl TenantRuntime {
                     let done = lines.and_then(|lines| {
                         let t = tenant.ok_or("The Instance fell asleep")?;
                         let g = &mut *t.inner.lock();
-                        t.edit::<Hologram>(g, &place, |h| {
+                        t.edit::<Hologram>(g, &giver, &place, |h| {
                             h.pages.get_mut(page_or_first).ok_or("The page is gone")?.lines = lines;
                             Ok(vec![format!("The picture is in {}", place.1)])
                         })

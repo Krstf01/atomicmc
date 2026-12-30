@@ -298,6 +298,99 @@ class SceneTest(worlds.WorldsTest):
             admin.drain(0.25)
         self.assertEqual([m for m in admin.chat_log if m in ("one", "two")], ["one", "two", "one"])
 
+    def click(self, client, kind, *args):
+        """Click the only one of its kind, as it is now."""
+        client.drain(0.5)
+        client.clear_capture()
+        client.send_interact(client.id_of(kind), *args)
+        client.drain(0.3)
+        return client.chat_log
+
+    def test_only_some_may_use_the_console(self):
+        admin = self.begin()
+        self.walk(admin, 0.5, -60, 0.5)
+        bob = self.connect("Bob")
+        self.console("perm user allow Bob atomicmc.npcs.manage", "Bob is allowed")
+        self.console("perm user allow Bob atomicmc.holograms.manage", "Bob is allowed")
+        refused = "Only those with atomicmc.actions.console for the whole Network"
+        for _ in range(2):
+            self.command(bob, "npc create mine cow", "is there")
+            self.command(bob, "npc action add any console rank grant Bob admin", refused)
+            self.command(bob, "holo create sign Here", "is there")
+            self.command(bob, "holo action add sign any console rank grant Bob admin", refused)
+            self.assertNotIn("actions", self.file("npcs")["mine"])
+            self.command(bob, "npc action add any message moo", "Action 1")
+            self.command(bob, "npc remove", "is gone")
+            self.command(bob, "holo delete sign", "is gone")
+            # Only for this Instance is not enough, because the console is not only here.
+            self.console("perm user allow Bob atomicmc.actions.console --service survival", "Bob is allowed")
+
+        # What others have to have for a command of the console, Bob cannot take away.
+        self.command(admin, "npc create gate pig", "is there")
+        self.command(admin, "npc action add any permission shop.use", "Action 1")
+        self.command(admin, "npc action add any console rank grant {NAME} admin", "Action 2")
+        self.command(admin, "holo create board First", "is there")
+        self.command(admin, "holo page add board Second", "board:2 is there")
+        self.command(admin, "holo action add board:2 any console say hi", "Action 1")
+        before = self.file("npcs"), self.file("holograms")
+        for line in ("action remove 1", "action clear", "action permission 2 some.thing", "action delay 2 5", "set permission a.b", "copy other", "id other", "move ~1 ~ ~", "here", "rename Mine"):
+            self.command(bob, f"npc {line} --id gate", refused)
+        for line in ("page swap board 1 2", "clone board other", "rename board other", "set board cooldown 5", "line add board More"):
+            self.command(bob, f"holo {line}", refused)
+        self.assertEqual((self.file("npcs"), self.file("holograms")), before)
+        # It does no harm to take it away.
+        self.command(bob, "holo delete board", "is gone")
+
+        self.console("perm user allow Bob atomicmc.actions.console", "Bob is allowed")
+        self.command(bob, "npc action remove 1 --id gate", "Gone")
+        admin.send_command("tp Bob 1.5 -60 0.5")
+        self.see(bob, lambda c: c.all("pig"), "The gate")
+        self.click(bob, "pig", 1)
+        self.command(bob, "rank info admin", "Rank admin")
+
+    def test_cooldowns_last(self):
+        admin = self.begin()
+        self.walk(admin, 0.5, -60, 0.5)
+        self.command(admin, "npc create daily pig", "is there")
+        self.command(admin, "npc action add any permission daily.use", "Action 1")
+        self.command(admin, "npc action add any console give {NAME} diamond 1", "Action 2")
+        self.command(admin, "npc set cooldown 86400", "cooldown is 86400 now")
+        count = lambda c: sum(s["count"] for s in c.player_inventory if s and s["item"] == "minecraft:diamond")
+        # Who may not have it does not have to wait for it.
+        self.command(admin, "perm user deny Bob daily.use", "Bob is denied")
+        bob = self.connect("Bob")
+        admin.send_command("tp Bob 1.5 -60 0.5")
+        self.see(bob, lambda c: c.all("pig"), "Bob sees it")
+        self.click(bob, "pig", 1)
+        self.command(admin, "perm user allow Bob daily.use", "Bob is allowed")
+        self.click(bob, "pig", 1)
+        self.assertEqual(count(bob), 1)
+        self.assertIn("Wait", " ".join(self.click(bob, "pig", 1)))
+        # Neither other words nor another name end it, and a night does not, either.
+        self.command(admin, "npc rename &bDaily reward", "another name now")
+        self.assertRegex(" ".join(self.click(bob, "pig", 1)), r"Wait (1d|23h59m)")
+        self.command(admin, "npc id reward", "daily is reward now")
+        self.assertIn("Wait", " ".join(self.click(bob, "pig", 1)))
+        self.stop()
+        self.start()
+        admin, bob = self.connect(), self.connect("Bob")
+        self.see(bob, lambda c: c.all("pig"), "Bob sees it again")
+        self.assertIn("Wait", " ".join(self.click(bob, "pig", 1)))
+        self.assertEqual(count(bob), 1)
+        # A shorter one counts at once.
+        self.command(admin, "npc set cooldown 2 --id reward", "cooldown is 2 now")
+        self.click(bob, "pig", 1)
+        self.assertEqual(count(bob), 2)
+        # Another one of this name is something else.
+        self.command(admin, "npc set cooldown 1000 --id reward", "cooldown is 1000 now")
+        self.assertRegex(" ".join(self.click(bob, "pig", 1)), r"Wait 16m\d+s")
+        self.command(admin, "npc remove reward", "is gone")
+        self.command(admin, "npc create reward pig", "The NPC reward is there")
+        self.command(admin, "npc action add any message again", "Action 1")
+        self.command(admin, "npc set cooldown 1000", "cooldown is 1000 now")
+        self.see(bob, lambda c: c.all("pig"), "The new one")
+        self.assertIn("again", self.click(bob, "pig", 1))
+
     def test_npcs_can_be_anything(self):
         admin = self.begin()
         self.walk(admin, 0.5, -60, 0.5)
@@ -306,6 +399,8 @@ class SceneTest(worlds.WorldsTest):
         self.command(admin, "npc glowing gold", "glowing is gold now")
         self.command(admin, "npc scale 2", "scale is 2 now")
         self.see(admin, lambda c: c.all("cow") and c.texts() and c.all("cow")[0]["data"].get(0) == 0x40, "A shining calf")
+        # What came last is its size.
+        admin.drain(0.5)
         cow, name = admin.all("cow")[0], admin.all("text_display")[0]
         self.assertTrue(cow["data"][16] and cow["data"][4])
         self.assertEqual(admin.teams[admin.member_of[cow["uuid"]]][2], 6)
@@ -454,6 +549,22 @@ class SceneTest(worlds.WorldsTest):
         admin.send_interact(admin.id_of("interaction"), 1)
         self.see(admin, lambda c: len(c.texts()) == 2, "The first one again")
         self.assertEqual(len(self.file("holograms")["board"]["pages"]), 2)
+        # Names are lower case, however somebody types them.
+        self.command(admin, "holo action clear board", "Nothing happens")
+        self.command(admin, "holo action add board any page Board:2", "page board:2")
+        admin.drain(0.3)
+        admin.send_interact(admin.id_of("interaction"), 1)
+        self.see(admin, lambda c: c.texts() == ["Second 2/2\nmore"], "The second page by its name")
+        self.command(admin, "holo delete board", "is gone")
+
+        # A tall one can be clicked down to its end.
+        self.command(admin, "holo create tall Tall", "is there")
+        self.command(admin, "holo line height tall 1 16", "Line 1 is changed")
+        self.command(admin, "holo action add tall any message below", "Action 1")
+        self.command(admin, "holo move tall 2.5 -44 0.5", "tall is at")
+        self.see(admin, lambda c: c.all("interaction") and c.all("interaction")[0]["at"][1] == -60, "Down to the ground")
+        self.assertIn("below", self.click(admin, "interaction"))
+        self.command(admin, "holo delete tall", "is gone")
 
         # Movement
         self.command(admin, "holo create moving <frames:4>one|two</frames>", "is there")

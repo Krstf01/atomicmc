@@ -3,10 +3,11 @@
 use super::commands::{self, By};
 use super::config::{Action, ORDERS, place, sound};
 use super::words::{See, Words};
-use super::{Npc, Sort};
-use crate::permissions::NPCS;
+use super::{Name, Npc, Scene, Sort};
+use crate::permissions::{NPCS, duration};
 use crate::tenant::{TenantInner, TenantRuntime, TransferRequest};
 use crate::vanilla::args::Source;
+use crate::vanilla::server_state::now_ms;
 use crate::worlds::places::SpawnPlace;
 use atomic_plugin_api::Text;
 use atomic_protocol::ids::play_cb;
@@ -19,6 +20,8 @@ use uuid::Uuid;
 
 /// Clients send one click in up to four packets.
 const ONE_CLICK: Duration = Duration::from_millis(120);
+/// The longest cooldown, in seconds.
+const LONGEST: f64 = 1.0e6;
 /// How far away something can be clicked, beyond its own size.
 const REACH: f64 = 7.0;
 
@@ -34,8 +37,8 @@ struct Later {
 #[derive(Default)]
 pub struct Clicks {
     later: Vec<Later>,
-    /// Until when somebody cannot click something again.
-    rests: FxHashMap<(u32, Uuid), Instant>,
+    /// When somebody has clicked what has a cooldown. It is saved with the Instance, like what they got for it.
+    rests: FxHashMap<Name, FxHashMap<Uuid, u64>>,
     /// Which action comes next, for those that take turns.
     turns: FxHashMap<(u32, Uuid), usize>,
 }
@@ -46,8 +49,48 @@ impl Clicks {
     }
 
     pub fn forget(&mut self, key: u32) {
-        self.rests.retain(|k, _| k.0 != key);
         self.turns.retain(|k, _| k.0 != key);
+    }
+
+    /// What has a new name goes on resting.
+    pub fn carry(&mut self, from: &Name, to: Name) {
+        let rests = self.rests.remove(from).unwrap_or_default();
+        self.rests.insert(to, rests);
+    }
+
+    /// It is gone, and another one of this name is something else.
+    pub fn end_rests(&mut self, gone: impl Fn(&Name) -> bool) {
+        self.rests.retain(|name, _| !gone(name));
+    }
+}
+
+/// How long something still rests, in milliseconds.
+fn left(cooldown: f64, clicked: u64, now: u64) -> u64 {
+    ((cooldown * 1000.0) as u64).saturating_sub(now.saturating_sub(clicked))
+}
+
+/// The rests of one thing: its World, whether it is a hologram, its name, and who clicked it when.
+pub type SavedRests = (String, bool, String, Vec<(Uuid, u64)>);
+
+impl Scene {
+    /// Those who still have to wait, to be saved.
+    pub fn save_rests(&self) -> Vec<SavedRests> {
+        let now = now_ms();
+        let one = |(name, all): (&Name, &FxHashMap<Uuid, u64>)| {
+            // A World that is not loaded may come back.
+            let cooldown = self.cooldown(name).unwrap_or(LONGEST);
+            let all = all.iter().filter(|(_, clicked)| left(cooldown, **clicked, now) > 0);
+            let all: Vec<(Uuid, u64)> = all.map(|(who, clicked)| (*who, *clicked)).collect();
+            (!all.is_empty()).then(|| (name.0.name().into(), name.1 == Sort::Hologram, name.2.clone(), all))
+        };
+        self.clicks.rests.iter().filter_map(one).collect()
+    }
+
+    pub fn load_rests(&mut self, saved: Vec<SavedRests>) {
+        for (world, hologram, name, all) in saved.into_iter().filter(|s| World::valid_name(&s.0)) {
+            let sort = if hologram { Sort::Hologram } else { Sort::Npc };
+            self.clicks.rests.insert((World::named(&world), sort, name), all.into_iter().collect());
+        }
     }
 }
 
@@ -76,12 +119,13 @@ impl TenantRuntime {
         let all: Vec<Action> =
             t.pages.get(page).map(|p| p.actions.iter().filter(fits).cloned().collect()).unwrap_or_default();
         let (cooldown, order) = (t.common.cooldown, ORDERS[t.common.order]);
+        let name: Name = (t.world, t.sort, t.name.clone());
         if let Some(p) = g.players.get_mut(&eid) {
             p.scene.clicked = Some((pkt.entity_id, now));
         }
-        if let Some(name) = chosen {
-            let said = Text::new(format!("You are working on the NPC {name} now"));
-            g.scene.chosen.insert(Some(uuid), (world, name));
+        if let Some(chosen) = chosen {
+            let said = Text::new(format!("You are working on the NPC {chosen} now"));
+            g.scene.chosen.insert(Some(uuid), (world, chosen));
             self.tell_text(g, eid, &said, false);
             return true;
         }
@@ -89,17 +133,13 @@ impl TenantRuntime {
             return true;
         }
         let who = (key, uuid);
-        if let Some(left) = g.scene.clicks.rests.get(&who).and_then(|until| until.checked_duration_since(now)) {
-            let said = Text::new(format!("Wait {} s", left.as_secs_f64().ceil())).color("gray");
-            self.tell_text(g, eid, &said, true);
+        let clock = now_ms();
+        let clicked = g.scene.clicks.rests.get(&name).and_then(|all| all.get(&uuid));
+        let left = clicked.map_or(0, |clicked| left(cooldown, *clicked, clock)).div_ceil(1000);
+        if left > 0 {
+            let left = if left < 60 { format!("{left} s") } else { duration(left) };
+            self.tell_text(g, eid, &Text::new(format!("Wait {left}")).color("gray"), true);
             return true;
-        }
-        if cooldown > 0.0 {
-            let rests = &mut g.scene.clicks.rests;
-            if rests.len() > 4096 {
-                rests.retain(|_, until| *until > now);
-            }
-            rests.insert(who, now + Duration::from_secs_f64(cooldown));
         }
         // What asks for a permission counts for everything after it.
         let mut may = Vec::with_capacity(all.len());
@@ -111,6 +151,15 @@ impl TenantRuntime {
             } else if a.permission.as_ref().is_none_or(|p| g.allows(eid, p)) {
                 may.push(a);
             }
+        }
+        // Who is not allowed to do anything here can come back as soon as they are.
+        if cooldown > 0.0 && !may.is_empty() {
+            let rests = g.scene.clicks.rests.entry(name).or_default();
+            if rests.len() >= 1024 && rests.len().is_power_of_two() {
+                rests.retain(|_, clicked| self::left(cooldown, *clicked, clock) > 0);
+            }
+            rests.insert(uuid, clock);
+            g.survival_dirty = true;
         }
         if order != "all" && !may.is_empty() {
             let turn = g.scene.clicks.turns.entry(who).or_default();

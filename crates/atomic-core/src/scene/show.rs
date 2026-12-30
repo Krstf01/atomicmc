@@ -111,6 +111,8 @@ pub struct Panel {
     /// What clicks go to.
     pub click: Option<i32>,
     pub actions: Vec<Action>,
+    /// Of all its lines together.
+    height: f64,
 }
 
 /// Lines in one entity.
@@ -586,6 +588,7 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
     let total: f64 = heights.iter().sum();
     let mut top = if b.from_bottom { total } else { 0.0 };
     let bottom = top - total;
+    out.height = total;
     // Lines that are where they would be anyway go into one entity.
     let mut open: Option<(Vec<Words>, Nature, f64)> = None;
     let mut width: f64 = 0.5;
@@ -776,9 +779,9 @@ pub fn hologram(rt: &TenantRuntime, h: &Hologram, key: u32, world: World, name: 
         every: h.update_interval,
         range: h.common().view_distance,
     };
-    let pages = h.pages.iter().map(|p| panel(rt, &p.lines, &p.actions, &base)).collect();
-    let longest = h.pages.iter().map(|p| p.lines.len()).max().unwrap_or(0) as f64;
-    let (dim, size) = (world.dimension(h.dim), 2.0 + longest * TEXT * h.style.scale);
+    let pages: Vec<Panel> = h.pages.iter().map(|p| panel(rt, &p.lines, &p.actions, &base)).collect();
+    let tallest = pages.iter().map(|p| p.height).fold(0.0, f64::max);
+    let (dim, size) = (world.dimension(h.dim), 2.0 + tallest);
     Thing {
         key,
         sort: Sort::Hologram,
