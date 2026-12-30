@@ -72,6 +72,8 @@ struct Decorated {
     post_process: Vec<BlockPos>,
     fluid_ticks: Vec<(BlockPos, u16)>,
     block_ticks: Vec<(BlockPos, u16, u32)>,
+    /// `None` if every decoration here saw the others as they are.
+    loose_vines: Option<Vec<BlockPos>>,
 }
 
 /// Chunks up to `r` away, x major.
@@ -544,6 +546,7 @@ impl Generator {
             post_process: carved.post_process.clone(),
             fluid_ticks: carved.fluid_ticks.clone(),
             block_ticks: carved.block_ticks.clone(),
+            loose_vines: around((cx, cz), 1).any(|n| !self.is_exact(n)).then(Vec::new),
         };
         let min_y = self.noise.dim.min_y();
         let mine = |p: &BlockPos| p.x >> 4 == cx && p.z >> 4 == cz;
@@ -564,6 +567,9 @@ impl Generator {
             c.post_process.extend(d.post_process.iter().filter(|p| mine(p)));
             c.fluid_ticks.extend(d.fluid_ticks.iter().filter(|t| mine(&t.0)));
             c.block_ticks.extend(d.block_ticks.iter().filter(|t| mine(&t.0)));
+            if let Some(l) = &mut c.loose_vines {
+                l.extend(d.loose_vines.iter().filter(|p| mine(p)));
+            }
         }
         c
     }
@@ -581,12 +587,18 @@ impl Generator {
         c
     }
 
-    fn raw(&self, cx: i32, cz: i32) -> Arc<Raw> {
+    pub(super) fn raw(&self, cx: i32, cz: i32) -> Arc<Raw> {
         self.raw_cache.get((cx, cz), || {
             let d = self.decorated(cx, cz);
             let (min_y, biomes) = (self.noise.dim.min_y(), self.biomes(cx, cz));
             let base = BaseChunk::assemble(min_y, &d.column, &biomes, d.block_entities, d.entities, SectionInterner::global());
-            Arc::new(Raw { base: Arc::new(base), post_process: d.post_process, block_ticks: d.block_ticks, fluid_ticks: d.fluid_ticks })
+            Arc::new(Raw {
+                base: Arc::new(base),
+                post_process: d.post_process,
+                block_ticks: d.block_ticks,
+                fluid_ticks: d.fluid_ticks,
+                loose_vines: d.loose_vines,
+            })
         })
     }
 
