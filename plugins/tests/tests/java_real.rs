@@ -11,7 +11,10 @@ fn start(variable: &str, name: &str) -> Option<Server> {
         eprintln!("{variable} is not set, so nothing was tested");
         return None;
     };
-    Some(TestServer::new().instance("survival/main").plugin(Plugin::file(file).named(name)).start())
+    // WorldGuard only looks at liquids and fire when told to.
+    let config = "regions:\n    high-frequency-flags: true\n    protect-against-liquid-flow: true\n";
+    let server = TestServer::new().write("state/plugins/programs/survival.main/worldguard/WorldGuard/config.yml", config);
+    Some(server.instance("survival/main").plugin(Plugin::file(file).named(name)).start())
 }
 
 /// Run a command and give what is needed for work on other threads the time of some ticks.
@@ -92,4 +95,57 @@ fn worldguard() {
     answers(&server, &alice, "region addmember house Bob", "house");
     bob.break_block(inside);
     assert!(server.block("survival/main", inside).is("air"), "a member may build");
+
+    // What nobody does by hand: pistons, liquids, fire and walking in.
+    let run = |line: String| assert!(server.run("survival/main", &line), "{line}");
+    let at = |x: i32, y: i32, z: i32| server.block("survival/main", BlockPos::new(on.x + x, on.y + y, on.z + z)).name().to_string();
+    answers(&server, &alice, "region removemember house Bob", "house");
+    run("tp Bob ~ ~ ~20".replace("~ ~ ~20", &format!("{}.5 {} {}.5", on.x + 3, on.y, on.z)));
+    run(format!("setblock {} {} {} minecraft:piston[facing=west]", on.x + 4, on.y, on.z - 1));
+    run(format!("setblock {} {} {} minecraft:stone", on.x + 3, on.y, on.z - 1));
+    run(format!("setblock {} {} {} minecraft:redstone_block", on.x + 5, on.y, on.z - 1));
+    server.tick(6);
+    assert_eq!([at(3, 0, -1), at(2, 0, -1)], ["minecraft:stone", "minecraft:air"], "a piston pushed into a region");
+    for (flag, block) in [("water-flow", "water"), ("lava-flow", "lava")] {
+        run(format!("setblock {} {} {} minecraft:{block}", on.x + 3, on.y, on.z + 1));
+        server.tick(80);
+        assert_eq!([at(2, 0, 1), at(4, 0, 1)], ["minecraft:air".to_string(), format!("minecraft:{block}")], "{block} flowed into a region");
+        run(format!("fill {} {} {} {} {} {} minecraft:air", on.x + 3, on.y, on.z - 6, on.x + 9, on.y, on.z + 8));
+        server.tick(5);
+        answers(&server, &alice, &format!("region flag house {flag} deny"), "set");
+        run(format!("setblock {} {} {} minecraft:{block}", on.x, on.y, on.z));
+        server.tick(80);
+        assert_eq!(at(1, 0, 0), "minecraft:air", "{block} flowed in spite of its flag");
+        run(format!("setblock {} {} {} minecraft:air", on.x, on.y, on.z));
+    }
+    answers(&server, &alice, "region flag house fire-spread deny", "set");
+    run("gamerule doFireTick true".into());
+    run(format!("fill {} {} {} {} {} {} minecraft:white_wool", on.x - 1, on.y, on.z - 1, on.x + 1, on.y + 1, on.z + 1));
+    run(format!("fill {} {} {} {} {} {} minecraft:fire", on.x - 1, on.y + 2, on.z - 1, on.x + 1, on.y + 2, on.z + 1));
+    server.tick(1500);
+    let wool = (0..18).filter(|i| at(i % 3 - 1, i / 9, i / 3 % 3 - 1) == "minecraft:white_wool").count();
+    assert_eq!(wool, 18, "a region burned");
+    run(format!("fill {} {} {} {} {} {} minecraft:air", on.x - 1, on.y, on.z - 1, on.x + 1, on.y + 3, on.z + 1));
+
+    answers(&server, &alice, "region flag house greeting Welcome home", "set");
+    let (x, y, z) = (f64::from(on.x) + 0.5, f64::from(on.y), f64::from(on.z) + 0.5);
+    run(format!("tp Bob {} {y} {z}", x + 4.0));
+    server.tick(2);
+    bob.messages();
+    bob.move_to(x + 3.0, y, z);
+    bob.move_to(x + 2.0, y, z);
+    server.tick(2);
+    let heard = bob.messages();
+    assert!(heard.iter().any(|m| m.text.contains("Welcome home")), "{heard:?}");
+    assert_eq!(bob.state().position.x, x + 2.0);
+    bob.move_to(x + 3.0, y, z);
+    answers(&server, &alice, "region flag house entry deny", "set");
+    server.tick(2);
+    bob.move_to(x + 2.0, y, z);
+    server.tick(2);
+    println!("Bob heard {:?}", bob.messages());
+    assert_eq!(bob.state().position.x, x + 3.0, "Bob got into a region");
+    // A handler that fails keeps things from happening, too.
+    let failed: Vec<_> = server.trace().into_iter().filter(|t| t.what.starts_with("before") && t.outcome.starts_with(['e', 'c'])).collect();
+    assert!(failed.is_empty(), "{:?}", failed.iter().map(|t| (&t.what, &t.outcome)).next());
 }
