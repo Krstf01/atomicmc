@@ -45,6 +45,7 @@ pub enum Do {
     DelegateList,
     History,
     World(crate::worlds::commands::WorldDo),
+    Scene(crate::scene::commands::SceneDo),
 }
 
 fn arg(name: &str, kind: Kind) -> Arg {
@@ -204,12 +205,14 @@ pub fn commands(network: bool) -> Vec<Spec> {
     let preview = Arg { optional: true, ..arg("preview", Kind::Api(ArgKind::Choice { values: vec!["--preview".into()] })) };
     let reload = run("reload", "Read all configuration files again. --preview only says what would change", Do::ReloadNetwork, vec![preview]);
     all.extend_from_slice(crate::worlds::commands::specs());
+    all.extend_from_slice(crate::scene::commands::specs());
     all.push(Spec { needs: Needs::Permission(NETWORK.into()), ..group("network", "The configuration of the whole Network", vec![reload]) });
     all
 }
 
 /// Names no plugin can have for a command.
-pub const RESERVED: [&str; 9] = ["instance", "server", "rank", "perm", "plugins", "network", "world", "setspawn", "unsetspawn"];
+pub const RESERVED: [&str; 12] =
+    ["instance", "server", "rank", "perm", "plugins", "network", "world", "setspawn", "unsetspawn", "npc", "holo", "hologram"];
 
 /// Make somebody an admin of the whole Network, or stop them being one.
 pub fn set_admin(permissions: &Permissions, actor: &Actor, who: &str, admin: bool) -> Result<String, String> {
@@ -304,12 +307,12 @@ pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>]
         Do::UndelegateRank | Do::UndelegateUser => {
             Change::Undelegate { to: holder(what == Do::UndelegateRank)?, permission: text(1), at: at(2) }
         }
-        Do::Switch | Do::Plugins | Do::LoadPlugin | Do::UnloadPlugin | Do::ReloadPlugins | Do::ReloadNetwork | Do::World(_) => return Err("Not here".into()),
+        Do::Switch | Do::Plugins | Do::LoadPlugin | Do::UnloadPlugin | Do::ReloadPlugins | Do::ReloadNetwork | Do::World(_) | Do::Scene(_) => return Err("Not here".into()),
     };
     p.change(actor, change).map(|did| vec![did])
 }
 
 /// `"[Mod] "` keeps its space, which would be lost without the quotes.
-fn unquoted(s: &str) -> String {
+pub(crate) fn unquoted(s: &str) -> String {
     s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(s).to_string()
 }

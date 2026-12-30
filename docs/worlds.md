@@ -108,10 +108,10 @@ The first World has no such file. Its settings are those in `server.toml` or `in
 | `/world create <name> [type] [seed]` | `normal`, `flat`, `empty`, `nether` or `end` |
 | `/world schematic <name> <file>` | From a file in `schematics` |
 | `/world import <name> <folder>` | From a folder in `imports` |
-| `/world clone <world> <name>` | A copy as it is right now. Works for `survival`, too |
+| `/world clone <world> <name>` | A copy as it is right now, with its [NPCs](npcs.md) and [holograms](holograms.md). Works for `survival`, too |
 | `/world setspawn` | Who goes to this World comes in where you stand |
 | `/world set <world> <setting> <value>`, `/world gamerule <world> <rule> [value]`, `/world unset <world> <setting>` | See above |
-| `/world reset <world>` | As it was when it was made: the building stands again, everything else is gone. Settings stay |
+| `/world reset <world>` | As it was when it was made: the building stands again, everything else is gone. Settings, NPCs and holograms stay |
 | `/world unload <world>`, `/world load <world>` | Close a World without losing it, and open it again |
 | `/world delete <world>` | Take it away |
 
@@ -163,6 +163,7 @@ my-server/
     ├── survival/          the first World, and all players
     └── farms/
         ├── world.toml     settings
+        ├── npcs.toml, holograms.toml   what /npc and /holo made. The first World has them, too
         ├── overworld.map  terrain from a schematic or an import, never changed
         ├── blocks.dat     blocks that were changed
         └── world.json     entities, chests, time and weather

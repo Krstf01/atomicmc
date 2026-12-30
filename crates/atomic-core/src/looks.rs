@@ -1,17 +1,19 @@
 //! `chat_format`, `tab_format_top` and `tab_format_bottom`: text of the owner with places such as `{NAME}` in it.
 
 use crate::permissions::{Place, styled};
-use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
-use atomic_plugin_api::Text;
+use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime};
+use atomic_plugin_api::{RankInfo, Text};
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::types::build_packet;
+use std::cell::OnceCell;
+use std::sync::Arc;
 
 pub const DEFAULT_CHAT: &str = "{PREFIX}{NAME}{SUFFIX}: {MESSAGE}";
 /// What vanilla looks like. With this, lines are real chat messages for the client.
 pub const VANILLA_CHAT: &str = "<{PREFIX}{NAME}{SUFFIX}> {MESSAGE}";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Var {
+pub enum Var {
     Prefix,
     Name,
     Suffix,
@@ -27,7 +29,7 @@ enum Var {
     Tps,
 }
 
-const VARS: [(&str, Var); 13] = [
+pub(crate) const VARS: [(&str, Var); 13] = [
     ("PREFIX", Var::Prefix),
     ("NAME", Var::Name),
     ("SUFFIX", Var::Suffix),
@@ -57,13 +59,14 @@ pub struct Format {
 }
 
 /// What a format can say about a player.
-struct Facts<'a> {
-    g: &'a TenantInner,
-    p: &'a ConnectedPlayer,
-    place: &'a Place,
-    rank: atomic_plugin_api::RankInfo,
+pub(crate) struct Facts<'a> {
+    pub g: &'a TenantInner,
+    pub p: &'a ConnectedPlayer,
+    home: &'a Home,
+    place: Arc<Place>,
+    /// Most texts do not ask for it.
+    rank: OnceCell<RankInfo>,
     message: &'a str,
-    network_online: u32,
     tps: f64,
 }
 
@@ -158,22 +161,42 @@ impl Format {
     }
 }
 
-impl Facts<'_> {
-    fn text(&self, var: Var) -> Option<Text> {
+impl<'a> Facts<'a> {
+    fn new(home: &'a Home, g: &'a TenantInner, p: &'a ConnectedPlayer, message: &'a str) -> Self {
+        let rate = f64::from(g.tick_rate.tickrate);
+        let mspt = home.pace.mspt();
+        let tps = if mspt > 50.0 { (1000.0 / mspt).min(rate) } else { rate };
+        Self { g, p, home, place: home.place(), rank: OnceCell::new(), message, tps }
+    }
+
+    fn rank(&self) -> &RankInfo {
+        self.rank.get_or_init(|| self.home.layout.permissions.shown_rank(self.p.uuid, Some(&self.place)))
+    }
+
+    /// Players of a Service, or of an Instance such as `survival/main`.
+    pub fn online_at(&self, address: &str) -> usize {
+        let (service, instance) = address.split_once('/').map_or((address, None), |(s, i)| (s, Some(i)));
+        let now = self.home.layout.now();
+        let all = now.services.get(service).into_iter().flat_map(|s| &s.instances);
+        let rooms = all.filter(|(name, _)| instance.is_none_or(|i| i == *name)).filter_map(|(_, i)| self.home.layout.plugins.room(&i.storage_id));
+        rooms.map(|r| r.players.lock().len()).sum()
+    }
+
+    pub fn text(&self, var: Var) -> Option<Text> {
         let g = self.g;
         let nothing = Text::default();
         Some(match var {
-            Var::Prefix => Some(self.rank.prefix.clone()).filter(|t| *t != nothing)?,
-            Var::Suffix => Some(self.rank.suffix.clone()).filter(|t| *t != nothing)?,
+            Var::Prefix => Some(self.rank().prefix.clone()).filter(|t| *t != nothing)?,
+            Var::Suffix => Some(self.rank().suffix.clone()).filter(|t| *t != nothing)?,
             Var::Name => Text::new(&self.p.username).on_click_suggest(format!("/tell {} ", self.p.username)),
             Var::Message => Text::new(self.message),
-            Var::Rank => Text::new(&self.rank.name),
+            Var::Rank => Text::new(&self.rank().name),
             Var::World => Text::new(self.p.dimension.world.name()),
             Var::Instance => Text::new(&self.place.instance),
             Var::Service => Text::new(&self.place.service),
             Var::Online => Text::new(g.players.len().to_string()),
             Var::MaxPlayers => Text::new(g.meta.max_players.to_string()),
-            Var::NetworkOnline => Text::new(self.network_online.to_string()),
+            Var::NetworkOnline => Text::new(self.home.layout.plugins.online().to_string()),
             Var::Ping => Text::new(self.p.ping.ms.to_string()),
             Var::Tps => Text::new(format!("{:.1}", self.tps)),
         })
@@ -181,21 +204,12 @@ impl Facts<'_> {
 }
 
 impl TenantRuntime {
+    pub(crate) fn facts<'a>(&'a self, g: &'a TenantInner, p: &'a ConnectedPlayer, message: &'a str) -> Option<Facts<'a>> {
+        Some(Facts::new(self.home.as_ref()?, g, p, message))
+    }
+
     fn filled(&self, g: &TenantInner, p: &ConnectedPlayer, format: &Format, message: &str) -> Option<Text> {
-        let home = self.home.as_ref()?;
-        let place = home.place();
-        let rate = f64::from(g.tick_rate.tickrate);
-        let mspt = home.pace.mspt();
-        let facts = Facts {
-            g,
-            p,
-            rank: home.layout.permissions.shown_rank(p.uuid, Some(&place)),
-            place: &place,
-            message,
-            network_online: home.layout.plugins.online(),
-            tps: if mspt > 50.0 { (1000.0 / mspt).min(rate) } else { rate },
-        };
-        Some(format.fill(&facts))
+        Some(format.fill(&self.facts(g, p, message)?))
     }
 
     /// A line of the chat in the format of the Instance. `None` when it is to look like in vanilla.

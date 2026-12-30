@@ -25,6 +25,9 @@ pub enum Kind {
     Plugin { running: bool },
     /// Something in this folder of the server.
     File(&'static str),
+    Npc,
+    /// With `page`, one page of it can be meant: `shop:2`.
+    Hologram { page: bool },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -179,6 +182,12 @@ pub trait World {
     fn files(&self, _folder: &str) -> Vec<String> {
         Vec::new()
     }
+    fn npcs(&self) -> Vec<String> {
+        Vec::new()
+    }
+    fn holograms(&self) -> Vec<String> {
+        Vec::new()
+    }
     /// Where `~` counts from.
     fn position(&self) -> Option<[f64; 3]>;
 }
@@ -325,6 +334,11 @@ impl<W: World> Line<'_, W> {
                 if name.starts_with('-') {
                     return wrong(from, "The name of the plugin comes first");
                 }
+                return Ok((text(name), end));
+            }
+            // Whether it is there shows when the command looks for it.
+            Kind::Npc | Kind::Hologram { .. } => {
+                let (name, end) = word(line, from)?;
                 return Ok((text(name), end));
             }
             // Names of files may have spaces.
@@ -499,6 +513,8 @@ impl<W: World> Line<'_, W> {
             }
             Kind::World => self.world.worlds().into_iter().map(Into::into).collect(),
             Kind::Plugin { running } => self.world.plugins(*running).into_iter().map(Into::into).collect(),
+            Kind::Npc => self.world.npcs().into_iter().map(Into::into).collect(),
+            Kind::Hologram { .. } => self.world.holograms().into_iter().map(Into::into).collect(),
             Kind::File(folder) => self.world.files(folder).into_iter().map(Into::into).collect(),
             Kind::Api(api) => match api {
                 ArgKind::Boolean => vec!["true".into(), "false".into()],

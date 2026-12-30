@@ -17,7 +17,7 @@
 //!
 //! Whatever goes wrong panics with an explanation, as it should in a test.
 
-pub use atomic_plugin_api::{Block, BlockPos, Dimension, Entity, GameMode, Item, Position, Stats, World};
+pub use atomic_plugin_api::{Block, BlockPos, Click, Dimension, Entity, FigureKind, GameMode, Item, Position, Stats, World};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -409,6 +409,27 @@ impl State {
     }
 }
 
+/// An NPC or a hologram, as a player sees it. Since 1.4.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Figure {
+    pub kind: FigureKind,
+    /// Of one that is saved in a World. What a plugin only shows has none.
+    pub name: Option<String>,
+    pub position: Position,
+    /// The page the player sees, from 1.
+    pub page: u32,
+    /// What the lines with text say to this player, from top to bottom, without colors.
+    pub lines: Vec<String>,
+    /// The entity that is clicked.
+    pub entity: i32,
+    /// How often the client had to make it. More than once means a flicker, unless the player was away meanwhile.
+    #[serde(default)]
+    pub spawned: u32,
+    /// In how many ticks the client moves a hologram to the place it was last sent to.
+    #[serde(default)]
+    pub glide: u32,
+}
+
 /// A player who has joined.
 pub struct Player<'a> {
     server: &'a Server,
@@ -508,6 +529,28 @@ impl Player<'_> {
     #[track_caller]
     pub fn attack(&self, entity: &Entity) {
         self.act("attack_entity", json!({ "entity": entity.id }));
+    }
+
+    /// The NPCs and holograms the player sees. What somebody just did shows after a [`tick`](Server::tick). Since 1.4.
+    #[track_caller]
+    pub fn figures(&self) -> Vec<Figure> {
+        self.server.get(json!({ "do": "figures", "player": self.name }))
+    }
+
+    /// The first NPC or hologram the player sees that has this name, or this text in one of its lines. Since 1.4.
+    #[track_caller]
+    pub fn figure(&self, text: &str) -> Figure {
+        let all = self.figures();
+        let found = all.iter().find(|f| f.name.as_deref() == Some(text) || f.lines.iter().any(|l| l.contains(text)));
+        found.cloned().unwrap_or_else(|| panic!("{} sees no {text:?}, but {all:#?}", self.name))
+    }
+
+    /// Click an NPC or a hologram within reach. Since 1.4.
+    #[track_caller]
+    pub fn click_figure(&self, figure: &Figure, click: Click) {
+        let what = if matches!(click, Click::Left | Click::ShiftLeft) { "attack_entity" } else { "use_entity" };
+        let sneak = matches!(click, Click::ShiftLeft | Click::ShiftRight);
+        self.act(what, json!({ "entity": figure.entity, "sneak": sneak }));
     }
 
     /// Click a slot of the open menu, or of the inventory below it.

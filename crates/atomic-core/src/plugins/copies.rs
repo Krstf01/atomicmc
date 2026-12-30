@@ -185,6 +185,8 @@ fn describe(call: &Call) -> String {
         Call::Message { topic, .. } => format!("message {topic}"),
         Call::MenuClick { .. } => "menu click".into(),
         Call::MenuClosed { .. } => "menu closed".into(),
+        Call::FigureClick { .. } => "figure click".into(),
+        Call::FigureGone { .. } => "figure gone".into(),
         Call::Stop => "stop".into(),
     }
 }
@@ -249,6 +251,7 @@ impl TenantRuntime {
     /// Say what happened and start the copy again, unless that has been in vain.
     fn crashed(&self, g: &mut TenantInner, index: usize, what: &str, crash: &Crash) {
         self.close_menus_of(g, index);
+        self.remove_figures_of(g, index);
         let Some(one) = g.plugins.as_mut().and_then(|c| c.installed.get_mut(index)) else { return };
         let name = one.plugin.config.name.clone();
         tracing::error!(instance = self.whereabouts(), "[{name}] crashed during {what}: {}", crash.0);
@@ -292,6 +295,7 @@ impl TenantRuntime {
             }
             Err(e) => {
                 one.off = true;
+                self.remove_figures_of(g, index);
                 Err(e)
             }
         }
@@ -334,6 +338,7 @@ impl TenantRuntime {
         });
         c.installed = all.collect();
         c.follow(&moves);
+        g.scene.follow(&moves);
         g.plugins = Some(c);
         for (index, fresh) in fresh.into_iter().enumerate() {
             let mut problem = if fresh { self.start_copy(g, index).err() } else { None };
@@ -344,8 +349,10 @@ impl TenantRuntime {
                 if problem.is_some() {
                     c.commands.truncate(before);
                     c.installed[index].off = true;
+                    self.remove_figures_of(g, index);
                 }
             }
+            let Some(c) = &g.plugins else { return };
             if let Some(problem) = problem {
                 tracing::error!(instance = self.whereabouts(), "[{}] is off: {problem}", c.installed[index].plugin.config.name);
             }
@@ -380,6 +387,7 @@ impl TenantRuntime {
         for index in (0..count).filter(|index| which(*index)) {
             self.close_menus_of(g, index);
             self.call(g, index, &Call::Stop, GAME_LIMIT);
+            self.remove_figures_of(g, index);
             names.extend(g.plugins.as_ref().map(|c| c.installed[index].plugin.config.name.clone()));
         }
         let theirs = |p: &crate::tenant::ConnectedPlayer| p.sidebar.as_ref().is_some_and(|s| names.contains(&s.plugin));
@@ -554,7 +562,7 @@ impl TenantRuntime {
         }
     }
 
-    pub(super) fn tell_later(&self, g: &mut TenantInner, index: usize, call: Call) {
+    pub(crate) fn tell_later(&self, g: &mut TenantInner, index: usize, call: Call) {
         if let Some(c) = &mut g.plugins {
             c.later.push(Later::One(index, call));
         }

@@ -630,6 +630,7 @@ impl TenantRuntime {
     pub(crate) fn forget_entities(&self, g: &mut TenantInner, eid: i32, tell: bool) {
         let Some(p) = g.players.get_mut(&eid) else { return };
         let old = std::mem::take(&mut p.tracked);
+        p.scene.gone = true;
         if tell {
             for id in old {
                 let _ = p.tx.try_send(encode_remove_entities(&[id], self.compression()));

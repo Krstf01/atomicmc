@@ -36,7 +36,7 @@ From source, `python tools/example_network.py my-network` builds the plugins and
 
 **Names and texts.** The message in the list of servers is `motd` in `network.toml`. The scoreboard is there, too. The compass is in `services/lobby/instances/main/instance.toml`, the shop and the spawn in `services/survival/instances/main/instance.toml`. Type `network reload` after a change, and it is there while everybody keeps playing. `network reload --preview` only says what would change.
 
-**A lobby of your own.** Build in the lobby as an admin; everybody else is in adventure mode there. Or let the server make one of a building: put it into `schematics`, then type `/world schematic castle castle.schem`, `/world tp castle` and, where players should appear, `/setspawn`. [Worlds](worlds.md) has more about that.
+**A lobby of your own.** Build in the lobby as an admin; everybody else is in adventure mode there. Or let the server make one of a building: put it into `schematics`, then type `/world schematic castle castle.schem`, `/world tp castle` and, where players should appear, `/setspawn`. [Worlds](worlds.md) has more about that. A guide who sends players on is an [NPC](npcs.md), and a welcome in the air a [hologram](holograms.md).
 
 **Staff.** Somebody who may build at the spawn and nothing else:
 

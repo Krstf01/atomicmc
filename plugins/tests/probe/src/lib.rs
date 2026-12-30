@@ -1,7 +1,7 @@
 //! Only for the tests of AtomicMC: tries every part of the SDK, and says what came of it. It is no example of style.
 
 use atomic_sdk::prelude::*;
-use atomic_sdk::{Before, fail};
+use atomic_sdk::{Before, Commands, fail};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -16,6 +16,8 @@ struct Config {
     damage: Option<f32>,
     /// A block at whose breaking the plugin crashes.
     crash_on: Option<String>,
+    /// Show an NPC in the setup, with this scale.
+    greeter: Option<f64>,
 }
 
 pub const ECHO: Export<String, String> = Export::new("probe", "echo");
@@ -37,6 +39,139 @@ fn debug<T: std::fmt::Debug>(r: Result<T>) -> String {
 fn hear<E: atomic_sdk::HasAfter + std::fmt::Debug>(app: &mut App, log: &Rc<RefCell<Vec<String>>>) {
     let log = log.clone();
     app.after::<E>(move |e| log.borrow_mut().push(format!("{e:?}")));
+}
+
+fn board(text: &str) -> Hologram {
+    Hologram::new().line(Text::new(text).gold()).line("{coins} of {NAME}").page().line("Second").value("coins", "none")
+}
+
+/// What the plugin shows and saves.
+fn figures(p: &mut Commands) {
+    type Kept = Rc<RefCell<Option<(Shown<Npc>, Shown<Hologram>)>>>;
+    let kept = Kept::default();
+    let with = |kept: &Kept, f: fn(&Player, Shown<Npc>, Shown<Hologram>, &str) -> Result<()>| {
+        let kept = kept.clone();
+        move |cx: &CommandContext, (more,): (Option<String>,)| {
+            let Some((npc, board)) = *kept.borrow() else { return fail("nothing is shown") };
+            cx.reply(debug(f(&cx.player, npc, board, more.as_deref().unwrap_or(""))));
+            Ok(())
+        }
+    };
+    let with_none = |kept: &Kept, f: fn(&Player, Shown<Npc>, Shown<Hologram>) -> Result<()>| {
+        let kept = kept.clone();
+        move |cx: &CommandContext, ()| {
+            let Some((npc, board)) = *kept.borrow() else { return fail("nothing is shown") };
+            cx.reply(debug(f(&cx.player, npc, board)));
+            Ok(())
+        }
+    };
+    let all = kept.clone();
+    p.command("figures").run(move |cx, ()| {
+        let at = cx.player.info()?.position;
+        let near = |x: f64| Position { x: at.x + x, yaw: 0.0, pitch: 0.0, ..at };
+        let cow = Npc::new("cow").line("Moo {n}").value("n", "0").cooldown(0.5).show(near(2.0))?;
+        let cow = cow.on_click(|c| {
+            c.shown.set("n", "1");
+            c.player.tell(format!("cow {:?} {}", c.click, c.page));
+        });
+        let board = board("Board").show(near(-2.0))?.on_click(|c| {
+            c.shown.turn_page(&c.player, c.page % 2 + 1);
+            c.player.tell(format!("board {}", c.page));
+        });
+        *all.borrow_mut() = Some((cow, board));
+        Ok(())
+    });
+    p.command("coins").arg(arg::text("n").optional()).run(with(&kept, |who, _, board, n| {
+        if n.is_empty() { board.set("coins", "some") } else { board.set_for(who, "coins", Text::new(n).red()) }
+        Ok(())
+    }));
+    p.command("change").arg(arg::text("text").optional()).run(with(&kept, |_, _, holo, text| holo.change(&board(text))));
+    p.command("become").arg(arg::text("kind").optional()).run(with(&kept, |_, cow, _, kind| cow.change(&Npc::new(kind).line("Now {n}"))));
+    p.command("walk").arg(arg::text("dx").optional()).run(with(&kept, |who, cow, board, dx| {
+        let (at, dx) = (who.info()?.position, dx.parse::<f64>()?);
+        cow.move_to(Position { x: at.x + dx, yaw: 90.0, ..at })?;
+        board.glide_to(Position { x: at.x - dx, ..at }, 20)
+    }));
+    p.command("away").arg(arg::text("world").optional()).run(with(&kept, |who, cow, board, world| {
+        let at = who.info()?.position.in_world(World::named(world)?);
+        cow.move_to(at)?;
+        board.move_to(at)
+    }));
+    p.command("unsee").arg(arg::text("who").optional()).run(with(&kept, |_, cow, board, who| {
+        let Some(who) = server::find_player(who) else { return fail("nobody") };
+        cow.hide_from(&who);
+        board.hide_from(&who);
+        board.show_to(&who);
+        Ok(())
+    }));
+    p.command("over").arg(arg::text("ticks").optional()).run(with(&kept, |_, cow, board, ticks| {
+        cow.remove();
+        board.remove_after(ticks.parse()?);
+        Ok(())
+    }));
+    p.command("rise").run(|cx, ()| {
+        let at = cx.player.info()?.position;
+        let number = Hologram::new().line("Rises").show(at)?;
+        number.glide_to(Position { y: at.y + 2.0, ..at }, 40)?;
+        cx.reply(debug(number.glide_to(at, 60)));
+        Ok(())
+    });
+    p.command("private").run(|cx, ()| {
+        let at = cx.player.info()?.position;
+        Hologram::new().line("Only {NAME}").show_to(&cx.player, at)?;
+        cx.reply(debug(Hologram::new().line("{NOPE}").show(at)));
+        cx.reply(debug(Npc::new("nobody").show(at)));
+        Ok(())
+    });
+    p.command("flood").run(with_none(&kept, |who, _, board| {
+        for n in 0..70 {
+            board.set_for(who, &format!("n{n}"), "x");
+        }
+        board.set("another", "x");
+        Ok(())
+    }));
+    let own = Rc::new(RefCell::new(None::<Shown<Hologram>>));
+    p.command("own").arg(arg::text("dx").optional()).run(move |cx, (dx,): (Option<String>,)| {
+        let at = cx.player.info()?.position;
+        match (dx, *own.borrow()) {
+            (Some(dx), Some(shown)) => shown.move_to(Position { x: at.x + dx.parse::<f64>()?, ..at })?,
+            _ => {}
+        }
+        if own.borrow().is_none() {
+            let shown = Hologram::new().line("Up").line("{own}").line("Down").show(at)?;
+            shown.set_for(&cx.player, "own", "mine");
+            *own.borrow_mut() = Some(shown);
+        }
+        cx.reply("ok");
+        Ok(())
+    });
+    p.command("runs").arg(arg::text("line")).run(|cx, (line,)| {
+        let at = cx.player.info()?.position;
+        let npc = |name: &str| Npc::new("pig").line(name).action(ClickDo::Console(line.clone()));
+        npc("Shown").show(at)?;
+        cx.reply(debug(npcs::save("runs", &npc("Kept"), at)));
+        Ok(())
+    });
+    p.command("save").arg(arg::word("name")).run(|cx, (name,)| {
+        let at = cx.player.info()?.position;
+        let npc = Npc::new("villager").line("&6Saved").action(ClickDo::Message("bought".into()).on(ClickOn::Right));
+        cx.reply(debug(npcs::save(&name, &npc, at)));
+        cx.reply(debug(holograms::save(&name, &Hologram::new().line("Sign").clickable(true), at)));
+        Ok(())
+    });
+    p.command("saved").arg(arg::word("world").optional()).run(|cx, (world,)| {
+        let world = World::named(world.as_deref().unwrap_or("survival"))?;
+        for one in npcs::list(world)? {
+            let npc = npcs::get(world, &one.name)?;
+            cx.reply(format!("{} {:?} {} {:?}", one.name, one.plugin, npc.kind, npc.name.first().map(|l| &l.text)));
+        }
+        cx.reply(format!("{} holograms", holograms::list(world)?.len()));
+        Ok(())
+    });
+    p.command("unsave").arg(arg::word("name")).run(|cx, (name,)| {
+        cx.reply(debug(npcs::delete(World::FIRST, &name)));
+        cx.reply(debug(holograms::delete(World::FIRST, &name)));
+    });
 }
 
 fn setup(app: &mut App) -> Result<()> {
@@ -103,6 +238,18 @@ fn setup(app: &mut App) -> Result<()> {
             }
         });
     }
+
+    if let Some(scale) = config.greeter {
+        let at = Position::new(Dimension::Overworld, 2.5, -60.0, 0.5);
+        Npc::player().line("Greeter").scale(scale).show(at)?.on_click(|c| c.player.tell(format!("greeted {:?}", c.click)));
+    }
+    app.before::<NpcClick>(|e| {
+        if e.name == "closed" {
+            e.deny("Closed");
+        }
+    });
+    hear::<NpcClick>(app, &log);
+    hear::<HologramClick>(app, &log);
 
     let ticks = Rc::new(Cell::new(0));
     let count = ticks.clone();
@@ -334,6 +481,7 @@ fn setup(app: &mut App) -> Result<()> {
             cx.player.sidebar("Side", ["one", "2"]);
         });
         p.command("hide").run(|cx, ()| cx.player.clear_sidebar());
+        figures(p);
         p.command("life").run(|cx, ()| {
             cx.player.set_health(7.0)?;
             cx.player.set_food(9)?;

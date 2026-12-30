@@ -159,6 +159,37 @@ fn page(player: &Player, items: std::rc::Rc<Vec<String>>, page: usize) -> Result
 }
 ```
 
+## An NPC that opens something
+
+```rust,setup
+let at = Position { yaw: 90.0, ..Position::new(Dimension::Overworld, 0.5, 64.0, 0.5) };
+Npc::player().line("&6&lKits").line("&7Click me").skin("Notch").show(at)?.on_click(|c| {
+    let menu = Menu::new("Kits").rows(1).button(4, Item::new("bread").name("Food"), |c| {
+        let _ = c.player.give(Item::new("bread").count(8));
+        c.menu.close();
+    });
+    if let Err(e) = menu.show(&c.player) {
+        c.player.tell(e.message);
+    }
+});
+```
+
+Let owners decide where it stands: read the place from the [configuration](reference.md#3-configuration), or tell them to `/npc create kits` and hear of [`NpcClick`](figures.md#clicks).
+
+## A list of the best players
+
+```rust,setup
+let empty = || Hologram::new().line("&6&lMost blocks").background("default");
+let board = empty().show(Position::new(Dimension::Overworld, 3.5, 67.0, 0.5))?;
+app.every(20 * 10, move || {
+    let mut all: Vec<(String, u64)> = storage::all("blocks/").unwrap_or_default();
+    all.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let lines = all.iter().take(10).enumerate();
+    let lines = lines.map(|(i, (key, n))| format!("&e{}. &f{} &7{n}", i + 1, Line::escape(key.trim_start_matches("blocks/"))));
+    let _ = board.change(&empty().lines(lines));
+});
+```
+
 ## Rules for a region
 
 ```rust,setup

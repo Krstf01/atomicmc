@@ -269,6 +269,8 @@ pub struct ConnectedPlayer {
     /// Client-side view of the open block-entity menu (vanilla remote slots/data).
     /// Vanilla `PlayerChunkSender` pacing for chunks streamed after join.
     pub chunk_sender: ChunkSender,
+    /// NPCs and holograms the client knows.
+    pub scene: crate::scene::Viewer,
     pub tx: crate::net::PacketTx,
 }
 
@@ -534,6 +536,8 @@ pub struct TenantInner {
     pub piston_moved: Vec<crate::vanilla::pistons::Moved>,
     /// `getInhabitedTime` of chunks with players around.
     pub inhabited: FxHashMap<(Dimension, atomic_world::ChunkPos), u32>,
+    /// NPCs and holograms.
+    pub scene: crate::scene::Scene,
 }
 
 /// Whether `pos` is at most `radius` blocks from `mid` along both axes, at any height.
@@ -732,6 +736,7 @@ impl TenantInner {
                     s.board = self.scoreboard.clone();
                     (!s.is_empty()).then_some(s)
                 },
+                rests: self.scene.save_rests(),
                 ..Default::default()
             },
         }
@@ -851,6 +856,8 @@ impl TenantRuntime {
         let mut state = survival_save.as_ref().and_then(|s| s.state.clone()).unwrap_or_default();
         state.weather.prepare();
         let sequences = survival_save.as_ref().map_or(Vec::new(), |s| s.sequences.clone());
+        let mut scene = crate::scene::Scene::default();
+        scene.load_rests(survival_save.as_ref().map_or(Vec::new(), |s| s.rests.clone()));
         let populated = crate::mob::spawner::Populated::load(
             spawn_ambient_mobs && settings.ambient_mobs,
             survival_save.as_ref().map_or(&[], |s| &s.populated),
@@ -982,6 +989,7 @@ impl TenantRuntime {
                 waypoint_ends: Vec::new(),
             piston_moved: Vec::new(),
             inhabited: FxHashMap::default(),
+            scene,
             }),
         });
         if !saved_entities.is_empty() || !saved_be_extra.is_empty() || !saved_rules.is_empty() {
@@ -1243,6 +1251,7 @@ impl TenantRuntime {
                 attributes: restored_attributes,
                 // The phase-1 core batch is the first unacknowledged batch.
                 chunk_sender: ChunkSender { waiting: outer_pending, unacked: 1, ..Default::default() },
+                scene: Default::default(),
                 tx,
             },
         );
@@ -2123,6 +2132,10 @@ impl TenantRuntime {
         let mut guard = self.inner.lock();
         let is_dead = guard.players.get(&attacker_eid).is_none_or(|p| p.vitals.is_dead);
         if is_dead {
+            return;
+        }
+
+        if self.scene_click(&mut guard, attacker_eid, pkt) {
             return;
         }
 
@@ -3249,6 +3262,7 @@ impl TenantRuntime {
         if server_tick % 20 == 0 || guard.players.values().any(|p| p.tab.is_none()) {
             self.sync_tab(&mut guard);
         }
+        self.tick_scene(&mut guard, server_tick);
         self.sync_waypoints(&mut guard);
         self.send_acks(&mut guard);
 

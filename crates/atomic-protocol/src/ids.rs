@@ -108,6 +108,7 @@ pub mod play_cb {
     pub const COMMAND_SUGGESTIONS: i32 = 0x0F;
     pub const PLAYER_CHAT: i32 = 0x3A;
     pub const TAG_QUERY: i32 = 0x74;
+    pub const BUNDLE_DELIMITER: i32 = 0x00;
     pub const ADD_ENTITY: i32 = 0x01;
     pub const ANIMATE: i32 = 0x02;
     pub const PLAYER_COMBAT_KILL: i32 = 0x3D;

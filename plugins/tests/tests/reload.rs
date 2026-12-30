@@ -1,6 +1,6 @@
 //! `network reload`: what `docs/reload.md` promises.
 
-use atomic_test::{Player, Plugin, Server, TestServer};
+use atomic_test::{Click, Player, Plugin, Server, TestServer};
 use std::cell::RefCell;
 use std::fs;
 use std::io::ErrorKind;
@@ -739,4 +739,42 @@ fn files_are_put_back_if_one_cannot_be_written() {
     assert_eq!(files.map(|f| folder.read(f)), before);
     fs::remove_dir_all(blocked).unwrap();
     assert_eq!(server.console("plugins load probe --network"), ["Loaded probe for the Network"]);
+}
+
+#[test]
+fn figures_stay_with_their_plugin() {
+    let folder = three_plugins();
+    let server = folder.start();
+    let alice = server.join("Alice");
+    let does = |line: &str| {
+        let said = said(&alice, line);
+        assert!(said.contains("ok"), "{line}: {said}");
+        server.tick(6);
+    };
+    alice.command("probe figures");
+    server.tick(6);
+    let before = alice.figure("Board");
+
+    // The probe moves up in the list, to where the economy was, and the scoreboard to where the probe was.
+    server.console("plugins unload economy --network");
+    server.tick(2);
+    does("probe change Still mine");
+    let after = alice.figure("Still mine");
+    assert_eq!((after.entity, after.spawned), (before.entity, 1));
+    alice.click_figure(&alice.figure("Moo"), Click::Right);
+    alice.expect("cow Right 1");
+    server.console("plugins unload scoreboard --network");
+    server.tick(6);
+    assert_eq!(alice.figures().len(), 2, "those of others stay");
+
+    // And back again.
+    server.console("plugins load economy --network");
+    server.console("plugins load scoreboard --network");
+    server.tick(2);
+    does("probe change Mine again");
+    assert_eq!(alice.figure("Mine again").entity, before.entity);
+    server.console("plugins unload economy --network");
+    server.console("plugins unload probe --network");
+    server.tick(6);
+    assert_eq!(alice.figures().len(), 0);
 }

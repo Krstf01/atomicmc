@@ -1,6 +1,6 @@
 //! What happens in an Instance.
 
-use crate::{Block, BlockPos, Dimension, World, Entity, Hand, Item, Player, PlayerId, Text};
+use crate::{Block, BlockPos, Click, Dimension, World, Entity, Hand, Item, Player, PlayerId, Text};
 use serde::{Deserialize, Serialize};
 
 /// When a handler hears of an event.
@@ -238,6 +238,30 @@ events! {
         blocks: Vec<BlockPos>,
         source: Option<Entity>,
     }
+
+    /// A player clicks an NPC of a World, made with `/npc`, in its file or saved by a plugin. Before and after. Denying
+    /// it keeps its actions from happening. What a plugin only shows is not among these. Since 1.4.
+    NpcClick {
+        player: Player,
+        /// Not written for the first World.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
+        name: String,
+        click: Click,
+    }
+
+    /// A player clicks a hologram of a World that has actions or is `clickable`. Before and after. Denying it keeps
+    /// its actions from happening. Since 1.4.
+    HologramClick {
+        player: Player,
+        /// Not written for the first World.
+        #[serde(default, skip_serializing_if = "World::is_first")]
+        world: World,
+        name: String,
+        /// Counts from 1.
+        page: u32,
+        click: Click,
+    }
 }
 
 impl Event {
@@ -258,6 +282,8 @@ impl Event {
             Event::PlayerLeave(e) => e.player.id,
             Event::Chat(e) => e.player.id,
             Event::PlayerCommand(e) => e.player.id,
+            Event::NpcClick(e) => e.player.id,
+            Event::HologramClick(e) => e.player.id,
             Event::EntityDeath(_) | Event::Explosion(_) => return None,
         })
     }
@@ -268,7 +294,7 @@ impl EventKind {
     pub fn phases(self) -> (bool, bool) {
         use EventKind::*;
         match self {
-            BlockBreak | BlockPlace | BlockUse | ItemUse | ItemDrop | PlayerDamage | Chat => (true, true),
+            BlockBreak | BlockPlace | BlockUse | ItemUse | ItemDrop | PlayerDamage | Chat | NpcClick | HologramClick => (true, true),
             EntityUse | EntityAttack | PlayerCommand | Explosion => (true, false),
             EntityDeath | PlayerDeath | PlayerRespawn | PlayerJoin | PlayerLeave => (false, true),
         }

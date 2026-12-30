@@ -2,9 +2,10 @@
 //! `{"Ok": ...}` or `{"Err": {"code": ..., "message": ...}}`. Requests that take a while answer with the
 //! number of the operation, and its result arrives later as [`Call::Complete`](crate::Call::Complete).
 
-use crate::{Block, BlockPos, Dimension, Edit, World, GameMode, Item, PlayerId, Position, Registry, Text};
+use crate::{Block, BlockPos, Dimension, Edit, Figure, FigureKind, World, GameMode, Item, PlayerId, Position, Registry, Text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -101,6 +102,31 @@ pub enum Request {
     /// The block somebody looks at, up to `range` blocks away → [`Target`](crate::Target) or null. `fluids` do not let
     /// the look through. Since 1.3.
     LookAt { player: PlayerId, range: f64, #[serde(default)] fluids: bool },
+    /// Put an NPC or a hologram somewhere until it is removed or the plugin stops → its number. With `only`, nobody but
+    /// this player sees it. Since 1.4.
+    ShowFigure { figure: Figure, at: Position, #[serde(default, skip_serializing_if = "Option::is_none")] only: Option<PlayerId> },
+    /// Put another one of the same kind in its place. Since 1.4.
+    ChangeFigure { id: u64, figure: Figure },
+    /// Within its dimension or beyond. Holograms glide there for so many `ticks`, up to 59. Since 1.4.
+    MoveFigure { id: u64, to: Position, #[serde(default)] ticks: u8 },
+    /// Now, or after some ticks. Since 1.4.
+    RemoveFigure { id: u64, #[serde(default)] after: u32 },
+    /// Whether a player sees it. Since 1.4.
+    LetSeeFigure { id: u64, player: PlayerId, sees: bool },
+    /// What stands for places of its own such as `{coins}`: for one player or for everybody. Since 1.4.
+    SetFigureValues { id: u64, player: Option<PlayerId>, values: BTreeMap<String, Text> },
+    /// Turn a hologram for a player. Pages count from 1. Since 1.4.
+    TurnFigurePage { id: u64, player: PlayerId, page: u32 },
+    /// Hear of clicks on it, as [`Call::FigureClick`](crate::Call::FigureClick). Since 1.4.
+    WatchFigure { id: u64 },
+    /// What stands in a World for good → list of [`SavedFigure`](crate::SavedFigure). Since 1.4.
+    SavedFigures { kind: FigureKind, #[serde(default, skip_serializing_if = "World::is_first")] world: World },
+    /// → [`Figure`]. Since 1.4.
+    SavedFigure { kind: FigureKind, #[serde(default, skip_serializing_if = "World::is_first")] world: World, name: String },
+    /// Put one into the World of `at` for good, or in the place of one this plugin saved. Writes a file. Since 1.4.
+    SaveFigure { name: String, figure: Figure, at: Position },
+    /// Take one away that this plugin saved. Writes a file. Since 1.4.
+    DeleteFigure { kind: FigureKind, #[serde(default, skip_serializing_if = "World::is_first")] world: World, name: String },
     /// Run a vanilla command as a command block at the spawn would → [`CommandResult`]
     RunCommand { line: String },
 

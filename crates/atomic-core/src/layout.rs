@@ -71,6 +71,10 @@ pub struct Instance {
     pub world_configs: BTreeMap<String, WorldConfig>,
     /// What the server knows about them by now. Stays the same when the configuration is read again.
     pub known_worlds: Arc<Mutex<BTreeMap<String, WorldConfig>>>,
+    /// NPCs and holograms of the Worlds when the configuration was read: texts of files such as `farms/npcs.toml`.
+    pub scenes: BTreeMap<String, String>,
+    /// What the server knows of them by now. Stays the same when the configuration is read again.
+    pub known_scenes: Arc<Mutex<BTreeMap<String, String>>>,
     pub config: PathBuf,
     pub motd: String,
     pub max_players: u16,

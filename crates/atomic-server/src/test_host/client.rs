@@ -46,6 +46,12 @@ pub struct Seen {
     /// The number and title of the open screen.
     pub window: Option<(i32, String)>,
     pub suggestions: BTreeMap<i32, Vec<String>>,
+    /// Where each entity is, unless it is gone, and how often it was made.
+    pub entities: BTreeMap<i32, (Option<[f64; 3]>, u32)>,
+    /// What stands on text displays.
+    pub texts: BTreeMap<i32, String>,
+    /// Ticks in which displays go to a new place.
+    pub glides: BTreeMap<i32, i32>,
     objectives: BTreeMap<String, Objective>,
     shown: String,
     pong: i64,
@@ -265,14 +271,14 @@ impl Client {
     }
 
     /// 0 uses an entity, 1 hits it.
-    pub fn interact(&self, entity: i32, action: i32) {
+    pub fn interact(&self, entity: i32, action: i32, sneak: bool) {
         self.act(play_sb::INTERACT, |w| {
             w.write_varint(entity);
             w.write_varint(action);
             if action == 0 {
                 w.write_varint(0);
             }
-            w.write_bool(false);
+            w.write_bool(sneak);
         });
     }
 
@@ -412,6 +418,64 @@ fn play(shared: &Shared, id: i32, r: &mut PacketReader, stage: &mut Stage) -> Op
             seen().playing = false;
             shared.send(play_sb::CONFIGURATION_ACKNOWLEDGED, |_| {});
             *stage = Stage::Configuration;
+        }
+        play_cb::ADD_ENTITY => {
+            let id = r.read_varint().ok()?;
+            r.read_uuid().ok()?;
+            r.read_varint().ok()?;
+            let at = [r.read_f64().ok()?, r.read_f64().ok()?, r.read_f64().ok()?];
+            let mut seen = seen();
+            let one = seen.entities.entry(id).or_default();
+            *one = (Some(at), one.1 + 1);
+        }
+        play_cb::SET_ENTITY_DATA => {
+            let id = r.read_varint().ok()?;
+            while let Ok(index @ 0..=0xFE) = r.read_u8() {
+                match r.read_varint().ok()? {
+                    0 | 8 => drop(r.read_u8().ok()?),
+                    1 => {
+                        let value = r.read_varint().ok()?;
+                        if index == 10 {
+                            seen().glides.insert(id, value);
+                        }
+                    }
+                    3 => drop(r.read_f32().ok()?),
+                    33 => (0..3).try_for_each(|_| r.read_f32().ok().map(drop))?,
+                    34 => (0..4).try_for_each(|_| r.read_f32().ok().map(drop))?,
+                    5 => {
+                        let text = text(r)?;
+                        if index == 23 {
+                            seen().texts.insert(id, text);
+                        }
+                    }
+                    // Displays have nothing else.
+                    _ => break,
+                }
+            }
+        }
+        play_cb::MOVE_ENTITY_POS | play_cb::MOVE_ENTITY_POS_ROT => {
+            let id = r.read_varint().ok()?;
+            let by = [r.read_i16().ok()?, r.read_i16().ok()?, r.read_i16().ok()?];
+            if let Some((Some(at), _)) = seen().entities.get_mut(&id) {
+                (0..3).for_each(|i| at[i] = ((at[i] * 4096.0).round() + f64::from(by[i])) / 4096.0);
+            }
+        }
+        play_cb::ENTITY_POSITION_SYNC | play_cb::TELEPORT_ENTITY => {
+            let id = r.read_varint().ok()?;
+            let to = [r.read_f64().ok()?, r.read_f64().ok()?, r.read_f64().ok()?];
+            if let Some((Some(at), _)) = seen().entities.get_mut(&id) {
+                *at = to;
+            }
+        }
+        play_cb::REMOVE_ENTITIES => {
+            for _ in 0..r.read_varint().ok()? {
+                let id = r.read_varint().ok()?;
+                let mut seen = seen();
+                seen.texts.remove(&id);
+                if let Some(one) = seen.entities.get_mut(&id) {
+                    one.0 = None;
+                }
+            }
         }
         play_cb::KEEP_ALIVE => {
             let id = r.read_i64().ok()?;

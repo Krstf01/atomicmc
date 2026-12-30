@@ -276,6 +276,10 @@ impl InWorld<'_> {
                  Do it a tick later: spawn(async { wait(1).await; ... })",
             ));
         }
+        if crate::scene::figures::is_one(&request) {
+            let plugin = self.plugin();
+            return self.rt.figure_request(self.g, self.plugin, &plugin.config.name, request);
+        }
         match request {
             Request::Stats => ok(self.rt.stats(self.g)),
             Request::Timings => {
@@ -524,6 +528,11 @@ impl InWorld<'_> {
                 room.letters.lock().push(Letter::Message { plugin, topic, from, payload, answer: Some(back) });
                 ok(op)
             }
+            Request::ShowFigure { .. } | Request::ChangeFigure { .. } | Request::MoveFigure { .. } | Request::RemoveFigure { .. }
+            | Request::LetSeeFigure { .. } | Request::SetFigureValues { .. } | Request::TurnFigurePage { .. } | Request::WatchFigure { .. }
+            | Request::SavedFigures { .. } | Request::SavedFigure { .. } | Request::SaveFigure { .. } | Request::DeleteFigure { .. } => {
+                unreachable!("answered above")
+            }
             Request::Snapshot | Request::Sleep { .. } => Err(unavailable("Only a background job can do that")),
             Request::Log { .. } | Request::Now | Request::Names { .. } | Request::Usage | Request::StorageGet { .. } | Request::StorageList { .. } | Request::Instances | Request::NetworkPlayers => {
                 unreachable!("answered by anywhere")
@@ -583,12 +592,17 @@ impl Desk for InWorld<'_> {
 impl TenantRuntime {
     /// Run a vanilla command at the spawn, with the rights of a command block.
     pub(super) fn run_command_as(&self, g: &mut TenantInner, name: &str, line: &str) -> CommandResult {
-        use crate::vanilla::command_blocks::{BLOCK, Speaker};
         let line = line.trim().trim_start_matches('/').to_string();
         let dim = atomic_world::Dimension::OVERWORLD;
         let spawn = g.spawn_point(dim);
         let pos = (f64::from(spawn.x) + 0.5, f64::from(spawn.y), f64::from(spawn.z) + 0.5);
         let source = Source { entity: None, dim, pos, rot: (0.0, 0.0), eye_height: 0.0, eyes: false };
+        self.run_command_at(g, name, &line, source)
+    }
+
+    /// Run a vanilla command somewhere, with the rights of a command block.
+    pub(crate) fn run_command_at(&self, g: &mut TenantInner, name: &str, line: &str, source: Source) -> CommandResult {
+        use crate::vanilla::command_blocks::{BLOCK, Speaker};
         let name = atomic_protocol::text::Text::lit(name);
         // This may run in the middle of another command.
         let before = (
@@ -601,7 +615,7 @@ impl TenantRuntime {
         let teleports = (std::mem::take(&mut g.pending_dim_teleports), std::mem::take(&mut g.pending_dim_looks));
         g.quiet = true;
         let interner = self.interner.clone();
-        self.run_line(g, BLOCK, &line, &interner);
+        self.run_line(g, BLOCK, line, &interner);
         let result = CommandResult { success: g.outcome.0, result: if g.outcome.0 { g.outcome.1 } else { 0 } };
         (g.exec_source, g.speaker, g.quiet, g.outcome, g.result) = before;
         (g.pending_dim_teleports, g.pending_dim_looks) = teleports;

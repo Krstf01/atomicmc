@@ -93,6 +93,7 @@ impl TenantRuntime {
     /// Bring in all Worlds of the Instance when it wakes up. One that cannot be read stays out, and its files as they are.
     pub(crate) fn wake_worlds(&self, g: &mut TenantInner) {
         let Some(folder) = self.worlds_folder() else { return };
+        self.open_scene(g, World::FIRST);
         let all = match list(&folder) {
             Ok(all) => all,
             Err(why) => {
@@ -138,6 +139,7 @@ impl TenantRuntime {
         }
         restore_block_extras(g, &save.block_entity_extra, world);
         restore_entities(self, g, &save.entities, world);
+        self.open_scene(g, world);
     }
 
     /// Take a World out of the running Instance, with everything in it. Nobody may be there any more.
@@ -163,6 +165,7 @@ impl TenantRuntime {
         g.state.forced.retain(|f| stays(f.0));
         g.state.raids.retain(|r| stays(r.dim()));
         g.worlds.more.retain(|r| r.world != world);
+        self.close_scene(g, world);
         self.tidy_riding(g);
         g.survival_dirty = true;
     }
