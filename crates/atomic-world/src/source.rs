@@ -441,11 +441,15 @@ impl BaseChunk {
     }
 }
 
+/// Whether the terrain of a world went since memory was last given back.
+static FREED: AtomicBool = AtomicBool::new(false);
+
 /// Where the platform of an empty World is. People stand on top of it.
 const PLATFORM_Y: i32 = 63;
 
 impl Drop for WorldSource {
     fn drop(&mut self) {
+        FREED.store(true, Ordering::Relaxed);
         // Nobody can ask for these any more.
         if self.generator.get().is_some() || self.map.is_some() {
             cache().map.retain(|k, _| k.0 != self.id);
@@ -689,17 +693,19 @@ impl Schedule {
 }
 
 /// Return freed memory to the system. The allocator keeps it otherwise, as what is freed lies
-/// between what stays.
-fn give_back() {
+/// between what stays. False if that was done only a moment ago.
+fn give_back() -> bool {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let (now, last) = (now_ms(), LAST.load(Ordering::Relaxed));
+    if now < last + 5000 || LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+        return false;
+    }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
-        static LAST: AtomicU64 = AtomicU64::new(0);
-        let (now, last) = (now_ms(), LAST.load(Ordering::Relaxed));
-        if now >= last + 5000 && LAST.compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed).is_ok() {
-            // SAFETY: may be called at any time, from any thread.
-            unsafe { libc::malloc_trim(0) };
-        }
+        // SAFETY: may be called at any time, from any thread.
+        unsafe { libc::malloc_trim(0) };
     }
+    true
 }
 
 /// A world that is generating right now; its working data stays until this is over.
@@ -752,6 +758,11 @@ fn generate_next() {
 /// Free working data nobody used for a while. To be called now and then.
 pub fn trim_idle() {
     schedule().lock().close_idle(Duration::from_secs(5), usize::MAX);
+    if FREED.load(Ordering::Relaxed) {
+        pool().spawn(|| {
+            FREED.store(!give_back(), Ordering::Relaxed);
+        });
+    }
 }
 
 fn registry() -> &'static DashMap<Key, Weak<WorldSource>, FxBuildHasher> {
