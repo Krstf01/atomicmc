@@ -309,8 +309,8 @@ class SceneTest(worlds.WorldsTest):
         cow, name = admin.all("cow")[0], admin.all("text_display")[0]
         self.assertTrue(cow["data"][16] and cow["data"][4])
         self.assertEqual(admin.teams[admin.member_of[cow["uuid"]]][2], 6)
-        # Half as high as a cow, and twice that
-        self.assertAlmostEqual(name["at"][1] + name["data"][11][1], -60 + 1.4 + 0.25, places=4)
+        # Half as high as a cow, and twice that. Who is wider than a player has more room below the name.
+        self.assertAlmostEqual(name["at"][1] + name["data"][11][1], -60 + 1.4 + 0.375, places=4)
         self.command(admin, "npc type slime", "type is slime now")
         self.command(admin, "npc data {Size:3}", "now")
         self.see(admin, lambda c: c.all("slime") and c.all("slime")[0]["data"].get(16) == 4, "A large slime")
@@ -426,7 +426,11 @@ class SceneTest(worlds.WorldsTest):
         self.see(admin, lambda c: c.all("item") and c.all("pig") and len(c.all("item_display")) == 2, "Things")
         seat = next(e for e in admin.all("item_display") if e["riders"])
         self.assertEqual(seat["riders"], [admin.id_of("item")])
-        self.assertAlmostEqual(seat["at"][1], top - 0.75 - 0.6)
+        # Clients let it float a bit higher.
+        self.assertAlmostEqual(seat["at"][1], top - 0.75 - 0.6 - 0.11)
+        # Skulls look the other way without this.
+        head = next(e for e in admin.all("item_display") if not e["riders"])
+        self.assertEqual(head["data"][13], [0, 1, 0, 0])
         self.assertAlmostEqual(admin.all("pig")[0]["at"][1], top - 0.75 - 0.6 - 0.7 - 1.0, places=5)
         for n in (6, 5, 4):
             self.command(admin, f"holo line remove board {n}", f"Line {n} is gone")

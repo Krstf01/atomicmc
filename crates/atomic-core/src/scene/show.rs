@@ -40,13 +40,16 @@ const ITEM: u8 = 7;
 const BOOL: u8 = 8;
 const POSE: u8 = 21;
 const VECTOR3: u8 = 33;
+const QUATERNION: u8 = 34;
 
 /// Ticks between two pictures of something that moves.
 const FRAME: u32 = 2;
 /// How far the head can turn before the body comes along.
 const NECK: f32 = 60.0;
-/// Between the head and the name above it.
-const GAP: f64 = 0.25;
+/// Between the head and the name above it, for each block the body is wide: from below, a large head would hide the name.
+const GAP: f64 = 0.25 / 0.6;
+/// Clients let items float so much above where they are, on average.
+const FLOATING: f64 = 0.11;
 /// Of a line of text without any scale.
 const TEXT: f64 = 0.25;
 
@@ -205,6 +208,7 @@ pub fn profile_name(uuid: Uuid) -> String {
 /// An entity that is only in packets.
 struct Made {
     packets: Vec<Bytes>,
+    width: f64,
     height: f64,
     eyes: f64,
     alive: bool,
@@ -235,8 +239,9 @@ fn make(
     let d = &VANILLA_ENTITY_TYPES[usize::from(etype)];
     let [px, py, pz] = at;
     let mut out;
-    let (mut height, mut eyes, alive);
+    let (mut width, mut height, mut eyes, alive);
     if kind == "player" {
+        width = 0.6;
         (height, eyes) = match x.pose {
             5 => (1.5, 1.27),
             1 | 3 => (0.6, 0.4),
@@ -253,11 +258,11 @@ fn make(
         nbt.put("Silent", Tag::Byte(1));
         load_mob(&mut m, &nbt);
         (m.x, m.y, m.z, m.yaw) = (px, py, pz, yaw);
-        (_, height, eyes) = crate::mob::dims(&m);
+        (width, height, eyes) = crate::mob::dims(&m);
         alive = true;
         out = rt.mob_spawn_packets(&m);
     } else {
-        (height, eyes, alive) = (f64::from(d.height), f64::from(d.eye_height), false);
+        (width, height, eyes, alive) = (f64::from(d.width), f64::from(d.height), f64::from(d.eye_height), false);
         let extra = match kind {
             "falling_block" => {
                 let state = nbt
@@ -304,7 +309,7 @@ fn make(
         }));
     }
     if alive && x.scale != 1.0 {
-        (height, eyes) = (height * x.scale, eyes * x.scale);
+        (width, height, eyes) = (width * x.scale, height * x.scale, eyes * x.scale);
         let holder = if kind == "player" { AttrHolder::Player } else { AttrHolder::Mob(etype) };
         let scale = AttrOverride { attr: attr::SCALE, base: Some(x.scale), modifiers: Vec::new() };
         out.push(encode_attributes(id, holder, &[scale], comp));
@@ -313,7 +318,7 @@ fn make(
         out.push(encode_equipment(id, &x.equipment, comp));
     }
     let member = if kind == "player" { profile_name(uuid) } else { uuid.to_string() };
-    Made { packets: out, height, eyes, alive, member }
+    Made { packets: out, width, height, eyes, alive, member }
 }
 
 impl Body {
@@ -538,6 +543,13 @@ fn text_look(b: &Base, up: f64) -> Vec<u8> {
     w.into_bytes()
 }
 
+/// Whether an item looks like a whole block.
+fn is_cube(item: &ItemStack) -> bool {
+    let name = atomic_protocol::items::item_name(item.item_id);
+    atomic_data::default_state_by_name(name.trim_start_matches("minecraft:"))
+        .is_some_and(atomic_data::state_props::full_block)
+}
+
 /// The entity clicks go to where there is nothing else to click.
 fn click_box(rt: &TenantRuntime, at: [f64; 3], width: f64, height: f64) -> (i32, [Bytes; 2]) {
     let (id, born) = display(rt, "interaction", at, (0.0, 0.0));
@@ -610,6 +622,7 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
                 continue;
             }
             Content::Icon(item) => {
+                let there = [at[0], at[1] + top - if is_cube(&item) { 0.0 } else { FLOATING }, at[2]];
                 // It sits on something without a look, so that neither water nor gravity takes it along.
                 let (seat, born) = display(rt, "item_display", there, (0.0, 0.0));
                 let (id, icon) = display(rt, "item", there, (0.0, 0.0));
@@ -633,6 +646,10 @@ fn panel(rt: &TenantRuntime, lines: &[Line], actions: &[Action], b: &Base) -> Pa
                 out.still.push(data(id, comp, |w| {
                     // Upright, but towards whoever looks if the text does that.
                     display_look(w, up, scale, usize::from(s.billboard != 0), s.brightness, b.range);
+                    if !is_cube(&item) {
+                        // Only the fronts of whole blocks are where the front of a text is.
+                        entry(w, 13, QUATERNION, |w| [0.0, 1.0, 0.0, 0.0].iter().for_each(|v| w.write_f32(*v)));
+                    }
                     entry(w, 23, ITEM, |w| write_slot(w, item));
                 }));
                 out.ids.push(id);
@@ -709,7 +726,7 @@ pub fn npc(rt: &TenantRuntime, n: &Npc, key: u32, world: World, name: &str) -> (
     };
     let style = Style::default();
     let base = Base {
-        at: [at[0], at[1] + height + GAP + n.name_height, at[2]],
+        at: [at[0], at[1] + height + (made.width * GAP).clamp(0.25, 1.0) + n.name_height, at[2]],
         yaw: 0.0,
         pitch: 0.0,
         style: &style,
