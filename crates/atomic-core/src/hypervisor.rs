@@ -422,6 +422,9 @@ impl Hypervisor {
 
         let t0 = Instant::now();
         self.saver.settle(h);
+        if let Some(layout) = &self.layout {
+            layout.plugins.disk().catch_up();
+        }
         if let Some(instance) = &managed {
             // It was removed while somebody was there, and is back.
             if let Err(e) = crate::reload::bring_saves(&host, &self.removed_dir(), &instance.worlds) {
