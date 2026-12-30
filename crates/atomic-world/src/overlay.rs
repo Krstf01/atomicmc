@@ -10,6 +10,7 @@ use crate::blocks;
 use crate::section::{ChunkSection, SectionInterner};
 use crate::source::{BaseChunk, Heightmaps, LevelType, WorldSource};
 use crate::wire::{self, ChunkView};
+use crate::worldgen::structure::References;
 use crate::{ChunkPos, Dimension, DimensionKind};
 use atomic_protocol::types::BlockPos;
 use bytes::Bytes;
@@ -326,6 +327,8 @@ pub struct TenantWorld {
     light_deltas: FxHashMap<ChunkPos, u32>,
     /// Sections whose biomes a command changed.
     pub painted: FxHashMap<(ChunkPos, u8), crate::section::SectionBiomes>,
+    /// Categories of mobs (one bit each) that might spawn in a chunk by its biomes, where that is known.
+    pub spawnable: FxHashMap<ChunkPos, u8>,
     pub dirty_deltas: Vec<(BlockPos, u16)>,
     /// Sections a bulk edit wrote since the last save.
     pub(crate) dirty_sections: FxHashSet<(ChunkPos, u8)>,
@@ -441,6 +444,7 @@ impl TenantWorld {
             unlit: FxHashSet::default(),
             light_deltas: FxHashMap::default(),
             painted: FxHashMap::default(),
+            spawnable: FxHashMap::default(),
             dirty_deltas: Vec::new(),
             dirty_sections: FxHashSet::default(),
             watched: None,
@@ -915,6 +919,7 @@ impl TenantWorld {
         self.lit.retain(|c, _| pinned.contains_key(c));
         self.tops.retain(|c, _| pinned.contains_key(c));
         self.settled.retain(|c| pinned.contains_key(c));
+        self.spawnable.retain(|c, _| pinned.contains_key(c));
         if self.lit.is_empty() {
             self.lit.shrink_to_fit();
         }
@@ -923,6 +928,24 @@ impl TenantWorld {
     /// Whether reading the chunk is instant.
     pub fn is_ready(&self, pos: ChunkPos) -> bool {
         self.pinned.contains_key(&pos) || self.source.cached(pos).is_some()
+    }
+
+    /// Structures with mobs of their own that touch a chunk. `None` if the chunk is not ready, or they are not known yet.
+    pub fn spawn_structures(&self, c: ChunkPos) -> Option<Arc<References>> {
+        match self.pinned.get(&c) {
+            Some(b) => self.source.spawn_structures_now(c, b),
+            None => self.source.spawn_structures_now(c, &self.source.cached(c)?),
+        }
+    }
+
+    /// The biomes (one bit each) in the 3x3 chunks around one, if they are the only thing that decides which mobs
+    /// spawn there: no structure has its own, and all of the chunks are there. Painted biomes are not in it.
+    pub fn biomes_around(&self, c: ChunkPos) -> Option<u128> {
+        let near = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z)));
+        near.into_iter().try_fold(0, |all, c| {
+            let b = self.pinned.get(&c)?;
+            self.source.spawn_structures_now(c, b)?.is_empty().then(|| all | b.all_biomes())
+        })
     }
 
     /// Whether whatever is at this place can tick. Asks for the chunk if it is missing and somebody is near: a world

@@ -20,7 +20,7 @@ use atomic_world::worldgen::{biome, data};
 use atomic_world::{blocks, ChunkPos, Dimension, DimensionKind, World};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 use uuid::Uuid;
 
 /// Chunks of a tenant that already got their structure mobs and animals, one bit each.
@@ -91,6 +91,9 @@ const CATEGORIES: [(&str, MobCategory, i32, u64); 7] = [
     ("water_creature", MobCategory::WaterCreature, 5, 1),
     ("water_ambient", MobCategory::WaterAmbient, 20, 1),
 ];
+
+/// Places a group tries at most: 4, or as many as the largest group has.
+const MOST_STEPS: i32 = 8;
 
 fn entries(v: &'static serde_json::Value) -> Vec<Entry> {
     let int = |v: &serde_json::Value, d: i32| v.as_i64().map_or(d, |v| v as i32);
@@ -184,13 +187,13 @@ pub(super) fn empty_enough(st: u16, kind: u16) -> bool {
 /// `SpawnPlacements.isSpawnPositionOk`
 pub(super) fn placement_ok(w: &TenantWorld, kind: u16, p: BlockPos) -> bool {
     let st = w.get_block(p);
-    let up = w.get_block(rel(p, Dir::Up));
+    let at = |d: Dir| w.get_block(rel(p, d));
     match name(kind) {
         "axolotl" | "cod" | "dolphin" | "drowned" | "guardian" | "elder_guardian" | "pufferfish" | "salmon" | "squid" | "tropical_fish"
-        | "glow_squid" => state_bits::fluid_kind(st) == 1 && !is_conductor(up),
+        | "glow_squid" => state_bits::fluid_kind(st) == 1 && !is_conductor(at(Dir::Up)),
         "strider" => state_bits::fluid_kind(st) == 2,
         "evoker" | "fox" | "illusioner" | "panda" | "phantom" | "shulker" | "trader_llama" | "vex" | "vindicator" | "warden" => true,
-        _ => valid_floor(w.get_block(rel(p, Dir::Down)), kind) && empty_enough(st, kind) && empty_enough(up, kind),
+        _ => empty_enough(st, kind) && valid_floor(at(Dir::Down), kind) && empty_enough(at(Dir::Up), kind),
     }
 }
 
@@ -594,23 +597,33 @@ impl TenantRuntime {
             if now % 20 == 0 {
                 chunks.iter().for_each(|c| *g.inhabited.entry((dim, *c)).or_default() += 20);
             }
-            let ready: Vec<bool> = chunks.iter().map(|c| g.world_for(dim).is_some_and(|w| w.is_ready(*c))).collect();
-            let mut refs_cache: FxHashMap<(i32, i32), Arc<References>> = FxHashMap::default();
+            let mut spawning = Vec::new();
             for (ci, cat) in CATEGORIES.iter().enumerate() {
                 let hostile = ci == 0;
                 let allowed = if hostile { g.monsters_spawn(dim) && light.difficulty > 0 } else { g.animals_spawn(dim) };
                 if !allowed || now % cat.3 != 0 {
                     continue;
                 }
-                let mut rooms = Rooms::new(&players, count.iter().map(|c| cat.2 - c[ci]));
-                let start = r.int(chunks.len() as i32) as usize;
-                for k in 0..chunks.len() {
-                    let c = chunks[(start + k) % chunks.len()];
+                spawning.push((ci, Rooms::new(&players, count.iter().map(|c| cat.2 - c[ci]))));
+            }
+            if spawning.is_empty() {
+                continue;
+            }
+            // One chunk after the other, like vanilla: what one category reads is still in the CPU's cache for the next.
+            let start = r.int(chunks.len() as i32) as usize;
+            for k in 0..chunks.len() {
+                let c = chunks[(start + k) % chunks.len()];
+                let mut possible = None;
+                for (ci, rooms) in &mut spawning {
                     let room = rooms.at(c);
                     if room <= 0 || room == i32::MAX {
                         continue;
                     }
-                    let made = self.spawn_in_chunk(g, dim, c, ci, room, &players, &light, &mut r, ready[(start + k) % chunks.len()], &mut refs_cache);
+                    let possible = *possible.get_or_insert_with(|| categories_at(g, dim, c, &players));
+                    if possible >> *ci & 1 == 0 {
+                        continue;
+                    }
+                    let made = self.spawn_in_chunk(g, dim, c, *ci, room, &players, &light, &mut r);
                     if made > 0 {
                         rooms.take(c, made);
                     }
@@ -631,18 +644,19 @@ impl TenantRuntime {
         players: &[(f64, f64, f64)],
         light: &Light,
         r: &mut Rng,
-        ready: bool,
-        refs_cache: &mut FxHashMap<(i32, i32), Arc<References>>,
     ) -> i32 {
-        if !ready {
-            return 0;
-        }
         let Some(w) = g.world_for(dim) else { return 0 };
         // getRandomPosWithin
         let (x, z) = (c.x * 16 + r.int(16), c.z * 16 + r.int(16));
         let top = w.height(HeightmapKind::WorldSurface, x, z) + 1;
         let y = dim.min_y() + r.int(top - dim.min_y() + 1);
-        if y < dim.min_y() + 1 || is_conductor(w.get_block(BlockPos::new(x, y, z))) {
+        // Nothing spawns further away than this from every player, wherever the group wanders to.
+        let within = |p: &(f64, f64, f64)| {
+            let level = 128.0 * 128.0 - (p.1 - y as f64).powi(2);
+            let wander = (MOST_STEPS * 5 + 1) as f64 * std::f64::consts::SQRT_2;
+            level >= 0.0 && (p.0 - x as f64).powi(2) + (p.2 - z as f64).powi(2) <= (level.sqrt() + wander).powi(2)
+        };
+        if y < dim.min_y() + 1 || !players.iter().any(within) || is_conductor(w.get_block(BlockPos::new(x, y, z))) {
             return 0;
         }
         let spawn = g.spawn_point(dim);
@@ -671,21 +685,26 @@ impl TenantRuntime {
                 if d2 <= 576.0 || near_spawn {
                     continue;
                 }
-                let Some(w) = g.world_for(dim).filter(|w| w.is_ready(ChunkPos::from_block(px, pz))) else { continue };
-                let list = mobs_at(w, cat, p, r, refs_cache);
-                let e = match entry {
-                    Some(e) => e,
+                let far = d2 > 128.0 * 128.0;
+                if far && entry.is_some() {
+                    continue;
+                }
+                let Some(w) = g.world_for(dim) else { continue };
+                let Some(structures) = w.spawn_structures(ChunkPos::from_block(px, pz)) else { continue };
+                // The first of a group says what the others are, and those have to be at home where they are.
+                let (e, at_home) = match entry {
+                    Some(e) => (e, None),
                     None => {
+                        let list = mobs_at(w, cat, p, r, &structures);
                         let Some(e) = list.as_deref().and_then(|l| pick(l, |n| r.int(n))) else { break };
                         n = e.min + r.int(1 + e.max - e.min);
                         entry = Some(e);
-                        e
+                        (e, Some(true))
                     }
                 };
-                let in_list = list.as_deref().is_some_and(|l| l.iter().any(|x| x.kind == e.kind));
-                if d2 > 128.0 * 128.0
-                    || !in_list
+                if far
                     || !placement_ok(w, e.kind, p)
+                    || !at_home.unwrap_or_else(|| mobs_at(w, cat, p, r, &structures).is_some_and(|l| l.iter().any(|x| x.kind == e.kind)))
                     || !rules(w, e.kind, p, light, true, r)
                     || !block_collisions(w, &spawn_box(e.kind, at)).is_empty()
                 {
@@ -874,7 +893,7 @@ fn top_position(w: &TenantWorld, kind: u16, map: HeightmapKind, x: i32, z: i32) 
 pub(super) fn unobstructed(g: &TenantInner, m: &WorldMob) -> bool {
     let b = crate::vanilla::dispenser::mob_box(m);
     let dim = m.dimension;
-    !g.mobs.iter().any(|o| o.dimension == dim && o.health > 0.0 && (o.x - m.x).abs() < 8.0 && crate::vanilla::dispenser::mob_box(o).intersects(&b))
+    !g.mobs.iter().any(|o| (o.x - m.x).abs() < 8.0 && o.dimension == dim && o.health > 0.0 && crate::vanilla::dispenser::mob_box(o).intersects(&b))
         && !g.players.values().any(|p| p.dimension == dim && p.gamemode != 3 && crate::vanilla::player_move::bb(p).intersects(&b))
         && !g.vehicles.iter().any(|v| {
             let d = atomic_data::entity_def(v.entity_type_id).map_or((0.98, 0.7), |d| (d.width as f64, d.height as f64));
@@ -914,35 +933,61 @@ fn likes(w: &TenantWorld, m: &WorldMob, l: &Light) -> bool {
     }
 }
 
+/// Categories (one bit each) of which something might spawn in a chunk. Groups begin at most 5 blocks from it, and go on
+/// only once they know what they are, so the biomes around decide.
+fn categories_at(g: &mut TenantInner, dim: Dimension, c: ChunkPos, players: &[(f64, f64, f64)]) -> u8 {
+    static HOMES: OnceLock<[u128; 7]> = OnceLock::new();
+    const ALL: u8 = 0x7F;
+    let spawn = g.spawn_point(dim);
+    let Some(w) = g.world_for(dim) else { return 0 };
+    let known = w.spawnable.get(&c).filter(|_| w.pinned.contains_key(&c)).copied();
+    if known.is_none() && w.spawn_structures(c).is_none() {
+        return 0;
+    }
+    // Close to a player or the world spawn a group skips places, and can begin further away.
+    let (x, z) = ((c.x * 16 + 8) as f64, (c.z * 16 + 8) as f64);
+    let near = |px: f64, pz: f64| (px - x).powi(2) + (pz - z).powi(2) < 48.0 * 48.0;
+    if near(spawn.x as f64, spawn.z as f64) || players.iter().any(|p| near(p.0, p.2)) || !w.painted.is_empty() {
+        return ALL;
+    }
+    if let Some(m) = known {
+        return m;
+    }
+    let Some(biomes) = w.biomes_around(c) else { return ALL };
+    let homes = HOMES.get_or_init(|| {
+        let lives = |cat: usize, b: &usize| !biome_mobs(*b as u8, cat).is_empty();
+        std::array::from_fn(|cat| (0..biome::BIOME_COUNT).filter(|b| lives(cat, b)).fold(0, |m, b| m | 1 << b))
+    });
+    let all = homes.iter().enumerate().fold(0, |m, (i, h)| m | ((h & biomes != 0) as u8) << i);
+    g.world_for_mut(dim).spawnable.insert(c, all);
+    all
+}
+
 /// `NaturalSpawner.mobsAt`: the biome's mobs unless a structure has its own.
 fn mobs_at(
     w: &TenantWorld,
     cat: usize,
     p: BlockPos,
     r: &mut Rng,
-    refs_cache: &mut FxHashMap<(i32, i32), Arc<References>>,
+    structures: &References,
 ) -> Option<Cow<'static, [Entry]>> {
     let category = CATEGORIES[cat].0;
-    if let Some(g) = w.source.generator() {
-        let key = (p.x >> 4, p.z >> 4);
-        let refs = refs_cache.entry(key).or_insert_with(|| g.spawn_references(key.0, key.1));
-        for (def, starts) in refs.iter() {
-            if !starts.iter().any(|s| s.bb.contains(p)) {
-                continue;
-            }
-            let Some(v) = data::get(&format!("worldgen/structure/{}", def.name)) else { continue };
-            let o = &v["spawn_overrides"][category];
-            if o.is_null() {
-                continue;
-            }
-            let pieces = o["bounding_box"] == "piece";
-            let nether_bricks = def.name == "fortress" && is(w, rel(p, Dir::Down), "nether_bricks");
-            let inside = starts.iter().any(|s| {
-                s.bb.contains(p) && (!pieces || nether_bricks || s.pieces.iter().any(|x| x.bb.contains(p)))
-            });
-            if inside {
-                return Some(Cow::Owned(entries(&o["spawns"])));
-            }
+    for (def, starts) in structures {
+        if !starts.iter().any(|s| s.bb.contains(p)) {
+            continue;
+        }
+        let Some(v) = data::get(&format!("worldgen/structure/{}", def.name)) else { continue };
+        let o = &v["spawn_overrides"][category];
+        if o.is_null() {
+            continue;
+        }
+        let pieces = o["bounding_box"] == "piece";
+        let nether_bricks = def.name == "fortress" && is(w, rel(p, Dir::Down), "nether_bricks");
+        let inside = starts.iter().any(|s| {
+            s.bb.contains(p) && (!pieces || nether_bricks || s.pieces.iter().any(|x| x.bb.contains(p)))
+        });
+        if inside {
+            return Some(Cow::Owned(entries(&o["spawns"])));
         }
     }
     let b = w.biome(p);
@@ -961,6 +1006,16 @@ pub fn kind_at(g: &TenantInner, dim: Dimension, p: [f64; 3]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_group_is_larger_than_expected() {
+        let of_biomes = (0..biome::BIOME_COUNT).flat_map(|b| (0..7).flat_map(move |cat| biome_mobs(b as u8, cat)).copied());
+        let of_structures = atomic_world::worldgen::structure::defs().iter().flat_map(|d| {
+            let v = data::require(&format!("worldgen/structure/{}", d.name));
+            v["spawn_overrides"].as_object().unwrap().values().flat_map(|o| entries(&o["spawns"]))
+        });
+        assert_eq!(of_biomes.chain(of_structures).map(|e| e.max).max(), Some(MOST_STEPS));
+    }
 
     #[test]
     fn rooms_are_those_of_the_players_nearby() {
