@@ -311,12 +311,23 @@ impl Default for ChunkSender {
     }
 }
 
+/// Ask for the chunks right behind a view, as Paper does. Mobs and plants at its edge look at them
+/// sooner or later. Alone each takes as much work as dozens of chunks take while the terrain they
+/// have in common is there.
+fn ask_around(center: ChunkPos, r: i32, w: &TenantWorld) {
+    for i in -r..=r {
+        for (x, z) in [(i, -r), (i, r), (-r, i), (r, i)] {
+            w.source.request(ChunkPos::new(center.x + x, center.z + z));
+        }
+    }
+}
+
 /// Chunks one player may have queued on the generation pool at once.
 const MAX_GENERATING: usize = 48;
 
 impl ChunkSender {
     /// Move finished chunks from `waiting` to `pending`, requesting the nearest missing ones.
-    pub fn poll_generation(&mut self, center: ChunkPos, w: &mut TenantWorld) {
+    pub fn poll_generation(&mut self, center: ChunkPos, view: i32, w: &mut TenantWorld) {
         if self.waiting.is_empty() {
             return;
         }
@@ -344,6 +355,9 @@ impl ChunkSender {
                 busy += 1;
                 i += 1;
             }
+        }
+        if self.waiting.is_empty() {
+            ask_around(center, view + 1, w);
         }
     }
 
@@ -2645,7 +2659,7 @@ impl TenantRuntime {
                     continue;
                 }
                 let Some(w) = worlds.existing_mut(p.dimension) else { continue };
-                p.chunk_sender.poll_generation(p.center_chunk, w);
+                p.chunk_sender.poll_generation(p.center_chunk, p.view_distance, w);
                 let Some(batch) = p.chunk_sender.next_batch(p.center_chunk) else { continue };
                 fresh.extend(batch.iter().filter(|c| !populated.has(p.dimension, **c)).map(|c| (p.dimension, *c)));
                 chunk_jobs.push((p.entity_id, p.chunk_sender.epoch, batch));

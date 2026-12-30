@@ -280,6 +280,7 @@ dependencies = [
  "bytes",
  "dashmap",
  "flate2",
+ "libc",
  "parking_lot",
  "rayon",
  "rustc-hash",

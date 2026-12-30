@@ -21,6 +21,7 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// While this exists, the caches of a generator hold [`ROOM`] times as much.
 pub struct Roomy<'a>(&'a Generator);
@@ -131,6 +132,41 @@ const LOAD_ORDER: [[i32; 5]; 5] =
 /// Chunks around the origin decorated exactly in order.
 const EXACT_RADIUS: i32 = 8;
 
+/// How long the working data of land is kept once nothing asks for it, if there is room.
+const KEEP: Duration = Duration::from_secs(15);
+
+/// What the caches of one kind hold in all generators together.
+///
+/// Each may hold `max` values at any time. Several players who explore one world need more, and
+/// would otherwise make everybody's surroundings again and again: a chunk looks at the terrain up
+/// to 7 chunks away. So a cache may take what the others leave of the room for
+/// [`crate::source::max_open`] of them, for as long as it uses it.
+struct Pool {
+    held: AtomicUsize,
+}
+
+impl Pool {
+    const fn new() -> Self {
+        Pool { held: AtomicUsize::new(0) }
+    }
+
+    fn is_full(&self, max: usize) -> bool {
+        self.held.load(Ordering::Relaxed) >= max * crate::source::max_open()
+    }
+}
+
+static BIOMES: Pool = Pool::new();
+static TERRAIN: Pool = Pool::new();
+static REFERENCES: Pool = Pool::new();
+static DECORATIONS: Pool = Pool::new();
+static RAWS: Pool = Pool::new();
+static SETTLED: Pool = Pool::new();
+
+/// Whether one more world would have to share the room for terrain with those that generate now.
+pub(crate) fn is_crowded() -> bool {
+    TERRAIN.is_full(TERRAIN_CACHE * 3 / 4)
+}
+
 /// Cache of values several threads may ask for at the same time: the first one computes, the
 /// others wait for it.
 struct Shared<T> {
@@ -138,11 +174,21 @@ struct Shared<T> {
     max: usize,
     /// How many times `max` it may hold for now.
     room: AtomicUsize,
+    pool: &'static Pool,
 }
 
 struct SharedMap<T> {
-    cells: FxHashMap<(i32, i32), (u32, Arc<OnceLock<T>>)>,
+    cells: FxHashMap<(i32, i32), Cell<T>>,
     clock: u32,
+    /// Number of values that makes it worth looking for old ones again.
+    sweep_at: usize,
+}
+
+struct Cell<T> {
+    /// Clock value of the last use, and when that was.
+    used: u32,
+    at: Instant,
+    value: Arc<OnceLock<T>>,
 }
 
 impl<T> SharedMap<T> {
@@ -152,44 +198,82 @@ impl<T> SharedMap<T> {
             return;
         }
         let now = self.clock;
-        let mut ages: Vec<u32> = self.cells.values().map(|c| now.wrapping_sub(c.0)).collect();
+        let mut ages: Vec<u32> = self.cells.values().map(|c| now.wrapping_sub(c.used)).collect();
         let (_, limit, _) = ages.select_nth_unstable(n);
         let limit = *limit;
-        self.cells.retain(|_, c| now.wrapping_sub(c.0) < limit);
+        self.cells.retain(|_, c| now.wrapping_sub(c.used) < limit);
     }
 }
 
 impl<T: Clone> Shared<T> {
-    fn new(max: usize) -> Self {
-        Shared { map: Mutex::new(SharedMap { cells: FxHashMap::default(), clock: 0 }), max, room: AtomicUsize::new(1) }
+    fn new(max: usize, pool: &'static Pool) -> Self {
+        let map = SharedMap { cells: FxHashMap::default(), clock: 0, sweep_at: 0 };
+        Shared { map: Mutex::new(map), max, room: AtomicUsize::new(1), pool }
     }
 
     fn get(&self, key: (i32, i32), make: impl FnOnce() -> T) -> T {
         let cell = {
             let mut m = self.map.lock();
-            let m = &mut *m;
             m.clock = m.clock.wrapping_add(1);
-            let now = m.clock;
-            let max = self.max * self.room.load(Ordering::Relaxed);
-            if m.cells.len() >= max && !m.cells.contains_key(&key) {
-                // Drop the least recently used quarter.
-                m.keep(max * 3 / 4);
+            let (used, at) = (m.clock, Instant::now());
+            if let Some(c) = m.cells.get_mut(&key) {
+                (c.used, c.at) = (used, at);
+                c.value.clone()
+            } else {
+                self.make_room(&mut m, at);
+                let value = Arc::<OnceLock<T>>::default();
+                m.cells.insert(key, Cell { used, at, value: value.clone() });
+                self.pool.held.fetch_add(1, Ordering::Relaxed);
+                value
             }
-            let e = m.cells.entry(key).or_default();
-            e.0 = now;
-            e.1.clone()
         };
         cell.get_or_init(make).clone()
     }
 
+    /// Before another value comes in.
+    fn make_room(&self, m: &mut SharedMap<T>, now: Instant) {
+        let (own, before) = (self.max * self.room.load(Ordering::Relaxed), m.cells.len());
+        if before < own {
+            return;
+        }
+        let full = self.pool.is_full(self.max);
+        if !full && before < m.sweep_at {
+            return;
+        }
+        if full {
+            // Drop the least recently used quarter.
+            m.keep(before * 3 / 4);
+        } else {
+            m.cells.retain(|_, c| now.duration_since(c.at) < KEEP);
+            m.sweep_at = m.cells.len() + self.max / 4;
+        }
+        self.dropped(before, m);
+    }
+
+    fn dropped(&self, before: usize, m: &SharedMap<T>) {
+        self.pool.held.fetch_sub(before - m.cells.len(), Ordering::Relaxed);
+    }
+
     fn clear(&self) {
-        self.map.lock().cells.clear();
+        let mut m = self.map.lock();
+        let before = m.cells.len();
+        m.cells.clear();
+        self.dropped(before, &m);
     }
 
     /// Hold up to `room` times as much from now on.
     fn set_room(&self, room: usize) {
         self.room.store(room, Ordering::Relaxed);
-        self.map.lock().keep(self.max * room);
+        let mut m = self.map.lock();
+        let before = m.cells.len();
+        m.keep(self.max * room);
+        self.dropped(before, &m);
+    }
+}
+
+impl<T> Drop for Shared<T> {
+    fn drop(&mut self) {
+        self.pool.held.fetch_sub(self.map.get_mut().cells.len(), Ordering::Relaxed);
     }
 }
 
@@ -211,15 +295,15 @@ impl Generator {
         Generator {
             noise,
             carvers,
-            biome_cache: Shared::new(BIOME_CACHE),
+            biome_cache: Shared::new(BIOME_CACHE, &BIOMES),
             corner_biomes: Mutex::default(),
-            terrain_cache: Shared::new(TERRAIN_CACHE),
-            reference_cache: Shared::new(BIOME_CACHE),
-            spawn_reference_cache: Shared::new(BIOME_CACHE),
-            first_cache: Shared::new(DECORATION_CACHE),
-            decoration_cache: Shared::new(DECORATION_CACHE),
-            raw_cache: Shared::new(TERRAIN_CACHE),
-            settle_cache: Shared::new(DECORATION_CACHE),
+            terrain_cache: Shared::new(TERRAIN_CACHE, &TERRAIN),
+            reference_cache: Shared::new(BIOME_CACHE, &REFERENCES),
+            spawn_reference_cache: Shared::new(BIOME_CACHE, &REFERENCES),
+            first_cache: Shared::new(DECORATION_CACHE, &DECORATIONS),
+            decoration_cache: Shared::new(DECORATION_CACHE, &DECORATIONS),
+            raw_cache: Shared::new(TERRAIN_CACHE, &RAWS),
+            settle_cache: Shared::new(DECORATION_CACHE, &SETTLED),
             spawn_chunk: OnceLock::new(),
             roomy: Mutex::new(0),
             steps,
@@ -646,18 +730,55 @@ fn with_lanes<R>(g: &Graph, f: impl FnOnce(&mut Lanes) -> R) -> R {
 mod tests {
     use super::*;
 
+    fn held<T>(s: &Shared<T>) -> usize {
+        s.map.lock().cells.len()
+    }
+
+    fn fill(s: &Shared<i32>, n: i32) {
+        (0..n).for_each(|i| assert_eq!(s.get((i, 0), || i), i));
+    }
+
+    #[test]
+    fn caches_share_their_room() {
+        static P: Pool = Pool::new();
+        let room = 8 * crate::source::max_open();
+        let (a, b) = (Shared::new(8, &P), Shared::new(8, &P));
+        fill(&a, room as i32);
+        // Nothing is old yet, and nobody else needs the room.
+        assert_eq!(held(&a), room);
+        fill(&a, room as i32 + 1);
+        assert_eq!(held(&a), room * 3 / 4 + 1);
+        // Each has room of its own in any case.
+        fill(&a, room as i32);
+        fill(&b, 8);
+        assert_eq!(held(&b), 8);
+        assert_eq!(P.held.load(Ordering::Relaxed), held(&a) + held(&b));
+        a.clear();
+        drop(b);
+        assert_eq!(P.held.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn old_values_go() {
+        static P: Pool = Pool::new();
+        let s = Shared::new(8, &P);
+        fill(&s, 8);
+        for c in s.map.lock().cells.values_mut().take(5) {
+            c.at -= KEEP;
+        }
+        s.get((9, 0), || 9);
+        assert_eq!(held(&s), 4);
+    }
+
     #[test]
     fn room_is_given_back() {
-        let s: Shared<i32> = Shared::new(8);
-        let fill = |n: i32| (0..n).for_each(|i| assert_eq!(s.get((i, 0), || i), i));
-        let held = || s.map.lock().cells.len();
-        fill(20);
-        assert!(held() <= 8);
+        static P: Pool = Pool::new();
+        let s = Shared::new(8, &P);
         s.set_room(4);
-        fill(20);
-        assert_eq!(held(), 20);
+        fill(&s, 20);
+        assert_eq!(held(&s), 20);
         s.set_room(1);
-        assert_eq!(held(), 8);
+        assert_eq!(held(&s), 8);
         // The most recent ones stay.
         assert_eq!(s.get((19, 0), || panic!("made again")), 19);
     }
