@@ -83,6 +83,7 @@ fn set_pos(g: &mut TenantInner, id: i32, p: [f64; 3]) {
         if let Some(a) = m.ai.as_mut() {
             a.fall_distance = 0.0;
         }
+        crate::mob::near::moved(g, id);
     } else if let Some(m) = g.vehicles.iter_mut().find(|m| m.entity_id == id) {
         (m.x, m.y, m.z) = (p[0], p[1], p[2]);
     }

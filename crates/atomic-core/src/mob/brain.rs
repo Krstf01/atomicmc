@@ -2075,6 +2075,8 @@ impl TenantRuntime {
         if let Some(b) = brain_mut(m) {
             b.set(Mem::LastWoken, Val::Time(now));
         }
+        let id = m.entity_id;
+        super::near::moved(g, id);
     }
 
     /// `BellBlockEntity.updateEntities`: everything with a mind in earshot knows of the bell.
