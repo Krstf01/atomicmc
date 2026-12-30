@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "generated_at": "2026-12-26T12:30:00.548286+00:00",
+  "generated_at": "2026-12-30T07:09:26.097140+00:00",
   "source_results": "parity/results.json",
   "oracle_reference": "PaperMC 1.21.8",
   "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
@@ -8,48 +8,48 @@
   "legacy_diff_verified_retired": true,
   "paper_selftest": null,
   "overall": {
-    "exact_match_pct": 99.57,
-    "checks_passed": 12626,
-    "checks_failed": 54,
-    "checks_total": 12680,
-    "hand_written_match_pct": 99.36,
-    "hand_written_checks_passed": 8335,
-    "hand_written_checks_total": 8389,
+    "exact_match_pct": 99.79,
+    "checks_passed": 13137,
+    "checks_failed": 27,
+    "checks_total": 13164,
+    "hand_written_match_pct": 99.7,
+    "hand_written_checks_passed": 8846,
+    "hand_written_checks_total": 8873,
     "generated_match_pct": 100.0,
     "generated_checks_passed": 4291,
     "generated_checks_total": 4291,
-    "scenarios_passed": 1076,
-    "scenarios_total": 1101
+    "scenarios_passed": 1146,
+    "scenarios_total": 1160
   },
   "categories": [
     {
       "category": "advancements",
       "status": "exact_parity",
       "exact_match_pct": 100.0,
-      "checks_passed": 100,
+      "checks_passed": 143,
       "checks_failed": 0,
-      "checks_total": 100,
-      "scenarios_passed": 14,
-      "scenarios_total": 14
+      "checks_total": 143,
+      "scenarios_passed": 24,
+      "scenarios_total": 24
     },
     {
       "category": "beasts",
-      "status": "high_parity",
-      "exact_match_pct": 98.88,
-      "checks_passed": 176,
-      "checks_failed": 2,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 178,
+      "checks_failed": 0,
       "checks_total": 178,
-      "scenarios_passed": 40,
+      "scenarios_passed": 42,
       "scenarios_total": 42
     },
     {
       "category": "bees",
-      "status": "exact_parity",
-      "exact_match_pct": 100.0,
-      "checks_passed": 56,
-      "checks_failed": 0,
+      "status": "high_parity",
+      "exact_match_pct": 91.07,
+      "checks_passed": 51,
+      "checks_failed": 5,
       "checks_total": 56,
-      "scenarios_passed": 9,
+      "scenarios_passed": 8,
       "scenarios_total": 9
     },
     {
@@ -73,13 +73,23 @@
       "scenarios_total": 19
     },
     {
-      "category": "client_view",
-      "status": "partial_parity",
-      "exact_match_pct": 86.59,
-      "checks_passed": 155,
-      "checks_failed": 24,
-      "checks_total": 179,
+      "category": "bundles",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 96,
+      "checks_failed": 0,
+      "checks_total": 96,
       "scenarios_passed": 9,
+      "scenarios_total": 9
+    },
+    {
+      "category": "client_view",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 177,
+      "checks_failed": 0,
+      "checks_total": 177,
+      "scenarios_passed": 17,
       "scenarios_total": 17
     },
     {
@@ -104,23 +114,23 @@
     },
     {
       "category": "command_output",
-      "status": "high_parity",
-      "exact_match_pct": 99.94,
-      "checks_passed": 1795,
-      "checks_failed": 1,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 1796,
+      "checks_failed": 0,
       "checks_total": 1796,
-      "scenarios_passed": 37,
+      "scenarios_passed": 38,
       "scenarios_total": 38
     },
     {
       "category": "commands",
       "status": "exact_parity",
       "exact_match_pct": 100.0,
-      "checks_passed": 44,
+      "checks_passed": 80,
       "checks_failed": 0,
-      "checks_total": 44,
-      "scenarios_passed": 14,
-      "scenarios_total": 14
+      "checks_total": 80,
+      "scenarios_passed": 15,
+      "scenarios_total": 15
     },
     {
       "category": "completion",
@@ -146,31 +156,31 @@
       "category": "crafting",
       "status": "exact_parity",
       "exact_match_pct": 100.0,
-      "checks_passed": 45,
+      "checks_passed": 46,
       "checks_failed": 0,
-      "checks_total": 45,
+      "checks_total": 46,
       "scenarios_passed": 14,
       "scenarios_total": 14
     },
     {
       "category": "dragons",
-      "status": "high_parity",
-      "exact_match_pct": 90.79,
-      "checks_passed": 69,
-      "checks_failed": 7,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 76,
+      "checks_failed": 0,
       "checks_total": 76,
-      "scenarios_passed": 5,
+      "scenarios_passed": 6,
       "scenarios_total": 6
     },
     {
       "category": "enchants",
-      "status": "exact_parity",
-      "exact_match_pct": 100.0,
-      "checks_passed": 129,
-      "checks_failed": 0,
-      "checks_total": 129,
+      "status": "high_parity",
+      "exact_match_pct": 98.63,
+      "checks_passed": 144,
+      "checks_failed": 2,
+      "checks_total": 146,
       "scenarios_passed": 21,
-      "scenarios_total": 21
+      "scenarios_total": 22
     },
     {
       "category": "entities",
@@ -186,11 +196,11 @@
       "category": "entities_physics",
       "status": "exact_parity",
       "exact_match_pct": 100.0,
-      "checks_passed": 33,
+      "checks_passed": 50,
       "checks_failed": 0,
-      "checks_total": 33,
-      "scenarios_passed": 14,
-      "scenarios_total": 14
+      "checks_total": 50,
+      "scenarios_passed": 17,
+      "scenarios_total": 17
     },
     {
       "category": "entity_use",
@@ -204,12 +214,12 @@
     },
     {
       "category": "fishing",
-      "status": "high_parity",
-      "exact_match_pct": 96.43,
-      "checks_passed": 27,
-      "checks_failed": 1,
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 28,
+      "checks_failed": 0,
       "checks_total": 28,
-      "scenarios_passed": 8,
+      "scenarios_passed": 9,
       "scenarios_total": 9
     },
     {
@@ -313,14 +323,24 @@
       "scenarios_total": 24
     },
     {
+      "category": "habits",
+      "status": "high_parity",
+      "exact_match_pct": 99.2,
+      "checks_passed": 124,
+      "checks_failed": 1,
+      "checks_total": 125,
+      "scenarios_passed": 26,
+      "scenarios_total": 27
+    },
+    {
       "category": "hurting",
       "status": "exact_parity",
       "exact_match_pct": 100.0,
-      "checks_passed": 346,
+      "checks_passed": 424,
       "checks_failed": 0,
-      "checks_total": 346,
-      "scenarios_passed": 15,
-      "scenarios_total": 15
+      "checks_total": 424,
+      "scenarios_passed": 19,
+      "scenarios_total": 19
     },
     {
       "category": "illagers",
@@ -414,23 +434,23 @@
     },
     {
       "category": "nether",
-      "status": "exact_parity",
-      "exact_match_pct": 100.0,
-      "checks_passed": 135,
-      "checks_failed": 0,
+      "status": "high_parity",
+      "exact_match_pct": 98.52,
+      "checks_passed": 133,
+      "checks_failed": 2,
       "checks_total": 135,
-      "scenarios_passed": 26,
+      "scenarios_passed": 25,
       "scenarios_total": 26
     },
     {
       "category": "persistence",
       "status": "exact_parity",
       "exact_match_pct": 100.0,
-      "checks_passed": 24,
+      "checks_passed": 26,
       "checks_failed": 0,
-      "checks_total": 24,
-      "scenarios_passed": 8,
-      "scenarios_total": 8
+      "checks_total": 26,
+      "scenarios_passed": 9,
+      "scenarios_total": 9
     },
     {
       "category": "pistons",
@@ -444,13 +464,23 @@
     },
     {
       "category": "portals",
-      "status": "high_parity",
-      "exact_match_pct": 97.73,
-      "checks_passed": 43,
-      "checks_failed": 1,
-      "checks_total": 44,
-      "scenarios_passed": 6,
-      "scenarios_total": 7
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 52,
+      "checks_failed": 0,
+      "checks_total": 52,
+      "scenarios_passed": 8,
+      "scenarios_total": 8
+    },
+    {
+      "category": "protection",
+      "status": "exact_parity",
+      "exact_match_pct": 100.0,
+      "checks_passed": 63,
+      "checks_failed": 0,
+      "checks_total": 63,
+      "scenarios_passed": 2,
+      "scenarios_total": 2
     },
     {
       "category": "recipes",
@@ -485,11 +515,11 @@
     {
       "category": "sculk",
       "status": "high_parity",
-      "exact_match_pct": 99.66,
-      "checks_passed": 290,
-      "checks_failed": 1,
+      "exact_match_pct": 99.31,
+      "checks_passed": 289,
+      "checks_failed": 2,
       "checks_total": 291,
-      "scenarios_passed": 42,
+      "scenarios_passed": 41,
       "scenarios_total": 43
     },
     {
@@ -515,11 +545,11 @@
     {
       "category": "villagers",
       "status": "high_parity",
-      "exact_match_pct": 97.45,
-      "checks_passed": 153,
-      "checks_failed": 4,
+      "exact_match_pct": 98.73,
+      "checks_passed": 155,
+      "checks_failed": 2,
       "checks_total": 157,
-      "scenarios_passed": 35,
+      "scenarios_passed": 37,
       "scenarios_total": 38
     },
     {
@@ -597,7 +627,7 @@
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 3,
+          "structures_matched": 4,
           "structures_total": 4,
           "structures": {
             "mineshaft": {
@@ -627,8 +657,11 @@
                 -1136,
                 848
               ],
-              "actual": "<NO_RESPONSE>",
-              "matched": false
+              "actual": [
+                -1136,
+                848
+              ],
+              "matched": true
             },
             "village_plains": {
               "expected": [
@@ -659,7 +692,7 @@
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 2,
+          "structures_matched": 4,
           "structures_total": 4,
           "structures": {
             "mineshaft": {
@@ -679,18 +712,21 @@
                 -608
               ],
               "actual": [
-                304,
-                -384
+                -304,
+                -608
               ],
-              "matched": false
+              "matched": true
             },
             "stronghold": {
               "expected": [
                 1712,
                 768
               ],
-              "actual": "<NO_RESPONSE>",
-              "matched": false
+              "actual": [
+                1712,
+                768
+              ],
+              "matched": true
             },
             "village_plains": {
               "expected": [
@@ -721,7 +757,7 @@
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 3,
+          "structures_matched": 4,
           "structures_total": 4,
           "structures": {
             "mineshaft": {
@@ -730,10 +766,10 @@
                 96
               ],
               "actual": [
-                128,
+                -128,
                 96
               ],
-              "matched": false
+              "matched": true
             },
             "ruined_portal": {
               "expected": [
@@ -851,7 +887,7 @@
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 2,
+          "structures_matched": 4,
           "structures_total": 4,
           "structures": {
             "mineshaft": {
@@ -881,8 +917,11 @@
                 2080,
                 -64
               ],
-              "actual": "<NO_RESPONSE>",
-              "matched": false
+              "actual": [
+                2080,
+                -64
+              ],
+              "matched": true
             },
             "village_plains": {
               "expected": [
@@ -890,10 +929,10 @@
                 -496
               ],
               "actual": [
-                -320,
-                16
+                -208,
+                -496
               ],
-              "matched": false
+              "matched": true
             }
           }
         }
@@ -1018,7 +1057,7 @@
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 0,
+          "structures_matched": 1,
           "structures_total": 1,
           "structures": {
             "end_city": {
@@ -1027,10 +1066,10 @@
                 -928
               ],
               "actual": [
-                1008,
-                320
+                -896,
+                -928
               ],
-              "matched": false
+              "matched": true
             }
           }
         },
@@ -1050,7 +1089,7 @@
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 0,
+          "structures_matched": 1,
           "structures_total": 1,
           "structures": {
             "end_city": {
@@ -1059,10 +1098,10 @@
                 1040
               ],
               "actual": [
-                960,
-                736
+                688,
+                1040
               ],
-              "matched": false
+              "matched": true
             }
           }
         }
@@ -1070,7 +1109,7 @@
     },
     "minecraft:the_nether": {
       "seeds_tested": 5,
-      "avg_block_state_match_pct": 99.996,
+      "avg_block_state_match_pct": 99.99,
       "avg_biome_match_pct": 100.0,
       "avg_heightmap_match_pct": 100.0,
       "avg_heightmap_mae_blocks": 0.0,
@@ -1124,9 +1163,9 @@
           "dimension": "minecraft:the_nether",
           "chunks_compared": 4,
           "chunks_present_in_actual": 4,
-          "block_state_matched": 262118,
+          "block_state_matched": 262037,
           "block_state_total": 262144,
-          "block_state_match_pct": 99.9901,
+          "block_state_match_pct": 99.9592,
           "biome_matched": 4096,
           "biome_total": 4096,
           "biome_match_pct": 100.0,
@@ -1134,7 +1173,7 @@
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 1,
+          "structures_matched": 2,
           "structures_total": 2,
           "structures": {
             "bastion_remnant": {
@@ -1143,10 +1182,10 @@
                 752
               ],
               "actual": [
-                304,
-                480
+                -336,
+                752
               ],
-              "matched": false
+              "matched": true
             },
             "fortress": {
               "expected": [
@@ -1177,7 +1216,7 @@
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 1,
+          "structures_matched": 2,
           "structures_total": 2,
           "structures": {
             "bastion_remnant": {
@@ -1186,10 +1225,10 @@
                 -352
               ],
               "actual": [
-                -144,
-                224
+                -96,
+                -352
               ],
-              "matched": false
+              "matched": true
             },
             "fortress": {
               "expected": [
@@ -1263,7 +1302,7 @@
           "heightmap_total": 1024,
           "heightmap_match_pct": 100.0,
           "heightmap_mae_blocks": 0.0,
-          "structures_matched": 1,
+          "structures_matched": 2,
           "structures_total": 2,
           "structures": {
             "bastion_remnant": {
@@ -1283,10 +1322,10 @@
                 320
               ],
               "actual": [
-                448,
-                112
+                -352,
+                320
               ],
-              "matched": false
+              "matched": true
             }
           }
         }
