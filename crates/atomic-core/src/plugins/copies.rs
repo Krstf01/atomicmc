@@ -4,6 +4,7 @@ use super::engine::{self, Crash};
 use super::serve::InWorld;
 use super::{Letter, Plugin, Set, Trace, gone};
 use crate::commands::typed::Spec;
+use crate::messages::{Detail, Message, Name, Quiet, Warn, count, say};
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_plugin_api::{
     ArgValue, Call, Caller, Error, ErrorCode, Event, EventKind, EventReply, Phase, Player, Registration, Setup, Suggestion,
@@ -623,7 +624,7 @@ impl TenantRuntime {
     }
 
     /// Lines about the plugins here, for `/plugins`.
-    pub(crate) fn describe_plugins(&self, g: &TenantInner) -> Vec<String> {
+    pub(crate) fn describe_plugins(&self, g: &TenantInner) -> Vec<Message> {
         let Some(home) = &self.home else { return Vec::new() };
         let place = home.place();
         let here: &[Installed] = g.plugins.as_ref().map_or(&[], |c| &c.installed);
@@ -636,14 +637,17 @@ impl TenantRuntime {
         }
         let line = |p: &Installed| {
             let state = match (&p.copy, p.off) {
-                (_, true) => "off, see the log".into(),
-                (Some(copy), _) => format!("{} KiB", copy.memory() >> 10),
-                _ => "busy".into(),
+                (_, true) => say!("{}", Warn("off, see the log")),
+                (Some(copy), _) => say!("{}", Quiet(format!("{} KiB", copy.memory() >> 10))),
+                _ => say!("{}", Quiet("busy")),
             };
-            let scope = format!("{:?}", p.plugin.config.scope);
-            format!("{} {} ({scope}, {state})", p.plugin.config.name, p.registration.version)
+            let (name, version) = (Name(&p.plugin.config.name), Detail(&p.registration.version));
+            let scope = Quiet(format!("({:?}, ", p.plugin.config.scope));
+            say!("{} {} {}{}{}", name, version, scope, state, Quiet(")")).row()
         };
-        here.iter().map(line).chain(off.into_iter().map(|name| format!("{name} (switched off)"))).collect()
+        let head = count(here.len() + off.len(), "plugin", "plugins");
+        let off = off.iter().map(|name| say!("{} {}", Name(name), Quiet("(switched off)")).row());
+        [head].into_iter().chain(here.iter().map(line)).chain(off).collect()
     }
 }
 

@@ -10,6 +10,7 @@ pub mod instances;
 pub mod inventory;
 pub mod layout;
 pub mod looks;
+pub mod messages;
 pub mod saver;
 pub mod scene;
 pub mod mob;

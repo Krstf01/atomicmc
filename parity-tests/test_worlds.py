@@ -392,9 +392,10 @@ class WorldsTest(layout.ServerTest):
         (self.root / "schematics/lobbies/small one.schem").write_bytes(gzip.compress(nbt(schem, "")))
         (self.root / "schematics/broken.schem").write_bytes(b"\x1f\x8bno")
         admin = self.begin()
-        said = self.make("world schematic lobby lobbies/small one.schem", "lobby")
+        # What is good to know comes below that it is ready.
+        said = self.console("world schematic lobby lobbies/small one.schem", "future:block (1)")
+        self.assertIn("lobby is ready", said)
         self.assertIn("21 x 4 x 21 blocks, 1 entities", said)
-        self.assertIn("future:block (1)", said)
         self.console("world schematic other broken.schem", "There is no World other, because this went wrong: broken.schem: it is")
         self.console("world schematic other ../server.toml", "is not in schematics/")
         self.console("world schematic other nothing.schem", "There is no nothing.schem")
@@ -436,8 +437,8 @@ class WorldsTest(layout.ServerTest):
                                   {"block": "minecraft:bedrock", "height": ("i", 1)}, {"block": "minecraft:dirt", "height": ("i", 2)},
                                   {"block": "minecraft:grass_block", "height": ("i", 1)}]}}}}}}}
         (self.root / "imports/old/level.dat").write_bytes(gzip.compress(nbt(level, "")))
-        said = self.make("world import museum old", "museum")
-        self.assertIn("overworld: ", said)
+        said = self.console("world import museum old", "overworld: ")
+        self.assertIn("museum is ready", said)
         config = self.config("museum")
         self.assertEqual((config["type"], config["seed"], config["gamerules"]), ("flat", 1234567890123, {"doDaylightCycle": False}))
         self.go(admin, "museum")
@@ -552,6 +553,57 @@ class WorldsTest(layout.ServerTest):
         self.assertNotIn("spawn", tomllib.loads(path.read_text(encoding="utf-8"))["gameplay"])
         path.write_text(path.read_text(encoding="utf-8").replace("[gameplay]", '[gameplay]\nspawn = { world = "lobby", x = 1, y = 2 }'), encoding="utf-8")
         self.console("network reload", "Nothing changed")
+
+    def test_going_to_the_spawn_of_a_world(self):
+        admin = self.begin(gameplay='gamemode = "creative"\n')
+        self.console("world spawn", "Only somebody in the game can do this")
+
+        def goes(client, world, x, y, z):
+            self.command(client, "world spawn", f"You are at the spawn of {world} now")
+            client.drain(0.3)
+            for there, wanted in zip(client.pos, (x, y, z)):
+                self.assertAlmostEqual(there, wanted, places=3)
+
+        def spawn_at(x, y, z):
+            self.command(admin, f"tp @s {x} {y} {z}", "commands.teleport.success")
+            admin.drain(0.3)
+            self.command(admin, "world setspawn", "comes in at")
+
+        # In the first World, on the ground, in the air, inside blocks and above lava
+        self.command(admin, "setworldspawn 5 -60 5", "commands.setworldspawn.success")
+        goes(admin, "survival", 5.5, -60, 5.5)
+        self.command(admin, "setworldspawn 5 20 5", "commands.setworldspawn.success")
+        goes(admin, "survival", 5.5, -60, 5.5)
+        self.command(admin, "fill 4 -60 4 6 -56 6 stone", "commands.fill.success")
+        self.command(admin, "setworldspawn 5 -59 5", "commands.setworldspawn.success")
+        goes(admin, "survival", 5.5, -55, 5.5)
+        self.command(admin, "setblock 5 -56 5 lava", "commands.setblock.success")
+        self.command(admin, "setworldspawn 5 0 5", "commands.setworldspawn.success")
+        self.command(admin, "world spawn", "You are at the spawn of survival now")
+        admin.drain(0.3)
+        self.assertEqual(admin.pos[1], -55)
+        self.assertNotEqual((admin.pos[0], admin.pos[2]), (5.5, 5.5))
+        # From the Nether of a World to where players come into it
+        self.make("world create sky empty", "sky")
+        self.go(admin, "sky")
+        spawn_at(1.5, 64, 1.5)
+        self.command(admin, "execute in atomicmc:sky/the_nether run tp @s 100 100 100", "commands.teleport.success")
+        self.wait(admin, lambda c: c.dimension == "atomicmc:sky/the_nether", "In the Nether of sky")
+        self.command(admin, "world spawn", "You are at the spawn of sky now")
+        self.wait(admin, lambda c: c.dimension == "atomicmc:sky", "Back in sky")
+        goes(admin, "sky", 1.5, 64, 1.5)
+        # Nothing below it, but ground nearby, and then none at all
+        spawn_at(5.5, 80, 0.5)
+        goes(admin, "sky", 2.5, 64, 0.5)
+        spawn_at(100.5, 80, 0.5)
+        goes(admin, "sky", 100.5, 80, 0.5)
+        # It takes the permission for this World.
+        guest = self.connect("Guest")
+        self.command(guest, "world spawn", "command.unknown.command")
+        self.console("perm user allow Guest atomicmc.worlds.tp.sky", "Guest")
+        self.command(guest, "world spawn", "You need atomicmc.worlds.tp.survival")
+        self.console("perm user allow Guest atomicmc.worlds.tp.survival", "Guest")
+        self.command(guest, "world spawn", "You are at the spawn of survival now")
 
     def test_spawn_and_border_guard_their_own_world(self):
         admin = self.begin(gameplay='gamemode = "creative"\nspawn_protection = 4\n')

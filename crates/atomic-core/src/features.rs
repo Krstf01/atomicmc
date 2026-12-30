@@ -1,6 +1,7 @@
 //! Parts of the game an Instance can do without (`feature_...` in its configuration). What is off does not run at all,
 //! instead of being undone afterwards: a lobby pays nothing for weather it does not have.
 
+use crate::messages::{Message, Name, say};
 use crate::tenant::{TenantInner, TenantRuntime};
 use crate::vanilla::damage_data::tag;
 use crate::vanilla::gamerules::rule;
@@ -40,9 +41,20 @@ impl Features {
     }
 }
 
-/// Why something cannot be done.
-pub const NO_GENERATION: &str = "No terrain is generated in this Instance, because feature_world_generation is off. The types flat and empty, schematics and imports work";
-pub const NO_WEATHER: &str = "There is no weather in this Instance, because feature_weather is off";
+/// Why a World with terrain cannot be made.
+pub(crate) fn no_generation() -> Message {
+    say!(
+        "No terrain is generated in this Instance, because {} is off. The types {} and {}, schematics and imports work",
+        Name("feature_world_generation"),
+        Name("flat"),
+        Name("empty")
+    )
+}
+
+/// Why `/weather` does nothing.
+pub(crate) fn no_weather() -> Message {
+    say!("There is no weather in this Instance, because {} is off", Name("feature_weather"))
+}
 
 /// 32x32 chunks as a bit map: kind of the dimension, and where.
 pub type Row = (u8, i32, i32, Vec<u32>);

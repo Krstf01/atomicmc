@@ -72,7 +72,7 @@ pub fn of_destination(service: &str, instance: &str) -> String {
     format!("atomicmc.join.{service}.{instance}")
 }
 
-/// Going to a World with `/world tp`.
+/// Going to a World with `/world tp`, or to its spawn.
 pub fn of_world(name: &str) -> String {
     format!("atomicmc.worlds.tp.{name}")
 }

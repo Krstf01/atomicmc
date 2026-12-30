@@ -30,7 +30,7 @@ Everybody has the rank `default`. It allows the commands everybody has in vanill
 | `atomicmc.plugins.manage` | `/plugins` with `load`, `unload` and `reload`, for the place where somebody has it |
 | `atomicmc.network.manage` | [`/network reload`](reload.md) |
 | `atomicmc.worlds.manage` | Everything with [`/world`](worlds.md) |
-| `atomicmc.worlds.tp.<world>` | Going to a World with `/world tp` |
+| `atomicmc.worlds.tp.<world>` | Going to a World with `/world tp`, and to its spawn with `/world spawn` |
 | `atomicmc.spawn.manage` | `/setspawn` and `/unsetspawn` |
 | `atomicmc.npcs.manage` | Everything with [`/npc`](npcs.md) but `console` actions |
 | `atomicmc.holograms.manage` | Everything with [`/holo`](holograms.md) but `console` actions |
@@ -81,10 +81,10 @@ A rule with `*` counts as much as one with the full name. So with `--network` ru
 ```text
 /perm why Alice minecraft.command.gamemode --instance survival/main
 
-Alice is denied minecraft.command.gamemode in survival/main
-Decided by: deny minecraft.command.gamemode, set on Alice for Instance survival/main
-It takes precedence over:
-- allow minecraft.command.gamemode, from the rank moderator for Service survival, granted for Service survival
+perm › why › Alice is denied minecraft.command.gamemode in survival/main
+  Decided by: deny minecraft.command.gamemode, set on Alice for Instance survival/main
+  It takes precedence over:
+  - allow minecraft.command.gamemode, from the rank moderator for Service survival, granted for Service survival
 ```
 
 ## Restrictions

@@ -6,9 +6,9 @@ use super::config::{
 use super::{Kept, image};
 use crate::commands::builtin::{Do, unquoted};
 use crate::commands::typed::{self, Arg, Kind, Needs, Owner, Spec, Value};
+use crate::messages::{Detail, Message, Name, Quiet, count, joined, say};
 use crate::permissions::{CONSOLE_ACTIONS, HOLOGRAMS, NPCS};
 use crate::tenant::{TenantInner, TenantRuntime};
-use crate::vanilla::english::english;
 use crate::vanilla::entity_nbt::item_nbt;
 use crate::vanilla::nbt::{Tag, to_snbt};
 use crate::worlds::commands::ConsoleAt;
@@ -104,7 +104,7 @@ pub enum ActionDo {
     Delay,
 }
 
-type Said = Result<Vec<String>, String>;
+type Said = Result<Vec<Message>, Message>;
 
 /// What can stand at the end of a line: `--id guide --world farms`.
 #[derive(Default)]
@@ -414,7 +414,7 @@ pub fn item_text(i: &ItemStack) -> String {
 }
 
 /// `x y z [yaw pitch]`, with `~` for where it is now.
-fn moved(text: &str, was: Spot) -> Result<Spot, String> {
+fn moved(text: &str, was: Spot) -> Result<Spot, Message> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let old = [was.x, was.y, was.z, f64::from(was.yaw), f64::from(was.pitch)];
     let one = |(w, old): (&&str, f64)| match w.strip_prefix('~') {
@@ -425,38 +425,46 @@ fn moved(text: &str, was: Spot) -> Result<Spot, String> {
     let l: Option<Vec<f64>> = words.iter().zip(old).map(one).collect();
     let l = l
         .filter(|l| words.len() == l.len() && matches!(l.len(), 3 | 5))
-        .ok_or_else(|| format!("A place is x y z [yaw pitch], not {text}"))?;
+        .ok_or_else(|| say!("A place is x y z [yaw pitch], not {}", Name(text)))?;
     let turn = |i: usize| l.get(i).map_or(old[i], |v| *v) as f32;
     let new = Spot { x: l[0], y: l[1], z: l[2], yaw: turn(3), pitch: turn(4) }.rounded();
     if new.is_possible() { Ok(new) } else { Err("That is outside of the world".into()) }
 }
 
-fn numbered<T>(l: &[T], i: usize, what: &str) -> Result<(), String> {
+fn numbered<T>(l: &[T], i: usize, what: &str) -> Result<(), Message> {
     match (i < l.len(), l.len()) {
         (true, _) => Ok(()),
-        (_, 0) => Err(format!("There is no {what} yet")),
-        (_, n) => Err(format!("There is no {what} {}. The last one is {n}", i + 1)),
+        (_, 0) => Err(say!("There is no {} yet", what)),
+        (_, n) => Err(say!("There is no {} {}. The last one is {}", what, Name(i + 1), Name(n))),
     }
 }
 
 /// `shop:2` as a name and the number of a page, counted from zero.
-fn paged(target: &str) -> Result<(&str, Option<usize>), String> {
+fn paged(target: &str) -> Result<(&str, Option<usize>), Message> {
     let Some((name, page)) = target.split_once(':') else { return Ok((target, None)) };
-    let page: usize =
-        page.parse().ok().filter(|p| *p > 0).ok_or_else(|| format!("{page} is no page. Say it like {name}:2"))?;
+    let page: usize = page
+        .parse()
+        .ok()
+        .filter(|p| *p > 0)
+        .ok_or_else(|| say!("{} is no page. Say it like {}", Name(page), Name(format!("{name}:2"))))?;
     Ok((name, Some(page - 1)))
+}
+
+/// `1. command /spawn`
+fn listed(i: usize, what: impl std::fmt::Display) -> Message {
+    say!("{} {}", Quiet(format!("{}.", i + 1)), Detail(what)).row()
 }
 
 fn change_actions(l: &mut Vec<Action>, what: ActionDo, v: &Values) -> Said {
     let i = v.number(0).saturating_sub(1);
-    let one = |s: String| Ok(vec![s]);
+    let one = |s: Message| Ok(vec![s]);
     match what {
         ActionDo::Add => {
             if l.len() >= LINES {
-                return Err(format!("{LINES} is the most"));
+                return Err(say!("{} is the most", Name(LINES)));
             }
             l.push(Action::new(&v.text(0), &v.text(1), &v.text(2))?);
-            return one(format!("Action {}: {}", l.len(), l[l.len() - 1]));
+            return one(say!("Action {}: {}", Name(l.len()), Name(&l[l.len() - 1])));
         }
         ActionDo::Clear => {
             l.clear();
@@ -466,7 +474,8 @@ fn change_actions(l: &mut Vec<Action>, what: ActionDo, v: &Values) -> Said {
             if l.is_empty() {
                 return one("Nothing happens when somebody clicks".into());
             }
-            return Ok(l.iter().enumerate().map(|(i, a)| format!("{}. {a}", i + 1)).collect());
+            let head = count(l.len(), "action", "actions");
+            return Ok([head].into_iter().chain(l.iter().enumerate().map(|(i, a)| listed(i, a))).collect());
         }
         _ => numbered(l, i, "action")?,
     }
@@ -476,15 +485,15 @@ fn change_actions(l: &mut Vec<Action>, what: ActionDo, v: &Values) -> Said {
                 Some(v.text(1)).filter(|p| p != "none").map(|p| super::config::permission(&p)).transpose()?
         }
         ActionDo::Delay => l[i].delay = v.number(1) as u32,
-        _ => return one(format!("Gone: {}", l.remove(i))),
+        _ => return one(say!("Gone: {}", Name(l.remove(i)))),
     }
-    one(format!("Action {}: {}", i + 1, l[i]))
+    one(say!("Action {}: {}", Name(i + 1), Name(&l[i])))
 }
 
-fn change_lines(l: &mut Vec<Line>, what: LineDo, v: &Values) -> Result<String, String> {
+fn change_lines(l: &mut Vec<Line>, what: LineDo, v: &Values) -> Result<Message, Message> {
     let i = v.number(0).saturating_sub(1);
     if matches!(what, LineDo::Add | LineDo::Insert) && l.len() >= LINES {
-        return Err(format!("{LINES} lines are the most"));
+        return Err(say!("{} lines are the most", Name(LINES)));
     }
     if what != LineDo::Add {
         numbered(l, i, "line")?;
@@ -492,13 +501,13 @@ fn change_lines(l: &mut Vec<Line>, what: LineDo, v: &Values) -> Result<String, S
     match what {
         LineDo::Add => {
             l.push(Line::new(&v.words(0).unwrap_or_default())?);
-            return Ok(format!("Line {} is there", l.len()));
+            return Ok(say!("Line {} is there", Name(l.len())));
         }
         LineDo::Insert => l.insert(i, Line::new(&v.words(1).unwrap_or_default())?),
         LineDo::Set => l[i].text = Line::new(&v.words(1).unwrap_or_default())?.text,
         LineDo::Remove => {
             l.remove(i);
-            return Ok(format!("Line {} is gone", i + 1));
+            return Ok(say!("Line {} is gone", Name(i + 1)));
         }
         LineDo::Swap => {
             let other = v.number(1).saturating_sub(1);
@@ -511,13 +520,18 @@ fn change_lines(l: &mut Vec<Line>, what: LineDo, v: &Values) -> Result<String, S
             l[i].set("z", &v.text(2))?;
         }
     }
-    Ok(format!("Line {} is changed", i + 1))
+    Ok(say!("Line {} is changed", Name(i + 1)))
+}
+
+/// What clicks do, below what else there is to know.
+fn actions(l: &[Action]) -> impl Iterator<Item = Message> {
+    l.iter().enumerate().map(|(i, a)| say!("{} {}", Name(format!("Action {}:", i + 1)), Detail(a)).row())
 }
 
 /// Settings that are not as usual.
-fn settings<T: Entry>(e: &T) -> Option<String> {
-    let l: Vec<String> = T::SETTINGS.iter().filter_map(|s| Some(format!("{} {}", s.0, e.get(s.0)?))).collect();
-    (!l.is_empty()).then(|| l.join(", "))
+fn settings<T: Entry>(e: &T) -> Option<Message> {
+    let l: Vec<Message> = T::SETTINGS.iter().filter_map(|s| Some(say!("{} {}", s.0, Detail(e.get(s.0)?)))).collect();
+    (!l.is_empty()).then(|| joined(l, ", ").row())
 }
 
 /// Arguments behind the first ones.
@@ -568,11 +582,11 @@ struct Giver {
 
 impl TenantRuntime {
     /// Run a line of the console.
-    pub fn console_scene(&self, line: &str, say: Say) -> Vec<String> {
+    pub fn console_scene(&self, line: &str, say: Say) -> Vec<Message> {
         self.scene_line(&mut self.inner.lock(), By::Console, line, say)
     }
 
-    pub(crate) fn scene_line(&self, g: &mut TenantInner, by: By, line: &str, say: Say) -> Vec<String> {
+    pub(crate) fn scene_line(&self, g: &mut TenantInner, by: By, line: &str, say: Say) -> Vec<Message> {
         let Some(home) = self.home.clone() else { return vec!["This needs server.toml or network.toml".into()] };
         let (line, pick) = split_pick(line);
         let parsed = typed::parse(specs(), &ConsoleAt { home: &home, g }, &line).map(|p| (p.spec.run, p.values));
@@ -581,7 +595,7 @@ impl TenantRuntime {
                 self.scene_command(g, by, what, &values, pick, say).unwrap_or_else(|why| vec![why])
             }
             Ok(_) => Vec::new(),
-            Err(wrong) => vec![english(&wrong.message)],
+            Err(wrong) => vec![wrong.message],
         }
     }
 
@@ -596,7 +610,7 @@ impl TenantRuntime {
     ) -> Said {
         let here = match &pick.world {
             Some(name) if World::valid_name(name) && g.worlds.has(World::named(name)) => Some(World::named(name)),
-            Some(name) => return Err(format!("There is no World {name}, or it is not loaded")),
+            Some(name) => return Err(say!("There is no World {}, or it is not loaded", Name(name))),
             None => None,
         };
         let (someone, may_all) = match by {
@@ -640,14 +654,15 @@ impl TenantRuntime {
         world: World,
         name: &str,
         entry: Option<T>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Message> {
         let was = g.scene.get::<T>(world, name);
         if !w.may_all && entry.as_ref().is_some_and(|e| e.runs_console() || was.is_some_and(T::runs_console)) {
-            return Err(format!(
-                "Only those with {CONSOLE_ACTIONS} for the whole Network can change what runs commands as the console"
+            return Err(say!(
+                "Only those with {} for the whole Network can change what runs commands as the console",
+                Name(CONSOLE_ACTIONS)
             ));
         }
-        self.keep(g, world, name, entry)
+        Ok(self.keep(g, world, name, entry)?)
     }
 
     /// Give something another name or World. Who has to wait goes on waiting.
@@ -658,7 +673,7 @@ impl TenantRuntime {
         (world, name): (World, &str),
         (to, new): (World, &str),
         e: T,
-    ) -> Result<(), String> {
+    ) -> Result<(), Message> {
         self.keep_for(g, w, to, new, Some(e))?;
         g.scene.clicks.carry(&(world, T::SORT, name.into()), (to, T::SORT, new.into()));
         self.keep_for::<T>(g, w, world, name, None)
@@ -673,7 +688,7 @@ impl TenantRuntime {
         f: impl FnOnce(&mut T) -> Said,
     ) -> Said {
         let mut e =
-            g.scene.get::<T>(*world, name).cloned().ok_or_else(|| format!("There is no {} {name}", T::TITLE))?;
+            g.scene.get::<T>(*world, name).cloned().ok_or_else(|| say!("There is no {} {}", T::TITLE, Name(name)))?;
         let was = e.clone();
         let said = f(&mut e)?;
         if e != was {
@@ -683,13 +698,13 @@ impl TenantRuntime {
     }
 
     /// A name for something new.
-    fn free<T: Kept>(g: &TenantInner, world: World, name: &str) -> Result<String, String> {
+    fn free<T: Kept>(g: &TenantInner, world: World, name: &str) -> Result<String, Message> {
         let name = name.to_ascii_lowercase();
         if !super::config::valid_name(&name) {
-            return Err(format!("{name:?} cannot be a name. Use up to 32 letters, digits, - and _"));
+            return Err(say!("{} cannot be a name. Use up to 32 letters, digits, - and _", Name(name)));
         }
         if g.scene.get::<T>(world, &name).is_some() {
-            return Err(format!("There is a {} {name} already", T::TITLE));
+            return Err(say!("There is a {} {} already", T::TITLE, Name(name)));
         }
         Ok(name)
     }
@@ -702,7 +717,7 @@ impl TenantRuntime {
             eid,
             SpawnPlace { dim: world.dimension(kind), at: Spot { yaw: w.at.yaw, pitch: w.at.pitch, ..at } },
         );
-        Ok(vec![format!("You are at {name}")])
+        Ok(vec![say!("You are at {}", Name(name))])
     }
 
     /// Give something a new place, in another World as well.
@@ -723,22 +738,28 @@ impl TenantRuntime {
             Self::free::<T>(g, dim.world, name)?;
             self.rename(g, w, (*world, name), (dim.world, name), e)?;
         }
-        Ok(vec![format!("{name} is at {at} in {} now", describe(dim))])
+        Ok(vec![say!("{} is at {} in {} now", Name(name), Name(at), Name(describe(dim)))])
     }
 
-    fn names<T: Kept>(g: &TenantInner, about: impl Fn(&T) -> String) -> Vec<String> {
+    /// All there are, below how many. Nothing when there are none.
+    fn names<T: Kept>(g: &TenantInner, many: &str, about: impl Fn(&T) -> String) -> Vec<Message> {
         let mut out = Vec::new();
         for (world, folder) in &g.scene.worlds {
             for (name, e) in &T::shelf(folder).all {
-                let hidden = if e.common().shown { "" } else { ", hidden" };
-                out.push(format!(
-                    "{name}: {} at {} in {}{hidden}",
-                    about(e),
-                    e.place().0,
-                    describe(world.dimension(e.place().1))
-                ));
+                let hidden = (!e.common().shown).then_some(Quiet(", hidden"));
+                let (at, kind) = e.place();
+                let place = Detail(describe(world.dimension(kind)));
+                out.push(
+                    say!("{} {} at {} in {}{}", Name(format!("{name}:")), about(e), Detail(at), place, hidden).row(),
+                );
             }
-            out.extend(T::shelf(folder).broken.iter().map(|why| format!("{}: {why}", world.name())));
+        }
+        if !out.is_empty() {
+            out.insert(0, count(out.len(), T::TITLE, many));
+        }
+        for (world, folder) in &g.scene.worlds {
+            let broken = T::shelf(folder).broken.iter();
+            out.extend(broken.map(|why| say!("{} {}", Name(format!("{}:", world.name())), why).row().error()));
         }
         out
     }
@@ -747,12 +768,12 @@ impl TenantRuntime {
         let worlds: Vec<World> = g.scene.worlds.keys().copied().collect();
         let mut changed = 0;
         for w in worlds {
-            changed += self.reload_scene(g, w).map_err(|why| format!("Nothing changed in {}. {why}", w.name()))?;
+            changed += self.reload_scene(g, w).map_err(|why| say!("Nothing changed in {}. {}", Name(w.name()), why))?;
         }
         Ok(vec![if changed == 0 {
             "The files are as they were".into()
         } else {
-            format!("{changed} are different now")
+            say!("{} are different now", Name(changed))
         }])
     }
 
@@ -765,14 +786,10 @@ impl TenantRuntime {
         picked: Option<String>,
         say: Say,
     ) -> Said {
-        let one = |s: String| Ok(vec![s]);
+        let one = |s: Message| Ok(vec![s]);
         let here = w.dim.world;
         let there = || {
-            if w.is_there {
-                Ok(())
-            } else {
-                Err("Only somebody in the game can do this. `npc move` works here".to_string())
-            }
+            if w.is_there { Ok(()) } else { Err(say!("Only somebody in the game can do this. `/npc move` works here")) }
         };
         // These say which one they mean.
         let named = match what {
@@ -784,7 +801,7 @@ impl TenantRuntime {
             Some(name) => g.scene.find::<Npc>(here, name),
             None => self.chosen_npc(g, w.id).ok_or_else(|| match w.by {
                 By::Player(_) => {
-                    "Choose an NPC first: stand next to it and type /npc select, or click it with a stick".to_string()
+                    say!("Choose an NPC first: stand next to it and type `/npc select`, or click it with a stick")
                 }
                 By::Console => "Say which NPC at the end of the line, such as --id guide".into(),
             }),
@@ -810,13 +827,13 @@ impl TenantRuntime {
                 }
                 self.keep_for(g, w, here, &name, Some(n))?;
                 g.scene.chosen.insert(w.id, (here, name.clone()));
-                one(format!("The NPC {name} is there. You are working on it"))
+                one(say!("The NPC {} is there. You are working on it", Name(name)))
             }
             NpcDo::Remove => {
                 let (world, name) = chosen(g)?;
                 self.keep_for::<Npc>(g, w, world, &name, None)?;
                 g.scene.chosen.retain(|_, c| *c != (world, name.clone()));
-                one(format!("The NPC {name} is gone"))
+                one(say!("The NPC {} is gone", Name(name)))
             }
             NpcDo::Select => {
                 let near = |g: &TenantInner| {
@@ -833,12 +850,12 @@ impl TenantRuntime {
                     None => near(g).filter(|_| w.is_there).ok_or("There is no NPC within 15 blocks. Say which one")?,
                 };
                 g.scene.chosen.insert(w.id, found.clone());
-                one(format!("You are working on the NPC {}", found.1))
+                one(say!("You are working on the NPC {}", Name(found.1)))
             }
             NpcDo::List => {
-                let l = Self::names::<Npc>(g, |n| n.kind.clone());
+                let l = Self::names::<Npc>(g, "NPCs", |n| n.kind.clone());
                 Ok(if l.is_empty() {
-                    vec!["There is no NPC yet. /npc create <name> makes one where you are".into()]
+                    vec![say!("There is no NPC yet. `/npc create <name>` makes one where you are")]
                 } else {
                     l
                 })
@@ -846,12 +863,18 @@ impl TenantRuntime {
             NpcDo::Info => {
                 let (world, name) = chosen(g)?;
                 let n = g.scene.get::<Npc>(world, &name).ok_or("It is gone")?;
-                let mut out = vec![format!("{name}: at {} in {}", n.at, describe(world.dimension(n.dim)))];
-                out.extend(n.name.iter().enumerate().map(|(i, l)| format!("Line {}: {l}", i + 1)));
+                let mut out =
+                    vec![say!("{} is at {} in {}", Name(&name), Name(n.at), Name(describe(world.dimension(n.dim))))];
+                out.extend(
+                    n.name
+                        .iter()
+                        .enumerate()
+                        .map(|(i, l)| say!("{} {}", Name(format!("Line {}:", i + 1)), Detail(l)).row()),
+                );
                 out.extend(settings(n));
-                let worn: Vec<String> = n.equipment.iter().map(|(s, i)| format!("{} {i}", SLOTS[*s])).collect();
-                out.extend((!worn.is_empty()).then(|| format!("Equipment: {}", worn.join(", "))));
-                out.extend(n.actions.iter().enumerate().map(|(i, a)| format!("Action {}: {a}", i + 1)));
+                let worn: Vec<Message> = n.equipment.iter().map(|(s, i)| say!("{} {}", SLOTS[*s], Detail(i))).collect();
+                out.extend((!worn.is_empty()).then(|| say!("{} {}", Name("Equipment:"), joined(worn, ", ")).row()));
+                out.extend(actions(&n.actions));
                 Ok(out)
             }
             NpcDo::Copy => {
@@ -867,7 +890,7 @@ impl TenantRuntime {
                 (n.at, n.dim) = (Spot { pitch: 0.0, ..w.at }, w.dim.kind);
                 self.keep_for(g, w, here, &new, Some(n))?;
                 g.scene.chosen.insert(w.id, (here, new.clone()));
-                one(format!("{new} is like {name}. You are working on it"))
+                one(say!("{} is like {}. You are working on it", Name(new), Name(name)))
             }
             NpcDo::Id => {
                 let (world, name) = chosen(g)?;
@@ -875,7 +898,7 @@ impl TenantRuntime {
                 let n = g.scene.get::<Npc>(world, &name).cloned().ok_or("It is gone")?;
                 self.rename(g, w, (world, &name), (world, &new), n)?;
                 g.scene.chosen.values_mut().filter(|c| **c == (world, name.clone())).for_each(|c| c.1.clone_from(&new));
-                one(format!("{name} is {new} now"))
+                one(say!("{} is {} now", Name(name), Name(new)))
             }
             NpcDo::Rename => self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                 let lines = v.words(0).map_or(Vec::new(), |t| t.split("\\n").map(String::from).collect());
@@ -901,7 +924,7 @@ impl TenantRuntime {
                     Ok(Vec::new())
                 })?;
                 if wrong {
-                    return one("It will have this skin once it is a player: /npc type player".into());
+                    return one(say!("It will have this skin once it is a player: `/npc type player`"));
                 }
                 if matches!(source, "none" | super::skins::VIEWER) {
                     return one(if source == "none" {
@@ -915,7 +938,7 @@ impl TenantRuntime {
                 one(if super::skins::is_address(source) {
                     "Asking mineskin.org to make a skin of this image …".into()
                 } else {
-                    format!("Looking for the skin of {source} …")
+                    say!("Looking for the skin of {} …", Name(source))
                 })
             }
             NpcDo::Short(setting) => {
@@ -927,23 +950,27 @@ impl TenantRuntime {
                         (None, "glowing") => n.glowing.is_none().to_string(),
                         (None, "baby") => (!n.baby).to_string(),
                         (None, _) => {
-                            return one(format!("{setting} is {}", n.get(setting).unwrap_or("as usual".into())));
+                            return one(say!(
+                                "{} is {}",
+                                Name(setting),
+                                Name(n.get(setting).unwrap_or("as usual".into()))
+                            ));
                         }
                     };
                     n.set(setting, Some(&value))?;
-                    one(format!("{setting} is {value} now"))
+                    one(say!("{} is {} now", Name(setting), Name(value)))
                 })
             }
             NpcDo::Set => {
                 let (name, value) = (v.text(0), v.text(1));
                 self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                     n.set(&name, Some(&value))?;
-                    one(format!("{name} is {value} now"))
+                    one(say!("{} is {} now", Name(name), Name(value)))
                 })
             }
             NpcDo::Unset => self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                 n.set(&v.text(0), None)?;
-                one(format!("{} is as usual now", v.text(0)))
+                one(say!("{} is as usual now", Name(v.text(0))))
             }),
             NpcDo::Equip => {
                 let held = match w.by {
@@ -959,9 +986,9 @@ impl TenantRuntime {
                 self.edit::<Npc>(g, w, &chosen(g)?, |n| {
                     n.equip(&v.text(0), Some(&item))?;
                     one(if item == "none" {
-                        format!("Nothing in {} now", v.text(0))
+                        say!("Nothing in {} now", Name(v.text(0)))
                     } else {
-                        format!("{item} in {} now", v.text(0))
+                        say!("{} in {} now", Name(&item), Name(v.text(0)))
                     })
                 })
             }
@@ -995,13 +1022,13 @@ impl TenantRuntime {
     }
 
     fn hologram_command(&self, g: &mut TenantInner, w: &Giver, what: HologramDo, v: &Values, say: Say) -> Said {
-        let one = |s: String| Ok(vec![s]);
+        let one = |s: Message| Ok(vec![s]);
         let here = w.dim.world;
         let there = || {
             if w.is_there {
                 Ok(())
             } else {
-                Err("Only somebody in the game can do this. `holo move` works here".to_string())
+                Err(say!("Only somebody in the game can do this. `/holo move` works here"))
             }
         };
         let first = v.text(0);
@@ -1020,15 +1047,15 @@ impl TenantRuntime {
                     ..Hologram::default()
                 };
                 self.keep_for(g, w, here, &name, Some(h))?;
-                return one(format!("The hologram {name} is there. /holo line add {name} <text> goes on"));
+                return one(say!("The hologram {} is there. `/holo line add {} <text>` goes on", Name(&name), &name));
             }
             HologramDo::List => {
-                let l = Self::names::<Hologram>(g, |h| match h.pages.len() {
+                let l = Self::names::<Hologram>(g, "holograms", |h| match h.pages.len() {
                     1 => format!("{} lines", h.pages[0].lines.len()),
                     n => format!("{n} pages"),
                 });
                 return Ok(if l.is_empty() {
-                    vec!["There is no hologram yet. /holo create <name> <text> makes one where you are".into()]
+                    vec![say!("There is no hologram yet. `/holo create <name> <text>` makes one where you are")]
                 } else {
                     l
                 });
@@ -1047,8 +1074,12 @@ impl TenantRuntime {
                 };
                 let mut l: Vec<(f64, &String)> = all.map(|(n, h)| (far(h), n)).filter(|h| h.0 <= range).collect();
                 l.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let l: Vec<String> = l.into_iter().map(|(d, n)| format!("{n}: {d:.0} blocks away")).collect();
-                return Ok(if l.is_empty() { vec![format!("There is no hologram within {range} blocks")] } else { l });
+                if l.is_empty() {
+                    return one(say!("There is no hologram within {} blocks", Name(range)));
+                }
+                let head = say!("{} within {} blocks", count(l.len(), "hologram", "holograms"), Name(range));
+                let row = |(d, n)| say!("{} {}", Name(format!("{n}:")), Detail(format!("{d:.0} blocks away"))).row();
+                return Ok([head].into_iter().chain(l.into_iter().map(row)).collect());
             }
             HologramDo::Reload => return self.reload_all(g),
             _ => {}
@@ -1056,9 +1087,9 @@ impl TenantRuntime {
         let (name, page) = paged(&first)?;
         let place = g.scene.find::<Hologram>(here, name)?;
         let name = place.1.clone();
-        let count = g.scene.get::<Hologram>(place.0, &name).map_or(0, |h| h.pages.len());
-        if let Some(p) = page.filter(|p| *p >= count) {
-            return Err(format!("{name} has no page {}. It has {count}", p + 1));
+        let pages = g.scene.get::<Hologram>(place.0, &name).map_or(0, |h| h.pages.len());
+        if let Some(p) = page.filter(|p| *p >= pages) {
+            return Err(say!("{} has no page {}. It has {}", Name(name), Name(p + 1), Name(pages)));
         }
         let page_or_first = page.unwrap_or(0);
         let v = &v.behind(1);
@@ -1066,36 +1097,36 @@ impl TenantRuntime {
             HologramDo::Create | HologramDo::List | HologramDo::Near | HologramDo::Reload => Ok(Vec::new()),
             HologramDo::Delete => {
                 self.keep_for::<Hologram>(g, w, place.0, &name, None)?;
-                one(format!("The hologram {name} is gone"))
+                one(say!("The hologram {} is gone", Name(name)))
             }
             HologramDo::Rename => {
                 let new = Self::free::<Hologram>(g, place.0, &v.text(0))?;
                 let h = g.scene.get::<Hologram>(place.0, &name).cloned().ok_or("It is gone")?;
                 self.rename(g, w, (place.0, &name), (place.0, &new), h)?;
-                one(format!("{name} is {new} now"))
+                one(say!("{} is {} now", Name(name), Name(new)))
             }
             HologramDo::Clone => {
                 let new = Self::free::<Hologram>(g, here, &v.text(0))?;
                 let mut h = g.scene.get::<Hologram>(place.0, &name).cloned().ok_or("It is gone")?;
                 (h.at, h.dim) = (Spot { yaw: h.at.yaw, pitch: h.at.pitch, ..above(h.from_bottom) }, w.dim.kind);
                 self.keep_for(g, w, here, &new, Some(h))?;
-                one(format!("{new} is like {name}"))
+                one(say!("{} is like {}", Name(new), Name(name)))
             }
             HologramDo::Info => {
                 let h = g.scene.get::<Hologram>(place.0, &name).ok_or("It is gone")?;
-                let mut out = vec![format!("{name}: at {} in {}", h.at, describe(place.0.dimension(h.dim)))];
+                let mut out =
+                    vec![say!("{} is at {} in {}", Name(&name), Name(h.at), Name(describe(place.0.dimension(h.dim))))];
                 out.extend(settings(h));
                 for (i, p) in h.pages.iter().enumerate().filter(|(i, _)| page.is_none_or(|p| p == *i)) {
                     if h.pages.len() > 1 {
-                        out.push(format!("Page {}", i + 1));
+                        out.push(say!("{}", Name(format!("Page {}", i + 1))).row());
                     }
                     out.extend(p.lines.iter().enumerate().map(|(i, l)| {
-                        let height = l.height.map_or_else(String::new, |h| format!(" (height {h})"));
-                        let aside =
-                            if l.x != 0.0 || l.z != 0.0 { format!(" (offset {} {})", l.x, l.z) } else { String::new() };
-                        format!("{}. {}{height}{aside}", i + 1, l.text)
+                        let height = l.height.map(|h| Quiet(format!(" (height {h})")));
+                        let aside = (l.x != 0.0 || l.z != 0.0).then(|| Quiet(format!(" (offset {} {})", l.x, l.z)));
+                        say!("{}{}{}", listed(i, &l.text), height, aside).row()
                     }));
-                    out.extend(p.actions.iter().enumerate().map(|(i, a)| format!("Action {}: {a}", i + 1)));
+                    out.extend(actions(&p.actions));
                 }
                 Ok(out)
             }
@@ -1112,7 +1143,7 @@ impl TenantRuntime {
             }
             HologramDo::Center => self.edit::<Hologram>(g, w, &place, |h| {
                 (h.at.x, h.at.z) = (h.at.x.floor() + 0.5, h.at.z.floor() + 0.5);
-                one(format!("{name} is in the middle of its block"))
+                one(say!("{} is in the middle of its block", Name(&name)))
             }),
             HologramDo::Align => {
                 let (axis, other) = (v.text(0), v.text(1));
@@ -1124,7 +1155,7 @@ impl TenantRuntime {
                             *at = to;
                         }
                     }
-                    one(format!("{name} is in line with {}", other.1))
+                    one(say!("{} is in line with {}", Name(&name), Name(&other.1)))
                 })
             }
             HologramDo::Face => {
@@ -1133,8 +1164,10 @@ impl TenantRuntime {
                     h.style.billboard = 0;
                     h.at = Spot { yaw: crate::mob::yaw_to(w.at.x - h.at.x, w.at.z - h.at.z), pitch: 0.0, ..h.at }
                         .rounded();
-                    one(format!(
-                        "{name} faces you and does not turn any more. /holo unset {name} billboard changes that"
+                    one(say!(
+                        "{} faces you and does not turn any more. `/holo unset {} billboard` changes that",
+                        Name(&name),
+                        &name
                     ))
                 })
             }
@@ -1148,22 +1181,26 @@ impl TenantRuntime {
                 let text = v.words(0).unwrap_or_else(|| format!("&ePage {}", h.pages.len() + 1));
                 h.pages.push(Page { lines: vec![Line::new(&text)?], ..Page::default() });
                 let n = h.pages.len();
-                one(format!("{name}:{n} is there. /holo action add {name} any next_page turns pages with a click"))
+                one(say!(
+                    "{} is there. `/holo action add {} any next_page` turns pages with a click",
+                    Name(format!("{name}:{n}")),
+                    &name
+                ))
             }),
             HologramDo::PageRemove => self.edit::<Hologram>(g, w, &place, |h| {
-                let i = page.ok_or_else(|| format!("Say which page, such as {name}:2"))?;
+                let i = page.ok_or_else(|| say!("Say which page, such as {}", Name(format!("{name}:2"))))?;
                 if h.pages.len() == 1 {
-                    return Err(format!("It is the only page. /holo delete {name} takes all of it away"));
+                    return Err(say!("It is the only page. `/holo delete {}` takes all of it away", &name));
                 }
                 h.pages.remove(i);
-                one(format!("Page {} is gone", i + 1))
+                one(say!("Page {} is gone", Name(i + 1)))
             }),
             HologramDo::PageSwap => self.edit::<Hologram>(g, w, &place, |h| {
                 let (a, b) = (v.number(0).saturating_sub(1), v.number(1).saturating_sub(1));
                 numbered(&h.pages, a, "page")?;
                 numbered(&h.pages, b, "page")?;
                 h.pages.swap(a, b);
-                one(format!("Pages {} and {} have changed places", a + 1, b + 1))
+                one(say!("Pages {} and {} have changed places", Name(a + 1), Name(b + 1)))
             }),
             HologramDo::PageShow => {
                 let By::Player(eid) = w.by else { return Err("Only somebody in the game can do this".into()) };
@@ -1174,15 +1211,15 @@ impl TenantRuntime {
                     .copied()
                     .ok_or("It is hidden")?;
                 self.turn_page(g, eid, key, |_, _| page_or_first);
-                one(format!("You see page {} of {name}", page_or_first + 1))
+                one(say!("You see page {} of {}", Name(page_or_first + 1), Name(name)))
             }
             HologramDo::Set => self.edit::<Hologram>(g, w, &place, |h| {
                 h.set(&v.text(0), Some(&v.text(1)))?;
-                one(format!("{} is {} now", v.text(0), v.text(1)))
+                one(say!("{} is {} now", Name(v.text(0)), Name(v.text(1))))
             }),
             HologramDo::Unset => self.edit::<Hologram>(g, w, &place, |h| {
                 h.set(&v.text(0), None)?;
-                one(format!("{} is as usual now", v.text(0)))
+                one(say!("{} is as usual now", Name(v.text(0))))
             }),
             HologramDo::Action(what) => {
                 self.edit::<Hologram>(g, w, &place, |h| change_actions(&mut h.pages[page_or_first].actions, what, v))
@@ -1198,11 +1235,11 @@ impl TenantRuntime {
                     .map(Line::new)
                     .collect::<Result<_, _>>()?;
                 if lines.len() > LINES {
-                    return Err(format!("It has more than {LINES} lines"));
+                    return Err(say!("It has more than {} lines", Name(LINES)));
                 }
                 self.edit::<Hologram>(g, w, &place, |h| {
                     h.pages[page_or_first].lines = lines;
-                    one(format!("{name} has the lines of this file"))
+                    one(say!("{} has the lines of this file", Name(&name)))
                 })
             }
             HologramDo::ReadImage => {
@@ -1224,15 +1261,15 @@ impl TenantRuntime {
                     let tenant = server
                         .and_then(|s| s.active_tenants.get(&hash).map(|t| t.value().clone()))
                         .filter(|t| t.host == id);
-                    let done = lines.and_then(|lines| {
+                    let done = lines.map_err(Message::from).and_then(|lines| {
                         let t = tenant.ok_or("The Instance fell asleep")?;
                         let g = &mut *t.inner.lock();
                         t.edit::<Hologram>(g, &giver, &place, |h| {
                             h.pages.get_mut(page_or_first).ok_or("The page is gone")?.lines = lines;
-                            Ok(vec![format!("The picture is in {}", place.1)])
+                            Ok(vec![say!("The picture is in {}", Name(&place.1))])
                         })
                     });
-                    done.unwrap_or_else(|why| vec![why]).iter().for_each(|l| say(l));
+                    done.unwrap_or_else(|why| vec![why.error()]).into_iter().for_each(|l| say(l));
                 };
                 std::thread::Builder::new().name("atomic-picture".into()).spawn(work).map_err(|e| e.to_string())?;
                 one("Reading the picture …".into())
