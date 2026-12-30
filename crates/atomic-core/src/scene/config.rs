@@ -24,7 +24,7 @@ const LENGTH: usize = 4000;
 /// Name of a setting, whether it is text even if it looks like a number, and what it is about.
 pub type Setting = (&'static str, bool, &'static str);
 
-pub const NPC_SETTINGS: [Setting; 17] = [
+pub const NPC_SETTINGS: [Setting; 19] = [
     ("type", true, "player, or any entity such as villager"),
     ("skin", true, "The name of a player, the address of an image, or viewer"),
     ("slim", false, "Whether the image of the skin has slim arms"),
@@ -41,10 +41,12 @@ pub const NPC_SETTINGS: [Setting; 17] = [
     ("permission", true, "Only those who have it see this"),
     ("cooldown", false, "Seconds before the same player can click again"),
     ("order", true, "What a click does: all, random or sequential"),
+    ("clickable", false, "Whether plugins hear of clicks on it even if nothing happens then"),
+    ("plugin", true, "The plugin that may change it"),
     ("shown", false, "false hides it from everybody"),
 ];
 
-pub const HOLOGRAM_SETTINGS: [Setting; 18] = [
+pub const HOLOGRAM_SETTINGS: [Setting; 20] = [
     ("billboard", true, "center, vertical, horizontal or fixed: how it turns to who looks"),
     ("yaw", false, "Where it faces with billboard fixed, and where heads and entities look"),
     ("pitch", false, "How it leans with billboard fixed. 90 and -90 lie flat"),
@@ -62,6 +64,8 @@ pub const HOLOGRAM_SETTINGS: [Setting; 18] = [
     ("permission", true, "Only those who have it see this"),
     ("cooldown", false, "Seconds before the same player can click again"),
     ("order", true, "What a click does: all, random or sequential"),
+    ("clickable", false, "Whether plugins hear of clicks on it even if nothing happens then"),
+    ("plugin", true, "The plugin that may change it"),
     ("shown", false, "false hides it from everybody"),
 ];
 
@@ -114,11 +118,22 @@ pub struct Common {
     /// Seconds.
     pub cooldown: f64,
     pub order: usize,
+    pub clickable: bool,
+    /// Who may change it besides people.
+    pub plugin: Option<String>,
 }
 
 impl Default for Common {
     fn default() -> Self {
-        Self { shown: true, view_distance: 48.0, permission: None, cooldown: 0.0, order: 0 }
+        Self {
+            shown: true,
+            view_distance: 48.0,
+            permission: None,
+            cooldown: 0.0,
+            order: 0,
+            clickable: false,
+            plugin: None,
+        }
     }
 }
 
@@ -429,6 +444,13 @@ impl Common {
             "permission" => self.permission = value.filter(|v| *v != "none").map(permission).transpose()?,
             "cooldown" => self.cooldown = value.map_or(Ok(d.cooldown), |v| number(name, v, 0.0, 1.0e6))?,
             "order" => self.order = value.map_or(Ok(d.order), |v| one_of(name, v, &ORDERS))?,
+            "clickable" => self.clickable = value.map_or(Ok(false), |v| yes_or_no(name, v))?,
+            "plugin" => {
+                if let Some(v) = value.filter(|v| !crate::commands::typed::valid_name(v)) {
+                    return Err(format!("{v} is no name of a plugin"));
+                }
+                self.plugin = value.filter(|v| *v != "none").map(Into::into);
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -442,6 +464,8 @@ impl Common {
             "permission" => self.permission.clone(),
             "cooldown" => unless(self.cooldown, d.cooldown),
             "order" => (self.order != 0).then(|| ORDERS[self.order].into()),
+            "clickable" => self.clickable.then(|| "true".into()),
+            "plugin" => self.plugin.clone(),
             _ => None,
         }
     }
@@ -1084,6 +1108,8 @@ baby = true
             ("shown", "false"),
             ("pitch", "-90"),
             ("see_through", "on"),
+            ("clickable", "yes"),
+            ("plugin", "shop"),
         ] {
             h.set(k, Some(v)).unwrap();
         }

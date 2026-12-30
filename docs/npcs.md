@@ -96,6 +96,8 @@ If you make many skins, a key from mineskin.org makes it faster: set the environ
 | `view_distance` | `48` | Blocks. Who is farther away gets nothing |
 | `permission` | | Only those who have it see the NPC |
 | `cooldown`, `order` | `0`, `all` | See above |
+| `clickable` | `false` | Things that are neither players nor mobs can only be clicked if something happens then, or with this, for [plugins](sdk/figures.md) |
+| `plugin` | | The plugin that may change it, besides people |
 | `shown` | `true` | `false` hides it from everybody |
 
 And `/npc list`, `info`, `tp`, `copy` and `remove`.
@@ -129,6 +131,10 @@ The same commands without the slash. Say which NPC with `--id`, which World with
 npc create guide --world farms --instance survival/main
 npc move 0.5 64 0.5 --id guide --instance survival/main
 ```
+
+## Plugins
+
+Plugins can have NPCs and holograms of their own, and hear of clicks on yours. [How that works](sdk/figures.md) is part of the SDK. An NPC a plugin has saved says so in its file: `plugin = "shop"`. You can change it like any other, take it from the plugin with `/npc set plugin none`, or give yours to one with `/npc set plugin shop`.
 
 ## Permission
 

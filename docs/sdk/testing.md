@@ -84,6 +84,9 @@ fn the_shop_needs_money() {
 | `player.hold(slot)`, `player.use_item()`, `player.drop_item()` | The hotbar slot, the use button, the drop key. |
 | `player.use_block(pos)`, `player.break_block(pos)` | Within reach, like in the game. |
 | `player.use_entity(&entity)`, `player.attack(&entity)` | |
+| `player.figures() -> Vec<Figure>` | The NPCs and holograms they see: `kind`, `name` of a saved one, `position`, `page`, `lines` as this player reads them, `entity`, `spawned`, how often the client had to make it, and `glide`, in how many ticks it moves a hologram. |
+| `player.figure(text) -> Figure` | The first one with this name or text. Panics when there is none. |
+| `player.click_figure(&figure, Click::Right)` | |
 | `player.click(slot)`, `player.shift_click(slot)`, `player.close_menu()` | In the open menu. |
 | `player.move_to(x, y, z)` | A few blocks at most. Use `server.run(..., "tp ...")` for more. |
 | `player.respawn()`, `player.leave()` | |
@@ -92,6 +95,7 @@ Things to know:
 
 - `after` events arrive at the beginning of the next tick. Call `server.tick(1)` before you look at what they did. Joining, breaking a block and `settle` do that themselves.
 - Texts of the game itself appear as their keys, such as `commands.op.success(Bob)`, because the client translates them.
+- Players see what plugins show after up to 5 ticks. Give clicks on the same NPC some time: clients send one click in several packets, so what comes within 120 milliseconds of real time is one click.
 - Outside creative mode, `break_block` takes as long as it takes in the game.
 - Each `start()` runs a server of its own, so tests can run side by side.
 
@@ -125,7 +129,8 @@ END
 | `use_block` | `player`, `pos`: `[x, y, z]`, `face` (1, the top) | |
 | `break_block` | `player`, `pos` | |
 | `drop` | `player`, `all` (false) | |
-| `use_entity`, `attack_entity` | `player`, `entity`: its number | |
+| `use_entity`, `attack_entity` | `player`, `entity`: its number, `sneak` (false) | |
+| `figures` | `player` | list of NPCs and holograms they see |
 | `click` | `player`, `slot`, `right` (false), `shift` (false) | |
 | `close_menu`, `respawn` | `player` | |
 | `move` | `player`, `to`: `[x, y, z]` | |

@@ -41,7 +41,7 @@ Items can have everything they have in `/give`: `#ICON: leather_chestplate[dyed_
 
 ### Text
 
-Colors are written as everywhere: `&0` to `&f`, `&#ff8800`, `&l` bold, `&o` italic, `&n` underlined, `&m` struck through, `&k` scrambled, `&r` plain again.
+Colors are written as everywhere: `&0` to `&f`, `&#ff8800`, `&l` bold, `&o` italic, `&n` underlined, `&m` struck through, `&k` scrambled, `&r` plain again. A `\` in front of `&`, `{`, `<` or `#` makes it a plain letter.
 
 | Effect | |
 | --- | --- |
@@ -106,6 +106,8 @@ Actions work as for [NPCs](npcs.md#what-a-click-does): commands, messages, sound
 | `update_interval` | `20` | Ticks |
 | `permission` | | Only those who have it see the hologram |
 | `cooldown`, `order` | `0`, `all` | Of its actions |
+| `clickable` | `false` | Can be clicked even without an action, for [plugins](sdk/figures.md) |
+| `plugin` | | The plugin that may change it, besides [people](npcs.md#plugins) |
 | `shown` | `true` | `false` hides it from everybody |
 
 ## From a file

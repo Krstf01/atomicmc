@@ -25,6 +25,7 @@ pub(crate) struct Handlers {
     pub exports: BTreeMap<String, Rc<dyn Fn(&Caller, Value) -> Result<Value>>>,
     pub topics: BTreeMap<String, Rc<dyn Fn(&str, Value) -> Result<Value>>>,
     pub menus: BTreeMap<u64, MenuHandlers>,
+    pub figures: BTreeMap<u64, Rc<dyn Fn(Player, atomic_plugin_api::Click, u32)>>,
     pub stop: Vec<Rc<dyn Fn()>>,
 }
 
@@ -194,6 +195,17 @@ fn answer(call: Call, setup: fn(&mut App) -> Result<()>, version: &str) -> Resul
                 closed(player);
                 tasks::run();
             }
+            nothing
+        }
+        Call::FigureClick { figure, player, click, page } => {
+            if let Some(run) = handlers(|h| h.figures.get(&figure).cloned()) {
+                run(player, click, page);
+                tasks::run();
+            }
+            nothing
+        }
+        Call::FigureGone { figure } => {
+            handlers(|h| h.figures.remove(&figure));
             nothing
         }
         Call::Stop => {

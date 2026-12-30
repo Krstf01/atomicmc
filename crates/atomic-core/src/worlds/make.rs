@@ -402,6 +402,7 @@ impl TenantRuntime {
             return Err(format!("{} is still there: {why}", world.name()));
         }
         self.know_world(world, None);
+        self.end_figures_in(g, world);
         let mut said = vec![format!("{} is gone. If somebody misses it, its folder is {}", world.name(), to.display())];
         if g.settings.spawn.is_some_and(|s| s.dim.world == world) {
             g.settings.spawn = None;

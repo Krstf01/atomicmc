@@ -2,13 +2,13 @@
 
 use super::commands::{self, By};
 use super::config::{Action, ORDERS, place, sound};
-use super::words::{See, Words};
+use super::words::{See, Values, Words};
 use super::{Npc, Sort};
 use crate::permissions::NPCS;
 use crate::tenant::{TenantInner, TenantRuntime, TransferRequest};
 use crate::vanilla::args::Source;
 use crate::worlds::places::SpawnPlace;
-use atomic_plugin_api::Text;
+use atomic_plugin_api::{Call, Click, Event, EventKind, HologramClick, NpcClick, Phase, Text};
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::{InteractPacket, encode_sound, encode_system_chat_text};
 use atomic_protocol::types::build_packet;
@@ -76,6 +76,9 @@ impl TenantRuntime {
         let all: Vec<Action> =
             t.pages.get(page).map(|p| p.actions.iter().filter(fits).cloned().collect()).unwrap_or_default();
         let (cooldown, order) = (t.common.cooldown, ORDERS[t.common.order]);
+        let clicked = [Click::Left, Click::Right, Click::ShiftLeft, Click::ShiftRight][click - 1];
+        let (sort, name, shown) = (t.sort, t.name.clone(), t.own.is_some());
+        let own = t.own.and_then(|id| g.scene.own.get(&id).map(|o| (id, (o.plugin(), o.watched))));
         if let Some(p) = g.players.get_mut(&eid) {
             p.scene.clicked = Some((pkt.entity_id, now));
         }
@@ -85,7 +88,11 @@ impl TenantRuntime {
             self.tell_text(g, eid, &said, false);
             return true;
         }
-        if all.is_empty() {
+        let own = own.filter(|(_, o)| o.1).map(|(id, o)| (id, o.0));
+        let kind = if sort == Sort::Npc { EventKind::NpcClick } else { EventKind::HologramClick };
+        let hears = |phase| own.is_none() && !shown && g.plugins.as_ref().is_some_and(|c| c.hears(kind, phase));
+        let (before, after) = (hears(Phase::Before), hears(Phase::After));
+        if all.is_empty() && own.is_none() && !before && !after {
             return true;
         }
         let who = (key, uuid);
@@ -93,6 +100,20 @@ impl TenantRuntime {
             let said = Text::new(format!("Wait {} s", left.as_secs_f64().ceil())).color("gray");
             self.tell_text(g, eid, &said, true);
             return true;
+        }
+        let event = (before || after).then(|| -> Option<Event> {
+            let (player, world) = (Self::plugin_player(g, eid)?, crate::plugins::values::api_world(dim));
+            let (page, click) = (page as u32 + 1, clicked);
+            Some(match sort {
+                Sort::Npc => NpcClick { player, world, name, click }.into(),
+                Sort::Hologram => HologramClick { player, world, name, page, click }.into(),
+            })
+        });
+        let event = event.flatten();
+        if let Some(event) = event.clone().filter(|_| before) {
+            if self.may_happen(g, event).is_none() {
+                return true;
+            }
         }
         if cooldown > 0.0 {
             let rests = &mut g.scene.clicks.rests;
@@ -122,6 +143,13 @@ impl TenantRuntime {
         let later =
             may.into_iter().map(|action| Later { due: tick + u64::from(action.delay), player: uuid, key, dim, action });
         g.scene.clicks.later.extend(later);
+        if let Some(event) = event.filter(|_| after) {
+            self.happened(g, event);
+        }
+        if let (Some((figure, plugin)), Some(player)) = (own, Self::plugin_player(g, eid)) {
+            let page = page as u32 + 1;
+            self.tell_plugin(g, plugin, &Call::FigureClick { figure, player, click: clicked, page });
+        }
         true
     }
 
@@ -149,7 +177,8 @@ impl TenantRuntime {
         let mut out = Text::new("");
         if let (Ok(words), Some(facts)) = (Words::parse(source), g.players.get(&eid).and_then(|p| self.facts(g, p, "")))
         {
-            out.extra = words.fill(&See { facts: &facts, tick: g.tick_rate.server_ticks, page: 0, pages: 1 });
+            let (tick, values) = (g.tick_rate.server_ticks, &Values::default());
+            out.extra = words.fill(&See { values, facts: &facts, tick, page: 0, pages: 1 });
         }
         out
     }

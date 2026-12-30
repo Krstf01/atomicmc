@@ -1,6 +1,6 @@
 # Plugin SDK reference
 
-Everything the SDK can do, in one file. It describes **SDK version 1.3** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
+Everything the SDK can do, in one file. It describes **SDK version 1.4** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
 
 People may prefer to start with the [tutorial](tutorial.md). Coding agents can work from this file alone.
 
@@ -19,7 +19,7 @@ Every Rust example here is compiled by the tests of AtomicMC. Unless it says oth
 9. [Items](#9-items)
 10. [Menus](#10-menus)
 11. [The sidebar](#11-the-sidebar)
-12. [Blocks and dimensions](#12-blocks-and-dimensions)
+12. [Blocks and dimensions](#12-blocks-and-dimensions), [Worlds](#worlds), [large edits](#large-edits), [NPCs and holograms](#npcs-and-holograms)
 13. [The Instance: `server`](#13-the-instance-server)
 14. [Storage](#14-storage)
 15. [Waiting: `spawn`, `wait` and operations](#15-waiting-spawn-wait-and-operations)
@@ -357,6 +357,8 @@ app.before::<PlayerDamage>(|e| {
 | `Chat` | before, after | A player says something. | `player`, `message: String` (*can be changed*) |
 | `PlayerCommand` | before | A player runs any command, vanilla ones included. | `player`, `line: String` without the slash |
 | `Explosion` | before | Something explodes and would break blocks. Denied, it breaks none, but still hurts. | `world`, `dimension`, `x`, `y`, `z`, `blocks: Vec<BlockPos>` (*can be changed*: take out what is to stay), `source: Option<Entity>` |
+| `NpcClick` | before, after | A player clicks an [NPC](#npcs-and-holograms) of a World: one of `/npc`, or one a plugin saved. Denied, its actions do not happen. Since 1.4. | `player`, `world`, `name`, `click`: `Click::Left`, `Right`, `ShiftLeft` or `ShiftRight` |
+| `HologramClick` | before, after | The same for a hologram that has actions or is `clickable`. Since 1.4. | `player`, `world`, `name`, `page` (from 1), `click` |
 
 An `Entity` has `id` (a number, while it is loaded), `uuid`, `kind` such as `minecraft:zombie`, `position`, and `player: Option<Player>` when it is one. `entity.is("zombie")` compares the kind.
 
@@ -629,6 +631,54 @@ spawn(async move {
 - An `Edited` has `changed`, `edits` (how many were undone or redone), `millis`, `from` and `to` (corners of what it was about), `blocks` and `names`.
 - Edits of one session come one after the other, so there is no need to wait for a copy before the paste. Those of other sessions go on at the same time.
 - Large edits do **not** update neighbours, unlike `set_blocks` and `fill`, and fire no events.
+
+### NPCs and holograms
+
+*Since 1.4.* They stand somewhere without being part of the game: only packets, never ticked. An `Npc` is a player, a mob or a thing with a name above it, a `Hologram` is text, items and heads in the air. [NPCs and holograms](figures.md) has every setting and more examples.
+
+```rust,setup
+let at = Position::new(Dimension::Overworld, 0.5, 64.0, 0.5);
+Npc::new("villager")
+    .line("&6&lShop")
+    .line("&7Click me")
+    .show(at)?
+    .on_click(|c| c.player.tell("Welcome to the shop"));
+
+let board = Hologram::new()
+    .line("<rainbow>Welcome</rainbow>, {NAME}!")
+    .line("&7Rounds played: &f{rounds}")
+    .value("rounds", "0")
+    .show(Position { y: 67.0, ..at })?;
+app.command("round").run(move |_, ()| board.set("rounds", "1"));
+```
+
+| Function | What it does |
+| --- | --- |
+| `Npc::player()`, `Npc::new(kind)`, `Hologram::new()` | Describes one. Settings such as `.skin("Notch")`, `.pose(Pose::Sitting)` or `.background("default")` are in [figures.md](figures.md#npcs). |
+| `.line(line)` | A text with colors such as `&6`, places such as `{ONLINE}` and effects such as `<rainbow>`; a `Text`; or `Line::icon(&item)`, `Line::head(&item)`, `Line::small_head(&item)`, `Line::player_head(name)`, `Line::entity(kind)`, `Line::empty()`. In holograms with `.height(blocks)` and `.offset(x, z)`. |
+| `Line::escape(text) -> String` | Makes sure nothing in it is read as a color or place. For what players typed. |
+| `.value(name, text)` | A place of your own such as `{rounds}`, and what stands there at first. |
+| `figure.show(position) -> Result<Shown>` | Puts it there for everybody, until it is removed or the plugin stops. |
+| `figure.show_to(&player, position) -> Result<Shown>` | For one player, until they leave the Instance. |
+| `shown.on_click(\|c\| ...)` | `c` has `player`, `click`, `page` and `shown`. |
+| `shown.set(name, text)`, `shown.set_for(&player, name, text)` | Another value, for everybody or for one player. The best way to text that changes. |
+| `shown.change(&figure) -> Result<()>` | Puts something else in its place. |
+| `shown.move_to(position) -> Result<()>` | Also in every tick, to let it walk. |
+| `shown.glide_to(position, ticks) -> Result<()>` | Holograms: clients move it by themselves for up to 59 ticks. |
+| `shown.turn_page(&player, page)` | Holograms: another page for one player, from 1. |
+| `shown.hide_from(&player)`, `shown.show_to(&player)` | Who sees it. |
+| `shown.remove()`, `shown.remove_after(ticks)` | |
+| `npcs::save(name, &npc, position) -> Result<()>` | Puts one into the file of a World for good, or in the place of one this plugin saved before. |
+| `npcs::get(world, name) -> Result<Npc>` | One of a World, also of people and other plugins. |
+| `npcs::list(world) -> Result<Vec<SavedFigure>>` | All of them: `name`, `position`, and `plugin`, who may change it. |
+| `npcs::delete(world, name) -> Result<()>` | Takes away one this plugin saved. |
+| `holograms::save`, `holograms::get`, `holograms::list`, `holograms::delete` | The same for holograms. |
+
+- `Shown` is a small number that can be copied into handlers. Keep it, or you cannot change it any more. It fails with `Gone` once it is removed.
+- Show in `setup` what is always there. A job runs the setup, too, and only pretends to show something.
+- A click on what is only shown goes to its `on_click`. Clicks on saved ones are the events `NpcClick` and `HologramClick`.
+- Only this plugin can change what it shows. Of saved ones, it can change those it saved, and those somebody gave it with `/npc set plugin <plugin>`; others are `Forbidden`.
+- `npcs::save` writes a file. Do it when something is set up, not in every tick.
 
 ## 13. The Instance: `server`
 
@@ -911,8 +961,8 @@ Names have lower case words with dots, beginning with the name of the plugin. `s
 
 | `ErrorCode` | Meaning |
 | --- | --- |
-| `Gone` | The player left, the menu is closed, or nothing has that name. |
-| `Forbidden` | The plugin is not installed where it could do that. |
+| `Gone` | The player left, the menu is closed, the hologram was removed, or nothing has that name. |
+| `Forbidden` | The plugin is not installed where it could do that, or this belongs to somebody else. |
 | `Invalid` | An argument makes no sense: an unknown item, a box that is too large. |
 | `Unavailable` | Not from here or not now: touching the game in a job, a sleeping Instance. |
 | `Busy` | Too much is under way. Try again later. |
@@ -922,7 +972,7 @@ Names have lower case words with dots, beginning with the name of the plugin. `s
 
 **Logs.** `info!`, `warn!`, `error!` and `debug!` work like `println!` and write to the log with the names of the plugin and the Instance. `debug!` needs `RUST_LOG=atomic_core=debug`.
 
-**Crashes.** A panic, an endless loop or too much memory ends the copy, never the server. The log has the message, the place in the source and the functions that led there. Whatever was being decided does not happen. The copy starts afresh, with empty memory; its tasks, timers and menus are gone. After three crashes within a minute the plugin stays off in that Instance until `plugins reload`, and what it protected is not protected any more.
+**Crashes.** A panic, an endless loop or too much memory ends the copy, never the server. The log has the message, the place in the source and the functions that led there. Whatever was being decided does not happen. The copy starts afresh, with empty memory; its tasks, timers and menus are gone, and so is what it showed. After three crashes within a minute the plugin stays off in that Instance until `plugins reload`, and what it protected is not protected any more.
 
 Handlers of `after` events and timers have no result. Deal with errors in them, or write them to the log.
 
@@ -943,13 +993,14 @@ Handlers of `after` events and timers have no result. Deal with errors in them, 
 | Rows in a menu | 6 |
 | Arguments of a command | 8 |
 | Items in one call | 10,000 |
+| NPCs and holograms one plugin shows in an Instance | 10,000, each with 128 lines on a page, 64 pages and 64 values |
 
 ## 23. What plugins cannot do yet
 
 - Create Instances.
 - Change the settings and game rules of a World, or import one from vanilla. The [commands](../worlds.md) do that.
 - Open files or network connections.
-- Hold on to entities other than players. Use `server::run_command` with selectors.
+- Hold on to entities of the game other than players. Use `server::run_command` with selectors, or an [NPC](#npcs-and-holograms) if it only has to stand there.
 - Hear of fluids, pistons, fire, falling blocks, trampled crops or mobs that change blocks.
 - Hear of clicks in vanilla screens such as chests.
 - Offer commands to the console.
