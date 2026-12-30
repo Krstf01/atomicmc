@@ -48,6 +48,14 @@ impl World for Here<'_> {
         crate::worlds::commands::files(&self.home.layout.root, folder)
     }
 
+    fn npcs(&self) -> Vec<String> {
+        self.g.scene.list::<crate::scene::config::Npc>(self.p.dimension.world)
+    }
+
+    fn holograms(&self) -> Vec<String> {
+        self.g.scene.list::<crate::scene::config::Hologram>(self.p.dimension.world)
+    }
+
     fn players(&self) -> Vec<(Uuid, String)> {
         self.g.players.values().map(|p| (p.uuid, p.username.clone())).collect()
     }
@@ -156,6 +164,8 @@ impl TenantRuntime {
         if !typed::knows(&c.commands, &here, line) {
             return false;
         }
+        let (picked, pick) = if crate::scene::commands::is_one(line) { crate::scene::commands::split_pick(line) } else { Default::default() };
+        let line = if picked.is_empty() { line } else { picked.as_str() };
         let parsed = match typed::parse(&c.commands, &here, line) {
             Ok(p) => (p.spec.run, p.values),
             Err(Wrong { message, at }) => {
@@ -169,9 +179,14 @@ impl TenantRuntime {
         match parsed {
             (Some(Owner::Plugin(plugin, handler)), values) => self.plugin_command(g, eid, plugin, handler, api(values)),
             (Some(Owner::Server(Do::Switch)), values) => self.switch_command(g, eid, &values),
-            (Some(Owner::Server(Do::World(what))), values) => {
+            (Some(Owner::Server(what @ (Do::World(_) | Do::Scene(_)))), values) => {
                 let say = self.say_later(here.p);
-                match self.world_command(g, Who::Player(eid), what, &values, say) {
+                let done = match what {
+                    Do::World(what) => self.world_command(g, Who::Player(eid), what, &values, say),
+                    Do::Scene(what) => self.scene_command(g, Who::Player(eid), what, &values, pick, say),
+                    _ => Ok(Vec::new()),
+                };
+                match done {
                     Ok(lines) => {
                         g.outcome = (true, 1);
                         lines.iter().for_each(|l| self.say(g, eid, &Text::lit(l.clone())));

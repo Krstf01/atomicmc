@@ -32,6 +32,10 @@ pub const NETWORK: &str = "atomicmc.network.manage";
 pub const WORLDS: &str = "atomicmc.worlds.manage";
 /// `/setspawn` and `/unsetspawn`
 pub const SPAWN: &str = "atomicmc.spawn.manage";
+/// Everything with `/npc`.
+pub const NPCS: &str = "atomicmc.npcs.manage";
+/// Everything with `/holo`.
+pub const HOLOGRAMS: &str = "atomicmc.holograms.manage";
 /// Joining although the whitelist does not have the player.
 pub const SKIP_WHITELIST: &str = "atomicmc.whitelist.bypass";
 /// What vanilla grants with permission level 2 and up apart from commands: command blocks, data tags of placed
@@ -298,7 +302,7 @@ impl Permissions {
 
     /// Permissions somebody knows about, for completion.
     pub fn known_names(&self) -> Vec<String> {
-        let mut names: Vec<String> = [MANAGE, SWITCH, SKIP_WHITELIST, GAME_MASTER, HEARS_COMMANDS, PLUGINS, NETWORK].map(String::from).to_vec();
+        let mut names: Vec<String> = [MANAGE, SWITCH, SKIP_WHITELIST, GAME_MASTER, HEARS_COMMANDS, PLUGINS, NETWORK, WORLDS, SPAWN, NPCS, HOLOGRAMS].map(String::from).to_vec();
         names.extend(crate::vanilla::brigadier::roots(true).map(of_command));
         names.extend(self.declared.read().keys().cloned());
         names.extend(self.places().map(|p| of_destination(&p.service, &p.instance)));

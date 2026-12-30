@@ -311,6 +311,7 @@ impl Layout {
             edits.insert(new.storage_id.clone(), Edits::between(known[new.storage_id.as_str()], file, fixed));
             new.commanded = old.commanded.clone();
             new.known_worlds = old.known_worlds.clone();
+            new.known_scenes = old.known_scenes.clone();
         }
         let map = Map::of(Arc::new(found.structure));
         let new = map.structure.clone();
@@ -347,7 +348,7 @@ impl Layout {
                 }
             }
             let now = was.commanded.lock().current;
-            let different = differences(was, instance, now, edits[*id]).into_iter().chain(world_differences(instance));
+            let different = differences(was, instance, now, edits[*id]).into_iter().chain(world_differences(instance)).chain(crate::scene::differences(instance));
             lines.extend(different.map(|d| format!("{address}: {d}")));
         }
         for (id, (_, place)) in before.iter().filter(|(id, _)| !after.contains_key(*id)) {
@@ -400,6 +401,7 @@ impl Layout {
                 e.apply(&mut written);
                 (c.current, c.written) = (current, written);
                 instance.known_worlds.lock().clone_from(&instance.world_configs);
+                instance.known_scenes.lock().clone_from(&instance.scenes);
             }
             self.permissions.set_places(map.places.clone());
             self.put(new.clone());
@@ -510,6 +512,7 @@ impl TenantRuntime {
         }
         g.access_dirty |= edits.whitelist.is_some() || edits.gamemode.is_some() || edits.difficulty.is_some() || edits.spawn.is_some();
         self.follow_worlds(g, new);
+        self.follow_scenes(g);
         self.sync_tab(g);
     }
 

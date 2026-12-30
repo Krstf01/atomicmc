@@ -147,8 +147,11 @@ impl Gameplay {
         }
         let more_worlds = worlds.parent().map(Path::to_path_buf).unwrap_or_default();
         let world_configs = atomic_core::worlds::load::list(&more_worlds)?;
+        let scenes = atomic_core::scene::read_all(&worlds, &more_worlds, world_configs.keys().cloned())?;
         Ok(Instance {
             storage_id,
+            known_scenes: Arc::new(parking_lot::Mutex::new(scenes.clone())),
+            scenes,
             known_worlds: Arc::new(parking_lot::Mutex::new(world_configs.clone())),
             world_configs,
             more_worlds,
@@ -633,7 +636,7 @@ fn load_standalone(root: &Path, server: &Path) -> Result<Loaded> {
         .gameplay
         .instance(STANDALONE_ID.into(), root.join("worlds/survival"), server.clone(), false)
         .map_err(|error| format!("{}: {error}", server.display()))?;
-    let folders = ["plugins", "scripts", "worlds/survival", "schematics", "imports", "state", "logs"].map(|f| root.join(f)).to_vec();
+    let folders = ["plugins", "scripts", "worlds/survival", "schematics", "imports", "holograms", "state", "logs"].map(|f| root.join(f)).to_vec();
     let instances = BTreeMap::from([("main".into(), Arc::new(instance))]);
     let service = Service { routing: Routing::Fixed("main".into()), instances };
     Ok(Loaded {
@@ -777,7 +780,7 @@ fn load_network(root: &Path, config: Network) -> Result<Loaded> {
         let all: String = ids.union(&known).map(|id| format!("{id}\n")).collect();
         missing.known_ids = Some((known_file, all));
     }
-    missing.folders.extend(["plugins", "scripts", "schematics", "imports", "templates", "state", "runtime", "logs"].map(|f| root.join(f)));
+    missing.folders.extend(["plugins", "scripts", "schematics", "imports", "holograms", "templates", "state", "runtime", "logs"].map(|f| root.join(f)));
     Ok(Loaded {
         network: true,
         entry_service: config.entry_service,

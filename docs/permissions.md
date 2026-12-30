@@ -32,6 +32,8 @@ Everybody has the rank `default`. It allows the commands everybody has in vanill
 | `atomicmc.worlds.manage` | Everything with [`/world`](worlds.md) |
 | `atomicmc.worlds.tp.<world>` | Going to a World with `/world tp` |
 | `atomicmc.spawn.manage` | `/setspawn` and `/unsetspawn` |
+| `atomicmc.npcs.manage` | Everything with [`/npc`](npcs.md) |
+| `atomicmc.holograms.manage` | Everything with [`/holo`](holograms.md) |
 
 Plugins add their own. Tab completes all that are known. `minecraft.command.*` stands for everything that begins like that, and `*` for everything.
 

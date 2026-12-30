@@ -1,8 +1,8 @@
 use bytes::{BufMut, Bytes, BytesMut};
 use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
-use std::io::{Read, Write};
+use flate2::{Compress, Compression, FlushCompress, Status};
+use std::cell::RefCell;
+use std::io::Read;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -243,6 +243,25 @@ impl Default for PacketWriter {
     }
 }
 
+/// zlib at its fastest. Its working memory is far larger than most packets, so every thread keeps one.
+fn deflate(body: &[u8]) -> Vec<u8> {
+    thread_local! {
+        static Z: RefCell<Compress> = RefCell::new(Compress::new(Compression::fast(), true));
+    }
+    Z.with_borrow_mut(|z| {
+        z.reset();
+        let mut out = Vec::with_capacity(body.len() / 2 + 64);
+        loop {
+            let rest = &body[z.total_in() as usize..];
+            match z.compress_vec(rest, &mut out, FlushCompress::Finish) {
+                Ok(Status::StreamEnd) => return out,
+                Ok(_) => out.reserve(body.len() / 2 + 64),
+                Err(_) => return Vec::new(),
+            }
+        }
+    })
+}
+
 /// Frames a packet body (`[packet_id][payload...]`) with length prefix and optional zlib compression.
 pub fn frame_raw_body(body: &[u8], compression_threshold: Option<usize>) -> Bytes {
     match compression_threshold {
@@ -262,9 +281,7 @@ pub fn frame_raw_body(body: &[u8], compression_threshold: Option<usize>) -> Byte
                 out.put_slice(body);
                 out.freeze()
             } else {
-                let mut enc = ZlibEncoder::new(Vec::with_capacity(body.len() / 2), Compression::fast());
-                let _ = enc.write_all(body);
-                let compressed = enc.finish().unwrap_or_default();
+                let compressed = deflate(body);
                 let data_len_sz = varint_len(body.len() as i32);
                 let inner_len = data_len_sz + compressed.len();
                 let mut out = BytesMut::with_capacity(varint_len(inner_len as i32) + inner_len);
@@ -616,6 +633,20 @@ mod tests {
         for &(x, y, z) in &[(0, 64, 0), (-1234, -64, 9876), (33554431, 319, -33554432)] {
             let p = BlockPos::new(x, y, z);
             assert_eq!(BlockPos::from_packed(p.to_packed()), p);
+        }
+    }
+
+    #[test]
+    fn one_compressor_does_what_new_ones_do() {
+        use std::io::Write;
+        for n in [1usize, 300, 0, 5000, 256, 200_000, 40] {
+            // Some can be made smaller and some cannot.
+            for noise in [false, true] {
+                let body: Vec<u8> = (0..n).map(|i| if noise { (i.wrapping_mul(2_654_435_761) >> 13) as u8 } else { (i / 7) as u8 }).collect();
+                let mut new = flate2::write::ZlibEncoder::new(Vec::new(), Compression::fast());
+                new.write_all(&body).unwrap();
+                assert_eq!(deflate(&body), new.finish().unwrap(), "{n} {noise}");
+            }
         }
     }
 
