@@ -491,7 +491,7 @@ impl TenantRuntime {
         }
         let (now, set) = (&mut g.settings, &new.settings);
         now.pvp = set.pvp;
-        now.hardcore = set.hardcore;
+        let hardcore = std::mem::replace(&mut now.hardcore, set.hardcore) != set.hardcore;
         now.spawn_monsters = set.spawn_monsters;
         now.spawn_animals = set.spawn_animals;
         now.allow_nether = set.allow_nether;
@@ -499,6 +499,9 @@ impl TenantRuntime {
         if now.view_distance != set.view_distance {
             now.view_distance = set.view_distance;
             self.sync_view(g);
+        }
+        if hardcore {
+            self.sync_difficulty(g);
         }
 
         if let Some(whitelist) = edits.whitelist {

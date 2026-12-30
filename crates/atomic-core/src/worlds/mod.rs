@@ -233,7 +233,11 @@ impl TenantInner {
         Rules { own: self.own(dim).map_or(&[], |o| &o.gamerules), base: &self.gamerules }
     }
 
+    /// Hardcore is always hard, whatever was set (`PrimaryLevelData.setDifficulty`).
     pub fn difficulty(&self, dim: Dimension) -> u8 {
+        if self.settings.hardcore {
+            return 3;
+        }
         self.own(dim).and_then(|o| o.difficulty).unwrap_or(self.settings.difficulty)
     }
 
