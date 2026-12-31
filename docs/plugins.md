@@ -175,13 +175,32 @@ Stops players who fly or speed with a cheating client but stay below the limits 
 | `tolerance` | `1.0` | Blocks a player may be off, added up, from 0.5 to 50. Less is stricter. Raise it if honest players with bad connections are put back. |
 | `pull_back` | `true` | Without it, players are only reported. |
 | `kick_after` | `0` | Kick who is caught in this many different seconds of a minute. 0 never kicks. |
-| `alerts` | `true` | Tell everybody with `anticheat.alerts` in the chat. The log always has it. Each player is reported at most every 10 seconds. |
+| `alerts` | `true` | Tell everybody with `anticheat.alerts` in the chat. The log always has it. |
+| `report_every` | `2` | Seconds between two reports of the same check about the same player. 0 reports every movement. |
 | `bypass` | `true` | Leave those with `anticheat.bypass` alone. **The rank `admin` has it**, so switch this off to try the plugin yourself. |
 
-It looks at walking, jumping, falling, horses, boats and the like, and clients that run faster than time. It only knows about movement, so it does not notice reach, automatic fighting or seeing through walls. It is lenient where the server cannot tell what moves a player:
+Each report names the check, and how often the player failed it without a minute's break in between: `[Anticheat] Steve failed Fly B x12: stays in the air instead of falling`. Hovering over it in the chat shows the movement, the place, how far it was off, and the ping. A click prepares `/tp`.
+
+| Check | What the player does |
+| --- | --- |
+| Speed A, B, C | Runs, moves through the air, or swims faster than possible |
+| Fly A | Goes up in the air |
+| Fly B | Stays in the air, or sinks more slowly than things fall |
+| Fly C | The same, while the client hardly says anything |
+| Jump A | Jumps higher than possible |
+| Spider A | Climbs a wall that has nothing to climb |
+| Jesus A | Walks on water or lava |
+| NoFall A | Claims to stand while falling. They are not put back, but take the damage of the fall |
+| Elytra A | Glides faster than possible |
+| Timer A | Moves more often than time passes for |
+| Vehicle A, B | Rides faster than possible, or flies with what they ride |
+
+It only knows about movement, so it does not notice reach, automatic fighting or seeing through walls. It is lenient where the server cannot tell what moves a player:
 
 - Whoever glides with an elytra only has a limit to their speed.
-- In and next to water, lava, ladders, slime, honey, cobwebs, beds and pistons, slow movements are free, and so are those next to boats, minecarts and shulkers.
+- Next to pistons, shulker boxes, shulkers, boats and minecarts, slow movements are free.
+- In water and lava, players can go up faster than they swim.
+- Jumps that are only a little higher than normal pass if they are rare.
 - For two seconds after a hit or an explosion, players may move as far as it can have thrown them.
 - Boats that go up a little and then sink slowly get further than they should.
 

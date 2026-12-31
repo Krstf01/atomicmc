@@ -412,6 +412,8 @@ impl TenantRuntime {
                 return false;
             }
         }
+        let on_ground = on_ground && self.believes_ground(g, eid, d);
+        let Some(p) = g.players.get_mut(&eid) else { return false };
         let spectator = p.gamemode == 3;
         let delta = [0, 1, 2].map(|i| d[i] - p.moves.last_good[i]);
         let (was_grounded, sneaking, flying) = (p.on_ground, p.vitals.is_sneaking, p.flying);

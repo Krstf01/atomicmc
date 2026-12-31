@@ -3,6 +3,7 @@
 The honest ones move like the vanilla client: the same speed, friction, gravity and steps."""
 
 import math
+import re
 import select
 import shutil
 import subprocess
@@ -27,9 +28,10 @@ class Body:
         self.x, self.y, self.z = n * 100 + 0.5, FLOOR, 0.5
         self.v, self.ground, self.speed, self.jump, self.sprints = [0.0] * 3, True, 0.1, 0.42, False
         self.admin, self.test, self.x0 = admin, test, n * 100
+        self.floors = [(-1000.0, -1e6, FLOOR, 1e6, 0.6)]
         self.bot = test.connect(self.name)
         self.bot.packet_tap = self
-        self.mail, self.delay, self.answers = [], 0.0, False
+        self.mail, self.delay, self.answers, self.lies = [], 0.0, False, False
         x = self.x0
         self.run(f"forceload add {x - 4} -16 {x + 4} 130", "forceload")
         self.run(f"effect give {self.name} resistance 1000 4 true", "effect")
@@ -72,7 +74,7 @@ class Body:
             self.bot.send_move_vehicle(self.x, self.y, self.z, on_ground=False)
 
     def solids(self):
-        yield (-1000.0, -1e6, FLOOR, 1e6, 0.6)
+        yield from self.floors
         yield from self.boxes
 
     def collide(self, y, z, dy, dz):
@@ -128,7 +130,8 @@ class Body:
         return before
 
     def send(self, wait=True):
-        self.bot.send_move(self.x, self.y, self.z, on_ground=self.ground)
+        # Meteor's NoFall says that it stands as soon as it falls fast.
+        self.bot.send_move(self.x, self.y, self.z, on_ground=self.ground or self.lies and self.v[1] < -0.5)
         self.bot.send_tick_end()
 
     def hear(self):
@@ -226,7 +229,7 @@ class AnticheatTest(layout.ServerTest):
         bodies["ceiling"].box(-58, 0, -57, 125, "stone")
         for b in bodies.values():
             b.bot.drain(0.1)
-            b.pulled = 0
+            b.pulled, b.answers = 0, False
         start = {name: b.z for name, b in bodies.items()}
 
         def act(b, i):
@@ -263,7 +266,8 @@ class AnticheatTest(layout.ServerTest):
 
     def test_honest_riders_climbers_and_swimmers(self):
         admin = self.begin()
-        names = ["horse", "boat", "boat_falls", "ladder", "water", "slime", "glide", "levitation", "slow_falling"]
+        names = ["horse", "boat", "boat_falls", "ladder", "water", "slime", "glide", "levitation", "slow_falling",
+                 "dives", "vines", "web", "scaffolding", "bounces"]
         bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
         for name, kind in (("horse", "horse"), ("boat", "oak_boat"), ("boat_falls", "oak_boat")):
             b = bodies[name]
@@ -282,7 +286,19 @@ class AnticheatTest(layout.ServerTest):
         b.box(-60, -5, -45, 60, "water", solid=False)
         b = bodies["slime"]
         b.box(-61, -5, -60, 60, "slime_block", solid=False)
-        for name, height in (("slime", -40), ("glide", 100), ("slow_falling", -30)):
+        # In and out of a pool, again and again
+        bodies["dives"].box(-63, 3, -60, 120, "water", solid=False)
+        b = bodies["dives"]
+        b.floors = [(-1000.0, -1e6, FLOOR, 3.0, 0.6), (-1000.0, 3.0, -63.0, 1e6, 0.6)]
+        for z in range(10, 120, 10):
+            b.box(-63, z, -60, z + 3, "stone")
+        b = bodies["vines"]
+        b.box(-60, 1, -50, 2, "stone")
+        admin.send_command(f"fill {b.x0 - 3} -60 0 {b.x0 + 3} -51 0 vine[south=true]")
+        bodies["web"].box(-52, -3, -51, 4, "cobweb", solid=False)
+        bodies["scaffolding"].box(-60, -3, -50, 4, "scaffolding", state="[distance=0]", solid=False)
+        bodies["bounces"].box(-61, -5, -60, 60, "slime_block", solid=False)
+        for name, height in (("web", -45), ("scaffolding", -50), ("bounces", -10), ("slime", -40), ("glide", 100), ("slow_falling", -30)):
             b = bodies[name]
             b.run(f"tp {b.name} {b.x} {height} 0.5 0 0", "teleport")
         b = bodies["glide"]
@@ -291,7 +307,7 @@ class AnticheatTest(layout.ServerTest):
         bodies["slow_falling"].run(f"effect give {bodies['slow_falling'].name} slow_falling 100 0 true", "effect")
         for name, b in bodies.items():
             b.bot.drain(0.2)
-            b.pulled, b.v, b.ground = 0, [0.0] * 3, b.y == FLOOR
+            b.pulled, b.answers, b.v, b.ground = 0, False, [0.0] * 3, b.y == FLOOR
         start = {name: b.z for name, b in bodies.items()}
         glides = bodies["glide"]
 
@@ -318,9 +334,47 @@ class AnticheatTest(layout.ServerTest):
             elif name == "water":
                 # Swims at its best, then up and out of the water.
                 b.y = min(b.y + 0.1, -45.2) if i % 60 > 20 else b.y
-                b.z += 0.196
+                v[2] = v[2] * 0.9 + 0.0196
+                b.z += v[2]
                 b.send()
-            elif name == "slime":
+            elif name == "dives":
+                # `travelInWater`, with the jump key held
+                if b.y > -60.111 or b.z + 0.3 <= 3:
+                    b.tick(sprint=False, jump=i % 7 == 0)
+                    return
+                v[1] += 0.04 if i % 40 > 12 else 0.0
+                v[2] += 0.02
+                dy, dz = b.collide(b.y, b.z, v[1], v[2])
+                wall = abs(dz - v[2]) > 1e-9
+                b.ground = False
+                b.y, b.z = b.y + dy, b.z + dz
+                b.v = [0.0, v[1] * 0.8 - 0.005, 0.0 if wall else v[2] * 0.8]
+                if wall:
+                    b.v[1] = 0.3
+                b.send()
+            elif name == "vines":
+                # Up with the wall in front, down, and up again
+                b.z, b.ground = 0.7, False
+                b.y = max(b.y + (0.1176 if i % 70 < 50 else -0.15), FLOOR)
+                b.send()
+            elif name == "web":
+                if any(-52 <= b.y + h < -51 for h in (0.0, 0.9, 1.8)):
+                    b.y += (v[1] - 0.0) * 0.05
+                    v[1] = -0.0784
+                else:
+                    b.y = max(b.y + v[1], FLOOR)
+                    v[1] = (v[1] - 0.08) * 0.98
+                b.ground = b.y == FLOOR
+                b.send()
+            elif name == "scaffolding":
+                # Stands on top and jumps
+                if b.y <= -50:
+                    b.y, v[1] = -50.0, 0.42 if i % 20 == 5 else 0.0
+                b.y = max(b.y + v[1], -50.0)
+                v[1] = (v[1] - 0.08) * 0.98
+                b.ground = b.y == -50
+                b.send()
+            elif name in ("slime", "bounces"):
                 if b.y + v[1] <= FLOOR and v[1] < 0:
                     b.y, v[1] = FLOOR, -v[1]
                     b.ground = True
@@ -354,7 +408,8 @@ class AnticheatTest(layout.ServerTest):
 
     def test_cheats_get_nowhere(self):
         admin = self.begin()
-        names = ["flight", "flight_rests", "speed", "speed_a_little", "climbs", "timer", "leaps", "leaps_after_silence", "glides_down", "horse", "boat", "boat_flies"]
+        names = ["flight", "flight_rests", "speed", "speed_a_little", "climbs", "timer", "leaps", "leaps_after_silence", "glides_down", "horse", "boat", "boat_flies",
+                 "walks_on_water", "spider", "high_jump", "swims_fast", "hovers", "hangs"]
         bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
         for name, b in bodies.items():
             ride = {"horse": "horse", "boat": "oak_boat", "boat_flies": "oak_boat"}.get(name)
@@ -362,10 +417,25 @@ class AnticheatTest(layout.ServerTest):
                 nbt = '{Tame:1b,equipment:{saddle:{id:"saddle",count:1}},Tags:["%s"]}' % b.name
                 b.run(f"execute at {b.name} run summon {ride} ~ ~ ~ {nbt}", "summon")
                 b.run(f"ride {b.name} mount @e[tag={b.name},limit=1]", "ride")
-        for b in bodies.values():
-            b.tick(ahead=0) if b.name not in [bodies[k].name for k in ("horse", "boat", "boat_flies")] else None
+        # As deep as a pool, with a shore to come from
+        for name in ("walks_on_water", "swims_fast"):
+            bodies[name].box(-62, 3, -60, 120, "water", solid=False)
+        # A wall with vines behind whoever climbs it, which do not hold them
+        b = bodies["spider"]
+        b.box(-60, 1, -40, 2, "stone")
+        b.box(-60, -1, -40, 0, "stone")
+        b.box(-60, 0, -40, 1, "air", solid=False)
+        b.boxes.clear()
+        admin.send_command(f"fill {b.x0 - 3} -60 -1 {b.x0 + 3} -41 -1 vine[south=true]")
+        bodies["high_jump"].jump = 0.7
+        for name in ("hovers", "hangs"):
+            b = bodies[name]
+            b.run(f"tp {b.name} {b.x} -57 0.5 0 0", "teleport")
             b.bot.drain(0.2)
-            b.pulled = 0
+        for b in bodies.values():
+            b.tick(ahead=0) if b.name not in [bodies[k].name for k in ("horse", "boat", "boat_flies", "hovers", "hangs")] else None
+            b.bot.drain(0.05)
+            b.pulled, b.answers = 0, False
         far = dict.fromkeys(names, 0.0)
 
         def act(b, i):
@@ -403,6 +473,30 @@ class AnticheatTest(layout.ServerTest):
                 if i % 50 == 5:
                     b.y, b.z = b.y + 2, b.z + 6
                     b.send()
+            elif name == "walks_on_water":
+                # What Meteor's Jesus does: the water is as solid as a block, and every fifth movement is a bit higher.
+                b.ground = True
+                b.z += 0.28
+                b.y += 0.05 if i % 5 == 4 else 0
+                b.send()
+                b.y -= 0.05 if i % 5 == 4 else 0
+            elif name == "hovers":
+                b.z += 0.2
+                b.send()
+            elif name == "hangs":
+                if i % 20 == 0:
+                    b.send()
+            elif name == "spider":
+                b.y += 0.1176
+                b.z = 0.7
+                b.send()
+            elif name == "high_jump":
+                b.ground = b.y <= FLOOR
+                b.tick(jump=True)
+            elif name == "swims_fast":
+                b.y = max(b.y - 0.2, -61.5) if b.z > 3.3 else b.y
+                b.z += 0.6 if b.z > 3.3 else 0.28
+                b.send()
             elif name == "glides_down":
                 b.y += 0.4 if i < 8 else -0.05
                 b.y = max(b.y, FLOOR)
@@ -423,6 +517,43 @@ class AnticheatTest(layout.ServerTest):
                 self.assertLess(b.z, 45)
                 self.assertLess(far[name], 6)
         self.assertLess(bodies["leaps_after_silence"].z, 5)
+        self.assertLess(bodies["walks_on_water"].z, 10)
+        self.assertLess(bodies["swims_fast"].z, 15)
+        self.assertLess(far["spider"], 2)
+        self.assertLess(far["high_jump"], 2)
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        failed = {name: sorted(set(re.findall(rf"{b.name} failed (\w+ \w) ", log))) for name, b in bodies.items()}
+        print(failed)
+        for name, check in {"hovers": "Fly B", "climbs": "Fly A", "flight": "Fly A", "hangs": "Fly C", "speed": "Speed A", "leaps": "Speed A", "timer": "Timer A",
+                            "horse": "Vehicle A", "boat": "Vehicle A", "boat_flies": "Vehicle B", "walks_on_water": "Jesus A", "spider": "Spider A",
+                            "high_jump": "Jump A", "swims_fast": "Speed C"}.items():
+            with self.subTest(name):
+                self.assertIn(check, failed[name])
+
+    def test_falls_hurt(self):
+        """Whoever says that they stand while they fall gets hurt like everybody else, and is not held."""
+        admin = self.begin()
+        names = ["honest", "claims", "exempt"]
+        bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
+        self.console(f"rank grant {bodies['exempt'].name} admin", bodies["exempt"].name)
+        for b in bodies.values():
+            b.run(f"effect clear {b.name}", "effect")
+            b.run(f"tp {b.name} {b.x} -45 0.5 0 0", "teleport")
+            b.bot.drain(0.3)
+            b.pulled, b.answers, b.ground, b.v, b.hurt = 0, False, False, [0.0] * 3, 20.0
+
+        def act(b, i):
+            b.hurt = min(b.hurt, b.bot.health)
+            b.lies = b is not bodies["honest"]
+            b.tick(ahead=0.2, sprint=False)
+
+        play(list(bodies.values()), 50, act)
+        print({name: (b.pulled, b.hurt) for name, b in bodies.items()})
+        self.assertEqual([b.pulled for b in bodies.values()], [0, 0, 0])
+        self.assertEqual(bodies["honest"].hurt, 8.0)
+        self.assertEqual(bodies["claims"].hurt, 8.0)
+        self.assertEqual(bodies["exempt"].hurt, 20.0)
+        self.assertIn(f"{bodies['claims'].name} failed NoFall A", (self.root / "test-console.log").read_text(encoding="utf-8"))
 
     def test_it_lets_go(self):
         """Whoever went on for two seconds while they were put back can move as soon as they stop."""
@@ -499,7 +630,7 @@ class AnticheatTest(layout.ServerTest):
             play([b], 100, lambda b, i: (setattr(b, "y", b.y + 0.2), b.send()))
         self.assertEqual(b.pulled, 0)
         admin.drain(0.3)
-        said = [x for x in admin.chat_log if "in a way players cannot" in x]
+        said = [x for x in admin.chat_log if " failed Fly A x" in x]
         self.assertTrue(any("and was kicked" in x for x in said), admin.chat_log)
         self.assertFalse([x for x in said if exempt.name in x])
 

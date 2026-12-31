@@ -298,12 +298,12 @@ impl TenantRuntime {
     /// Whether somebody may make a movement that players cannot.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn may_defy(
-        &self, g: &mut TenantInner, eid: i32, vehicle: Option<i32>, from: [f64; 3], to: [f64; 3], beyond: f64, total: f64, too_often: bool,
+        &self, g: &mut TenantInner, eid: i32, vehicle: Option<i32>, from: [f64; 3], to: [f64; 3], what: Impossible, beyond: f64, total: f64,
     ) -> bool {
         let Some(player) = self.asker(g, EventKind::ImpossibleMove, eid) else { return true };
         let at = values::position(&g.players[&eid]);
         let [from, to] = [from, to].map(|[x, y, z]| Position { x, y, z, ..at });
         let vehicle = vehicle.and_then(|v| values::entity(g, v));
-        self.may_happen(g, ImpossibleMove { player, vehicle, from, to, beyond, total, too_often }.into()).is_some()
+        self.may_happen(g, ImpossibleMove { player, vehicle, from, to, what, beyond, total }.into()).is_some()
     }
 }

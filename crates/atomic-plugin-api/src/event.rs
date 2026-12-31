@@ -48,6 +48,41 @@ pub enum FireCause {
     Player,
 }
 
+/// What about a movement is not possible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Impossible {
+    /// Faster than it can run
+    RunsTooFast,
+    /// Faster through the air than its jump or fall carries it
+    LeapsTooFar,
+    /// Faster than it can swim
+    SwimsTooFast,
+    /// Faster than an elytra goes
+    GlidesTooFast,
+    /// Higher from the ground than it can jump
+    JumpsTooHigh,
+    /// Upwards in the air
+    Rises,
+    /// Upwards along a wall that has nothing to climb
+    Climbs,
+    /// It does not fall, or too slowly
+    Hovers,
+    /// It hardly says anything while it stays in the air
+    Hangs,
+    /// It does not sink into water or lava below it
+    WalksOnLiquid,
+    /// It says that it stands somewhere, where nothing is, which would spare it the damage of a fall
+    ClaimsGround,
+    /// More movements than time passes for
+    TooOften,
+    /// What it steers is faster than it can be
+    RidesTooFast,
+    /// What it steers flies
+    RideFlies,
+}
+
 macro_rules! events {
     ($($(#[$doc:meta])* $name:ident { $($(#[$field_doc:meta])* $field:ident: $type:ty),* $(,)? })*) => {
         $(
@@ -353,7 +388,7 @@ events! {
 
     /// A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up
     /// without a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they
-    /// last stood in order. Honest players get a few of these with a small `total`, because the server does not see
+    /// last stood in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see
     /// everything that moves them. Since 1.8.
     ImpossibleMove {
         player: Player,
@@ -361,12 +396,12 @@ events! {
         vehicle: Option<Entity>,
         from: Position,
         to: Position,
-        /// How many blocks this movement goes beyond what is possible.
+        what: Impossible,
+        /// How many blocks this movement goes beyond what is possible. Upwards it is what it gains in height by it.
         beyond: f64,
         /// What has added up lately. Movements in order take 0.02 off each, and denying one leaves 0.25 at most. At most 100.
+        /// With `ClaimsGround` it is how far they have fallen instead.
         total: f64,
-        /// The client moves more often than time passes for.
-        too_often: bool,
     }
 }
 

@@ -19,7 +19,7 @@ When a new version comes out, its row links to the reference at the tag of the l
 
 Plugins built with an older version work as before.
 
-- **New:** the event `ImpossibleMove`, before a player or what they steer moves in a way that the game does not allow. The server only looks for it while a plugin listens.
+- **New:** the event `ImpossibleMove`, before a player or what they steer moves in a way that the game does not allow. `Impossible` says what is wrong with it. The server only looks for it while a plugin listens.
 
 ## 1.6
 

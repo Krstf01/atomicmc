@@ -14,11 +14,10 @@ use super::riding;
 use crate::combat::effect_id;
 use crate::plugins::listens;
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
-use atomic_data::state_bits;
-use atomic_plugin_api::{EventKind, Phase};
+use atomic_plugin_api::{EventKind, Impossible, Phase};
 use atomic_protocol::types::BlockPos;
 use atomic_world::overlay::TenantWorld;
-use atomic_world::physics::{block_collisions, Aabb};
+use atomic_world::physics::{block_collisions, fluid_push, Aabb};
 use atomic_world::vredstone::tagged;
 
 /// Blocks a movement in order takes off the distance that added up.
@@ -54,6 +53,11 @@ pub struct Watch {
     /// What the server pushed it with, and until when that counts
     push: [f64; 2],
     push_until: i64,
+    /// How fast it fell when it was stopped last, which is what slime and beds give back
+    fell: f64,
+    /// Blocks it fell that it made the server forget by saying that it stood, and when it last did
+    hidden: f64,
+    hid: i64,
 }
 
 impl Watch {
@@ -111,24 +115,81 @@ fn beyond(d: [f64; 3], v: [f64; 3], keeps: f64) -> f64 {
 
 /// Whether something carries what stands there.
 fn stands(w: &TenantWorld, b: &Aabb) -> bool {
-    let under = Aabb { min: [b.min[0], b.min[1] - 0.01, b.min[2]], max: [b.max[0], b.min[1] + 1.0e-4, b.max[2]] };
+    // Whoever is close to a wall reaches into it by less than the game counts.
+    let near = b.deflate(1.0e-6);
+    let under = Aabb { min: [near.min[0], b.min[1] - 0.01, near.min[2]], max: [near.max[0], b.min[1] + 1.0e-4, near.max[2]] };
     !block_collisions(w, &under).is_empty()
 }
 
-/// Blocks near that move players in ways of their own.
-fn odd_blocks(w: &TenantWorld, b: &Aabb) -> bool {
-    let r = |k: usize, lo: f64, hi: f64| (b.min[k] - lo).floor() as i32..=(b.max[k] + hi).floor() as i32;
-    r(0, 0.5, 0.5).any(|x| {
-        r(1, 1.5, 0.5).any(|y| {
-            r(2, 0.5, 0.5).any(|z| {
-                let st = w.get_block(BlockPos::new(x, y, z));
-                state_bits::fluid_kind(st) != 0 || tagged(st, "climbable") || tagged(st, "trapdoors") || tagged(st, "shulker_boxes") || {
-                    let n = atomic_data::block_def_for_state(st).name;
-                    n.ends_with("_bed") || n.contains("piston") || matches!(n, "slime_block" | "honey_block" | "cobweb" | "powder_snow" | "scaffolding" | "bubble_column" | "sweet_berry_bush")
-                }
-            })
-        })
+/// The blocks a box is in, with some room around it.
+fn within<'a>(w: &'a TenantWorld, b: &Aabb, room: f64) -> impl Iterator<Item = (BlockPos, u16)> + 'a {
+    let [x, y, z] = [0, 1, 2].map(|k| (b.min[k] - room).floor() as i32..=(b.max[k] + room).floor() as i32);
+    x.flat_map(move |x| {
+        let z = z.clone();
+        y.clone().flat_map(move |y| z.clone().map(move |z| BlockPos::new(x, y, z)))
     })
+    .map(|q| (q, w.get_block(q)))
+}
+
+fn name(st: u16) -> &'static str {
+    atomic_data::block_def_for_state(st).name
+}
+
+/// What carries a player although its shape does not tell: some only do from above, others are not in the
+/// middle of their block.
+fn bears(w: &TenantWorld, b: &Aabb, boots: bool) -> bool {
+    let under = Aabb { min: [b.min[0], b.min[1] - 0.01, b.min[2]], max: [b.max[0], b.min[1], b.max[2]] };
+    within(w, &under, 0.0).any(|(_, st)| match name(st) {
+        "scaffolding" | "bamboo" | "pointed_dripstone" => true,
+        "powder_snow" => boots,
+        _ => false,
+    })
+}
+
+/// Whether its boots carry it over powder snow.
+fn soft_boots(p: &ConnectedPlayer) -> bool {
+    let boots = p.inventory.slots[8];
+    !boots.is_empty() && atomic_data::item_def(boots.item_id as u16).name == "leather_boots"
+}
+
+/// Pistons and shulker boxes near, which push. The client may be late to tell of it.
+fn shoves(w: &TenantWorld, b: &Aabb) -> bool {
+    let near = Aabb { min: [b.min[0], b.min[1] - 1.0, b.min[2]], max: b.max };
+    within(w, &near, 0.5).any(|(_, st)| tagged(st, "shulker_boxes") || name(st).contains("piston"))
+}
+
+/// Water or lava that it touches.
+fn wet(w: &TenantWorld, b: &Aabb) -> bool {
+    [true, false].iter().any(|&water| fluid_push(w, b, &mut [0.0; 3], water, 0.0, false, true).touching)
+}
+
+/// `LivingEntity.onClimbable`, which only looks at the block the feet are in.
+fn climbs(w: &TenantWorld, at: [f64; 3]) -> bool {
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    let st = w.get_block(BlockPos::new(x, y, z));
+    tagged(st, "climbable") || tagged(st, "trapdoors") && name(w.get_block(BlockPos::new(x, y - 1, z))) == "ladder"
+}
+
+/// How fast blocks let something go up that is in `b`, or how slowly they let it sink, if they do either.
+fn lifts(w: &TenantWorld, b: &Aabb, at: [f64; 3]) -> Option<f64> {
+    let honey = within(w, b, 0.1).any(|(_, st)| name(st) == "honey_block").then_some(0.0);
+    let inside = within(w, b, 0.0).filter_map(|(_, st)| match name(st) {
+        "powder_snow" => Some(0.65),
+        "cobweb" | "sweet_berry_bush" => Some(0.0),
+        _ => None,
+    });
+    inside.chain(honey).chain(climbs(w, at).then_some(0.2)).max_by(f64::total_cmp)
+}
+
+/// How high something gets that goes up that fast.
+fn height(v: f64) -> f64 {
+    v.max(0.0).powi(2) / 0.16
+}
+
+/// Whether there is a wall next to it.
+fn beside(w: &TenantWorld, b: &Aabb) -> bool {
+    let near = Aabb { min: [b.min[0] - 0.05, b.min[1] + 0.01, b.min[2] - 0.05], max: [b.max[0] + 0.05, b.max[1], b.max[2] + 0.05] };
+    !block_collisions(w, &near).is_empty()
 }
 
 /// Entities near that one can stand on, and whether there are any that push.
@@ -173,31 +234,66 @@ impl TenantRuntime {
         let old = bb(p);
         let new = old.moved(d);
         let free = matches!(p.gamemode, 1 | 3) || p.sleep.bed.is_some() || p.vitals.is_dead || p.moves.spin.is_some();
-        let (stood, lands) = (stands(w, &old), stands(w, &new));
+        let (mut stood, mut lands) = (stands(w, &old), stands(w, &new));
         let below = on_pos(w, &old, from, true, 0.500_001f32 as f64);
         let slip = atomic_data::block_def_for_state(w.get_block(below)).slipperiness as f64;
         let mut off = 0.0;
+        let mut what = Impossible::Hovers;
         if let Some(last) = s.last.filter(|_| !free) {
             // What the movement before leaves of itself, and what keys add to it
             let keeps = if s.ground { s.slip * 0.91 } else { 0.91 };
             let sprints = if p.vitals.is_sprinting { 1.3 } else { 1.0 };
-            let over = |speed: f64, jump: f64, step: f64, gravity: f64| {
+            // How far it is too fast, and how far too high
+            let over = |stood: bool, lands: bool, speed: f64, jump: f64, step: f64, gravity: f64| {
                 let hops = stood && d[1] > 0.0;
                 let keys = if stood { speed * 0.216_000_02 / slip.powi(3) } else { 0.02 * sprints } + if hops && p.vitals.is_sprinting { 0.2 } else { 0.0 };
                 let falls = (last[1] - gravity) * 0.98;
-                let up = if stood { jump.max(step) } else if lands { falls.max(step) } else { falls };
-                ((beyond(d, last, keeps) - keys - 0.003).max(0.0), (d[1] - up - 0.003).max(0.0))
+                // It can only step onto something that is there.
+                let steps = if lands { step } else { falls };
+                let up = if stood { jump.max(steps).max(falls) } else { steps.max(falls) };
+                ((beyond(d, last, keeps) - keys - 0.003).max(0.0), up)
             };
+            let too_high = |up: f64| if d[1] - up <= 0.003 { 0.0 } else { (d[1] - up).max(height(d[1]) - height(up)) };
             if p.is_gliding {
                 off = ((d[0] * d[0] + d[2] * d[2]).sqrt() - 4.0).max(0.0);
+                what = Impossible::GlidesTooFast;
             } else {
-                if over(0.1 * sprints, 0.42, 0.6, 0.08) != (0.0, 0.0) {
+                let (flat_off, up) = over(stood, lands, 0.1 * sprints, 0.42, 0.6, 0.08);
+                if flat_off > 0.0 || too_high(up) > 0.0 {
+                    let boots = soft_boots(p);
+                    // It moves down before it moves to the side, so it may have left the edge it stands on.
+                    stood = stood || bears(w, &old, boots) || last[1] <= 0.0 && stands(w, &old.moved([-last[0], 0.0, -last[2]]));
+                    lands = lands || bears(w, &new, boots);
                     let all = player_attributes(p);
                     let of = |a: u8| at::compute_value(AttrHolder::Player, a, at::get(&all, a));
                     let fx = &p.vitals.effects;
                     let jump = of(attr::JUMP_STRENGTH) + 0.1 * fx.level(effect_id::JUMP_BOOST) as f64;
                     let gravity = if fx.has(effect_id::SLOW_FALLING) { of(attr::GRAVITY).min(0.01) } else { of(attr::GRAVITY) };
-                    let (flat_off, up_off) = over(of(attr::MOVEMENT_SPEED).max(0.1 * sprints), jump, of(attr::STEP_HEIGHT), gravity);
+                    let speed = of(attr::MOVEMENT_SPEED).max(0.1 * sprints);
+                    let (mut flat_off, mut up) = over(stood, lands, speed, jump, of(attr::STEP_HEIGHT), gravity);
+                    let before = old.moved(last.map(|v| -v));
+                    let swims = (flat_off > 0.0 || too_high(up) > 0.0) && (wet(w, &old) || wet(w, &before));
+                    if swims {
+                        // It slows less than the ground, and somebody who swims along a wall gets out of it.
+                        let mut flow = [0.0; 3];
+                        fluid_push(w, &old, &mut flow, true, 0.014, true, true);
+                        fluid_push(w, &old, &mut flow, false, 0.007, true, true);
+                        let more = flow[0].hypot(flow[2]) + if stood && d[1] > 0.0 { 0.2 } else { 0.0 } + 0.006;
+                        let free = if fx.has(effect_id::DOLPHINS_GRACE) { 0.96 } else { 0.91 };
+                        let strides = of(attr::WATER_MOVEMENT_EFFICIENCY);
+                        for h in [strides, strides / 2.0] {
+                            flat_off = flat_off.min((beyond(d, last, free + (0.546 - free) * h) - 0.02 - (speed - 0.02) * h - more).max(0.0));
+                        }
+                        let bubbles = within(w, &old, 0.0).chain(within(w, &before, 0.0)).any(|(_, st)| name(st) == "bubble_column");
+                        up = up.max(if bubbles { 1.9 } else { 0.5 });
+                    }
+                    if too_high(up) > 0.0 {
+                        up = up.max(lifts(w, &old, from).unwrap_or(up));
+                        if stood && (name(w.get_block(below)) == "slime_block" || name(w.get_block(below)).ends_with("_bed")) {
+                            up = up.max(s.fell);
+                        }
+                    }
+                    let up_off = too_high(up);
                     off = flat_off + up_off;
                     let pushed = if now <= s.push_until { s.push } else { [0.0; 2] };
                     let flat = (d[0] * d[0] + d[2] * d[2]).sqrt();
@@ -208,17 +304,44 @@ impl TenantRuntime {
                         || pushed != [0.0; 2] && flat <= was + pushed[0] + 0.3 && d[1] <= last[1].max(0.0) + pushed[1] + 0.1
                         || carried
                         || shoved && up_off == 0.0
-                        || flat < 0.7 && d[1] < 1.0 && odd_blocks(w, &old)
+                        || flat < 0.7 && d[1] < 1.0 && shoves(w, &old)
                     {
                         off = 0.0;
-                    } else if gap >= 10 && last.iter().chain(&d).all(|v| v.abs() < 0.05) {
-                        // It tells once in a while that it still hangs there.
-                        off = off.max(0.35);
+                    } else if flat_off >= up_off {
+                        what = match (swims, stood) {
+                            (true, _) => Impossible::SwimsTooFast,
+                            (_, true) => Impossible::RunsTooFast,
+                            _ => Impossible::LeapsTooFar,
+                        };
+                    } else if stood {
+                        what = Impossible::JumpsTooHigh;
+                    } else {
+                        let under = Aabb { min: [new.min[0], new.min[1] - 0.3, new.min[2]], max: [new.max[0], new.min[1], new.max[2]] };
+                        what = if gap >= 10 && last.iter().chain(&d).all(|v| v.abs() < 0.05) {
+                            // It tells once in a while that it still hangs there.
+                            off = off.max(0.35);
+                            Impossible::Hangs
+                        } else if d[1].abs() < 0.1 && wet(w, &under) {
+                            Impossible::WalksOnLiquid
+                        } else if d[1] <= 0.0 {
+                            Impossible::Hovers
+                        } else if beside(w, &old) {
+                            Impossible::Climbs
+                        } else {
+                            Impossible::Rises
+                        };
                     }
+                }
+                let falls = (last[1] - 0.08) * 0.98;
+                if d[1] > falls {
+                    s.fell = (-falls).max(0.0);
                 }
             }
         }
         if hurries && !free {
+            if off == 0.0 {
+                what = Impossible::TooOften;
+            }
             off += 0.2;
             s.ahead = s.ahead.min(AHEAD + 5 * ONE);
         }
@@ -229,7 +352,7 @@ impl TenantRuntime {
         }
         let Some(p) = g.players.get_mut(&eid) else { return true };
         p.moves.watch = s;
-        if off == 0.0 || self.may_defy(g, eid, None, from, to, off, s.off, hurries) {
+        if off == 0.0 || self.may_defy(g, eid, None, from, to, what, off, s.off) {
             return g.players.contains_key(&eid);
         }
         let Some(p) = g.players.get_mut(&eid) else { return false };
@@ -242,7 +365,44 @@ impl TenantRuntime {
         false
     }
 
-    /// The same for what somebody rides. Mounts leap and boats slide on ice, so all there is is a
+    /// Whether a player that says it stands at `to` does, or a plugin takes its word for it. If not, it goes on
+    /// falling as far as the server is concerned.
+    pub(super) fn believes_ground(&self, g: &mut TenantInner, eid: i32, to: [f64; 3]) -> bool {
+        let Some(p) = g.players.get(&eid) else { return true };
+        let from = [p.x, p.y, p.z];
+        let dy = to[1] - from[1];
+        let now = now_ticks();
+        let mut s = p.moves.watch;
+        let hidden = if now - s.hid <= 5 { s.hidden } else { 0.0 };
+        let fallen = p.vitals.fall_distance as f64;
+        if dy >= 0.0 && fallen + hidden <= 0.0 || matches!(p.gamemode, 1 | 3) || p.flying || p.is_gliding || !listens(g, EventKind::ImpossibleMove, Phase::Before) {
+            return true;
+        }
+        let Some(w) = g.world_for(p.dimension) else { return true };
+        let new = bb(p).moved([0, 1, 2].map(|k| to[k] - from[k]));
+        let stands = stands(w, &new) || stands(w, &bb(p).moved([0.0, dy, 0.0])) || bears(w, &new, soft_boots(p)) || climbs(w, to) || wet(w, &new) || shoves(w, &new);
+        if stands || odd_entities(g, eid, p).0 {
+            s.hidden = 0.0;
+        } else {
+            let total = hidden + fallen + (-dy).max(0.0);
+            if self.may_defy(g, eid, None, from, to, Impossible::ClaimsGround, dy.abs(), total) {
+                (s.hidden, s.hid) = (total, now);
+            } else {
+                s.hidden = 0.0;
+                if let Some(p) = g.players.get_mut(&eid) {
+                    p.vitals.fall_distance = (fallen + hidden) as f32;
+                    p.moves.watch = s;
+                }
+                return false;
+            }
+        }
+        if let Some(p) = g.players.get_mut(&eid) {
+            p.moves.watch = s;
+        }
+        true
+    }
+
+    /// What `believes` does, for what somebody rides. Mounts leap and boats slide on ice, so all there is is a
     /// limit to their speed, and that they fall. Where it has to go back to, if it may not.
     pub(super) fn believes_ride(&self, g: &mut TenantInner, eid: i32, root: i32, to: [f64; 3], new: &Aabb) -> Option<[f64; 3]> {
         if !listens(g, EventKind::ImpossibleMove, Phase::Before) {
@@ -266,14 +426,22 @@ impl TenantRuntime {
         };
         let pushed = if now <= s.push_until { s.push } else { [0.0; 2] };
         let mut off = (d[0].hypot(d[2]) - most - pushed[0]).max(0.0);
+        let mut what = Impossible::RidesTooFast;
         let leashed = g.leash_tag(root).is_some();
         if let Some(last) = s.last.filter(|_| v.kind != "happy_ghast" && !leashed && super::player_move::no_blocks_around(w, new)) {
             let falls = if mob.is_some() { (last[1] - riding::gravity(g, root)) * 0.98 } else { last[1] - riding::gravity(g, root) };
             // From the ground it can leap, which a boat cannot.
             let leaps = mob.filter(|_| stands(w, &v.bb())).map_or(falls, |m| crate::mob::attribute(m, attr::JUMP_STRENGTH).max(0.42) + 0.6);
-            off += (d[1] - leaps.max(falls) - pushed[1] - 0.01).max(0.0);
+            let up = (d[1] - leaps.max(falls) - pushed[1] - 0.01).max(0.0);
+            if up > off {
+                what = Impossible::RideFlies;
+            }
+            off += up;
         }
         if hurries {
+            if off == 0.0 {
+                what = Impossible::TooOften;
+            }
             off += 0.2;
             s.ahead = s.ahead.min(AHEAD + 5 * ONE);
         }
@@ -285,7 +453,7 @@ impl TenantRuntime {
         let from = v.pos;
         let Some(p) = g.players.get_mut(&eid) else { return Some(from) };
         p.moves.watch = s;
-        if off == 0.0 || self.may_defy(g, eid, Some(root), from, to, off, s.off, hurries) {
+        if off == 0.0 || self.may_defy(g, eid, Some(root), from, to, what, off, s.off) {
             return None;
         }
         s.put_back();

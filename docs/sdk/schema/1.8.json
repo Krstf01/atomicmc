@@ -751,7 +751,7 @@
             ]
           },
           {
-            "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast stood in order. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
+            "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast stood in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
             "type": "object",
             "properties": {
               "event": {
@@ -1646,8 +1646,83 @@
           "cause"
         ]
       },
+      "Impossible": {
+        "description": "What about a movement is not possible.",
+        "oneOf": [
+          {
+            "description": "Faster than it can run",
+            "type": "string",
+            "const": "runs_too_fast"
+          },
+          {
+            "description": "Faster through the air than its jump or fall carries it",
+            "type": "string",
+            "const": "leaps_too_far"
+          },
+          {
+            "description": "Faster than it can swim",
+            "type": "string",
+            "const": "swims_too_fast"
+          },
+          {
+            "description": "Faster than an elytra goes",
+            "type": "string",
+            "const": "glides_too_fast"
+          },
+          {
+            "description": "Higher from the ground than it can jump",
+            "type": "string",
+            "const": "jumps_too_high"
+          },
+          {
+            "description": "Upwards in the air",
+            "type": "string",
+            "const": "rises"
+          },
+          {
+            "description": "Upwards along a wall that has nothing to climb",
+            "type": "string",
+            "const": "climbs"
+          },
+          {
+            "description": "It does not fall, or too slowly",
+            "type": "string",
+            "const": "hovers"
+          },
+          {
+            "description": "It hardly says anything while it stays in the air",
+            "type": "string",
+            "const": "hangs"
+          },
+          {
+            "description": "It does not sink into water or lava below it",
+            "type": "string",
+            "const": "walks_on_liquid"
+          },
+          {
+            "description": "It says that it stands somewhere, where nothing is, which would spare it the damage of a fall",
+            "type": "string",
+            "const": "claims_ground"
+          },
+          {
+            "description": "More movements than time passes for",
+            "type": "string",
+            "const": "too_often"
+          },
+          {
+            "description": "What it steers is faster than it can be",
+            "type": "string",
+            "const": "rides_too_fast"
+          },
+          {
+            "description": "What it steers flies",
+            "type": "string",
+            "const": "ride_flies"
+          }
+        ]
+      },
       "ImpossibleMove": {
-        "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast stood in order. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
+        "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast stood in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
         "type": "object",
         "properties": {
           "player": {
@@ -1670,28 +1745,27 @@
           "to": {
             "$ref": "#/$defs/Position"
           },
+          "what": {
+            "$ref": "#/$defs/Impossible"
+          },
           "beyond": {
-            "description": "How many blocks this movement goes beyond what is possible.",
+            "description": "How many blocks this movement goes beyond what is possible. Upwards it is what it gains in height by it.",
             "type": "number",
             "format": "double"
           },
           "total": {
-            "description": "What has added up lately. Movements in order take 0.02 off each, and denying one leaves 0.25 at most. At most 100.",
+            "description": "What has added up lately. Movements in order take 0.02 off each, and denying one leaves 0.25 at most. At most 100.\nWith `ClaimsGround` it is how far they have fallen instead.",
             "type": "number",
             "format": "double"
-          },
-          "too_often": {
-            "description": "The client moves more often than time passes for.",
-            "type": "boolean"
           }
         },
         "required": [
           "player",
           "from",
           "to",
+          "what",
           "beyond",
-          "total",
-          "too_often"
+          "total"
         ]
       },
       "ArgValue": {
@@ -3007,7 +3081,7 @@
             ]
           },
           {
-            "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast stood in order. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
+            "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast stood in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
             "type": "object",
             "properties": {
               "event": {
@@ -3902,8 +3976,83 @@
           "cause"
         ]
       },
+      "Impossible": {
+        "description": "What about a movement is not possible.",
+        "oneOf": [
+          {
+            "description": "Faster than it can run",
+            "type": "string",
+            "const": "runs_too_fast"
+          },
+          {
+            "description": "Faster through the air than its jump or fall carries it",
+            "type": "string",
+            "const": "leaps_too_far"
+          },
+          {
+            "description": "Faster than it can swim",
+            "type": "string",
+            "const": "swims_too_fast"
+          },
+          {
+            "description": "Faster than an elytra goes",
+            "type": "string",
+            "const": "glides_too_fast"
+          },
+          {
+            "description": "Higher from the ground than it can jump",
+            "type": "string",
+            "const": "jumps_too_high"
+          },
+          {
+            "description": "Upwards in the air",
+            "type": "string",
+            "const": "rises"
+          },
+          {
+            "description": "Upwards along a wall that has nothing to climb",
+            "type": "string",
+            "const": "climbs"
+          },
+          {
+            "description": "It does not fall, or too slowly",
+            "type": "string",
+            "const": "hovers"
+          },
+          {
+            "description": "It hardly says anything while it stays in the air",
+            "type": "string",
+            "const": "hangs"
+          },
+          {
+            "description": "It does not sink into water or lava below it",
+            "type": "string",
+            "const": "walks_on_liquid"
+          },
+          {
+            "description": "It says that it stands somewhere, where nothing is, which would spare it the damage of a fall",
+            "type": "string",
+            "const": "claims_ground"
+          },
+          {
+            "description": "More movements than time passes for",
+            "type": "string",
+            "const": "too_often"
+          },
+          {
+            "description": "What it steers is faster than it can be",
+            "type": "string",
+            "const": "rides_too_fast"
+          },
+          {
+            "description": "What it steers flies",
+            "type": "string",
+            "const": "ride_flies"
+          }
+        ]
+      },
       "ImpossibleMove": {
-        "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast stood in order. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
+        "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast stood in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
         "type": "object",
         "properties": {
           "player": {
@@ -3926,28 +4075,27 @@
           "to": {
             "$ref": "#/$defs/Position"
           },
+          "what": {
+            "$ref": "#/$defs/Impossible"
+          },
           "beyond": {
-            "description": "How many blocks this movement goes beyond what is possible.",
+            "description": "How many blocks this movement goes beyond what is possible. Upwards it is what it gains in height by it.",
             "type": "number",
             "format": "double"
           },
           "total": {
-            "description": "What has added up lately. Movements in order take 0.02 off each, and denying one leaves 0.25 at most. At most 100.",
+            "description": "What has added up lately. Movements in order take 0.02 off each, and denying one leaves 0.25 at most. At most 100.\nWith `ClaimsGround` it is how far they have fallen instead.",
             "type": "number",
             "format": "double"
-          },
-          "too_often": {
-            "description": "The client moves more often than time passes for.",
-            "type": "boolean"
           }
         },
         "required": [
           "player",
           "from",
           "to",
+          "what",
           "beyond",
-          "total",
-          "too_often"
+          "total"
         ]
       }
     }
