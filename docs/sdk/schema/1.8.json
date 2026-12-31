@@ -709,6 +709,20 @@
             ]
           },
           {
+            "description": "A player is teleported within this Instance. Before and after. Denying it leaves them where they are; an ender\npearl or chorus fruit is used up all the same. Not for coming back after dying, getting up from a bed or off\nsomething, nor when a World closes. Since 1.7.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_teleport"
+              }
+            },
+            "$ref": "#/$defs/PlayerTeleport",
+            "required": [
+              "event"
+            ]
+          },
+          {
             "description": "A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something\nnext to it changes. Since 1.6.",
             "type": "object",
             "properties": {
@@ -1465,6 +1479,69 @@
           "dimension",
           "from",
           "to"
+        ]
+      },
+      "TeleportCause": {
+        "description": "Why somebody is teleported.",
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "ender_pearl",
+              "nether_portal",
+              "end_portal",
+              "end_gateway"
+            ]
+          },
+          {
+            "description": "Chorus fruit, or whatever else has its effect.",
+            "type": "string",
+            "const": "chorus_fruit"
+          },
+          {
+            "description": "`/tp`, `/spreadplayers`, `/world tp` and others, whoever runs them.",
+            "type": "string",
+            "const": "command"
+          },
+          {
+            "description": "A plugin, with `teleport` or `teleport_to`.",
+            "type": "string",
+            "const": "plugin"
+          },
+          {
+            "description": "An action of an NPC or a hologram.",
+            "type": "string",
+            "const": "action"
+          },
+          {
+            "description": "A spectator goes to somebody, or looks through their eyes.",
+            "type": "string",
+            "const": "spectate"
+          }
+        ]
+      },
+      "PlayerTeleport": {
+        "description": "A player is teleported within this Instance. Before and after. Denying it leaves them where they are; an ender\npearl or chorus fruit is used up all the same. Not for coming back after dying, getting up from a bed or off\nsomething, nor when a World closes. Since 1.7.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "from": {
+            "$ref": "#/$defs/Position"
+          },
+          "to": {
+            "$ref": "#/$defs/Position"
+          },
+          "cause": {
+            "$ref": "#/$defs/TeleportCause"
+          }
+        },
+        "required": [
+          "player",
+          "from",
+          "to",
+          "cause"
         ]
       },
       "PistonMove": {
@@ -2503,6 +2580,7 @@
           "npc_click",
           "hologram_click",
           "player_move",
+          "player_teleport",
           "piston_move",
           "liquid_flow",
           "block_fire",
@@ -3054,6 +3132,20 @@
               }
             },
             "$ref": "#/$defs/PlayerMove",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player is teleported within this Instance. Before and after. Denying it leaves them where they are; an ender\npearl or chorus fruit is used up all the same. Not for coming back after dying, getting up from a bed or off\nsomething, nor when a World closes. Since 1.7.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_teleport"
+              }
+            },
+            "$ref": "#/$defs/PlayerTeleport",
             "required": [
               "event"
             ]
@@ -3815,6 +3907,69 @@
           "dimension",
           "from",
           "to"
+        ]
+      },
+      "TeleportCause": {
+        "description": "Why somebody is teleported.",
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "ender_pearl",
+              "nether_portal",
+              "end_portal",
+              "end_gateway"
+            ]
+          },
+          {
+            "description": "Chorus fruit, or whatever else has its effect.",
+            "type": "string",
+            "const": "chorus_fruit"
+          },
+          {
+            "description": "`/tp`, `/spreadplayers`, `/world tp` and others, whoever runs them.",
+            "type": "string",
+            "const": "command"
+          },
+          {
+            "description": "A plugin, with `teleport` or `teleport_to`.",
+            "type": "string",
+            "const": "plugin"
+          },
+          {
+            "description": "An action of an NPC or a hologram.",
+            "type": "string",
+            "const": "action"
+          },
+          {
+            "description": "A spectator goes to somebody, or looks through their eyes.",
+            "type": "string",
+            "const": "spectate"
+          }
+        ]
+      },
+      "PlayerTeleport": {
+        "description": "A player is teleported within this Instance. Before and after. Denying it leaves them where they are; an ender\npearl or chorus fruit is used up all the same. Not for coming back after dying, getting up from a bed or off\nsomething, nor when a World closes. Since 1.7.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "from": {
+            "$ref": "#/$defs/Position"
+          },
+          "to": {
+            "$ref": "#/$defs/Position"
+          },
+          "cause": {
+            "$ref": "#/$defs/TeleportCause"
+          }
+        },
+        "required": [
+          "player",
+          "from",
+          "to",
+          "cause"
         ]
       },
       "PistonMove": {

@@ -711,15 +711,65 @@ impl MobAi {
     }
 }
 
-/// Spigot's activation range: how far from a player mobs of a category keep ticking.
-fn activation_range(m: &WorldMob) -> f64 {
-    use atomic_data::MobCategory::*;
-    match m.def().category {
-        Monster if matches!(m.def().name, "pillager" | "vindicator" | "evoker" | "illusioner" | "ravager" | "witch") => 64.0,
-        Monster | Creature => 32.0,
-        _ => 16.0,
+/// Paper's `ActivationType`
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Activation {
+    Water,
+    Flying,
+    Villager,
+    Monster,
+    Animal,
+    Raider,
+    Misc,
+}
+
+impl Activation {
+    fn of(m: &WorldMob) -> Self {
+        let name = m.def().name;
+        if living::water_animal(name) || name == "dolphin" {
+            Self::Water
+        } else if name == "villager" {
+            Self::Villager
+        } else if matches!(name, "ghast" | "phantom") {
+            Self::Flying
+        } else if raids::is_raider(name) {
+            Self::Raider
+        } else if m.is_hostile() {
+            Self::Monster
+        } else if crate::vanilla::armor_stand::is_stand(m) {
+            Self::Misc
+        } else {
+            Self::Animal
+        }
+    }
+
+    /// Spigot's activation range: how far from a player mobs keep ticking.
+    fn range(self) -> f64 {
+        match self {
+            Self::Raider => 64.0,
+            Self::Water | Self::Misc => 16.0,
+            _ => 32.0,
+        }
+    }
+
+    /// `wake-up-inactive`: which budget, how many at once, after how many ticks asleep.
+    fn naps(self) -> Option<(usize, u8, u64)> {
+        match self {
+            Self::Animal => Some((0, 4, 1200)),
+            Self::Villager => Some((1, 4, 600)),
+            Self::Flying => Some((2, 8, 200)),
+            Self::Monster | Self::Raider => Some((3, 8, 400)),
+            Self::Water | Self::Misc => None,
+        }
     }
 }
+
+/// How many sleeping mobs may still be woken, per dimension and budget of [`Activation::naps`]. One more each tick.
+pub type Naps = rustc_hash::FxHashMap<Dimension, [u8; 4]>;
+/// How long mobs that were woken stay up.
+const WOKEN_FOR: u64 = 100;
+/// A mob does not sleep in its first ticks.
+const FRESH_FOR: u64 = 200;
 
 /// `LivingEntity.igniteForTicks`
 pub fn set_alight(m: &mut WorldMob, ticks: i32) {
@@ -790,13 +840,23 @@ impl TenantRuntime {
         let players: Vec<(Dimension, f64, f64, f64)> =
             g.players.values().filter(|p| p.gamemode != 3 && !p.vitals.is_dead).map(|p| (p.dimension, p.x, p.y, p.z)).collect();
         g.near = Some(near::Near::new(g));
+        for l in g.naps.values_mut() {
+            for (n, max) in l.iter_mut().zip([4, 4, 8, 8]) {
+                *n = (*n + 1).min(max);
+            }
+        }
         let last = g.mobs.last().map_or(0, |m| m.entity_id);
-        let mut next = i32::MIN;
+        let mut before: Option<(usize, i32)> = None;
         loop {
-            let i = g.mobs.partition_point(|m| m.entity_id < next);
+            let i = match before {
+                None => 0,
+                // Hardly ever has somebody come or gone meanwhile.
+                Some((i, id)) if g.mobs.get(i).is_some_and(|m| m.entity_id == id) => i + 1,
+                Some((_, id)) => g.mobs.partition_point(|m| m.entity_id <= id),
+            };
             let Some(m) = g.mobs.get(i).filter(|m| m.entity_id <= last) else { break };
             let id = m.entity_id;
-            next = id.saturating_add(1);
+            before = Some((i, id));
             // Passengers tick with their vehicle.
             let flies = dragon::is_dragon(m);
             if m.health <= 0.0 && !flies || m.vehicle.is_some() || still && !has_no_mind(m) {
@@ -804,7 +864,8 @@ impl TenantRuntime {
             }
             // Entities further away than the simulation distance do not tick at all.
             // Whoever fights the dragon keeps its island going. Spectators count like everybody else.
-            if !near::player_within(g, m, if flies { 192.0 } else { 10.0 * 16.0 }) || g.world_for(m.dimension).is_some_and(|w| !w.awake_or_ask(m.x, m.z)) || self.check_despawn(g, i, &players, now) {
+            let ticks = near::player_within(g, m, if flies { 192.0 } else { 10.0 * 16.0 }) || g.world_for(m.dimension).is_some_and(|w| w.runs_at(m.x, m.z));
+            if !ticks || g.world_for(m.dimension).is_some_and(|w| !w.awake_or_ask(m.x, m.z)) || self.check_despawn(g, i, &players, now) {
                 continue;
             }
             self.tick_mob(g, i, now, interner);
@@ -866,16 +927,22 @@ impl TenantRuntime {
             dragon::tick(&mut Cx { rt: self, g, interner, id, i, dim, now }, no_ai);
             return;
         }
-        let r = activation_range(m) + 0.3;
+        let kind = Activation::of(m);
+        let r = kind.range() + 0.3;
         let close = near::player_within(g, m, r);
         let dim = m.dimension;
         let no_ai = m.no_ai();
+        let up = m.def().name == "wither" || g.portals.crossings.contains_key(&id);
         let m = &mut g.mobs[i];
-        if close {
+        if m.ai.is_none() {
+            m.active_until = now + FRESH_FOR;
+        } else if close || up && m.active_until <= now {
             m.active_until = now + 1;
         } else if m.active_until <= now {
             // Asleep; look every second whether something keeps it going.
-            if (now - m.active_until) % 20 != 0 {
+            let slept = now - m.active_until;
+            if slept % 20 != 0 {
+                m.no_action = m.no_action.saturating_add(1);
                 if m.age != 0 {
                     m.age -= m.age.signum();
                     let grew = m.is_baby && m.age == 0;
@@ -884,9 +951,24 @@ impl TenantRuntime {
                         beasts::came_of_age(m);
                     }
                 }
+                // tick-inactive-villagers
+                if kind == Activation::Villager {
+                    self.tick_villager(g, id);
+                    if !no_ai && g.mobs.get(i).is_some_and(|m| m.entity_id == id) {
+                        let mut c = Cx { rt: self, g: &mut *g, interner, id, i, dim, now };
+                        c.g.world_for_mut(dim);
+                        special::think(&mut c);
+                    }
+                }
                 return;
             }
-            m.active_until = now + living::immunity(m);
+            let woken = kind.naps().is_some_and(|(k, max, every)| {
+                let left = &mut g.naps.entry(dim).or_insert([4, 4, 8, 8])[k];
+                let up = slept > every && *left > 0;
+                *left = (*left - up as u8).min(max);
+                up
+            });
+            m.active_until = now + if woken { WOKEN_FOR } else { living::immunity(m, slept) };
         }
         wake_mind(m, now);
         if g.mobs[i].keep.is_some() {

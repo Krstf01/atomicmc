@@ -322,7 +322,7 @@ Handlers run in order, and each sees the changes of those before it. The `after`
 
 If a handler crashes, or runs into its [time limit](#22-limits), what it was asked about **does not happen**. A plugin that protects something does not let everything through because of a bug.
 
-While `PlayerDamage`, `Explosion`, `ImpossibleMove`, and `BlockFire` caused by `Lightning`, `Explosion`, `Fireball` or `Dispenser` are being decided, the game is in the middle of its own work. The handler can look at everything, tell players something, use storage and start operations, but requests that change the game fail with `Unavailable`. Do them a tick later:
+While `PlayerDamage`, `Explosion`, `PlayerTeleport`, `ImpossibleMove`, and `BlockFire` caused by `Lightning`, `Explosion`, `Fireball` or `Dispenser` are being decided, the game is in the middle of its own work. The handler can look at everything, tell players something, use storage and start operations, but requests that change the game fail with `Unavailable`. Do them a tick later:
 
 ```rust,setup
 app.before::<PlayerDamage>(|e| {
@@ -362,6 +362,7 @@ app.before::<PlayerDamage>(|e| {
 | `NpcClick` | before, after | A player clicks an [NPC](#npcs-and-holograms) of a World: one of `/npc`, or one a plugin saved. Denied, its actions do not happen. Since 1.4. | `player`, `world`, `name`, `click`: `Click::Left`, `Right`, `ShiftLeft` or `ShiftRight` |
 | `HologramClick` | before, after | The same for a hologram that has actions or is `clickable`. Since 1.4. | `player`, `world`, `name`, `page` (from 1), `click` |
 | `PlayerMove` | before, after | A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Denied, they are put back. Not for turning the head or moving within a block, nor for teleports, minecarts and whatever else the server moves. Since 1.6. | `player`, `world`, `dimension`, `from`, `to`: the blocks their feet leave and get into |
+| `PlayerTeleport` | before, after | A player is teleported within this Instance, also to another dimension or World. Denied, they stay where they are; an ender pearl or chorus fruit is used up all the same. Not for coming back after dying, getting up from a bed or off something, nor when a World closes. Going to another Instance is `PlayerLeave` and `PlayerJoin`. Since 1.7. | `player`, `from: Position`, `to: Position`, `cause`: `TeleportCause::EnderPearl`, `ChorusFruit`, `NetherPortal`, `EndPortal`, `EndGateway`, `Command` (`/tp`, `/spreadplayers`, `/world tp` and others), `Plugin` (`teleport`, `teleport_to`), `Action` (of an NPC or a hologram) or `Spectate` |
 | `PistonMove` | before | A piston extends or retracts, with blocks or without. Denied, it stays as it is until something next to it changes. Since 1.6. | `world`, `dimension`, `pos`, `block` (the piston), `extends: bool`, `blocks: Vec<BlockPos>` (those that move, where they are now), `to: Vec<BlockPos>` (where they go, in the same order), `breaks: Vec<BlockPos>` (those that break because they are in the way) |
 | `LiquidFlow` | before | Water or lava flows into another block. Denied, it stays out until something next to it changes. Since 1.6. | `world`, `dimension`, `from`, `to`, `block` (what is there now), `liquid: Block` (as it will be there) |
 | `BlockFire` | before | Fire starts, spreads, or burns a block. Not for the fire under end crystals in the End. Since 1.6. | `world`, `dimension`, `pos`, `block` (what is there now), `burns: bool` (the fire consumes `block`; otherwise it appears in the air), `cause`: `FireCause::Fire`, `Lava`, `Lightning`, `Explosion`, `Fireball`, `Dispenser` or `Player`, `from: Option<BlockPos>` (the fire or lava it comes from), `player: Option<Player>` (who lit it) |
@@ -372,6 +373,18 @@ An `Entity` has `id` (a number, while it is loaded), `uuid`, `kind` such as `min
 `PlayerMove`, `PistonMove`, `LiquidFlow` and `BlockFire` come far more often than the others. A server without a handler for them does not notice them, but every handler runs each time: many players, a flood or a forest fire mean hundreds of calls in a tick. Decide by position first, and do not ask the server for anything before that.
 
 Do not act on every `ImpossibleMove`. The server does not see everything that moves a player, so honest ones get a few with a small `total`. Each movement in order takes 0.02 off it, and denying one leaves 0.25 of it at most. The plugin [`anticheat`](../plugins.md#anticheat) waits until it is more than 1. Without a handler the server does not look for such movements at all.
+
+A plugin that keeps players out of a place needs `PlayerMove` and `PlayerTeleport`, as ender pearls are teleports:
+
+```rust,setup
+app.before::<PlayerTeleport>(|e| {
+    if e.cause == TeleportCause::EnderPearl && e.to.x > 100.0 {
+        e.deny("No pearls in here");
+    }
+});
+```
+
+A nether portal on the other side is made before plugins are asked, and stays there when they deny it.
 
 What plugins do themselves fires no block events, though water they place flows, and fire they light spreads, like any other. Commands they run have the usual consequences: `/damage` asks about the damage.
 
@@ -389,7 +402,7 @@ What needs the player themselves is asked of the server each time. When they are
 | `player.title(title, subtitle)` | Large text in the middle of the screen. |
 | `player.sound(name)` | Plays a sound to this player, such as `entity.experience_orb.pickup`. |
 | `player.has(permission) -> bool` | Whether they have a [permission](#20-permissions) here. |
-| `player.teleport(position) -> Result<()>` | Within this Instance, also to another dimension or [World](#worlds). |
+| `player.teleport(position) -> Result<()>` | Within this Instance, also to another dimension or [World](#worlds). Fails with `Forbidden` when another plugin denies the `PlayerTeleport`. |
 | `player.transfer(destination)` | To another Instance, see [transfers](#16-transfers). |
 | `player.transfer_to(destination, position)` | To a certain place in another Instance. Since 1.5. |
 | `player.teleport_to(&other)` | To another player, [wherever they are](#to-a-place-or-to-somebody). Since 1.5. |
@@ -844,6 +857,7 @@ spawn(async move {
 | `Busy` | Another transfer of this player is under way. |
 | `PlayerLeft` | The player left before it was done. |
 | `TargetLeft` | Only of `teleport_to`: the other one is not on the Network any more. Since 1.5. |
+| `Denied` | They are in that Instance already, and a plugin did not allow the [teleport](#all-events). Since 1.7. |
 | `Unavailable` | The destination could not be loaded, its [router](#choosing-the-instance-of-a-service) has no place, the World of a position is not open there, or this is a standalone server. |
 
 All of them have a message for people. A transfer that fails leaves the player where they are. If the destination fills up at the last moment, the player is put back into the Instance they came from.

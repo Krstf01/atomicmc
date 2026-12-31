@@ -11,7 +11,7 @@ use crate::transfers::TransferRequest;
 use crate::vanilla::args::Source;
 use crate::vanilla::server_state::now_ms;
 use crate::worlds::places::SpawnPlace;
-use atomic_plugin_api::{Call, Click, Event, EventKind, HologramClick, NpcClick, Phase, Text};
+use atomic_plugin_api::{Call, Click, Event, EventKind, HologramClick, NpcClick, Phase, TeleportCause, Text};
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::{InteractPacket, encode_sound, encode_system_chat_text};
 use atomic_protocol::types::build_packet;
@@ -105,9 +105,14 @@ impl TenantRuntime {
         let (Some(t), Some(p)) = (g.scene.things.get(&key), g.players.get(&eid)) else { return true };
         let now = Instant::now();
         let again = p.scene.clicked.is_some_and(|(id, at)| id == pkt.entity_id && now.duration_since(at) < ONE_CLICK);
-        let Some(page) = p.scene.find(key).map(|i| p.scene.shown[i].page).filter(|_| pkt.hand == 0 && !again) else {
-            return true;
+        // Right after it was changed, the client has the old one until the next tick, with the same entities.
+        let knows_the_old = || {
+            let last = t.pages.len().saturating_sub(1);
+            let old = p.scene.shown.iter().any(|s| !g.scene.things.contains_key(&s.key) && s.ids.contains(&pkt.entity_id));
+            (old && g.scene.may_see(g, p, key)).then(|| p.scene.page_of(key).min(last))
         };
+        let page = p.scene.find(key).map(|i| p.scene.shown[i].page).or_else(knows_the_old);
+        let Some(page) = page.filter(|_| pkt.hand == 0 && !again) else { return true };
         if t.dim != p.dimension {
             return true;
         }
@@ -293,7 +298,9 @@ impl TenantRuntime {
                 let world = world.filter(|name| World::valid_name(name)).map(World::named);
                 if world.is_none_or(|w| g.worlds.has(w)) {
                     let dim = world.map_or(l.dim, |w| g.entry(w));
-                    self.send_to(g, eid, SpawnPlace { dim, at });
+                    if self.may_teleport(g, eid, dim, at, TeleportCause::Action) {
+                        self.send_to(g, eid, SpawnPlace { dim, at });
+                    }
                 }
             }
             "connect" => {

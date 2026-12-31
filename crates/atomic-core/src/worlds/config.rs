@@ -31,6 +31,10 @@ impl Spot {
         BlockPos::new(self.x.floor() as i32, self.y.floor() as i32, self.z.floor() as i32)
     }
 
+    pub fn of([x, y, z]: [f64; 3], (yaw, pitch): (f32, f32)) -> Self {
+        Self { x, y, z, yaw, pitch }
+    }
+
     /// The middle of a block.
     pub fn on(p: BlockPos) -> Self {
         Self { x: p.x as f64 + 0.5, y: p.y as f64, z: p.z as f64 + 0.5, yaw: 0.0, pitch: 0.0 }

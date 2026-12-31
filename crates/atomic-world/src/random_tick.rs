@@ -837,8 +837,8 @@ fn surroundings_ready(w: &TenantWorld, p: BlockPos, changed: bool) -> bool {
 }
 
 /// `ServerLevel.tickChunk` random ticks for the chunks around `anchors` (block positions of
-/// players) within the simulation distance. Sampled are sections that were generated with
-/// something to tick, in chunks players see, and sections that ever changed.
+/// players) within the simulation distance, and those that run without a player near. Sampled are
+/// sections that were generated with something to tick, in pinned chunks, and sections that ever changed.
 pub fn tick_chunks(w: &mut TenantWorld, cx: &mut Cx, anchors: &[BlockPos], sim_distance: i32, speed: u32) {
     if speed == 0 {
         return;
@@ -848,6 +848,13 @@ pub fn tick_chunks(w: &mut TenantWorld, cx: &mut Cx, anchors: &[BlockPos], sim_d
     centers.dedup();
     // How many blocks tick in each section; what is in changed ones is not known.
     let mut todo: Vec<(ChunkPos, u8, Option<u16>)> = Vec::new();
+    let look = |w: &TenantWorld, c: ChunkPos, todo: &mut Vec<(ChunkPos, u8, Option<u16>)>| {
+        let changed = w.touched_sections.get(&c).copied().unwrap_or(0);
+        todo.extend((0..32).filter(|s| changed >> s & 1 != 0).map(|s| (c, s, None)));
+        if let Some(base) = w.pinned.get(&c) {
+            todo.extend(base.ticking.iter().filter(|t| changed >> t.0 & 1 == 0).map(|t| (c, t.0, Some(t.1))));
+        }
+    };
     for (i, a) in centers.iter().enumerate() {
         for x in a.x - sim_distance..=a.x + sim_distance {
             for z in a.z - sim_distance..=a.z + sim_distance {
@@ -855,13 +862,13 @@ pub fn tick_chunks(w: &mut TenantWorld, cx: &mut Cx, anchors: &[BlockPos], sim_d
                 if centers[..i].iter().any(|b| (b.x - x).abs() <= sim_distance && (b.z - z).abs() <= sim_distance) {
                     continue;
                 }
-                let c = ChunkPos::new(x, z);
-                let changed = w.touched_sections.get(&c).copied().unwrap_or(0);
-                todo.extend((0..32).filter(|s| changed >> s & 1 != 0).map(|s| (c, s, None)));
-                if let Some(base) = w.pinned.get(&c) {
-                    todo.extend(base.ticking.iter().filter(|t| changed >> t.0 & 1 == 0).map(|t| (c, t.0, Some(t.1))));
-                }
+                look(w, ChunkPos::new(x, z), &mut todo);
             }
+        }
+    }
+    for (c, _) in w.running.iter().filter(|r| *r.1) {
+        if !centers.iter().any(|b| (b.x - c.x).abs() <= sim_distance && (b.z - c.z).abs() <= sim_distance) {
+            look(w, *c, &mut todo);
         }
     }
     for (c, sec, count) in todo {

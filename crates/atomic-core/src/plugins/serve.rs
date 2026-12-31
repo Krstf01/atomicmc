@@ -12,7 +12,7 @@ use crate::worlds::config::{TYPES, WorldConfig};
 use crate::worlds::make::{New, Tell};
 use atomic_plugin_api::{
     Area, CommandResult, Dimension, Error, ErrorCode, InstanceInfo, Item, Level, Located, PlayerId, PlayerInfo, Registry, Request, Scope, Stats,
-    Target, TransferError, WorldSource,
+    Target, TeleportCause, TransferError, WorldSource,
 };
 use atomic_world::World;
 use atomic_world::physics::ClipFluid;
@@ -341,7 +341,7 @@ impl InWorld<'_> {
         let comp = self.rt.compression;
         if self.g.plugins.as_ref().is_some_and(|c| c.deciding) && changes_the_game(&request) {
             return Err(unavailable(
-                "The game cannot be changed while damage, an explosion, an impossible movement or some kinds of fire are being decided. \
+                "The game cannot be changed while damage, an explosion, a teleport, an impossible movement or some kinds of fire are being decided. \
                  Do it a tick later: spawn(async { wait(1).await; ... })",
             ));
         }
@@ -397,6 +397,10 @@ impl InWorld<'_> {
                     return Err(invalid("That place is outside the world"));
                 }
                 let (dim, rot) = (values::dimension(self.g, to.world, to.dimension)?, (to.yaw, to.pitch.clamp(-90.0, 90.0)));
+                let spot = crate::worlds::config::Spot::of([to.x, to.y, to.z], rot);
+                if !self.rt.may_teleport(self.g, eid, dim, spot, TeleportCause::Plugin) {
+                    return Err(Error::new(ErrorCode::Forbidden, "A plugin does not allow this teleport"));
+                }
                 self.rt.stop_riding(self.g, eid);
                 let p = self.player(player)?;
                 if p.dimension == dim {

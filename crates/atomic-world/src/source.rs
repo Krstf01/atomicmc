@@ -198,6 +198,8 @@ pub struct BaseChunk {
     pub block_entities: Box<[ProtoBlockEntity]>,
     pub entities: Box<[ProtoEntity]>,
     pub light: Arc<ChunkLight>,
+    /// What was going on in a chunk from a file.
+    pub running: Option<Arc<crate::running::Running>>,
     /// Sections with blocks that get random ticks, and how many of them.
     pub ticking: Box<[(u8, u16)]>,
     pub(crate) spawning: Arc<Spawning>,
@@ -295,6 +297,7 @@ impl BaseChunk {
             }),
             block_entities: block_entities.into_boxed_slice(),
             entities: entities.into_boxed_slice(),
+            running: None,
             light: no_light(),
         }
     }
@@ -353,6 +356,7 @@ impl BaseChunk {
             heights,
             block_entities: self.block_entities.iter().filter(|b| !gone.contains(&b.pos)).cloned().collect(),
             entities: self.entities.clone(),
+            running: self.running.clone(),
             light,
         })
     }
@@ -390,6 +394,7 @@ impl BaseChunk {
             }),
             block_entities: Box::default(),
             entities: Box::default(),
+            running: None,
             light,
         }
     }
@@ -404,6 +409,7 @@ impl BaseChunk {
             heights: Box::new(Heightmaps { world_surface: top, ocean_floor: top, motion_blocking: top, motion_blocking_no_leaves: top }),
             block_entities: Box::default(),
             entities: Box::default(),
+            running: None,
             light: no_light(),
             ticking: Box::default(),
         }
@@ -437,6 +443,7 @@ impl BaseChunk {
             sections: sections.into(),
             block_entities: Box::default(),
             entities: Box::default(),
+            running: None,
         }
     }
 }
@@ -584,6 +591,7 @@ fn nothing(dim: DimensionKind) -> Arc<BaseChunk> {
             }),
             block_entities: Box::default(),
             entities: Box::default(),
+            running: None,
         })
     };
     N.get_or_init(|| [DimensionKind::Overworld, DimensionKind::TheNether, DimensionKind::TheEnd].map(make).into())[dim as usize].clone()

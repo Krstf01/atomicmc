@@ -326,11 +326,12 @@ impl TenantRuntime {
             land: g.worlds.settled.as_ref().map(Settled::rows),
             time_chosen: g.state.time_chosen,
             painted: crate::vanilla::cmd_more::keep_painted(own.into_iter().flatten()),
+            running: g.running(from),
             ..WorldSave::default()
         };
         let blocks = own.map(super::save::Changes::of);
-        let entities = crate::vanilla::persist::snapshot_entities(g).into_iter().filter(|(d, _)| d.world == from).map(|e| e.1).collect();
-        let block_entities = g.block_entities.snapshot();
+        let entities = crate::vanilla::persist::snapshot_entities(g, g.entity_views(), |w| w == from).into_iter().map(|e| e.1).collect();
+        let block_entities = g.block_entities.snapshot(|w| w == from);
         let extra: Vec<_> = g.block_entity_extra.iter().map(|(k, c)| (*k, c.clone())).collect();
         self.finish_later(home, name, folder, busy, tell, move |temp, _| {
             config.store(&temp.join(FILE))?;

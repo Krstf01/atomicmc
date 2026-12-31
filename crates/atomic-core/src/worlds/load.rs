@@ -151,6 +151,7 @@ impl TenantRuntime {
             g.block_entities.insert(key, state);
         }
         restore_block_extras(g, &save.block_entity_extra, world);
+        g.resume(world, save.running);
         restore_entities(self, g, &save.entities, world);
         self.open_scene(g, world);
     }
@@ -176,6 +177,7 @@ impl TenantRuntime {
         g.inhabited.retain(|k, _| stays(k.0));
         g.populated.forget(world);
         g.state.forced.retain(|f| stays(f.0));
+        g.tickets.forget(world);
         g.state.raids.retain(|r| stays(r.dim()));
         g.worlds.more.retain(|r| r.world != world);
         self.close_scene(g, world);

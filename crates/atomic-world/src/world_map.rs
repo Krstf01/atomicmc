@@ -315,6 +315,7 @@ pub struct RawChunk {
     pub sections: Vec<Arc<ChunkSection>>,
     pub block_entities: Vec<ProtoBlockEntity>,
     pub entities: Vec<ProtoEntity>,
+    pub running: crate::running::Running,
 }
 
 /// A section of blocks as `y << 8 | z << 4 | x`, and the names of its biomes in the same order for 4x4x4 blocks each.
@@ -416,6 +417,7 @@ pub fn finish(kind: DimensionKind, chunk: &RawChunk, near: &[&[Arc<ChunkSection>
         sections: chunk.sections.clone().into(),
         block_entities: chunk.block_entities.clone().into(),
         entities: chunk.entities.clone().into(),
+        running: (!chunk.running.is_empty()).then(|| Arc::new(chunk.running.clone())),
     })
 }
 

@@ -35,7 +35,7 @@ pub fn max_health(m: &WorldMob) -> f32 {
 }
 
 /// `ActivationRange.checkEntityImmunities`: ticks a mob outside the activation range stays awake.
-pub fn immunity(m: &WorldMob) -> u64 {
+pub fn immunity(m: &WorldMob, slept: u64) -> u64 {
     let Some(a) = &m.ai else { return 1 };
     if m.fire_ticks > 0 {
         return 2;
@@ -49,6 +49,14 @@ pub fn immunity(m: &WorldMob) -> u64 {
     if a.target.is_some() {
         return 20;
     }
+    if m.def().name == "villager" {
+        use super::brain::Activity;
+        match m.keep.as_ref().and_then(|k| k.brain.as_ref()).map(|b| b.active) {
+            Some(Activity::Hide | Activity::Panic) => return 100,
+            Some(Activity::Work) if slept >= 100 => return 20,
+            _ => {}
+        }
+    }
     if m.is_baby || m.love_ticks > 0 {
         return 5;
     }
@@ -59,7 +67,7 @@ fn has_tag(m: &WorldMob, tag: &str) -> bool {
     atomic_data::entity_tag_id_by_name(tag).is_some_and(|t| atomic_data::entity_has_tag(t, m.entity_type_id))
 }
 
-fn water_animal(name: &str) -> bool {
+pub(super) fn water_animal(name: &str) -> bool {
     matches!(name, "cod" | "salmon" | "pufferfish" | "tropical_fish" | "tadpole" | "squid" | "glow_squid")
 }
 

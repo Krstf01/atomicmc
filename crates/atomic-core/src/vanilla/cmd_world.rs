@@ -348,6 +348,7 @@ impl TenantRuntime {
             );
             return;
         }
+        self.visit_maps(g, src.dim, BlockPos::new(p1.0, p1.1, p1.2), BlockPos::new(p2.0, p2.1, p2.2));
         let dim = src.dim;
         let air = atomic_world::blocks::AIR;
         let mut changed: Vec<(BlockPos, u16, u16)> = Vec::new();
@@ -430,7 +431,7 @@ impl TenantRuntime {
             return Err(unknown());
         }
         let (to, a) = if a[6] == "to" { (dim_of(a[7])?, [&a[..6], &a[8..]].concat()) } else { (src.dim, a.to_vec()) };
-        let pos = |i: usize, dim: Dimension, g: &TenantInner| -> Result<BlockPos, Text> {
+        let pos = |i: usize, dim: Dimension, g: &mut TenantInner| -> Result<BlockPos, Text> {
             let (x, y, z) = parse_block_pos(a.get(i..i + 3).ok_or_else(unknown)?, src).ok_or_else(unknown)?;
             self.loaded_pos(g, dim, BlockPos::new(x, y, z))
         };
@@ -454,6 +455,8 @@ impl TenantRuntime {
         if vol > limit {
             return Err(Text::tr("commands.clone.toobig", vec![Text::arg(limit), Text::arg(vol)]));
         }
+        self.visit_maps(g, from, b, e);
+        self.visit_maps(g, to, d, BlockPos::new(d.x + sx, d.y, d.z + sz));
         // Solid blocks first, then those with data, then the rest.
         let mut sorted: [Vec<(BlockPos, BlockPos, u16, Option<BlockEntityState>)>; 3] = Default::default();
         for bz in lz..=hz {
