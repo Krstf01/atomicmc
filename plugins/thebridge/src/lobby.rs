@@ -40,6 +40,7 @@ pub fn setup(app: &mut App, here: &Rc<Here>) -> Result<()> {
     app.after::<PlayerJoin>(move |e| {
         // Somebody whose connection was lost may still be in the queue.
         matchmaking::leave(e.player.id);
+        matchmaking::stays(e.player.id);
         welcome(&h, &e.player);
         if matchmaking::wants_again(e.player.id) {
             enter(&h, &e.player);

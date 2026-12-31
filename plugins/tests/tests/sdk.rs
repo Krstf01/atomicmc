@@ -122,6 +122,10 @@ fn events_come_before_and_after() {
     alice.expect("No /me here");
     let heard: Vec<_> = bob.messages().into_iter().map(|m| m.text).collect();
     assert_eq!(heard, ["Alice: a ****"]);
+    // A plugin that shows it itself. It is heard of afterwards like any other.
+    alice.chat("own words");
+    let heard: Vec<_> = bob.messages().into_iter().map(|m| m.text).collect();
+    assert_eq!(heard, ["* words *"]);
 
     let ground = alice.state().position.block().offset(0, -1, 0);
     alice.break_block(ground);
@@ -144,7 +148,7 @@ fn events_come_before_and_after() {
     let log = log(&alice);
     for part in [
         "BlockBreak {", "block: Block(\"minecraft:grass_block", "BlockPlace {", "Block(\"minecraft:stone\")", "ItemDrop {", "ItemUse {",
-        "minecraft:snowball", "message: \"a ****\"",
+        "minecraft:snowball", "message: \"a ****\"", "message: \"own words\", hidden: true",
     ] {
         assert!(log.contains(part), "{part} is missing in {log}");
     }

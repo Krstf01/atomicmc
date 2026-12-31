@@ -5,7 +5,7 @@
 
 use crate::config::{Map, Team};
 use crate::kit::{self, Layout};
-use crate::matchmaking::{self, Match, PLAYERS, Stage};
+use crate::matchmaking::{self, Match, PLAYERS, Stage, Tally};
 use crate::profile::{self, End, Outcome};
 use crate::{Here, go_to_lobby};
 use atomic_sdk::prelude::*;
@@ -89,20 +89,29 @@ pub fn setup(app: &mut App, here: &Rc<Here>, arena: &str) -> Result<()> {
         app.after::<PlayerJoin>(move |e| go_to_lobby(&h, &e.player));
         return Ok(());
     };
+    if record.stage == Stage::Over {
+        // Loaded anew after the end. Everybody has got what they get, so nothing may begin again.
+        let h = here.clone();
+        app.after::<PlayerJoin>(move |e| go_to_lobby(&h, &e.player));
+        if !app.in_background() {
+            spawn(send_everybody_home(here.clone(), record.arena));
+        }
+        return Ok(());
+    }
 
-    let fighter = |(player, team): (&Player, Team)| Fighter {
+    let fighter = |((player, team), tally): ((&Player, Team), Tally)| Fighter {
         player: player.clone(),
         team,
         here: false,
-        goals: 0,
-        kills: 0,
-        deaths: 0,
+        goals: tally.goals,
+        kills: tally.kills,
+        deaths: tally.deaths,
         level: 1,
         layout: Layout::new(),
         hit: None,
         dying: false,
     };
-    let fighters = record.players.iter().zip(Team::BOTH).map(fighter).collect();
+    let fighters = record.players.iter().zip(Team::BOTH).zip(record.tallies).map(fighter).collect();
     let left = record.left * SECOND;
     let game = Game { here: here.clone(), map, record, fighters, phase: Phase::Gathering(0), clock: 0, left, winner: None, headline: None, closed: false };
     let game: Shared = Rc::new(RefCell::new(game));
@@ -228,6 +237,15 @@ impl Game {
         self.fighters.iter().find(|f| f.player.id == id).map_or(Text::new("?"), |f| f.team.paint(&f.player.name))
     }
 
+    /// Where somebody belongs who cannot stay where they are. The void and the goals tell of everybody who came in within
+    /// a tick, so a new round may have begun since.
+    fn place(&self, team: Team) -> Position {
+        match self.phase {
+            Phase::Gathering(_) | Phase::Caged(_) => self.map.cage(team),
+            Phase::Playing | Phase::Over(_) => self.map.spawn(team),
+        }
+    }
+
     fn may_build(&self, player: &Player, world: World, pos: BlockPos) -> bool {
         self.phase == Phase::Playing
             && world == self.map.world
@@ -235,9 +253,12 @@ impl Game {
             && self.fighters.iter().any(|f| f.player.id == player.id && f.here)
     }
 
-    /// Let the lobby know how it stands.
+    /// Let the lobby know how it stands, and whoever goes on after a reload.
     fn publish(&mut self) {
         self.record.left = self.left / SECOND;
+        for (tally, f) in self.record.tallies.iter_mut().zip(&self.fighters) {
+            *tally = Tally { goals: f.goals, kills: f.kills, deaths: f.deaths };
+        }
         self.record.stage = match self.phase {
             Phase::Gathering(_) => Stage::Gathering,
             Phase::Over(_) => Stage::Over,
@@ -311,6 +332,9 @@ impl Game {
         if self.closed {
             return;
         }
+        // Nobody is on the way here any more, so they may go back into the queue.
+        self.record.stage = Stage::Over;
+        matchmaking::put(&self.record);
         for f in self.fighters.iter().filter(|f| f.here) {
             f.player.tell(Text::new("The other player did not come. You are back in the queue").yellow());
             matchmaking::again(f.player.id);
@@ -322,12 +346,7 @@ impl Game {
         if std::mem::replace(&mut self.closed, true) {
             return;
         }
-        let (here, arena) = (self.here.clone(), self.record.arena.clone());
-        spawn(async move {
-            // Whoever finds no way back goes to the entry Service when the arena ends.
-            let _ = network::transfer_all(&server::players(), &here.config.lobby).await;
-            take_away(&here, &arena);
-        });
+        spawn(send_everybody_home(self.here.clone(), self.record.arena.clone()));
     }
 
     fn close(&mut self) {
@@ -473,7 +492,7 @@ impl Game {
             _ => {
                 // Nobody falls out of the world, whenever it is.
                 let team = self.fighter(player.id).map(|f| f.team);
-                let _ = player.teleport(team.map_or(self.map.balcony(), |t| self.map.spawn(t)));
+                let _ = player.teleport(team.map_or(self.map.balcony(), |t| self.place(t)));
             }
         }
     }
@@ -506,6 +525,7 @@ impl Game {
         if let Some(f) = self.fighter(id) {
             f.player.sound_at("entity.player.hurt", 1.0, 0.8);
         }
+        self.publish();
         self.sidebars();
     }
 
@@ -515,7 +535,7 @@ impl Game {
         if !playing {
             // There is no way out of a goal on foot.
             let team = f.team;
-            let _ = player.teleport(self.map.spawn(team));
+            let _ = player.teleport(self.place(team));
             return;
         }
         if f.team == of {
@@ -574,6 +594,8 @@ impl Game {
             return;
         }
         (self.phase, self.winner) = (Phase::Over(0), winner);
+        // Before anybody gets anything, so that nothing can make them get it twice.
+        self.publish();
         for team in Team::BOTH {
             self.cage(team, false);
         }
@@ -657,7 +679,6 @@ impl Game {
             let _ = f.player.set_inventory(slots);
             let _ = f.player.set_gamemode(GameMode::Adventure);
         }
-        self.publish();
         self.sidebars();
     }
 
@@ -702,6 +723,12 @@ impl Game {
             player.sidebar(Text::new("THE BRIDGE").yellow().bold(), lines);
         }
     }
+}
+
+async fn send_everybody_home(here: Rc<Here>, arena: String) {
+    // Whoever finds no way back goes to the entry Service when the arena ends.
+    let _ = network::transfer_all(&server::players(), &here.config.lobby).await;
+    take_away(&here, &arena);
 }
 
 fn take_away(here: &Rc<Here>, arena: &str) {

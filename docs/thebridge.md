@@ -51,7 +51,7 @@ A win is worth 100 EXP, a goal 15, a kill 5, and playing to the end without winn
 
 ## Make it yours
 
-Everything is in `network.toml`, with a comment. `network reload` takes changes over while people play; matches that are going on begin another round then, with the same score.
+Everything is in `network.toml`, with a comment. `network reload` takes changes over while people play; matches that are going on begin another round then, with the same score, goals and kills. Those that have ended just now send everybody back at once.
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -110,7 +110,7 @@ What it has to deal with, and what a game of yours will meet as well:
 - **Somebody never arrives in the arena.** After twelve seconds, the other one is back in the queue.
 - **Both are gone.** The arena retires itself. If its copy ended before it could do that, a lobby notices within half a minute.
 - **The server stops in the middle of it.** The arenas and the memory are gone together, so there is nothing to clean up. Levels are in the storage.
-- **The plugin is reloaded or crashes.** The score is in the memory, so the match goes on with another round.
+- **The plugin is reloaded or crashes.** The score is in the memory, with the goals and kills of both, so the match goes on with another round. The memory also says when it is over, and that is written there before anybody gets their EXP, so nobody gets it twice.
 
 [`plugins/tests/tests/thebridge.rs`](../plugins/tests/tests/thebridge.rs) plays all of this on the real server, with players who walk, fight, shoot, eat and score.
 

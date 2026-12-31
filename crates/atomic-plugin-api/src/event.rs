@@ -251,10 +251,14 @@ events! {
         to: Option<String>,
     }
 
-    /// A player says something. Before and after. A `before` handler may change `message`.
+    /// A player says something. Before and after. A `before` handler may change `message` and `hidden`.
     Chat {
         player: Player,
         message: String,
+        /// The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and
+        /// for those who hear of it afterwards. Since 1.7.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        hidden: bool,
     }
 
     /// A player runs any command. Before only.

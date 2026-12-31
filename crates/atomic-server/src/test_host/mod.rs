@@ -291,15 +291,21 @@ impl Server {
         self.tick(1);
         // Plugins may start jobs again and again. Only those that are under way now are waited for.
         let jobs = self.jobs();
-        while self.busy() || !jobs.is_disjoint(&self.jobs()) {
-            if Instant::now() > until {
-                return Err("Something is still under way after 20 seconds".into());
+        loop {
+            while self.busy() || !jobs.is_disjoint(&self.jobs()) {
+                if Instant::now() > until {
+                    return Err("Something is still under way after 20 seconds".into());
+                }
+                std::thread::sleep(Duration::from_millis(2));
+                self.tick(1);
             }
-            std::thread::sleep(Duration::from_millis(2));
-            self.tick(1);
+            // Plugins hear of it in the next tick. What they do then may take a while again, such as sending players to
+            // the arena that was just made.
+            self.tick(2);
+            if !self.busy() {
+                return Ok(Value::Null);
+            }
         }
-        self.tick(2);
-        Ok(Value::Null)
     }
 
     /// The Instance a player is in.

@@ -680,7 +680,7 @@
             ]
           },
           {
-            "description": "A player says something. Before and after. A `before` handler may change `message`.",
+            "description": "A player says something. Before and after. A `before` handler may change `message` and `hidden`.",
             "type": "object",
             "properties": {
               "event": {
@@ -1371,7 +1371,7 @@
         ]
       },
       "Chat": {
-        "description": "A player says something. Before and after. A `before` handler may change `message`.",
+        "description": "A player says something. Before and after. A `before` handler may change `message` and `hidden`.",
         "type": "object",
         "properties": {
           "player": {
@@ -1379,6 +1379,10 @@
           },
           "message": {
             "type": "string"
+          },
+          "hidden": {
+            "description": "The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and\nfor those who hear of it afterwards. Since 1.7.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2959,7 +2963,7 @@
             ]
           },
           {
-            "description": "A player says something. Before and after. A `before` handler may change `message`.",
+            "description": "A player says something. Before and after. A `before` handler may change `message` and `hidden`.",
             "type": "object",
             "properties": {
               "event": {
@@ -3650,7 +3654,7 @@
         ]
       },
       "Chat": {
-        "description": "A player says something. Before and after. A `before` handler may change `message`.",
+        "description": "A player says something. Before and after. A `before` handler may change `message` and `hidden`.",
         "type": "object",
         "properties": {
           "player": {
@@ -3658,6 +3662,10 @@
           },
           "message": {
             "type": "string"
+          },
+          "hidden": {
+            "description": "The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and\nfor those who hear of it afterwards. Since 1.7.",
+            "type": "boolean"
           }
         },
         "required": [

@@ -198,18 +198,18 @@ impl TenantRuntime {
         }
     }
 
-    /// What is said in the end, if anything.
-    pub(crate) fn may_chat(&self, g: &mut TenantInner, eid: i32, message: &str) -> Option<String> {
-        let Some(player) = self.asker(g, EventKind::Chat, eid) else { return Some(message.into()) };
-        match self.may_happen(g, Chat { player, message: message.into() }.into())? {
-            Event::Chat(e) => Some(e.message.chars().filter(|c| *c >= ' ' && *c != '\u{7f}').take(256).collect()),
+    /// What is said in the end, if anything, and whether a plugin shows it itself.
+    pub(crate) fn may_chat(&self, g: &mut TenantInner, eid: i32, message: &str) -> Option<(String, bool)> {
+        let Some(player) = self.asker(g, EventKind::Chat, eid) else { return Some((message.into(), false)) };
+        match self.may_happen(g, Chat { player, message: message.into(), hidden: false }.into())? {
+            Event::Chat(e) => Some((e.message.chars().filter(|c| *c >= ' ' && *c != '\u{7f}').take(256).collect(), e.hidden)),
             _ => None,
         }
     }
 
-    pub(crate) fn chatted(&self, g: &mut TenantInner, eid: i32, message: &str) {
+    pub(crate) fn chatted(&self, g: &mut TenantInner, eid: i32, message: &str, hidden: bool) {
         let Some(player) = self.teller(g, EventKind::Chat, eid) else { return };
-        self.happened(g, Chat { player, message: message.into() }.into());
+        self.happened(g, Chat { player, message: message.into(), hidden }.into());
     }
 
     pub(crate) fn may_command(&self, g: &mut TenantInner, eid: i32, line: &str) -> bool {

@@ -2576,14 +2576,17 @@ impl TenantRuntime {
             let _ = guard.players[&entity_id].tx.try_send(encode_system_chat_text(&no, false, self.compression));
             return;
         }
-        let Some(msg) = self.may_chat(&mut guard, entity_id, msg) else { return };
+        let Some((msg, hidden)) = self.may_chat(&mut guard, entity_id, msg) else { return };
         let msg = msg.as_str();
-        self.chatted(&mut guard, entity_id, msg);
+        self.chatted(&mut guard, entity_id, msg, hidden);
         let guard = &mut *guard;
         if self.home.as_ref().is_none_or(|home| home.instance().log_chat) {
             tracing::info!(instance = self.whereabouts(), "<{username}> {}", one_line(msg));
         }
         guard.push_log("CHAT", format!("<{username}> {msg}"));
+        if hidden {
+            return;
+        }
         let line = guard.players.get(&entity_id).and_then(|p| self.chat_line(guard, p, msg));
         if let Some(line) = line {
             let line = encode_system_chat_text(&line, false, self.compression);

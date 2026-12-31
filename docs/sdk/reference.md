@@ -374,7 +374,7 @@ app.before::<PlayerDeath>(|e| {
 | `PlayerRespawn` | after | A player comes back after dying. | `player` |
 | `PlayerJoin` | after | A player is in this Instance now, from outside or from another Instance. | `player`, `first_time: bool` (never in this Instance before), `from: Option<String>` (the Instance they came from) |
 | `PlayerLeave` | after | A player left this Instance. They cannot be talked to any more. | `player`, `to: Option<String>` (the Instance they went to, `None` when they are gone) |
-| `Chat` | before, after | A player says something. | `player`, `message: String` (*can be changed*) |
+| `Chat` | before, after | A player says something. | `player`, `message: String` (*can be changed*), `hidden: bool` (*can be changed*: with `true` the server does not show it, because your plugin does so itself. It still counts as said, for the log and for `after`. Since 1.7) |
 | `PlayerCommand` | before | A player runs any command, vanilla ones included. | `player`, `line: String` without the slash, and without the arguments of a `.secret()` command |
 | `Explosion` | before | Something explodes and would break blocks. Denied, it breaks none, but still hurts. | `world`, `dimension`, `x`, `y`, `z`, `blocks: Vec<BlockPos>` (*can be changed*: take out what is to stay), `source: Option<Entity>` |
 | `NpcClick` | before, after | A player clicks an [NPC](#npcs-and-holograms) of a World: one of `/npc`, or one a plugin saved. Denied, its actions do not happen. Since 1.4. | `player`, `world`, `name`, `click`: `Click::Left`, `Right`, `ShiftLeft` or `ShiftRight` |

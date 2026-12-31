@@ -206,6 +206,9 @@ fn setup(app: &mut App) -> Result<()> {
             e.deny("Do not say that");
         } else if e.message.contains("duck") {
             e.message = e.message.replace("duck", "****");
+        } else if let Some(own) = e.message.strip_prefix("own ").map(String::from) {
+            e.hidden = true;
+            server::broadcast(format!("* {own} *"));
         }
     });
     app.before::<PlayerCommand>(|e| {

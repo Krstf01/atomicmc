@@ -58,11 +58,10 @@ fn setup(app: &mut App) -> Result<()> {
     if here.config.chat && (service == here.config.lobby || service == here.config.arenas) {
         let h = here.clone();
         app.before::<Chat>(move |e| {
-            e.deny_silently();
+            e.hidden = true;
             let level = profile::level(&h.config.exp, profile::load(e.player.id).exp);
             let rank = e.player.info().map(|i| i.rank).unwrap_or_default();
             let line = Text::new("").append(profile::star(level.number)).append(" ").append(rank.prefix).append(Text::new(&e.player.name).white());
-            info!("<{}> {}", e.player.name, e.message);
             server::broadcast(line.append(rank.suffix).append(Text::new(format!(": {}", e.message)).white()));
         });
     }

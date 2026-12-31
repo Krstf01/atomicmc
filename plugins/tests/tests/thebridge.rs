@@ -433,6 +433,104 @@ fn an_admin_looks_at_a_map_alone_and_a_reload_does_not_end_a_match() {
     blue.expect("DEFEAT");
 }
 
+/// The lines of `/bridge stats`.
+fn stats(player: &Player) -> Vec<String> {
+    player.messages();
+    player.command("bridge stats");
+    player.messages().into_iter().map(|m| m.text).collect()
+}
+
+#[test]
+fn a_reload_neither_takes_nor_gives_anything_twice() {
+    let (server, folder) = example(|_| {});
+    let (red, blue) = begin(&server, server.join("Alice"), server.join("Bob"));
+    let at = red.instance();
+    // Three goals and a kill, and then the plugin is loaded anew.
+    put(&server, &red, 0.5, 85.0, 0.5);
+    put(&server, &blue, 1.5, 85.0, 0.5);
+    let victim = server.entities(&at).into_iter().find(|e| e.player.as_ref().is_some_and(|p| p.name == blue.name)).unwrap();
+    red.hold(0);
+    red.attack(&victim);
+    server.tick(1);
+    put(&server, &blue, 5.5, 65.0, 0.5);
+    for _ in 0..3 {
+        score(&server, &red, BLUE_GOAL);
+    }
+    server.console("plugins reload thebridge");
+    server.tick(125);
+    let bar = red.state().sidebar.unwrap();
+    assert!(bar.lines.iter().any(|l| l == "Goals: 3") && bar.lines.iter().any(|l| l == "Kills: 1"), "{bar:?}");
+    score(&server, &red, BLUE_GOAL);
+    red.messages();
+    let [x, y, z] = BLUE_GOAL;
+    put(&server, &red, x, y, z);
+    let said: Vec<String> = red.messages().into_iter().map(|m| m.text).collect();
+    // 100 for the win, 5 goals and a kill.
+    assert!(said.iter().any(|s| s.contains("+180 EXP")), "{said:#?}");
+
+    // Once more, after the end. Nothing begins again: everybody goes back, and the arena is gone.
+    server.console("plugins reload thebridge");
+    server.settle();
+    server.tick(5);
+    server.settle();
+    assert_eq!((red.instance().as_str(), blue.instance().as_str()), ("lobby/main", "lobby/main"));
+    server.wait_until("the arena is gone", || !folder.0.join("runtime").join(&at).exists());
+    let (won, lost) = (stats(&red), stats(&blue));
+    for (said, part) in [(&won, "Wins: 1 (0 lost, 0 drawn)"), (&won, "80/255 EXP"), (&won, "Goals: 5"), (&lost, "Wins: 0 (1 lost, 0 drawn)")] {
+        assert!(said.iter().any(|s| s.contains(part)), "{part} is missing in {said:#?}");
+    }
+}
+
+#[test]
+fn a_new_round_begins_in_the_cage_for_everybody() {
+    let (server, _folder) = example(|_| {});
+    let (red, blue) = begin(&server, server.join("Alice"), server.join("Bob"));
+    let at = red.instance();
+    let go = |who: &Player, [x, y, z]: [f64; 3]| assert!(server.run(&at, &format!("execute in atomicmc:arena run tp {} {x} {y} {z}", who.name)));
+    let (red_cage, blue_cage) = (BlockPos::new(-38, 97, 0), BlockPos::new(38, 97, 0));
+    // One scores, and the other one falls in the same tick.
+    let below = [5.5, 60.0, 0.5];
+    for (scores, falls) in [(&red, &blue), (&blue, &red)] {
+        go(scores, if scores.name == red.name { BLUE_GOAL } else { RED_GOAL });
+        go(falls, below);
+        server.tick(3);
+        assert_eq!((red.state().position.block(), blue.state().position.block()), (red_cage, blue_cage), "{} fell", falls.name);
+        server.tick(115);
+    }
+    // Both score in the same tick. One of them counts.
+    go(&red, BLUE_GOAL);
+    go(&blue, RED_GOAL);
+    server.tick(3);
+    assert_eq!((red.state().position.block(), blue.state().position.block()), (red_cage, blue_cage));
+    let bar = red.state().sidebar.unwrap();
+    assert_eq!(bar.lines.iter().filter(|l| l.starts_with("[R] ●") || l.starts_with("[B] ●")).count(), 2, "{bar:?}");
+}
+
+#[test]
+fn nobody_gets_a_second_match_while_the_first_one_is_made() {
+    let (server, _folder) = example(|_| {});
+    let (alice, bob, carol) = (server.join("Alice"), server.join("Bob"), server.join("Carol"));
+    alice.command("play");
+    bob.command("play");
+    alice.command("play");
+    alice.command("play");
+    carol.command("play");
+    server.settle();
+    server.tick(25);
+    server.settle();
+    assert!(alice.instance().starts_with("bridge/") && alice.instance() == bob.instance(), "{} {}", alice.instance(), bob.instance());
+    assert_eq!(carol.instance(), "lobby/main");
+    carol.expect("Waiting for players 1/2");
+    // Whoever is called back may queue again at once.
+    bob.leave();
+    server.settle();
+    alice.command("play");
+    server.settle();
+    server.tick(25);
+    server.settle();
+    assert!(alice.instance().starts_with("bridge/") && alice.instance() == carol.instance(), "{} {}", alice.instance(), carol.instance());
+}
+
 #[test]
 fn a_hotbar_only_has_to_be_put_in_order_once() {
     let (server, _folder) = example(|_| {});

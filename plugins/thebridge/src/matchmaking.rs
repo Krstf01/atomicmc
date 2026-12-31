@@ -6,9 +6,11 @@
 //! - `queue`: who waits, the first one first.
 //! - `match/<arena>`: a [`Match`], from the moment it is decided until its arena is taken away.
 //! - `again/<player>`: they go into the queue when they are in the lobby.
+//! - `for/<player>`: the last arena that was made for them, so that nobody gets a second one while they are on the way.
 
 use crate::Here;
 use crate::config::Config;
+use atomic_sdk::fail;
 use atomic_sdk::prelude::*;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -33,6 +35,14 @@ pub enum Stage {
     Over,
 }
 
+/// What somebody has done in a match so far.
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Tally {
+    pub goals: u32,
+    pub kills: u32,
+    pub deaths: u32,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Match {
     /// Name of the Instance.
@@ -42,6 +52,8 @@ pub struct Match {
     /// Red, then blue. A trial of an admin has only one.
     pub players: Vec<Player>,
     pub score: [u32; 2],
+    /// Of each player, in the same order.
+    pub tallies: [Tally; 2],
     pub made: u64,
     pub stage: Stage,
     /// Seconds until it ends.
@@ -54,10 +66,25 @@ pub fn queue() -> Vec<Waiting> {
     memory::get("queue").ok().flatten().unwrap_or_default()
 }
 
-/// At the end of the queue, unless the player is in it already.
+fn arena_of(id: PlayerId) -> String {
+    format!("for/{id}")
+}
+
+/// They are not on the way to an arena any more.
+pub fn stays(id: PlayerId) {
+    let _ = memory::remove(&arena_of(id));
+}
+
+/// At the end of the queue, unless the player is in it already. Fails for somebody who is about to play.
 pub fn join(player: &Player) -> Result<()> {
     let since = server::now_ms();
     memory::transaction(|tx| {
+        if let Some(arena) = tx.get::<String>(&arena_of(player.id))? {
+            let m: Option<Match> = tx.get(&format!("match/{arena}"))?;
+            if m.is_some_and(|m| m.stage == Stage::Gathering) {
+                return fail("Your match is about to begin");
+            }
+        }
         let mut queue: Vec<Waiting> = tx.get("queue")?.unwrap_or_default();
         if !queue.iter().any(|w| w.player.id == player.id) {
             queue.push(Waiting { player: player.clone(), since });
@@ -121,6 +148,7 @@ fn plan(config: &Config, number: u64, players: Vec<Player>, map: Option<&str>) -
         map: map.unwrap_or(turn).into(),
         players,
         score: [0, 0],
+        tallies: Default::default(),
         made: server::now_ms(),
         stage: Stage::Gathering,
         left: config.minutes * 60,
@@ -155,6 +183,9 @@ pub fn fill(here: &Rc<Here>) {
                 players.rotate_left(server::now_ms() as usize / 7 % PLAYERS);
                 let m = plan(&here.config, number, players, None);
                 tx.set(&format!("match/{}", m.arena), &m)?;
+                for player in &m.players {
+                    tx.set(&arena_of(player.id), &m.arena)?;
+                }
                 Some(m)
             };
             if queue.len() < before {
@@ -231,6 +262,7 @@ pub fn send_off(go: Go) {
         let Ok(arrived) = network::transfer_all(&go.players, &go.to).await else { return };
         for (player, a) in go.players.iter().zip(arrived) {
             if let Err(why) = a.result {
+                stays(player.id);
                 player.tell(Text::new(format!("You did not get into the arena: {why}")).red());
             }
         }
