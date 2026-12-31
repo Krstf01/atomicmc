@@ -691,20 +691,23 @@ class AnticheatTest(layout.ServerTest):
     def test_swimmers(self):
         """Whatever makes swimmers faster is fine; what makes everybody slower in water has to."""
         admin = self.begin()
-        honest = ["wades", "swims", "strides", "graceful", "both", "drifts", "eats", "sneaks", "lava", "dips", "far"]
+        honest = ["wades", "swims", "strides", "graceful", "both", "drifts", "eats", "sneaks", "lava", "far", "leaps"]
         cheats = ["drag_not", "eats_not", "sneaks_not", "lava_not"]
         names = honest + cheats
         bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
         for name, b in bodies.items():
             kind = name.removesuffix("_not")
-            for z in range(3, 120, 40):
+            for z in range(-8, 112, 40):
                 admin.send_command(f"fill {b.x0 - 1} -61 {z} {b.x0 + 1} -61 {z + 39} stone")
                 if kind != "drifts":
-                    admin.send_command(f"fill {b.x0 - 1} -60 {z} {b.x0 + 1} {-60 if kind in ('wades', 'dips') else -58} {z + 39} {'lava' if kind == 'lava' else 'water'}")
+                    admin.send_command(f"fill {b.x0 - 1} -60 {z} {b.x0 + 1} {-60 if kind == 'wades' else -58} {z + 39} {'lava' if kind == 'lava' else 'water'}")
+            # So that the water stays where it is
+            admin.send_command(f"fill {b.x0 - 1} -60 -9 {b.x0 + 1} -58 -9 barrier")
             if kind == "drifts":
-                admin.send_command(f"fill {b.x0 - 2} -60 3 {b.x0 + 2} -58 30 barrier")
-                admin.send_command(f"fill {b.x0} -60 -3 {b.x0} -58 30 air")
-                admin.send_command(f"setblock {b.x0} -60 -2 water")
+                # A channel in which water flows to the south
+                admin.send_command(f"fill {b.x0 - 1} -60 -1 {b.x0 + 1} -58 12 barrier")
+                admin.send_command(f"fill {b.x0} -60 0 {b.x0} -58 12 air")
+                admin.send_command(f"setblock {b.x0} -60 0 water")
             if kind in ("strides", "both"):
                 b.run(f"item replace entity {b.name} armor.feet with diamond_boots[enchantments={{depth_strider:3}}]", "item")
             if kind in ("graceful", "both"):
@@ -713,7 +716,7 @@ class AnticheatTest(layout.ServerTest):
                 b.run(f"item replace entity {b.name} weapon.offhand with shield", "item")
             if kind == "lava":
                 b.run(f"effect give {b.name} fire_resistance 100 0 true", "effect")
-        admin.drain(0.5)
+        admin.drain(2.0)
         for b in bodies.values():
             b.bot.drain(0.05)
             b.pulled, b.answers = 0, False
@@ -726,14 +729,33 @@ class AnticheatTest(layout.ServerTest):
                     b.bot.send_use_item(hand=1)
                 if kind == "sneaks":
                     b.bot.send_player_input(0x20)
-            sprint = kind in ("swims", "graceful", "both", "drag", "dips", "strides", "far")
-            wet = b.z + 0.3 > 3 and kind != "drifts"
-            if not wet or name == "drag_not":
-                b.tick(sprint=sprint, jump=kind == "dips" and i % 9 == 0)
+            sprint = kind in ("swims", "graceful", "both", "drag", "strides", "far", "leaps")
+            if name == "drag_not":
+                b.tick(sprint=sprint)
                 return
             if sprint != b.sprints:
                 b.sprints = sprint
                 b.bot.send_player_command(1 if sprint else 2)
+            if name == "drifts":
+                # Down the channel and up again. The current pushes it all the time.
+                b.ahead = 1 if i == 0 or b.z < 1.5 else -1 if b.z > 4 else b.ahead
+                b.z += (to := b.v[2] + 0.014 + 0.0196 * b.ahead)
+                b.v = [0.0, 0.0, to * 0.8]
+                b.send()
+                return
+            if name == "leaps":
+                # Swims up out of the water, falls back into it and dives
+                _, y, z = b.v
+                wet, b.ground = b.y + 0.001 < FLOOR + 3 - 1 / 9, False
+                if wet:
+                    y += ((0.8 if i % 50 < 30 else -0.8) - y) * 0.06
+                z += 0.0196 if wet else 0.02548
+                dy = max(y, FLOOR - b.y)
+                b.y, b.z = b.y + dy, b.z + z
+                y = y if dy == y else 0.0
+                b.v = [0.0, y * 0.8, z * 0.9] if wet else [0.0, (y - 0.08) * 0.98, z * 0.91]
+                b.send()
+                return
             slows = 1.0
             if i >= 25 and not cheat:
                 slows = {"eats": 0.2, "sneaks": 0.3}.get(kind, 1.0)
@@ -758,6 +780,7 @@ class AnticheatTest(layout.ServerTest):
         play(list(bodies.values()), 110, act)
         log = (self.root / "test-console.log").read_text(encoding="utf-8")
         print({name: (b.pulled, round(b.z, 1), re.findall(rf"{b.name} failed (.*?):.*?(Moved.*?total)", log)[:2]) for name, b in bodies.items()})
+        self.assertGreater(bodies["leaps"].highest, FLOOR + 3)
         for name, b in bodies.items():
             with self.subTest(name):
                 if name == "far":
@@ -769,6 +792,39 @@ class AnticheatTest(layout.ServerTest):
                 else:
                     self.assertGreater(b.pulled, 0)
                     self.assertIn(f"{b.name} failed NoSlow {({'eats': 'A', 'sneaks': 'B'}).get(name.removesuffix('_not'), 'D')}", log)
+
+    def test_ignores_water(self):
+        """What Meteor's NoSlow does with "fluid drag": in water it moves as on land, jumps included."""
+        admin = self.begin()
+        # How deep the water is, whether it flows, and how they move
+        cheats = {
+            "walks": (1, False, {}), "sprints": (1, False, {"sprint": True}), "jumps": (1, False, {"jump": True}),
+            "sprint_jumps": (1, False, {"sprint": True, "jump": True}), "jumps_deep": (3, False, {"jump": True}),
+            "sprint_jumps_deep": (3, False, {"sprint": True, "jump": True}), "walks_flowing": (1, True, {}),
+            "sprints_flowing": (1, True, {"sprint": True}), "sprint_jumps_flowing": (1, True, {"sprint": True, "jump": True}),
+        }
+        bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(cheats)}
+        for name, b in bodies.items():
+            deep, flows, _ = cheats[name]
+            if flows:
+                # From the side, where it is a source, to the other one
+                for z in range(3, 75, 24):
+                    admin.send_command(f"fill {b.x0 - 3} -60 {z} {b.x0 + 4} -60 {z + 23} air")
+                    admin.send_command(f"fill {b.x0 - 3} -60 {z} {b.x0 - 3} -60 {z + 23} water")
+            else:
+                for z in range(3, 75, 24):
+                    admin.send_command(f"fill {b.x0 - 3} -60 {z} {b.x0 + 3} {-61 + deep} {z + 23} water")
+        admin.drain(2.5)
+        for b in bodies.values():
+            b.bot.drain(0.05)
+            b.pulled, b.answers = 0, False
+        play(list(bodies.values()), 120, lambda b, i: b.tick(**{"sprint": False, **next(cheats[k][2] for k, v in bodies.items() if v is b)}))
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        print({name: (b.pulled, round(b.z, 1), re.findall(rf"{b.name} failed (.*?):.*?(Moved.*?total)", log)[:2]) for name, b in bodies.items()})
+        for name, b in bodies.items():
+            with self.subTest(name):
+                self.assertGreater(b.pulled, 0)
+                self.assertIn(f"{b.name} failed NoSlow D", log)
 
     def test_cobwebs(self):
         """Falling through them, a single column of them, and one that somebody puts on a player."""

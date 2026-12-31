@@ -428,16 +428,21 @@ impl TenantRuntime {
                     if strides >= s.strides || now >= s.strides_until {
                         (s.strides, s.strides_until) = (strides, late);
                     }
-                    let mut flow = [0.0; 3];
+                    // Where the current takes it, and how deep it stands in it
+                    let (mut flow, mut deep) = ([0.0; 3], 0.0);
                     if swims {
-                        fluid_push(w, &old, &mut flow, true, 0.014, true, true);
-                        fluid_push(w, &old, &mut flow, false, 0.007, true, true);
+                        let mut v = last;
+                        deep = fluid_push(w, &old, &mut v, true, 0.014, true, true).height;
+                        deep = deep.max(fluid_push(w, &old, &mut v, false, 0.007, true, true).height);
+                        flow = [0, 1, 2].map(|k| v[k] - last[k]);
                     }
-                    let flow = flow[0].hypot(flow[2]);
+                    let flows = flow[0].hypot(flow[2]) > 1.0e-6;
+                    // Only who stands in shallow water jumps like on land.
+                    let leaps = stood && (is_in & DRY != 0 || deep <= 0.45);
                     // `LivingEntity.travelInFluid`: how far it is too fast in water and lava
                     let swum = |slow: Slow| {
                         let factor = if p.moves.swimming { 1.0 } else { slow.sneaks } * if slow.item { 0.2 } else { 1.0 };
-                        let hop = if stood && d[1] > 0.0 && is_sprinting { 0.2 } else { 0.0 };
+                        let hop = if leaps && d[1] > 0.0 && is_sprinting { 0.2 } else { 0.0 };
                         let on_land = if stood { speed * 0.216_000_02 / slip.powi(3) } else { 0.02 * sprints };
                         let friction = if is_sprinting || s.ran { 0.9 } else { 0.8 };
                         let mut least = f64::MAX;
@@ -453,12 +458,17 @@ impl TenantRuntime {
                                     if was_in & was == 0 || is_in & is == 0 {
                                         continue;
                                     }
-                                    let off = beyond(d.map(|v| v / slow.stuck[0]), last, keeps) - keys * factor - hop - flow - 0.003;
+                                    // The current takes it along once, or twice when it gets into the water, or a bit less.
+                                    let off = (0..=if flows { 4 } else { 0 })
+                                        .map(|n| beyond([0, 1, 2].map(|k| d[k] / slow.stuck[0] - flow[k] * f64::from(n) / 2.0), last, keeps))
+                                        .fold(f64::MAX, f64::min)
+                                        - keys * factor
+                                        - hop
+                                        - 0.003;
                                     // Speed builds up slowly there, so what counts is what it gains by that in the end.
                                     // That is for a little in each movement, not for a single one that is far off.
                                     let off = off.max(0.0);
                                     let gains = match (was | is) & DRY {
-                                        0 if flow > 0.0 => 2.0,
                                         0 => (1.0 / (1.0 - keeps)).min(10.0),
                                         _ => 1.0,
                                     };
@@ -472,7 +482,13 @@ impl TenantRuntime {
                         flat_off = swum(slow);
                         // Somebody who swims along a wall gets out of it.
                         let bubbles = within(w, &old, 0.0).chain(within(w, &before, 0.0)).any(|(_, st)| name(st) == "bubble_column");
-                        up = up.max(if bubbles { 1.9 } else { 0.5 });
+                        // What is left of its speed, and what the jump key and looking up while it swims add
+                        let falls = (last[1] - gravity) * 0.98;
+                        let left = if was_in == DRY { falls } else { falls.max(last[1] * 0.8).max(0.0) };
+                        let left = if beside(w, &old) { left.max(0.3) } else { left };
+                        let keys = if is_in == DRY { 0.0 } else { 0.04 + if is_sprinting { 0.06 } else { 0.0 } };
+                        up = (left.max(0.0) + keys).max(if lands { step } else { 0.0 }).max(if leaps { jump } else { 0.0 });
+                        up = up.max(if bubbles { 1.9 } else { 0.0 });
                     }
                     if too_high(up) > 0.0 {
                         up = up.max(lifts(w, &old, from).unwrap_or(up));
@@ -480,7 +496,7 @@ impl TenantRuntime {
                             up = up.max(s.fell);
                         }
                     }
-                    let up_off = too_high(up);
+                    let up_off = if is_in & DRY == 0 { ((d[1] - up - 0.003) * 3.0).max(0.0) } else { too_high(up) };
                     off = flat_off + up_off;
                     let pushed = if now <= s.push_until { s.push } else { [0.0; 2] };
                     let flat = (d[0] * d[0] + d[2] * d[2]).sqrt();
@@ -511,6 +527,8 @@ impl TenantRuntime {
                         } else {
                             Impossible::IgnoresBlock
                         };
+                    } else if is_in & DRY == 0 && d[1] <= jump + 0.003 {
+                        what = Impossible::IgnoresLiquid;
                     } else if stood {
                         what = Impossible::JumpsTooHigh;
                     } else {
