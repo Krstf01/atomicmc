@@ -1,6 +1,6 @@
 //! Every part of the SDK, tried by the plugin in `probe` on the real server.
 
-use atomic_test::{BlockPos, Player, Plugin, Server, TestServer, World};
+use atomic_test::{BlockPos, Click, Dimension, Player, Plugin, Server, TestServer, World};
 use serde_json::json;
 
 fn probe() -> Plugin {
@@ -252,6 +252,137 @@ fn pistons_liquids_and_fire_can_be_stopped() {
     for part in ["cause: Player, from: None, player: Some(", "cause: Dispenser", "cause: Lightning", "error Unavailable"] {
         assert!(heard.contains(part), "{part} is missing in {heard}");
     }
+}
+
+/// What the guard heard since it was last asked, `before` first.
+#[track_caller]
+fn teleports(server: &Server, p: &Player) -> Vec<String> {
+    server.tick(2);
+    said(p, "guard")
+}
+
+#[test]
+fn teleports_can_be_stopped() {
+    let guard = probe().named("guard").on("lobby/main").config(json!({ "guard": 14.0 }));
+    let server = network().plugin(probe()).plugin(guard).start();
+    let alice = server.join("Alice");
+    let bob = server.join("Bob");
+    let run = |line: &str| assert!(server.run("lobby/main", line), "{line}");
+    let x = || alice.state().position.x;
+    run("gamemode creative Alice");
+    alice.messages();
+
+    // Commands, for one or several, and to other dimensions.
+    run("tp Alice 2.5 -60 0.5");
+    assert_eq!(x(), 2.5);
+    run("tp Alice 20.5 -60 0.5");
+    alice.expect("No way in");
+    assert_eq!(x(), 2.5);
+    run("execute in the_nether run tp Alice 20.5 100 0.5");
+    assert_eq!((x(), alice.state().position.dimension), (2.5, Dimension::Overworld));
+    let heard = teleports(&server, &alice);
+    let ends = |line: &str, end: &str| assert!(heard.iter().any(|l| l.starts_with(line)), "{line}{end}: {heard:#?}");
+    ends("before Command 2.5 to 20.5, error Unavailable", "");
+    ends("after Command", " to 2.5");
+    assert!(!heard.iter().any(|l| l.starts_with("after") && l.ends_with("to 20.5")), "{heard:#?}");
+
+    // Ender pearls fall at her feet, chorus fruit goes up to eight blocks. Walking is no teleport.
+    for (steps, may) in [(vec![0.5], true), (vec![13.0, 20.0, 27.0], false)] {
+        for (item, cause, takes) in [("ender_pearl", "EnderPearl", 10), ("chorus_fruit", "ChorusFruit", 40)] {
+            run("tp Alice 6.5 -60 0.5");
+            steps.iter().for_each(|x| alice.move_to(*x, -60.0, 0.5));
+            run("gamemode survival Alice");
+            run(&format!("item replace entity Alice weapon.mainhand with {item}"));
+            teleports(&server, &alice);
+            let from = x();
+            alice.use_item();
+            server.tick(takes);
+            let heard = teleports(&server, &alice);
+            assert_eq!(heard.iter().filter(|l| l.starts_with(&format!("before {cause} {from} to "))).count(), 1, "{heard:#?}");
+            assert_eq!(heard.iter().any(|l| l.starts_with(&format!("after {cause}"))), may, "{heard:#?}");
+            assert_eq!(x() != from, may);
+            assert_eq!(alice.state().count(item), 0);
+            run("gamemode creative Alice");
+        }
+    }
+
+    // Plugins, NPCs and spectators.
+    for to in [13.0, 20.5] {
+        bob.move_to(to, -60.0, 0.5);
+    }
+    run("tp Alice 2.5 -60 0.5");
+    teleports(&server, &alice);
+    answers(&alice, "probe leap 3.5", "ok ()");
+    answers(&alice, "probe leap 20.5", "error Forbidden: A plugin does not allow this teleport");
+    alice.command("probe to Bob");
+    server.settle();
+    alice.expect("to Err(Denied)");
+    assert_eq!(x(), 3.5);
+    run("gamemode spectator Alice");
+    run("spectate Bob Alice");
+    run("gamemode creative Alice");
+    assert_eq!(x(), 3.5);
+    for to in ["4.5", "20.5"] {
+        server.console("npc create guide --instance lobby/main");
+        server.console(&format!("npc action add any teleport {to} -60 0.5 --id guide --instance lobby/main"));
+        server.tick(6);
+        let one = alice.figures().into_iter().find(|f| f.name.as_deref() == Some("guide")).unwrap();
+        alice.click_figure(&one, Click::Right);
+        server.tick(2);
+        server.console("npc remove guide --instance lobby/main");
+        assert_eq!(x(), 4.5);
+        // Clients send one click in several packets, so the server takes what comes at once for one.
+        std::thread::sleep(std::time::Duration::from_millis(130));
+    }
+    let heard = teleports(&server, &alice);
+    for part in [
+        "after Plugin 2.5 to 3.5", "before Plugin 3.5 to 20.5", "before Spectate 3.5 to 20.5", "after Action 3.5 to 4.5", "before Action 4.5 to 20.5",
+    ] {
+        assert!(heard.iter().any(|l| l.starts_with(part)), "{part}: {heard:#?}");
+    }
+    assert!(!heard.iter().any(|l| l.starts_with("after") && l.contains("to 20.5")), "{heard:#?}");
+}
+
+#[test]
+fn portals_can_be_stopped() {
+    let guard = probe().named("guard").on("lobby/main").config(json!({ "guard": 14.0 }));
+    let server = network().plugin(guard).start();
+    let alice = server.join("Alice");
+    let run = |line: &str| assert!(server.run("lobby/main", line), "{line}");
+    let state = || (alice.state().position.x, alice.state().position.dimension);
+    run("gamemode creative Alice");
+
+    // The end is a hundred blocks out.
+    run("tp Alice 2.5 -60 0.5");
+    run("setblock 2 -60 0 end_portal");
+    // Its terrain may have to be made first.
+    server.wait_until("the end portal asks", || said(&alice, "guard").iter().any(|l| l.starts_with("before EndPortal 2.5 to 100.5")));
+    assert_eq!(state(), (2.5, Dimension::Overworld));
+    run("setblock 2 -60 0 air");
+
+    for (exit, may) in [(20, false), (7, true)] {
+        run("tp Alice 2.5 -60 5.5");
+        server.tick(60);
+        run(&format!("setblock 2 -60 0 end_gateway{{exit_portal:[I;{exit},-60,0],ExactTeleport:1b,Age:1000L}}"));
+        teleports(&server, &alice);
+        run("tp Alice 2.5 -60 0.5");
+        server.tick(5);
+        let heard = teleports(&server, &alice);
+        assert!(heard.iter().any(|l| l.starts_with(&format!("before EndGateway 2.5 to {exit}.5"))), "{heard:#?}");
+        assert_eq!(heard.iter().any(|l| l.starts_with("after EndGateway")), may, "{heard:#?}");
+        assert_eq!(state().0, if may { 7.5 } else { 2.5 });
+        run("setblock 2 -60 0 air");
+    }
+
+    // The one on the other side is made up to 16 blocks from -25.
+    run("tp Alice -199.0 -60 5.5");
+    run("fill -201 -61 8 -198 -57 8 obsidian");
+    run("fill -200 -60 8 -199 -58 8 nether_portal");
+    server.tick(12);
+    run("tp Alice -199.0 -60 8.5");
+    server.wait_until("she is in the nether", || state().1 == Dimension::TheNether);
+    let heard = teleports(&server, &alice);
+    assert!(heard.iter().any(|l| l.starts_with("after NetherPortal -199 to -")), "{heard:#?}");
 }
 
 #[test]

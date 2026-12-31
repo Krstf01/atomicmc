@@ -1,6 +1,6 @@
 //! What happens in an Instance.
 
-use crate::{Block, BlockPos, Click, Dimension, World, Entity, Hand, Item, Player, PlayerId, Text};
+use crate::{Block, BlockPos, Click, Dimension, World, Entity, Hand, Item, Player, PlayerId, Position, Text};
 use serde::{Deserialize, Serialize};
 
 /// When a handler hears of an event.
@@ -46,6 +46,27 @@ pub enum FireCause {
     Dispenser,
     /// A player with flint and steel or a fire charge.
     Player,
+}
+
+/// Why somebody is teleported.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TeleportCause {
+    EnderPearl,
+    /// Chorus fruit, or whatever else has its effect.
+    ChorusFruit,
+    NetherPortal,
+    EndPortal,
+    EndGateway,
+    /// `/tp`, `/spreadplayers`, `/world tp` and others, whoever runs them.
+    Command,
+    /// A plugin, with `teleport` or `teleport_to`.
+    Plugin,
+    /// An action of an NPC or a hologram.
+    Action,
+    /// A spectator goes to somebody, or looks through their eyes.
+    Spectate,
 }
 
 macro_rules! events {
@@ -296,6 +317,16 @@ events! {
         to: BlockPos,
     }
 
+    /// A player is teleported within this Instance. Before and after. Denying it leaves them where they are; an ender
+    /// pearl or chorus fruit is used up all the same. Not for coming back after dying, getting up from a bed or off
+    /// something, nor when a World closes. Since 1.7.
+    PlayerTeleport {
+        player: Player,
+        from: Position,
+        to: Position,
+        cause: TeleportCause,
+    }
+
     /// A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something
     /// next to it changes. Since 1.6.
     PistonMove {
@@ -373,6 +404,7 @@ impl Event {
             Event::NpcClick(e) => e.player.id,
             Event::HologramClick(e) => e.player.id,
             Event::PlayerMove(e) => e.player.id,
+            Event::PlayerTeleport(e) => e.player.id,
             Event::BlockFire(e) => e.player.as_ref()?.id,
             Event::EntityDeath(_) | Event::Explosion(_) | Event::PistonMove(_) | Event::LiquidFlow(_) => return None,
         })
@@ -384,7 +416,9 @@ impl EventKind {
     pub fn phases(self) -> (bool, bool) {
         use EventKind::*;
         match self {
-            BlockBreak | BlockPlace | BlockUse | ItemUse | ItemDrop | PlayerDamage | Chat | NpcClick | HologramClick | PlayerMove => (true, true),
+            BlockBreak | BlockPlace | BlockUse | ItemUse | ItemDrop | PlayerDamage | Chat | NpcClick | HologramClick | PlayerMove | PlayerTeleport => {
+                (true, true)
+            }
             EntityUse | EntityAttack | PlayerCommand | Explosion | PistonMove | LiquidFlow | BlockFire => (true, false),
             EntityDeath | PlayerDeath | PlayerRespawn | PlayerJoin | PlayerLeave => (false, true),
         }

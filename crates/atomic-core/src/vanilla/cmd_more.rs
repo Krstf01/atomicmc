@@ -18,6 +18,7 @@ use super::gamerules::GameRules;
 use super::selector::EntityKind;
 use crate::messages::{Name, say, shown};
 use crate::tenant::{TenantInner, TenantRuntime};
+use atomic_plugin_api::TeleportCause;
 
 type R = Result<(), Text>;
 
@@ -607,7 +608,14 @@ impl TenantRuntime {
     /// `ServerPlayer.setCamera`
     pub(crate) fn set_camera(&self, g: &mut TenantInner, eid: i32, to: Option<i32>) {
         let to = to.filter(|t| *t != eid);
-        let Some(p) = g.players.get_mut(&eid).filter(|p| p.camera != to) else { return };
+        let Some(p) = g.players.get(&eid).filter(|p| p.camera != to) else { return };
+        let rot = (p.yaw, p.pitch);
+        if let Some(v) = to.and_then(|t| g.entity_view(t)) {
+            if !self.may_teleport(g, eid, v.dim, crate::worlds::config::Spot::of([v.pos.0, v.pos.1, v.pos.2], rot), TeleportCause::Spectate) {
+                return;
+            }
+        }
+        let Some(p) = g.players.get_mut(&eid) else { return };
         p.camera = to;
         let (x, y, z) = to.and_then(|t| g.entity_view(t)).map_or_else(|| (g.players[&eid].x, g.players[&eid].y, g.players[&eid].z), |v| v.pos);
         let Some(p) = g.players.get_mut(&eid) else { return };

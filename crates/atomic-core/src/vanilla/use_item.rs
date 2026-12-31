@@ -13,6 +13,8 @@ use super::projectile::{PICKUP_ALLOWED, PICKUP_CREATIVE};
 use crate::combat::{effect_flag, effect_id, ActiveEffect};
 use crate::mob_ai::{ArrowProjectile, ProjectileKind};
 use crate::tenant::{shoot_from_rotation, TenantInner, TenantRuntime};
+use crate::worlds::config::Spot;
+use atomic_plugin_api::TeleportCause;
 
 pub(crate) fn name_of(s: &ItemStack) -> &'static str {
     if s.is_empty() {
@@ -718,10 +720,13 @@ impl TenantRuntime {
             let clear = atomic_world::physics::block_collisions(w, &bb).iter().all(|b| !b.intersects(&bb));
             let dry = [0, 1].iter().all(|&d| atomic_world::fluids::Fluid::of(w.get_block(BlockPos::new(bx, by + d, bz))).is_empty());
             if ground && clear && dry {
+                let rot = g.players.get(&eid).map_or((0.0, 0.0), |p| (p.yaw, p.pitch));
+                if !self.may_teleport(g, eid, dim, Spot::of([tx, ny, tz], rot), TeleportCause::ChorusFruit) {
+                    return;
+                }
                 if let Some(p) = g.players.get_mut(&eid) {
                     p.vitals.fall_distance = 0.0;
                     p.moves.forget_impulse();
-                    let rot = (p.yaw, p.pitch);
                     super::player_move::send_teleport(p, [tx, ny, tz], rot, 0, comp);
                 }
                 g.game_event(dim, Event::Teleport, [x, y, z], eid, 0);

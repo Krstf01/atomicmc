@@ -11,6 +11,8 @@ use atomic_protocol::ids::play_cb;
 use atomic_protocol::items::ItemStack;
 use atomic_protocol::packets::encode_set_held_slot;
 use atomic_protocol::types::{build_packet, BlockPos};
+use crate::worlds::config::Spot;
+use atomic_plugin_api::TeleportCause;
 use uuid::Uuid;
 
 fn one(name: &str) -> ItemStack {
@@ -160,6 +162,9 @@ impl TenantRuntime {
             None => g.rotation(v.eid),
         };
         let at = [v.pos.0, v.pos.1, v.pos.2];
+        if !self.may_teleport(g, eid, v.dim, Spot::of(at, rot), TeleportCause::Spectate) {
+            return;
+        }
         if g.players[&eid].dimension == v.dim {
             if let Some(p) = g.players.get_mut(&eid) {
                 send_teleport(p, at, rot, 0, self.compression());

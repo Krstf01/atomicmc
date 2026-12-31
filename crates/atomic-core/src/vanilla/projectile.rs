@@ -21,6 +21,8 @@ use super::living::damage_id;
 use crate::combat::ActiveEffect;
 use crate::mob_ai::{ArrowProjectile, ProjectileKind};
 use crate::tenant::{TenantInner, TenantRuntime};
+use crate::worlds::config::Spot;
+use atomic_plugin_api::TeleportCause;
 
 /// `AbstractArrow.Pickup`.
 pub const PICKUP_NONE: u8 = 0;
@@ -777,6 +779,12 @@ impl TenantRuntime {
             ProjectileKind::EnderPearl => {
                 let mut tp = false;
                 let mut from = (0.0, 0.0, 0.0);
+                if let Some(p) = g.players.get(&owner).filter(|p| p.dimension == dim && !p.vitals.is_dead) {
+                    let to = Spot::of(*old, (p.yaw, p.pitch));
+                    if !self.may_teleport(g, owner, dim, to, TeleportCause::EnderPearl) {
+                        return true;
+                    }
+                }
                 if let Some(p) = g.players.get_mut(&owner) {
                     if p.dimension == dim && !p.vitals.is_dead {
                         from = (p.x, p.y, p.z);
