@@ -526,7 +526,9 @@ impl TenantRuntime {
             now.extend(g.dying.iter().filter(|d| d.dim == dim && p.tracks(d.id)).map(|d| d.id));
             let player = atomic_protocol::PLAYER_ENTITY_TYPE_ID as u16;
             let near = |o: &&ConnectedPlayer| o.entity_id != eid && o.dimension == dim && p.sees(o) && reaches(p, player, [o.x, o.y, o.z]);
-            now.extend(g.players.values().filter(near).map(|o| o.entity_id));
+            if g.features().player_visibility {
+                now.extend(g.players.values().filter(near).map(|o| o.entity_id));
+            }
         }
         now.sort_unstable();
         if now == p.tracked {

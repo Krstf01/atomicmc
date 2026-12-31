@@ -356,6 +356,33 @@
         ]
       },
       {
+        "description": "Somebody went into a zone this plugin watches, or out of it, after [`Request::WatchZone`]. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "zone_crossed"
+          },
+          "zone": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          },
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "inside": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "type",
+          "zone",
+          "player",
+          "inside"
+        ]
+      },
+      {
         "description": "The Instance falls asleep, the server stops, or a new version of the plugin takes over.",
         "type": "object",
         "properties": {
@@ -499,6 +526,34 @@
             ]
           },
           {
+            "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.8.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "item_consume"
+              }
+            },
+            "$ref": "#/$defs/ItemConsume",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.8.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "item_shoot"
+              }
+            },
+            "$ref": "#/$defs/ItemShoot",
+            "required": [
+              "event"
+            ]
+          },
+          {
             "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
             "type": "object",
             "properties": {
@@ -569,7 +624,7 @@
             ]
           },
           {
-            "description": "A player dies. After only.",
+            "description": "A player dies. Before and after; before only since 1.8. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
             "type": "object",
             "properties": {
               "event": {
@@ -625,7 +680,7 @@
             ]
           },
           {
-            "description": "A player says something. Before and after. A `before` handler may change `message`.",
+            "description": "A player says something. Before and after. A `before` handler may change `message` and `hidden`.",
             "type": "object",
             "properties": {
               "event": {
@@ -1005,6 +1060,54 @@
           "item"
         ]
       },
+      "ItemConsume": {
+        "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "description": "As it was before.",
+            "$ref": "#/$defs/Item"
+          }
+        },
+        "required": [
+          "player",
+          "hand",
+          "item"
+        ]
+      },
+      "ItemShoot": {
+        "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "description": "The weapon.",
+            "$ref": "#/$defs/Item"
+          },
+          "power": {
+            "description": "How far a bow was drawn, from 0 to 1. Always 1 for the others.",
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "required": [
+          "player",
+          "hand",
+          "item",
+          "power"
+        ]
+      },
       "ItemDrop": {
         "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
         "type": "object",
@@ -1215,7 +1318,7 @@
         ]
       },
       "PlayerDeath": {
-        "description": "A player dies. After only.",
+        "description": "A player dies. Before and after; before only since 1.8. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
         "type": "object",
         "properties": {
           "player": {
@@ -1296,7 +1399,7 @@
         ]
       },
       "Chat": {
-        "description": "A player says something. Before and after. A `before` handler may change `message`.",
+        "description": "A player says something. Before and after. A `before` handler may change `message` and `hidden`.",
         "type": "object",
         "properties": {
           "player": {
@@ -1304,6 +1407,10 @@
           },
           "message": {
             "type": "string"
+          },
+          "hidden": {
+            "description": "The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and\nfor those who hear of it afterwards. Since 1.8.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2212,6 +2319,10 @@
         "items": {
           "type": "string"
         }
+      },
+      "only_commands": {
+        "description": "Nobody in this Instance has any commands but those of this plugin, nor any permission. Since 1.8.",
+        "type": "boolean"
       }
     },
     "$defs": {
@@ -2266,6 +2377,10 @@
               "$ref": "#/$defs/CommandSpec"
             },
             "default": []
+          },
+          "secret": {
+            "description": "What somebody types behind it is nobody's business: the log and other plugins only get to know the command, not\nits arguments. Counts for the subcommands as well. Since 1.8.",
+            "type": "boolean"
           }
         }
       },
@@ -2565,6 +2680,8 @@
           "block_place",
           "block_use",
           "item_use",
+          "item_consume",
+          "item_shoot",
           "item_drop",
           "entity_use",
           "entity_attack",
@@ -2927,6 +3044,34 @@
             ]
           },
           {
+            "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.8.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "item_consume"
+              }
+            },
+            "$ref": "#/$defs/ItemConsume",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.8.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "item_shoot"
+              }
+            },
+            "$ref": "#/$defs/ItemShoot",
+            "required": [
+              "event"
+            ]
+          },
+          {
             "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
             "type": "object",
             "properties": {
@@ -2997,7 +3142,7 @@
             ]
           },
           {
-            "description": "A player dies. After only.",
+            "description": "A player dies. Before and after; before only since 1.8. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
             "type": "object",
             "properties": {
               "event": {
@@ -3053,7 +3198,7 @@
             ]
           },
           {
-            "description": "A player says something. Before and after. A `before` handler may change `message`.",
+            "description": "A player says something. Before and after. A `before` handler may change `message` and `hidden`.",
             "type": "object",
             "properties": {
               "event": {
@@ -3433,6 +3578,54 @@
           "item"
         ]
       },
+      "ItemConsume": {
+        "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "description": "As it was before.",
+            "$ref": "#/$defs/Item"
+          }
+        },
+        "required": [
+          "player",
+          "hand",
+          "item"
+        ]
+      },
+      "ItemShoot": {
+        "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "hand": {
+            "$ref": "#/$defs/Hand"
+          },
+          "item": {
+            "description": "The weapon.",
+            "$ref": "#/$defs/Item"
+          },
+          "power": {
+            "description": "How far a bow was drawn, from 0 to 1. Always 1 for the others.",
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "required": [
+          "player",
+          "hand",
+          "item",
+          "power"
+        ]
+      },
       "ItemDrop": {
         "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
         "type": "object",
@@ -3643,7 +3836,7 @@
         ]
       },
       "PlayerDeath": {
-        "description": "A player dies. After only.",
+        "description": "A player dies. Before and after; before only since 1.8. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
         "type": "object",
         "properties": {
           "player": {
@@ -3724,7 +3917,7 @@
         ]
       },
       "Chat": {
-        "description": "A player says something. Before and after. A `before` handler may change `message`.",
+        "description": "A player says something. Before and after. A `before` handler may change `message` and `hidden`.",
         "type": "object",
         "properties": {
           "player": {
@@ -3732,6 +3925,10 @@
           },
           "message": {
             "type": "string"
+          },
+          "hidden": {
+            "description": "The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and\nfor those who hear of it afterwards. Since 1.8.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4363,6 +4560,25 @@
         ]
       },
       {
+        "description": "So many bytes nobody can guess, at most 1024 → list of numbers. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "random"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "op",
+          "bytes"
+        ]
+      },
+      {
         "description": "→ [`Stats`](crate::Stats)",
         "type": "object",
         "properties": {
@@ -4686,6 +4902,119 @@
         ]
       },
       {
+        "description": "Health, food, breath and everything else as for somebody new: no effects, no fire, no cooldowns, and a fall\nbegins anew. Items, experience and the place stay. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "restore"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          }
+        },
+        "required": [
+          "op",
+          "player"
+        ]
+      },
+      {
+        "description": "The bar above the hotbar and the number on it. `progress` goes from 0 to 1. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "set_experience"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "progress": {
+            "type": "number",
+            "format": "float"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "level",
+          "progress"
+        ]
+      },
+      {
+        "description": "Nobody can use this item for some ticks, and the client draws that over it. 0 ends it. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "set_cooldown"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "item": {
+            "type": "string"
+          },
+          "ticks": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "item",
+          "ticks"
+        ]
+      },
+      {
+        "description": "Keep a player where they are, in the air as well. They can look around. Counts until it is taken back or they\nleave the Instance. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "freeze"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "on"
+        ]
+      },
+      {
+        "description": "While they are connected, nobody else can join with their name. Otherwise the newest connection counts, and the\none before it ends. Counts in all Instances until it is taken back. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "hold_name"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "on"
+        ]
+      },
+      {
         "description": "→ true or false, by the rules that count in this Instance.",
         "type": "object",
         "properties": {
@@ -4754,6 +5083,37 @@
           "op",
           "player",
           "slot"
+        ]
+      },
+      {
+        "description": "All 41 slots at once. Those beyond the end of the list become empty, and so do the hand of the mouse and the\ncrafting grid. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "set_inventory"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Item"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "items"
         ]
       },
       {
@@ -5638,6 +5998,53 @@
         ]
       },
       {
+        "description": "Hear who goes into a box of blocks and out of it, as [`Call::ZoneCrossed`](crate::Call::ZoneCrossed), until the\nplugin stops → its number. Both corners are inside. Since 1.8.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "watch_zone"
+          },
+          "world": {
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "from": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "to": {
+            "$ref": "#/$defs/BlockPos"
+          }
+        },
+        "required": [
+          "op",
+          "dimension",
+          "from",
+          "to"
+        ]
+      },
+      {
+        "description": "Since 1.8.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "unwatch_zone"
+          },
+          "id": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "op",
+          "id"
+        ]
+      },
+      {
         "description": "Run a vanilla command as a command block at the spawn would → [`CommandResult`]",
         "type": "object",
         "properties": {
@@ -5725,7 +6132,7 @@
         ]
       },
       {
-        "description": "→ [`Stored`] for each key",
+        "description": "→ [`Stored`] for each key. With `memory`, which is there since 1.8, it is about what is only kept until the server\nstops, and has keys of its own.",
         "type": "object",
         "properties": {
           "op": {
@@ -5737,6 +6144,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "memory": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5765,6 +6175,9 @@
             "type": "integer",
             "format": "uint32",
             "minimum": 0
+          },
+          "memory": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5812,6 +6225,9 @@
               "minItems": 2,
               "maxItems": 2
             }
+          },
+          "memory": {
+            "type": "boolean"
           }
         },
         "required": [

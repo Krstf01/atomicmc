@@ -1,7 +1,7 @@
 # The reference plugins. They only use the public SDK, like any other plugin.
 [workspace]
 resolver = "3"
-members = ["anticheat", "economy", "economy-api", "lobby-compass", "profiler", "scoreboard", "shop", "spawn-protection", "tests", "tests/probe", "tpsbar", "worldedit", "worldedit-api"]
+members = ["anticheat", "auth", "economy", "economy-api", "lobby-compass", "profiler", "scoreboard", "shop", "spawn-protection", "thebridge", "tests", "tests/probe", "tpsbar", "worldedit", "worldedit-api"]
 
 [workspace.package]
 version = "1.0.0"
@@ -20,3 +20,10 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
+
+# Every login goes through these. The others are fast enough, and smaller this way.
+[profile.release.package.argon2]
+opt-level = 3
+
+[profile.release.package.blake2]
+opt-level = 3

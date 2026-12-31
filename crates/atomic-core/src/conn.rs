@@ -103,25 +103,40 @@ const PRE_PLAY_TIMEOUT: Duration = Duration::from_secs(30);
 const REPLACED_GRACE: Duration = Duration::from_secs(1);
 
 /// A connection as another login of the same player sees it.
-#[derive(Default)]
-pub(crate) struct LiveSession {
+pub struct LiveSession {
+    /// Another one for every connection since the server started.
+    pub number: u64,
+    /// A plugin keeps the name for this connection, see [`Request::HoldName`](atomic_plugin_api::Request::HoldName).
+    pub holds_name: AtomicBool,
     replaced: watch::Sender<bool>,
     done: watch::Sender<bool>,
+}
+
+impl Default for LiveSession {
+    fn default() -> Self {
+        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let number = COUNT.fetch_add(1, Ordering::Relaxed);
+        Self { number, holds_name: AtomicBool::new(false), replaced: Default::default(), done: Default::default() }
+    }
 }
 
 struct ManagedSession<'a>(&'a Hypervisor, Uuid, Arc<LiveSession>);
 
 impl<'a> ManagedSession<'a> {
-    /// The newest login wins (duplicate_login). It waits until the old connection has saved its player.
-    async fn claim(hv: &'a Hypervisor, uuid: Uuid, session: &Arc<LiveSession>) -> Self {
+    /// The newest login wins (duplicate_login), unless a plugin keeps the name for the old one. It waits until the old
+    /// connection has saved its player.
+    async fn claim(hv: &'a Hypervisor, uuid: Uuid, session: &Arc<LiveSession>) -> Option<Self> {
         loop {
             let old = match hv.managed_sessions.lock().entry(uuid) {
                 Entry::Occupied(old) => Arc::clone(old.get()),
                 Entry::Vacant(free) => {
                     free.insert(Arc::clone(session));
-                    return Self(hv, uuid, Arc::clone(session));
+                    return Some(Self(hv, uuid, Arc::clone(session)));
                 }
             };
+            if old.holds_name.load(Ordering::Relaxed) {
+                return None;
+            }
             old.replaced.send_replace(true);
             let _ = old.done.subscribe().wait_for(|done| *done).await;
         }
@@ -175,6 +190,20 @@ async fn prepare_instance(
         let _ = tx.send((tenant, hold));
     });
     rx.await.ok()
+}
+
+/// Say why somebody cannot come in, and wait until they have hung up. The client has just begun to tell of itself. If the
+/// connection were closed with something unread, it would be reset, and the reason lost with it.
+async fn turn_away(stream: &mut TcpStream, cipher: &mut Option<Aes128Cfb8Pair>, why: &str, comp: Option<usize>) {
+    let packet = build_packet(config_cb::DISCONNECT, comp, |w| w.write_nbt_text(why));
+    if write_encrypted(stream, cipher, &packet).await.is_err() || stream.shutdown().await.is_err() {
+        return;
+    }
+    let rest = async {
+        let mut unread = [0u8; 512];
+        while matches!(stream.read(&mut unread).await, Ok(1..)) {}
+    };
+    let _ = tokio::time::timeout(REPLACED_GRACE, rest).await;
 }
 
 async fn send_configuration_assets(
@@ -513,7 +542,11 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                             return;
                         }
                         if hv.layout.is_some() {
-                            _managed_session = Some(ManagedSession::claim(&hv, player_uuid, session).await);
+                            _managed_session = ManagedSession::claim(&hv, player_uuid, session).await;
+                            if _managed_session.is_none() {
+                                let comp = if compression_enabled { comp_cfg } else { None };
+                                return turn_away(&mut stream, &mut cipher, "Somebody with this name is playing already", comp).await;
+                            }
                         }
                         if let Some(layout) = &hv.layout {
                             layout.permissions.joined(player_uuid, &username);
@@ -528,9 +561,7 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                             Ok(ready) => ready,
                             Err(why) => {
                                 let comp = if compression_enabled { comp_cfg } else { None };
-                                let packet = build_packet(config_cb::DISCONNECT, comp, |w| w.write_nbt_text(why));
-                                let _ = write_encrypted(&mut stream, &mut cipher, &packet).await;
-                                return;
+                                return turn_away(&mut stream, &mut cipher, why, comp).await;
                             }
                         };
                         tenant_opt = Some(tenant);
@@ -596,7 +627,7 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
         let (tx, mut rx) = crate::net::packet_channel();
         let (requests, mut requested) = tokio::sync::mpsc::unbounded_channel::<TransferRequest>();
         let busy = Arc::new(AtomicBool::new(false));
-        let control = hv.layout.as_ref().filter(|layout| layout.network).map(|_| Control { requests, busy: Arc::clone(&busy) });
+        let control = hv.layout.as_ref().filter(|layout| layout.network).map(|_| Control { requests, busy: Arc::clone(&busy), session: Arc::clone(session) });
         let from = request.as_ref().filter(|_| refusal.is_none()).and_then(|_| origin.clone());
         let plan = match tenant.add_player(
             player_uuid,

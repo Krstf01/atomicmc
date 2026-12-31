@@ -9,7 +9,7 @@ use super::living::{damage_tags, hurt_player, player_attribute, HurtCtx};
 use crate::combat::armor_enchant_mitigation;
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_protocol::items::{self, ItemStack};
-use atomic_protocol::packets::{encode_damage_event, encode_entity_event, encode_hurt_animation, encode_set_entity_motion};
+use atomic_protocol::packets::{encode_cooldown, encode_damage_event, encode_entity_event, encode_hurt_animation, encode_set_entity_motion};
 
 /// `DamageSource`: who is behind a hit, what did it and where that is.
 #[derive(Debug, Clone, Copy, Default)]
@@ -284,7 +284,7 @@ impl TenantRuntime {
                 g.push_player(eid, 0.4, d);
             }
         }
-        let died = r.died && !self.totem(g, eid, tags);
+        let died = r.died && !self.totem(g, eid, tags) && self.may_die(g, eid, kind, from.by);
         if died {
             if r.full_hit {
                 self.hurt_sound(g, eid, "entity.player.death");
@@ -487,6 +487,25 @@ impl TenantRuntime {
         }
         g.to_watchers(eid, encode_entity_event(eid, 3, self.compression()));
         self.player_died(g, eid, DAMAGE_SEMANTICS.get(dtype as usize).map_or("", |d| d.0), by);
+    }
+
+    /// Everything about the body of a player as if they had just appeared. The dead have to respawn instead.
+    pub(crate) fn restore_player(&self, g: &mut TenantInner, eid: i32) -> bool {
+        if g.players.get(&eid).is_none_or(|p| p.vitals.is_dead) {
+            return false;
+        }
+        self.stop_using(g, eid);
+        let comp = self.compression();
+        let Some(p) = g.players.get_mut(&eid) else { return false };
+        p.vitals.reset_for_respawn();
+        p.vitals.health = super::living::player_max_health(p);
+        (p.moves.frozen, p.moves.spin, p.last_hurt_by) = (0, None, None);
+        p.combat.clear();
+        for (group, _) in p.item_cooldowns.drain(..) {
+            let _ = p.tx.try_send(encode_cooldown(&group, 0, comp));
+        }
+        g.survival_dirty = true;
+        true
     }
 
     /// The end of a player, by nobody's hand (`/kill`).

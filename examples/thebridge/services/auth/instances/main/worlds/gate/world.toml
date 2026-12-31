@@ -1,0 +1,6 @@
+type = "empty"
+spawn = { x = 20.5, y = 88.0, z = 0.5, yaw = 90.0 }
+
+[gamerules]
+announceAdvancements = false
+randomTickSpeed = 0

@@ -58,6 +58,20 @@ pub fn now_ms() -> u64 {
     ask(&Request::Now).unwrap_or_default()
 }
 
+/// Bytes nobody can guess, for keys, codes and the salt of passwords. At most 1024. Plugins have no other source of
+/// chance they can rely on. Since 1.8.
+///
+/// ```
+/// # use atomic_sdk::prelude::*;
+/// # fn f() -> Result<()> {
+/// let code: String = server::random(4)?.iter().map(|b| format!("{b:02x}")).collect();
+/// # Ok(())
+/// # }
+/// ```
+pub fn random(bytes: u32) -> Result<Vec<u8>> {
+    ask(&Request::Random { bytes })
+}
+
 /// Run a vanilla command with the rights of a command block, at the spawn of the overworld. It can do much this SDK
 /// has no function for, such as `summon`, `effect` or `particle`.
 ///

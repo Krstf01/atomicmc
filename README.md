@@ -42,6 +42,8 @@ Download the file for your system from the [releases](https://github.com/matyas-
 
 For a lobby and a Survival server with a compass menu, a shop, spawn protection, and a scoreboard, download the example Network from the same release and follow [its guide](docs/example-network.md).
 
+For a game to play right away, there is [The Bridge](docs/thebridge.md): one against one with a lobby, a queue, arenas that are made for each match, levels and leaderboards.
+
 ### Build from source
 
 Install a current stable Rust toolchain. On Windows, install the Visual Studio C++ Build Tools and run these commands from a Developer PowerShell.

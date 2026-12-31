@@ -29,7 +29,14 @@ pub(crate) struct Handlers {
     pub routers: BTreeMap<String, Rc<dyn Fn(&crate::Route) -> Result<Option<String>>>>,
     pub menus: BTreeMap<u64, MenuHandlers>,
     pub figures: BTreeMap<u64, Rc<dyn Fn(Player, atomic_plugin_api::Click, u32)>>,
+    pub zones: BTreeMap<u64, ZoneHandlers>,
     pub stop: Vec<Rc<dyn Fn()>>,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ZoneHandlers {
+    pub entered: Option<Rc<dyn Fn(&Player)>>,
+    pub left: Option<Rc<dyn Fn(&Player)>>,
 }
 
 #[derive(Clone, Default)]
@@ -125,6 +132,10 @@ fn answer(call: Call, setup: fn(&mut App) -> Result<()>, version: &str) -> Resul
             std::panic::set_hook(Box::new(|panic| crate::error!("{panic}")));
             let mut app = App::new(at, version);
             setup(&mut app)?;
+            // Nothing is waited for in the background, so there a task that repeats something would never end.
+            if !app.in_background() {
+                tasks::run();
+            }
             Ok(serde_json::to_value(app.registration)?)
         }
         Call::Event { phase: Phase::Before, event } => {
@@ -135,13 +146,15 @@ fn answer(call: Call, setup: fn(&mut App) -> Result<()>, version: &str) -> Resul
             for handler in list {
                 let r = handler(event.clone());
                 if r.deny {
-                    return Ok(serde_json::to_value(r)?);
+                    reply = r;
+                    break;
                 }
                 if let Some(changed) = r.event {
                     event = changed.clone();
                     reply.event = Some(changed);
                 }
             }
+            tasks::run();
             Ok(serde_json::to_value(reply)?)
         }
         Call::Event { phase: Phase::After, event } => {
@@ -220,6 +233,14 @@ fn answer(call: Call, setup: fn(&mut App) -> Result<()>, version: &str) -> Resul
         }
         Call::FigureGone { figure } => {
             handlers(|h| h.figures.remove(&figure));
+            nothing
+        }
+        Call::ZoneCrossed { zone, player, inside } => {
+            let run = handlers(|h| h.zones.get(&zone).and_then(|z| if inside { z.entered.clone() } else { z.left.clone() }));
+            if let Some(run) = run {
+                run(&player);
+                tasks::run();
+            }
             nothing
         }
         Call::Stop => {

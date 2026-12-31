@@ -42,7 +42,7 @@ pub struct MenuOwner {
     pub eid: i32,
 }
 
-enum Later {
+pub(super) enum Later {
     One(usize, Call),
     Everybody(Event),
 }
@@ -62,11 +62,16 @@ pub struct Copies {
     pub jobs: BTreeMap<u64, usize>,
     pub menus: BTreeMap<u64, MenuOwner>,
     /// What plugins hear at the beginning of the next tick, when whatever caused it is over.
-    later: Vec<Later>,
-    /// Damage or an explosion is being decided, in the middle of the game's own work.
+    pub(super) later: Vec<Later>,
+    /// Boxes plugins watch.
+    pub(super) zones: Vec<super::zones::Zone>,
+    /// Damage, a death or an explosion is being decided, in the middle of the game's own work.
     pub deciding: bool,
     /// Ranks and rules as the command trees of the players have them.
     pub epoch: u64,
+    /// Only the commands of the plugins that asked for it are there, and nobody has a permission. It stays when such a
+    /// plugin crashes.
+    pub locked: bool,
 }
 
 fn bit(kind: EventKind) -> u32 {
@@ -87,8 +92,10 @@ impl Copies {
             jobs: BTreeMap::new(),
             menus: BTreeMap::new(),
             later: Vec::new(),
+            zones: Vec::new(),
             deciding: false,
             epoch: 0,
+            locked: false,
         }
     }
 
@@ -126,6 +133,7 @@ impl Copies {
         self.waits.retain_mut(|w| to(&mut w.1));
         self.jobs.retain(|_, plugin| to(plugin));
         self.menus.retain(|_, menu| to(&mut menu.plugin));
+        self.zones.retain_mut(|z| to(&mut z.plugin));
         self.later.retain_mut(|l| match l {
             Later::One(index, _) => to(index),
             Later::Everybody(_) => true,
@@ -189,6 +197,7 @@ fn describe(call: &Call) -> String {
         Call::MenuClosed { .. } => "menu closed".into(),
         Call::FigureClick { .. } => "figure click".into(),
         Call::FigureGone { .. } => "figure gone".into(),
+        Call::ZoneCrossed { inside, .. } => (if *inside { "zone entered" } else { "zone left" }).into(),
         Call::Stop => "stop".into(),
     }
 }
@@ -254,6 +263,12 @@ impl TenantRuntime {
     fn crashed(&self, g: &mut TenantInner, index: usize, what: &str, crash: &Crash) {
         self.close_menus_of(g, index);
         self.remove_figures_of(g, index);
+        g.end_zones_of(index);
+        // Before the new copy starts, which may wait for something in its setup already.
+        if let Some(c) = &mut g.plugins {
+            c.waits.retain(|w| w.1 != index);
+            c.jobs.retain(|_, p| *p != index);
+        }
         let Some(one) = g.plugins.as_mut().and_then(|c| c.installed.get_mut(index)) else { return };
         let name = one.plugin.config.name.clone();
         tracing::error!(instance = self.whereabouts(), "[{name}] crashed during {what}: {}", crash.0);
@@ -267,8 +282,6 @@ impl TenantRuntime {
             tracing::error!(instance = self.whereabouts(), "[{name}] is off now: {e}");
         }
         if let Some(c) = &mut g.plugins {
-            c.waits.retain(|w| w.1 != index);
-            c.jobs.retain(|_, p| *p != index);
             c.listen();
         }
     }
@@ -298,6 +311,7 @@ impl TenantRuntime {
             Err(e) => {
                 one.off = true;
                 self.remove_figures_of(g, index);
+                g.end_zones_of(index);
                 Err(e)
             }
         }
@@ -352,6 +366,7 @@ impl TenantRuntime {
                     c.commands.truncate(before);
                     c.installed[index].off = true;
                     self.remove_figures_of(g, index);
+                    g.end_zones_of(index);
                 }
             }
             let Some(c) = &g.plugins else { return };
@@ -360,6 +375,11 @@ impl TenantRuntime {
             }
         }
         if let Some(c) = &mut g.plugins {
+            let only: Vec<usize> = c.installed.iter().enumerate().filter(|(_, p)| p.registration.only_commands).map(|(i, _)| i).collect();
+            c.locked = !only.is_empty();
+            if c.locked {
+                c.commands.retain(|s| crate::commands::typed::plugin_of(s).is_some_and(|p| only.contains(&p)));
+            }
             c.listen();
             c.epoch = 0;
         }
@@ -429,6 +449,7 @@ impl TenantRuntime {
         if std::mem::replace(&mut c.epoch, epoch) != epoch {
             self.refresh_permissions(g);
         }
+        self.tick_zones(g);
         let Some(c) = &mut g.plugins else { return };
         for later in std::mem::take(&mut c.later) {
             match later {
@@ -511,7 +532,7 @@ impl TenantRuntime {
     /// is the event as they left it.
     pub(crate) fn may_happen(&self, g: &mut TenantInner, event: Event) -> Option<Event> {
         let fragile = match &event {
-            Event::PlayerDamage(_) | Event::Explosion(_) | Event::PlayerTeleport(_) | Event::ImpossibleMove(_) => true,
+            Event::PlayerDamage(_) | Event::PlayerDeath(_) | Event::Explosion(_) | Event::PlayerTeleport(_) | Event::ImpossibleMove(_) => true,
             // Entities have their turn while these light a fire.
             Event::BlockFire(e) => matches!(e.cause, FireCause::Lightning | FireCause::Explosion | FireCause::Fireball | FireCause::Dispenser),
             _ => false,

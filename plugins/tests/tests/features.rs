@@ -259,6 +259,29 @@ fn without_a_cycle_the_sun_stands_where_somebody_put_it() {
 }
 
 #[test]
+fn without_advancements_nothing_is_earned() {
+    let folder = Folder::new();
+    let server = lobby(json!({ "feature_advancements": false })).root(&folder.0).start();
+    let _alice = server.join("Alice");
+    let has = |name: &str| run(&server, &format!("execute if entity @a[advancements={{{name}=true}}]")).0;
+    let (table, stone) = ("minecraft:recipes/decorations/crafting_table", "minecraft:story/mine_stone");
+    assert!(server.run(LOBBY, "give Alice cobblestone 64"));
+    server.tick(25);
+    assert!(!has(table) && !has(stone));
+    assert!(!run(&server, "recipe take Alice *").0, "there are no recipes to take");
+
+    // Somebody else can still hand them out.
+    assert!(run(&server, "advancement grant Alice only story/root").0 && has("minecraft:story/root"));
+    assert_eq!(run(&server, "recipe give Alice minecraft:furnace"), (true, 1));
+
+    folder.edit("feature_advancements = false", "feature_advancements = true");
+    let said = server.console("network reload").join("\n");
+    assert!(said.contains("feature_advancements off → on"), "{said}");
+    server.tick(25);
+    assert!(has(table) && has(stone));
+}
+
+#[test]
 fn without_ai_mobs_stay_where_they_are() {
     let server = lobby(json!({ "feature_mob_ai": false, "difficulty": "hard" })).start();
     let alice = server.join("Alice");

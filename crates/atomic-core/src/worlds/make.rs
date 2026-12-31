@@ -418,6 +418,7 @@ impl TenantRuntime {
         }
         self.know_world(world, None);
         self.end_figures_in(g, world);
+        g.end_zones_in(world);
         g.scene.forget_world(world);
         let mut said = vec![say!("{} is gone. If somebody misses it, its folder is {}", Name(world.name()), Name(to.display()))];
         if g.settings.spawn.is_some_and(|s| s.dim.world == world) {

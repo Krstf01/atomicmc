@@ -43,6 +43,13 @@ impl<'a, A: Args> Command<'a, A> {
         self
     }
 
+    /// Keep what somebody types behind it out of the log, and from the other plugins that hear of commands. For
+    /// passwords and the like. Since 1.8.
+    pub fn secret(mut self) -> Self {
+        self.spec.secret = true;
+        self
+    }
+
     /// Add an argument, see [`arg`](crate::arg). The handler gets them as a tuple, in this order.
     pub fn arg<X: Arg>(mut self, arg: X) -> Command<'a, A::With<X>> {
         self.spec.args.push(arg.spec());

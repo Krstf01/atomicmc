@@ -1,0 +1,30 @@
+[gameplay]
+motd = "The Bridge"
+max_players = 200
+gamemode = "adventure"
+difficulty = "peaceful"
+view_distance = 5
+always_spawn_on_join = true
+spawn = { world = "gate", x = 20.5, y = 88.0, z = 0.5, yaw = 90.0, pitch = -2.0 }
+
+# Somebody may type a password without the command, or misspell the command.
+log_commands = false
+log_chat = false
+
+# Everybody is alone here, and nothing happens.
+feature_player_visibility = false
+feature_world_generation = false
+feature_combat = false
+feature_weather = false
+feature_time_cycle = false
+feature_mob_ai = false
+feature_advancements = false
+
+tab_format_top = """
+
+&e&lTHE BRIDGE
+"""
+tab_format_bottom = """
+
+&7Log in to play
+"""
