@@ -1,0 +1,84 @@
+{
+  "category": "cheats",
+  "checks": {
+    "boat_dips_six_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "boat_dips_ten_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "boat_six_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "boat_ten_seconds": {
+      "kind": "exact",
+      "value": "multiplayer.disconnect.flying"
+    },
+    "horse_dips_six_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "horse_dips_ten_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "horse_falls_six_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "horse_falls_ten_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "horse_six_seconds": {
+      "kind": "exact",
+      "value": "multiplayer.disconnect.flying"
+    },
+    "horse_ten_seconds": {
+      "kind": "exact",
+      "value": "multiplayer.disconnect.flying"
+    },
+    "on_foot_dips_six_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "on_foot_dips_ten_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "on_foot_falls_six_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "on_foot_falls_ten_seconds": {
+      "kind": "exact",
+      "value": null
+    },
+    "on_foot_six_seconds": {
+      "kind": "exact",
+      "value": "multiplayer.disconnect.flying"
+    },
+    "on_foot_ten_seconds": {
+      "kind": "exact",
+      "value": "multiplayer.disconnect.flying"
+    },
+    "says_it_stands_six_seconds": {
+      "kind": "exact",
+      "value": "multiplayer.disconnect.flying"
+    },
+    "says_it_stands_ten_seconds": {
+      "kind": "exact",
+      "value": "multiplayer.disconnect.flying"
+    }
+  },
+  "content_sha256": "eaefafa31627d61ce19e8069b93e6535eb7bd38569c0b2d68e1bffd794d73ff2",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T19:15:14.625142+00:00",
+  "scenario_id": "cheats_hovers",
+  "scenario_sha256": "d5c4812f95e2f8fe5a8327d8529cab6de48da079a2ad018c2f5a2e8a9633556b",
+  "schema_version": 1
+}
