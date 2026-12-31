@@ -378,7 +378,10 @@ pub(crate) fn find_ticking(g: &mut TenantInner) {
     all.extend(g.state.forced.iter().map(|(dim, x, z)| (*dim, ChunkPos::new(*x, *z), 0)));
     let s = g.spawn_point(Dimension::OVERWORLD);
     all.push((Dimension::OVERWORLD, ChunkPos::from_block(s.x, s.z), 2));
+    let players: Vec<(Dimension, [f64; 2])> = g.players.values().filter(|p| p.gamemode != 3).map(|p| (p.dimension, [p.x, p.z])).collect();
     for w in g.worlds.all_mut() {
+        w.players.clear();
+        w.players.extend(players.iter().filter(|p| p.0 == w.dimension).map(|p| p.1));
         w.ticking.clear();
         w.ticking.extend(all.iter().filter(|t| t.0 == w.dimension).map(|t| (t.1, t.2)));
     }

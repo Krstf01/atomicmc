@@ -70,6 +70,11 @@ pub static RULES: [(&str, RuleKind, i32); 56] = [
 pub mod rule {
     pub const ANNOUNCE_ADVANCEMENTS: usize = 27;
     pub const DO_FIRE_TICK: usize = 0;
+    pub const ALLOW_FIRE_TICKS_AWAY_FROM_PLAYER: usize = 1;
+    pub const SPECTATORS_GENERATE_CHUNKS: usize = 17;
+    pub const MAX_COMMAND_FORK_COUNT: usize = 25;
+    pub const GLOBAL_SOUND_EVENTS: usize = 49;
+    pub const ENDER_PEARLS_VANISH_ON_DEATH: usize = 51;
     pub const MOB_GRIEFING: usize = 2;
     pub const KEEP_INVENTORY: usize = 3;
     pub const DO_MOB_SPAWNING: usize = 4;

@@ -356,33 +356,6 @@
         ]
       },
       {
-        "description": "Somebody went into a zone this plugin watches, or out of it, after [`Request::WatchZone`]. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "type": {
-            "type": "string",
-            "const": "zone_crossed"
-          },
-          "zone": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
-          },
-          "player": {
-            "$ref": "#/$defs/Player"
-          },
-          "inside": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "type",
-          "zone",
-          "player",
-          "inside"
-        ]
-      },
-      {
         "description": "The Instance falls asleep, the server stops, or a new version of the plugin takes over.",
         "type": "object",
         "properties": {
@@ -526,34 +499,6 @@
             ]
           },
           {
-            "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.6.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "item_consume"
-              }
-            },
-            "$ref": "#/$defs/ItemConsume",
-            "required": [
-              "event"
-            ]
-          },
-          {
-            "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.6.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "item_shoot"
-              }
-            },
-            "$ref": "#/$defs/ItemShoot",
-            "required": [
-              "event"
-            ]
-          },
-          {
             "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
             "type": "object",
             "properties": {
@@ -624,7 +569,7 @@
             ]
           },
           {
-            "description": "A player dies. Before and after; before only since 1.6. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
+            "description": "A player dies. After only.",
             "type": "object",
             "properties": {
               "event": {
@@ -745,6 +690,62 @@
               }
             },
             "$ref": "#/$defs/HologramClick",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before\nand after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,\nminecarts and whatever else the server moves. Since 1.6.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_move"
+              }
+            },
+            "$ref": "#/$defs/PlayerMove",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something\nnext to it changes. Since 1.6.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "piston_move"
+              }
+            },
+            "$ref": "#/$defs/PistonMove",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.\nSince 1.6.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "liquid_flow"
+              }
+            },
+            "$ref": "#/$defs/LiquidFlow",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "Fire starts, spreads, or burns a block. Before only. Since 1.6.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "block_fire"
+              }
+            },
+            "$ref": "#/$defs/BlockFire",
             "required": [
               "event"
             ]
@@ -976,54 +977,6 @@
           "item"
         ]
       },
-      "ItemConsume": {
-        "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "player": {
-            "$ref": "#/$defs/Player"
-          },
-          "hand": {
-            "$ref": "#/$defs/Hand"
-          },
-          "item": {
-            "description": "As it was before.",
-            "$ref": "#/$defs/Item"
-          }
-        },
-        "required": [
-          "player",
-          "hand",
-          "item"
-        ]
-      },
-      "ItemShoot": {
-        "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "player": {
-            "$ref": "#/$defs/Player"
-          },
-          "hand": {
-            "$ref": "#/$defs/Hand"
-          },
-          "item": {
-            "description": "The weapon.",
-            "$ref": "#/$defs/Item"
-          },
-          "power": {
-            "description": "How far a bow was drawn, from 0 to 1. Always 1 for the others.",
-            "type": "number",
-            "format": "float"
-          }
-        },
-        "required": [
-          "player",
-          "hand",
-          "item",
-          "power"
-        ]
-      },
       "ItemDrop": {
         "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
         "type": "object",
@@ -1234,7 +1187,7 @@
         ]
       },
       "PlayerDeath": {
-        "description": "A player dies. Before and after; before only since 1.6. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
+        "description": "A player dies. After only.",
         "type": "object",
         "properties": {
           "player": {
@@ -1468,6 +1421,215 @@
           "name",
           "page",
           "click"
+        ]
+      },
+      "PlayerMove": {
+        "description": "A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before\nand after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,\nminecarts and whatever else the server moves. Since 1.6.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "world": {
+            "description": "Not written for the first World.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "from": {
+            "description": "The block the feet were in.",
+            "$ref": "#/$defs/BlockPos"
+          },
+          "to": {
+            "description": "The block the feet get into.",
+            "$ref": "#/$defs/BlockPos"
+          }
+        },
+        "required": [
+          "player",
+          "dimension",
+          "from",
+          "to"
+        ]
+      },
+      "PistonMove": {
+        "description": "A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something\nnext to it changes. Since 1.6.",
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "description": "Where the piston is.",
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "description": "The piston, whose `facing` tells its direction.",
+            "$ref": "#/$defs/Block"
+          },
+          "extends": {
+            "description": "It pushes; otherwise it pulls back.",
+            "type": "boolean"
+          },
+          "blocks": {
+            "description": "The blocks that move, where they are now.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockPos"
+            }
+          },
+          "to": {
+            "description": "Where they go, in the same order.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockPos"
+            }
+          },
+          "breaks": {
+            "description": "Blocks that break because they are in the way.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockPos"
+            }
+          }
+        },
+        "required": [
+          "dimension",
+          "pos",
+          "block",
+          "extends",
+          "blocks",
+          "to",
+          "breaks"
+        ]
+      },
+      "LiquidFlow": {
+        "description": "Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.\nSince 1.6.",
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "from": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "to": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "description": "What is there now, and is washed away or filled.",
+            "$ref": "#/$defs/Block"
+          },
+          "liquid": {
+            "description": "The liquid as it will be there.",
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "required": [
+          "dimension",
+          "from",
+          "to",
+          "block",
+          "liquid"
+        ]
+      },
+      "FireCause": {
+        "description": "Where fire comes from.",
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "lava",
+              "lightning",
+              "explosion"
+            ]
+          },
+          {
+            "description": "Other fire: it spreads, or burns a block.",
+            "type": "string",
+            "const": "fire"
+          },
+          {
+            "description": "A small fireball, as of a blaze or a dispenser.",
+            "type": "string",
+            "const": "fireball"
+          },
+          {
+            "description": "A dispenser with flint and steel.",
+            "type": "string",
+            "const": "dispenser"
+          },
+          {
+            "description": "A player with flint and steel or a fire charge.",
+            "type": "string",
+            "const": "player"
+          }
+        ]
+      },
+      "BlockFire": {
+        "description": "Fire starts, spreads, or burns a block. Before only. Since 1.6.",
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "description": "Where the fire will be, or the block that burns.",
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "description": "What is there now.",
+            "$ref": "#/$defs/Block"
+          },
+          "burns": {
+            "description": "The fire consumes `block`. Otherwise fire appears where there is air.",
+            "type": "boolean"
+          },
+          "cause": {
+            "$ref": "#/$defs/FireCause"
+          },
+          "from": {
+            "description": "The fire or lava it comes from.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BlockPos"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "player": {
+            "description": "Who lit it.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Player"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "dimension",
+          "pos",
+          "block",
+          "burns",
+          "cause"
         ]
       },
       "ArgValue": {
@@ -2170,8 +2332,6 @@
           "block_place",
           "block_use",
           "item_use",
-          "item_consume",
-          "item_shoot",
           "item_drop",
           "entity_use",
           "entity_attack",
@@ -2185,7 +2345,11 @@
           "player_command",
           "explosion",
           "npc_click",
-          "hologram_click"
+          "hologram_click",
+          "player_move",
+          "piston_move",
+          "liquid_flow",
+          "block_fire"
         ]
       },
       "Phase": {
@@ -2528,34 +2692,6 @@
             ]
           },
           {
-            "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.6.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "item_consume"
-              }
-            },
-            "$ref": "#/$defs/ItemConsume",
-            "required": [
-              "event"
-            ]
-          },
-          {
-            "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.6.",
-            "type": "object",
-            "properties": {
-              "event": {
-                "type": "string",
-                "const": "item_shoot"
-              }
-            },
-            "$ref": "#/$defs/ItemShoot",
-            "required": [
-              "event"
-            ]
-          },
-          {
             "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
             "type": "object",
             "properties": {
@@ -2626,7 +2762,7 @@
             ]
           },
           {
-            "description": "A player dies. Before and after; before only since 1.6. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
+            "description": "A player dies. After only.",
             "type": "object",
             "properties": {
               "event": {
@@ -2747,6 +2883,62 @@
               }
             },
             "$ref": "#/$defs/HologramClick",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before\nand after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,\nminecarts and whatever else the server moves. Since 1.6.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "player_move"
+              }
+            },
+            "$ref": "#/$defs/PlayerMove",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something\nnext to it changes. Since 1.6.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "piston_move"
+              }
+            },
+            "$ref": "#/$defs/PistonMove",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.\nSince 1.6.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "liquid_flow"
+              }
+            },
+            "$ref": "#/$defs/LiquidFlow",
+            "required": [
+              "event"
+            ]
+          },
+          {
+            "description": "Fire starts, spreads, or burns a block. Before only. Since 1.6.",
+            "type": "object",
+            "properties": {
+              "event": {
+                "type": "string",
+                "const": "block_fire"
+              }
+            },
+            "$ref": "#/$defs/BlockFire",
             "required": [
               "event"
             ]
@@ -2978,54 +3170,6 @@
           "item"
         ]
       },
-      "ItemConsume": {
-        "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "player": {
-            "$ref": "#/$defs/Player"
-          },
-          "hand": {
-            "$ref": "#/$defs/Hand"
-          },
-          "item": {
-            "description": "As it was before.",
-            "$ref": "#/$defs/Item"
-          }
-        },
-        "required": [
-          "player",
-          "hand",
-          "item"
-        ]
-      },
-      "ItemShoot": {
-        "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "player": {
-            "$ref": "#/$defs/Player"
-          },
-          "hand": {
-            "$ref": "#/$defs/Hand"
-          },
-          "item": {
-            "description": "The weapon.",
-            "$ref": "#/$defs/Item"
-          },
-          "power": {
-            "description": "How far a bow was drawn, from 0 to 1. Always 1 for the others.",
-            "type": "number",
-            "format": "float"
-          }
-        },
-        "required": [
-          "player",
-          "hand",
-          "item",
-          "power"
-        ]
-      },
       "ItemDrop": {
         "description": "A player throws an item out of the inventory. Before and after. Denying it puts it back.",
         "type": "object",
@@ -3236,7 +3380,7 @@
         ]
       },
       "PlayerDeath": {
-        "description": "A player dies. Before and after; before only since 1.6. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
+        "description": "A player dies. After only.",
         "type": "object",
         "properties": {
           "player": {
@@ -3470,6 +3614,215 @@
           "name",
           "page",
           "click"
+        ]
+      },
+      "PlayerMove": {
+        "description": "A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Before\nand after. Denying it puts them back. Not for turning the head or moving within a block, nor for teleports,\nminecarts and whatever else the server moves. Since 1.6.",
+        "type": "object",
+        "properties": {
+          "player": {
+            "$ref": "#/$defs/Player"
+          },
+          "world": {
+            "description": "Not written for the first World.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "from": {
+            "description": "The block the feet were in.",
+            "$ref": "#/$defs/BlockPos"
+          },
+          "to": {
+            "description": "The block the feet get into.",
+            "$ref": "#/$defs/BlockPos"
+          }
+        },
+        "required": [
+          "player",
+          "dimension",
+          "from",
+          "to"
+        ]
+      },
+      "PistonMove": {
+        "description": "A piston extends or retracts, with blocks or without. Before only. Denied, it stays as it is until something\nnext to it changes. Since 1.6.",
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "description": "Where the piston is.",
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "description": "The piston, whose `facing` tells its direction.",
+            "$ref": "#/$defs/Block"
+          },
+          "extends": {
+            "description": "It pushes; otherwise it pulls back.",
+            "type": "boolean"
+          },
+          "blocks": {
+            "description": "The blocks that move, where they are now.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockPos"
+            }
+          },
+          "to": {
+            "description": "Where they go, in the same order.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockPos"
+            }
+          },
+          "breaks": {
+            "description": "Blocks that break because they are in the way.",
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/BlockPos"
+            }
+          }
+        },
+        "required": [
+          "dimension",
+          "pos",
+          "block",
+          "extends",
+          "blocks",
+          "to",
+          "breaks"
+        ]
+      },
+      "LiquidFlow": {
+        "description": "Water or lava flows into another block. Before only. Denied, it stays out until something next to it changes.\nSince 1.6.",
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "from": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "to": {
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "description": "What is there now, and is washed away or filled.",
+            "$ref": "#/$defs/Block"
+          },
+          "liquid": {
+            "description": "The liquid as it will be there.",
+            "$ref": "#/$defs/Block"
+          }
+        },
+        "required": [
+          "dimension",
+          "from",
+          "to",
+          "block",
+          "liquid"
+        ]
+      },
+      "FireCause": {
+        "description": "Where fire comes from.",
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "lava",
+              "lightning",
+              "explosion"
+            ]
+          },
+          {
+            "description": "Other fire: it spreads, or burns a block.",
+            "type": "string",
+            "const": "fire"
+          },
+          {
+            "description": "A small fireball, as of a blaze or a dispenser.",
+            "type": "string",
+            "const": "fireball"
+          },
+          {
+            "description": "A dispenser with flint and steel.",
+            "type": "string",
+            "const": "dispenser"
+          },
+          {
+            "description": "A player with flint and steel or a fire charge.",
+            "type": "string",
+            "const": "player"
+          }
+        ]
+      },
+      "BlockFire": {
+        "description": "Fire starts, spreads, or burns a block. Before only. Since 1.6.",
+        "type": "object",
+        "properties": {
+          "world": {
+            "description": "Not written for the first World.",
+            "$ref": "#/$defs/World"
+          },
+          "dimension": {
+            "$ref": "#/$defs/Dimension"
+          },
+          "pos": {
+            "description": "Where the fire will be, or the block that burns.",
+            "$ref": "#/$defs/BlockPos"
+          },
+          "block": {
+            "description": "What is there now.",
+            "$ref": "#/$defs/Block"
+          },
+          "burns": {
+            "description": "The fire consumes `block`. Otherwise fire appears where there is air.",
+            "type": "boolean"
+          },
+          "cause": {
+            "$ref": "#/$defs/FireCause"
+          },
+          "from": {
+            "description": "The fire or lava it comes from.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/BlockPos"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "player": {
+            "description": "Who lit it.",
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Player"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "dimension",
+          "pos",
+          "block",
+          "burns",
+          "cause"
         ]
       }
     }
@@ -3865,77 +4218,6 @@
         ]
       },
       {
-        "description": "Health, food, breath and everything else as for somebody new: no effects, no fire, no cooldowns, and a fall\nbegins anew. Items, experience and the place stay. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "op": {
-            "type": "string",
-            "const": "restore"
-          },
-          "player": {
-            "$ref": "#/$defs/PlayerId"
-          }
-        },
-        "required": [
-          "op",
-          "player"
-        ]
-      },
-      {
-        "description": "The bar above the hotbar and the number on it. `progress` goes from 0 to 1. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "op": {
-            "type": "string",
-            "const": "set_experience"
-          },
-          "player": {
-            "$ref": "#/$defs/PlayerId"
-          },
-          "level": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "progress": {
-            "type": "number",
-            "format": "float"
-          }
-        },
-        "required": [
-          "op",
-          "player",
-          "level",
-          "progress"
-        ]
-      },
-      {
-        "description": "Nobody can use this item for some ticks, and the client draws that over it. 0 ends it. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "op": {
-            "type": "string",
-            "const": "set_cooldown"
-          },
-          "player": {
-            "$ref": "#/$defs/PlayerId"
-          },
-          "item": {
-            "type": "string"
-          },
-          "ticks": {
-            "type": "integer",
-            "format": "uint32",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "op",
-          "player",
-          "item",
-          "ticks"
-        ]
-      },
-      {
         "description": "→ true or false, by the rules that count in this Instance.",
         "type": "object",
         "properties": {
@@ -4004,37 +4286,6 @@
           "op",
           "player",
           "slot"
-        ]
-      },
-      {
-        "description": "All 41 slots at once. Those beyond the end of the list become empty, and so do the hand of the mouse and the\ncrafting grid. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "op": {
-            "type": "string",
-            "const": "set_inventory"
-          },
-          "player": {
-            "$ref": "#/$defs/PlayerId"
-          },
-          "items": {
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/Item"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            }
-          }
-        },
-        "required": [
-          "op",
-          "player",
-          "items"
         ]
       },
       {
@@ -4919,53 +5170,6 @@
         ]
       },
       {
-        "description": "Hear who goes into a box of blocks and out of it, as [`Call::ZoneCrossed`](crate::Call::ZoneCrossed), until the\nplugin stops → its number. Both corners are inside. Since 1.6.",
-        "type": "object",
-        "properties": {
-          "op": {
-            "type": "string",
-            "const": "watch_zone"
-          },
-          "world": {
-            "$ref": "#/$defs/World"
-          },
-          "dimension": {
-            "$ref": "#/$defs/Dimension"
-          },
-          "from": {
-            "$ref": "#/$defs/BlockPos"
-          },
-          "to": {
-            "$ref": "#/$defs/BlockPos"
-          }
-        },
-        "required": [
-          "op",
-          "dimension",
-          "from",
-          "to"
-        ]
-      },
-      {
-        "description": "Since 1.6.",
-        "type": "object",
-        "properties": {
-          "op": {
-            "type": "string",
-            "const": "unwatch_zone"
-          },
-          "id": {
-            "type": "integer",
-            "format": "uint64",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "op",
-          "id"
-        ]
-      },
-      {
         "description": "Run a vanilla command as a command block at the spawn would → [`CommandResult`]",
         "type": "object",
         "properties": {
@@ -5053,7 +5257,7 @@
         ]
       },
       {
-        "description": "→ [`Stored`] for each key. With `memory`, which is there since 1.6, it is about what is only kept until the server\nstops, and has keys of its own.",
+        "description": "→ [`Stored`] for each key",
         "type": "object",
         "properties": {
           "op": {
@@ -5065,9 +5269,6 @@
             "items": {
               "type": "string"
             }
-          },
-          "memory": {
-            "type": "boolean"
           }
         },
         "required": [
@@ -5096,9 +5297,6 @@
             "type": "integer",
             "format": "uint32",
             "minimum": 0
-          },
-          "memory": {
-            "type": "boolean"
           }
         },
         "required": [
@@ -5146,9 +5344,6 @@
               "minItems": 2,
               "maxItems": 2
             }
-          },
-          "memory": {
-            "type": "boolean"
           }
         },
         "required": [

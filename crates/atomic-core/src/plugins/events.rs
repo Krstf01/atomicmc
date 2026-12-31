@@ -6,6 +6,8 @@ use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_plugin_api::*;
 use atomic_protocol::items::ItemStack;
 use atomic_protocol::types::BlockPos;
+use atomic_world::asks::{self, Ask};
+use atomic_world::Dimension;
 
 /// Whether any plugin wants to hear of something.
 pub fn listens(g: &TenantInner, kind: EventKind, phase: Phase) -> bool {
@@ -217,7 +219,7 @@ impl TenantRuntime {
 
     /// Take out of an explosion what plugins want to keep.
     pub(crate) fn may_blow_up(
-        &self, g: &mut TenantInner, dim: atomic_world::Dimension, at: [f64; 3], blocks: Vec<BlockPos>, source: Option<i32>,
+        &self, g: &mut TenantInner, dim: Dimension, at: [f64; 3], blocks: Vec<BlockPos>, source: Option<i32>,
     ) -> Vec<BlockPos> {
         if blocks.is_empty() || !listens(g, EventKind::Explosion, Phase::Before) {
             return blocks;
@@ -231,6 +233,102 @@ impl TenantRuntime {
                 blocks.into_iter().filter(|p| keep.contains(&(p.x, p.y, p.z))).collect()
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// Whether a player may get from one block into another. It may be somewhere else, or gone, when a plugin was asked.
+    pub(crate) fn may_move(&self, g: &mut TenantInner, eid: i32, from: BlockPos, to: BlockPos) -> bool {
+        if from == to {
+            return true;
+        }
+        let Some(player) = self.asker(g, EventKind::PlayerMove, eid) else { return true };
+        let event = Self::player_move(g, player, eid, from, to);
+        self.may_happen(g, event).is_some()
+    }
+
+    pub(crate) fn player_moved(&self, g: &mut TenantInner, eid: i32, from: BlockPos, to: BlockPos) {
+        if from == to {
+            return;
+        }
+        let Some(player) = self.teller(g, EventKind::PlayerMove, eid) else { return };
+        let event = Self::player_move(g, player, eid, from, to);
+        self.happened(g, event);
+    }
+
+    fn player_move(g: &TenantInner, player: Player, eid: i32, from: BlockPos, to: BlockPos) -> Event {
+        let dim = g.players[&eid].dimension;
+        let (world, dimension) = (values::api_world(dim), values::api_dimension(dim));
+        PlayerMove { player, world, dimension, from: values::api_pos(from), to: values::api_pos(to) }.into()
+    }
+
+    /// Whether fire may appear in the air at `pos`.
+    pub(crate) fn may_light(&self, g: &mut TenantInner, dim: Dimension, pos: BlockPos, cause: FireCause, by: Option<i32>) -> bool {
+        if !listens(g, EventKind::BlockFire, Phase::Before) {
+            return true;
+        }
+        let player = by.and_then(|e| Self::plugin_player(g, e));
+        self.may_have_fire(g, dim, pos, false, cause, None, player)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn may_have_fire(
+        &self, g: &mut TenantInner, dim: Dimension, pos: BlockPos, burns: bool, cause: FireCause, from: Option<BlockPos>, player: Option<Player>,
+    ) -> bool {
+        let block = values::block(g.world_for_mut(dim).get_block(pos));
+        let (world, dimension) = (values::api_world(dim), values::api_dimension(dim));
+        let event = BlockFire { world, dimension, pos: values::api_pos(pos), block, burns, cause, from: from.map(values::api_pos), player };
+        self.may_happen(g, event.into()).is_some()
+    }
+
+    fn may_change(&self, g: &mut TenantInner, dim: Dimension, ask: &Ask) -> bool {
+        let (world, dimension) = (values::api_world(dim), values::api_dimension(dim));
+        match *ask {
+            Ask::Piston { pos, id, param, .. } => {
+                let now = g.meta.world_age.max(0) as u64;
+                let Some(plan) = asks::plan(g.world_for_mut(dim), pos, id, param, now, &self.interner) else { return true };
+                let (blocks, to) = plan.moves.iter().map(|m| (values::api_pos(m.0), values::api_pos(m.1))).unzip();
+                let breaks = plan.breaks.into_iter().map(values::api_pos).collect();
+                let block = values::block(plan.state);
+                self.may_happen(g, PistonMove { world, dimension, pos: values::api_pos(pos), block, extends: plan.extends, blocks, to, breaks }.into()).is_some()
+            }
+            Ask::Flow { from, to, old, liquid, .. } => {
+                let (block, liquid) = (values::block(old), values::block(liquid.legacy_block()));
+                self.may_happen(g, LiquidFlow { world, dimension, from: values::api_pos(from), to: values::api_pos(to), block, liquid }.into()).is_some()
+            }
+            Ask::Ignite { from, pos, lava, .. } => {
+                let cause = if lava { FireCause::Lava } else { FireCause::Fire };
+                self.may_have_fire(g, dim, pos, false, cause, Some(from), None)
+            }
+            Ask::Burn { from, pos, .. } => self.may_have_fire(g, dim, pos, true, FireCause::Fire, Some(from), None),
+        }
+    }
+
+    /// Ask plugins about changes of the world, and make those that may happen. Pistons they set off have their turn in
+    /// the same tick, as they do when nobody listens.
+    pub(crate) fn answer_asks(&self, g: &mut TenantInner, dim: Dimension, asks: Vec<Ask>) {
+        let now = g.meta.world_age.max(0) as u64;
+        let same_tick = asks.iter().any(|a| !matches!(a, Ask::Ignite { lava: true, .. }));
+        let mut asks = std::collections::VecDeque::from(asks);
+        let mut left = 65_536;
+        while left > 0 {
+            left -= 1;
+            let mut ev = match asks.pop_front() {
+                Some(ask) => {
+                    if !ask.stands(g.world_for_mut(dim)) || !self.may_change(g, dim, &ask) || !ask.stands(g.world_for_mut(dim)) {
+                        continue;
+                    }
+                    asks::apply(g.world_for_mut(dim), ask, now, &self.interner)
+                }
+                None if same_tick => asks::rest(g.world_for_mut(dim), now, &self.interner),
+                None => return,
+            };
+            let more = std::mem::take(&mut ev.asks);
+            let done = asks.is_empty() && more.is_empty();
+            asks.extend(more);
+            self.broadcast_world_events_locked(g, dim, ev);
+            if done && !atomic_world::vredstone::has_block_events(g.world_for_mut(dim)) {
+                return;
+            }
         }
     }
 }

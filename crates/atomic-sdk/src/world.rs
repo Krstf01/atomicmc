@@ -20,7 +20,7 @@ pub trait DimensionExt {
     /// Read a box of up to 32,768 blocks in one go.
     fn read(&self, area: Area) -> Result<atomic_plugin_api::Area>;
 
-    /// Hear who goes into a box of any size and out of it. See [`Zone`]. Since 1.6.
+    /// Hear who goes into a box of any size and out of it. See [`Zone`]. Since 1.7.
     fn watch(&self, area: Area) -> Result<Zone>;
 }
 
@@ -79,7 +79,7 @@ impl DimensionExt for Space {
     }
 }
 
-/// A box the server watches for this plugin: a goal, the void below an arena, the door of a shop. Since 1.6.
+/// A box the server watches for this plugin: a goal, the void below an arena, the door of a shop. Since 1.7.
 ///
 /// ```
 /// # use atomic_sdk::prelude::*;

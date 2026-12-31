@@ -636,6 +636,7 @@ impl TenantRuntime {
             }
         };
         let v = Values(values);
+        self.finish_scenes();
         if !matches!(what, SceneDo::Npc(NpcDo::Reload) | SceneDo::Hologram(HologramDo::Reload)) {
             self.catch_up(g);
         }
@@ -662,7 +663,7 @@ impl TenantRuntime {
                 Name(CONSOLE_ACTIONS)
             ));
         }
-        Ok(self.keep(g, world, name, entry)?)
+        Ok(self.keep(g, world, name, entry, false)?)
     }
 
     /// Give something another name or World. Who has to wait goes on waiting.

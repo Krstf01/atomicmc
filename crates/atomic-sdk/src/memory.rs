@@ -1,5 +1,5 @@
 //! Values all copies of a plugin share until the server stops: who waits for a game, which arena is free, what somebody
-//! is about to confirm. Since 1.6.
+//! is about to confirm. Since 1.7.
 //!
 //! It works like [`storage`](crate::storage), with the same limits and the same place: a plugin of the Network has one
 //! memory for the whole Network. Only that nothing of it ever reaches the disk, so it is the right place for what makes no

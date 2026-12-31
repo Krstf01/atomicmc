@@ -17,6 +17,7 @@ use super::args::{parse_block_pos, parse_vec3, RangeI, Source};
 use super::cmd_entity::Want;
 use super::cmd_world::BlockPredicate;
 use super::data_access::Place;
+use super::gamerules::rule;
 use super::nbt::{parse_snbt, Compound, Tag};
 use super::nbt_path::NbtPath;
 use super::selector::EntityView;
@@ -227,7 +228,18 @@ impl TenantRuntime {
         let mut i = 0usize;
         // Sources that came out of a fork keep their failures to themselves.
         let mut forked = false;
+        let most = g.gamerules.get_int(rule::MAX_COMMAND_FORK_COUNT);
+        let mut came = false;
         while i < a.len() {
+            // `command.forkLimit`: a modifier may not make that many sources out of those before it.
+            if came && now.len() as i64 >= most as i64 {
+                if !forked {
+                    self.cmd_failure(g, src_eid, err("command.forkLimit", &[&most.to_string()]));
+                }
+                g.outcome = (false, 0);
+                return Ok(());
+            }
+            came = a[i] != "run" && !now.is_empty();
             let word = |k: usize| a.get(i + k).copied().ok_or_else(unknown);
             // One context for each entity found
             let each = |f: &mut dyn FnMut(&Context, &EntityView) -> Source, tok: &str, now: &[Context]| -> Result<Vec<Context>, Text> {

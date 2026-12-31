@@ -4,8 +4,9 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 
 | Version | ABI | Servers | Reference at that version | Schema |
 | --- | --- | --- | --- | --- |
-| 1.6 | 1 | after 1.21.8-233 | [reference](reference.md) | [1.6.json](schema/1.6.json) |
-| 1.5 | 1 | after 1.21.8-205 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-233/docs/sdk/reference.md) | [1.5.json](schema/1.5.json) |
+| 1.7 | 1 | after 1.21.8-249 | [reference](reference.md) | [1.7.json](schema/1.7.json) |
+| 1.6 | 1 | after 1.21.8-242 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-249/docs/sdk/reference.md) | [1.6.json](schema/1.6.json) |
+| 1.5 | 1 | after 1.21.8-205 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-242/docs/sdk/reference.md) | [1.5.json](schema/1.5.json) |
 | 1.4 | 1 | after 1.21.8-195 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-205/docs/sdk/reference.md) | [1.4.json](schema/1.4.json) |
 | 1.3 | 1 | after 1.21.8-164 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-195/docs/sdk/reference.md) | [1.3.json](schema/1.3.json) |
 | 1.2 | 1 | after 1.21.8-107 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-164/docs/sdk/reference.md) | [1.2.json](schema/1.2.json) |
@@ -14,7 +15,7 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 
 When a new version comes out, its row links to the reference at the tag of the last release that had it, so that the documentation of every version stays available.
 
-## 1.6
+## 1.7
 
 What a minigame needs. All of it came out of [The Bridge](../thebridge.md), which is a good place to see it in use. Plugins built with an older version work as before.
 
@@ -34,6 +35,15 @@ Two things work as the reference always said:
 The prelude has the module `memory` and the type `Zone` now. If your plugin has something of its own with these names, yours is still the one that counts.
 
 A `match` on `EventKind` or `Event` of `atomic_sdk::api` without `_` needs lines for the two new events when you build a plugin anew.
+
+## 1.6
+
+Plugins can stop players at a border, and keep pistons, liquids and fire out of a place. Plugins built with an older version work as before.
+
+- **New:** the event `PlayerMove`, before and after a player gets into another block.
+- **New:** the events `PistonMove`, `LiquidFlow` and `BlockFire`, before they happen, and `FireCause`.
+
+The prelude has more names now. If your plugin has a type of its own with one of them, yours is still the one that counts.
 
 ## 1.5
 

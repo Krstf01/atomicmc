@@ -147,6 +147,23 @@ impl TenantWorld {
         out
     }
 
+    /// Points among the blocks that were changed, for a chunk that is not there.
+    fn changed_pois(&self, c: ChunkPos) -> Vec<Poi> {
+        let min = self.dimension.min_y();
+        let mut out = Vec::new();
+        if let Some(o) = self.chunks.get(&c) {
+            o.each(
+                |st| type_of(st).is_some(),
+                |k, st| {
+                    let (x, y, z) = crate::overlay::unpack_local_pos(k, min);
+                    let pos = BlockPos::new(c.x * 16 + x as i32, y, c.z * 16 + z as i32);
+                    out.extend(type_of(st).map(|kind| Poi { pos, kind, used: 0 }));
+                },
+            );
+        }
+        out
+    }
+
     /// `ServerLevel.updatePOIOnBlockStateChange`
     pub(crate) fn poi_changed(&mut self, pos: BlockPos, old: u16, new: u16) {
         if self.pois.is_empty() {
@@ -200,6 +217,25 @@ impl TenantWorld {
             .collect();
         out.sort_by_key(|p| dist2(p.pos, at));
         out
+    }
+
+    /// `PoiManager.findClosestWithType`: looks at changed chunks and those that are there, and makes none.
+    pub fn closest_poi(&self, at: BlockPos, radius: i32, kind: impl Fn(u8) -> bool) -> Option<Poi> {
+        let mut best: Option<(i64, Poi)> = None;
+        for c in chunks_around(at, radius) {
+            let l = match self.pois.get(&c) {
+                Some(l) => l.clone(),
+                None if self.is_ready(c) => self.scan_pois(c),
+                None => self.changed_pois(c),
+            };
+            for p in l.into_iter().filter(|p| kind(p.kind)) {
+                let d = dist2(p.pos, at);
+                if d <= (radius as i64).pow(2) && best.is_none_or(|b| d < b.0) {
+                    best = Some((d, p));
+                }
+            }
+        }
+        best.map(|b| b.1)
     }
 
     /// `PoiManager.sectionsToVillage`: how far the next section with a held bed, bell or

@@ -20,13 +20,13 @@ pub trait PlayerExt {
     fn title(&self, title: impl Into<Text>, subtitle: impl Into<Text>);
 
     /// The same with times of your own: how many ticks it comes up, stays and goes away. A countdown wants
-    /// `[0, 25, 0]`. Since 1.6.
+    /// `[0, 25, 0]`. Since 1.7.
     fn title_for(&self, title: impl Into<Text>, subtitle: impl Into<Text>, ticks: [u32; 3]);
 
     /// Play a sound to this player only, such as `entity.experience_orb.pickup`.
     fn sound(&self, sound: &str);
 
-    /// The same with a volume and a pitch, which goes from 0.5 to 2. Since 1.6.
+    /// The same with a volume and a pitch, which goes from 0.5 to 2. Since 1.7.
     fn sound_at(&self, sound: &str, volume: f32, pitch: f32);
 
     /// Move the player within this Instance, also to another dimension or World.
@@ -67,14 +67,14 @@ pub trait PlayerExt {
 
     /// Make them as somebody new: full health, food and breath, no effects, no fire and no cooldowns, and a fall begins
     /// anew. Items, experience and the place stay as they are. Fails with
-    /// [`Unavailable`](crate::ErrorCode::Unavailable) for the dead, who have to respawn. Since 1.6.
+    /// [`Unavailable`](crate::ErrorCode::Unavailable) for the dead, who have to respawn. Since 1.7.
     fn restore(&self) -> Result<()>;
 
-    /// What the experience bar shows: the number, and how full it is, from 0 to 1. Since 1.6.
+    /// What the experience bar shows: the number, and how full it is, from 0 to 1. Since 1.7.
     fn set_experience(&self, level: i32, progress: f32) -> Result<()>;
 
     /// Keep the player from using an item such as `bow` for some ticks. The client draws it over the item. 0 ends it.
-    /// Since 1.6.
+    /// Since 1.7.
     fn set_cooldown(&self, item: &str, ticks: u32) -> Result<()>;
 
     /// The 41 slots of the player: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand.
@@ -90,7 +90,7 @@ pub trait PlayerExt {
     fn set_slot(&self, slot: u8, item: Option<Item>) -> Result<()>;
 
     /// Replace everything the player has, in the order of [`inventory`](Self::inventory). Slots the list does not reach
-    /// become empty, and so does what the mouse holds. Since 1.6.
+    /// become empty, and so does what the mouse holds. Since 1.7.
     fn set_inventory(&self, items: Vec<Option<Item>>) -> Result<()>;
 
     /// How many of these items the inventory has room for.

@@ -1,6 +1,6 @@
 # Plugin SDK reference
 
-Everything the SDK can do, in one file. It describes **SDK version 1.6** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
+Everything the SDK can do, in one file. It describes **SDK version 1.7** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
 
 People may prefer to start with the [tutorial](tutorial.md). Coding agents can work from this file alone.
 
@@ -322,7 +322,7 @@ Handlers run in order, and each sees the changes of those before it. The `after`
 
 If a handler crashes, or runs into its [time limit](#22-limits), what it was asked about **does not happen**. A plugin that protects something does not let everything through because of a bug.
 
-While `PlayerDamage`, `PlayerDeath` and `Explosion` are being decided, the game is in the middle of its own work. The handler can look at everything, tell players something, use storage and start operations, but requests that change the game fail with `Unavailable`. Do them a tick later:
+While `PlayerDamage`, `PlayerDeath`, `Explosion`, and `BlockFire` caused by `Lightning`, `Explosion`, `Fireball` or `Dispenser` are being decided, the game is in the middle of its own work. The handler can look at everything, tell players something, use storage and start operations, but requests that change the game fail with `Unavailable`. Do them a tick later:
 
 ```rust,setup
 app.before::<PlayerDamage>(|e| {
@@ -337,7 +337,7 @@ app.before::<PlayerDamage>(|e| {
 });
 ```
 
-A death can be denied, too. *Since 1.6.* Then the player goes on with half a heart where they are. Nobody sees the screen of the dead, nothing is dropped, and `after::<PlayerDeath>` does not come. Whatever killed them may still be there, so take them somewhere else in the next tick:
+A death can be denied, too. *Since 1.7.* Then the player goes on with half a heart where they are. Nobody sees the screen of the dead, nothing is dropped, and `after::<PlayerDeath>` does not come. Whatever killed them may still be there, so take them somewhere else in the next tick:
 
 ```rust,setup
 app.before::<PlayerDeath>(|e| {
@@ -361,14 +361,14 @@ app.before::<PlayerDeath>(|e| {
 | `BlockPlace` | before, after | A player places a block or empties a bucket. A door or bed is one event for its first half. | `player`, `world`, `dimension`, `pos`, `block` (the new one), `hand` |
 | `BlockUse` | before, after | A player clicks a block with the use button: a chest, a door, or any block with something in the hand. Denying it also keeps the item from being used on the block. After only if it did something. | `player`, `world`, `dimension`, `pos`, `block`, `hand`, `item: Option<Item>` |
 | `ItemUse` | before, after | A player presses the use button with an item, and no block or entity took the click. | `player`, `hand`, `item` |
-| `ItemConsume` | before, after | A player finishes eating or drinking. Denied, nothing is used up. Since 1.6. | `player`, `hand`, `item` as it was before |
-| `ItemShoot` | before, after | A player lets go of a bow, fires a crossbow or throws a trident. Denied, no arrow is used up. Snowballs and the like are an `ItemUse`. Since 1.6. | `player`, `hand`, `item` (the weapon), `power: f32` (how far a bow was drawn, 0 to 1) |
+| `ItemConsume` | before, after | A player finishes eating or drinking. Denied, nothing is used up. Since 1.7. | `player`, `hand`, `item` as it was before |
+| `ItemShoot` | before, after | A player lets go of a bow, fires a crossbow or throws a trident. Denied, no arrow is used up. Snowballs and the like are an `ItemUse`. Since 1.7. | `player`, `hand`, `item` (the weapon), `power: f32` (how far a bow was drawn, 0 to 1) |
 | `ItemDrop` | before, after | A player throws an item away, with the key or out of a screen. Denied, it goes back. | `player`, `item` |
 | `EntityUse` | before | A player clicks an entity with the use button. | `player`, `entity`, `hand`, `item: Option<Item>` |
 | `EntityAttack` | before | A player hits an entity or another player. | `player`, `entity`, `item: Option<Item>` |
 | `EntityDeath` | after | A mob dies. | `entity`, `killer: Option<Player>` |
 | `PlayerDamage` | before, after | A player gets hurt. Not asked when the damage would do nothing anyway. | `player`, `amount: f32` (*can be changed*; half hearts before armor, afterwards the health that was lost), `cause: String` such as `minecraft:fall`, `attacker: Option<Entity>` |
-| `PlayerDeath` | before, after | A player dies. Denied, they live on with half a heart; before only since 1.6. | `player`, `cause`, `attacker: Option<Entity>` |
+| `PlayerDeath` | before, after | A player dies. Denied, they live on with half a heart; before only since 1.7. | `player`, `cause`, `attacker: Option<Entity>` |
 | `PlayerRespawn` | after | A player comes back after dying. | `player` |
 | `PlayerJoin` | after | A player is in this Instance now, from outside or from another Instance. | `player`, `first_time: bool` (never in this Instance before), `from: Option<String>` (the Instance they came from) |
 | `PlayerLeave` | after | A player left this Instance. They cannot be talked to any more. | `player`, `to: Option<String>` (the Instance they went to, `None` when they are gone) |
@@ -377,10 +377,16 @@ app.before::<PlayerDeath>(|e| {
 | `Explosion` | before | Something explodes and would break blocks. Denied, it breaks none, but still hurts. | `world`, `dimension`, `x`, `y`, `z`, `blocks: Vec<BlockPos>` (*can be changed*: take out what is to stay), `source: Option<Entity>` |
 | `NpcClick` | before, after | A player clicks an [NPC](#npcs-and-holograms) of a World: one of `/npc`, or one a plugin saved. Denied, its actions do not happen. Since 1.4. | `player`, `world`, `name`, `click`: `Click::Left`, `Right`, `ShiftLeft` or `ShiftRight` |
 | `HologramClick` | before, after | The same for a hologram that has actions or is `clickable`. Since 1.4. | `player`, `world`, `name`, `page` (from 1), `click` |
+| `PlayerMove` | before, after | A player gets into another block: on foot, flying, swimming, or on something they or somebody else steer. Denied, they are put back. Not for turning the head or moving within a block, nor for teleports, minecarts and whatever else the server moves. Since 1.6. | `player`, `world`, `dimension`, `from`, `to`: the blocks their feet leave and get into |
+| `PistonMove` | before | A piston extends or retracts, with blocks or without. Denied, it stays as it is until something next to it changes. Since 1.6. | `world`, `dimension`, `pos`, `block` (the piston), `extends: bool`, `blocks: Vec<BlockPos>` (those that move, where they are now), `to: Vec<BlockPos>` (where they go, in the same order), `breaks: Vec<BlockPos>` (those that break because they are in the way) |
+| `LiquidFlow` | before | Water or lava flows into another block. Denied, it stays out until something next to it changes. Since 1.6. | `world`, `dimension`, `from`, `to`, `block` (what is there now), `liquid: Block` (as it will be there) |
+| `BlockFire` | before | Fire starts, spreads, or burns a block. Not for the fire under end crystals in the End. Since 1.6. | `world`, `dimension`, `pos`, `block` (what is there now), `burns: bool` (the fire consumes `block`; otherwise it appears in the air), `cause`: `FireCause::Fire`, `Lava`, `Lightning`, `Explosion`, `Fireball`, `Dispenser` or `Player`, `from: Option<BlockPos>` (the fire or lava it comes from), `player: Option<Player>` (who lit it) |
 
 An `Entity` has `id` (a number, while it is loaded), `uuid`, `kind` such as `minecraft:zombie`, `position`, and `player: Option<Player>` when it is one. `entity.is("zombie")` compares the kind.
 
-What plugins do themselves fires no block events. Commands they run have the usual consequences: `/damage` asks about the damage.
+`PlayerMove`, `PistonMove`, `LiquidFlow` and `BlockFire` come far more often than the others. A server without a handler for them does not notice them, but every handler runs each time: many players, a flood or a forest fire mean hundreds of calls in a tick. Decide by position first, and do not ask the server for anything before that.
+
+What plugins do themselves fires no block events, though water they place flows, and fire they light spreads, like any other. Commands they run have the usual consequences: `/damage` asks about the damage.
 
 ## 7. Players
 
@@ -394,9 +400,9 @@ What needs the player themselves is asked of the server each time. When they are
 | `player.tell(text)` | A line of chat. |
 | `player.action_bar(text)` | A line above the hotbar. |
 | `player.title(title, subtitle)` | Large text in the middle of the screen. |
-| `player.title_for(title, subtitle, [0, 25, 5])` | With the ticks it comes up, stays and goes away. Since 1.6. |
+| `player.title_for(title, subtitle, [0, 25, 5])` | With the ticks it comes up, stays and goes away. Since 1.7. |
 | `player.sound(name)` | Plays a sound to this player, such as `entity.experience_orb.pickup`. |
-| `player.sound_at(name, volume, pitch)` | With a volume, and a pitch from 0.5 to 2. Since 1.6. |
+| `player.sound_at(name, volume, pitch)` | With a volume, and a pitch from 0.5 to 2. Since 1.7. |
 | `player.has(permission) -> bool` | Whether they have a [permission](#20-permissions) here. |
 | `player.teleport(position) -> Result<()>` | Within this Instance, also to another dimension or [World](#worlds). |
 | `player.transfer(destination)` | To another Instance, see [transfers](#16-transfers). |
@@ -406,14 +412,14 @@ What needs the player themselves is asked of the server each time. When they are
 | `player.set_gamemode(GameMode::Creative) -> Result<()>` | `Survival`, `Creative`, `Adventure` or `Spectator`. |
 | `player.set_health(half_hearts) -> Result<()>` | Up to their maximum. 0 kills. |
 | `player.set_food(points) -> Result<()>` | 0 to 20. |
-| `player.restore() -> Result<()>` | As somebody new: full health, food and breath, no effects, no fire, no cooldowns, and a fall begins anew. Items, experience and the place stay. Not for the dead. Since 1.6. |
-| `player.set_experience(level, progress) -> Result<()>` | The number on the experience bar, and how full it is, from 0 to 1. Since 1.6. |
-| `player.set_cooldown(item, ticks) -> Result<()>` | Nobody can use an item such as `bow` for this long, and the client draws that over it. 0 ends it. Since 1.6. |
+| `player.restore() -> Result<()>` | As somebody new: full health, food and breath, no effects, no fire, no cooldowns, and a fall begins anew. Items, experience and the place stay. Not for the dead. Since 1.7. |
+| `player.set_experience(level, progress) -> Result<()>` | The number on the experience bar, and how full it is, from 0 to 1. Since 1.7. |
+| `player.set_cooldown(item, ticks) -> Result<()>` | Nobody can use an item such as `bow` for this long, and the client draws that over it. 0 ends it. Since 1.7. |
 | `player.inventory() -> Result<Vec<Option<Item>>>` | 41 slots: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand. |
 | `player.held_item() -> Result<Option<Item>>` | What is in the main hand. |
 | `player.looks_at(range) -> Result<Option<Target>>` | The block they look at, up to 512 blocks away: `pos`, `block`, and `face`, one step out of the side that was hit. Since 1.3. |
 | `player.set_slot(slot, Option<Item>) -> Result<()>` | Puts something into one of those slots, or empties it. |
-| `player.set_inventory(vec![...]) -> Result<()>` | Replaces all 41 slots with one call. Those the list does not reach become empty, and so does what the mouse holds. Since 1.6. |
+| `player.set_inventory(vec![...]) -> Result<()>` | Replaces all 41 slots with one call. Those the list does not reach become empty, and so does what the mouse holds. Since 1.7. |
 | `player.fits(&item) -> Result<u32>` | How many of `item.count` there is room for. |
 | `player.give(item) -> Result<u32>` | Puts items into the inventory. Gives back how many did **not** fit. |
 | `player.take(item) -> Result<bool>` | Takes `item.count` items with this id and data. Takes none and gives back `false` when there are not enough. |
@@ -551,7 +557,7 @@ Dimension::Overworld.fill(Area::new(at.offset(-5, 10, -5), at.offset(5, 10, 5)),
 | `dimension.set_block(pos, block) -> Result<bool>` | Whether it changed anything. |
 | `dimension.set_blocks(vec![(pos, block)]) -> Result<bool>` | Many at once, up to 32,768. |
 | `dimension.fill(area, block) -> Result<u32>` | A box of up to 32,768 blocks. How many changed. |
-| `dimension.watch(area) -> Result<Zone>` | Hears who goes in and out, see [zones](#zones). Since 1.6. |
+| `dimension.watch(area) -> Result<Zone>` | Hears who goes in and out, see [zones](#zones). Since 1.7. |
 | `dimension.read(area) -> Result<...>` | A box of up to 32,768 blocks. `.get(pos) -> Option<&Block>` reads one; `.palette` lists the kinds that occur. |
 
 Each call crosses the border of the plugin, which takes a few microseconds. For more than a handful of blocks, `set_blocks`, `fill` and `read` are far quicker than one call per block.
@@ -565,7 +571,7 @@ Changes by plugins update neighbours like `/fill` does: sand falls, redstone rea
 
 ### Zones
 
-*Since 1.6.* A `Zone` is a box the server watches for your plugin: a goal, the void below an arena, a door that opens by itself.
+*Since 1.7.* A `Zone` is a box the server watches for your plugin: a goal, the void below an arena, a door that opens by itself.
 
 ```rust,setup
 let goal = Area::new(BlockPos::new(-1, 60, 20), BlockPos::new(1, 62, 22));
@@ -729,7 +735,7 @@ app.command("round").run(move |_, ()| board.set("rounds", "1"));
 - Show in `setup` what is always there. A job runs the setup, too, and only pretends to show something.
 - A click on what is only shown goes to its `on_click`. Clicks on saved ones are the events `NpcClick` and `HologramClick`.
 - Only this plugin can change what it shows. Of saved ones, it can change those it saved, and those somebody gave it with `/npc set plugin <plugin>`; others are `Forbidden`.
-- `npcs::save` writes a file. Do it when something is set up, not in every tick.
+- `npcs::save` writes a file. Do it when something is set up, not in every tick. The plugin does not wait for the disk: the figure is there at once, the file follows a moment later, and if it cannot be written, the log says so.
 
 ## 13. The Instance: `server`
 
@@ -822,7 +828,7 @@ The files are in `state/plugins/`, one line of JSON per change.
 
 ### Memory
 
-*Since 1.6.* The module `memory` has the same functions for what is only needed until the server stops: who waits for a game, which arena is free, which request is still open.
+*Since 1.7.* The module `memory` has the same functions for what is only needed until the server stops: who waits for a game, which arena is free, which request is still open.
 
 ```rust,handler
 let group = memory::transaction(|tx| {
@@ -1184,7 +1190,7 @@ Handlers of `after` events and timers have no result. Deal with errors in them, 
 
 | What | Limit |
 | --- | --- |
-| A handler in the game | 250 ms, then it is stopped like a crash. The log warns from 20 ms on. |
+| A handler in the game | 250 ms, then it is stopped like a crash. The log warns from 20 ms on. Up to 5 s in which the server waits for the disk, such as in `worlds::reset`, do not count. |
 | `setup` | 5 s |
 | A job, from beginning to end | 30 s |
 | Memory of a copy | 64 MiB |

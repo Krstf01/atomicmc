@@ -9,6 +9,8 @@ use crate::combat::effect_id;
 use crate::mob_ai::{MobExtra, ProjectileKind, WorldMob};
 use crate::vanilla::attributes::attr;
 use crate::vanilla::blast::{Blast, Interaction};
+use crate::vanilla::gamerules::rule;
+use crate::vanilla::nbt::Tag;
 use atomic_data::state_bits;
 use atomic_protocol::items::ItemStack;
 use atomic_protocol::packets::*;
@@ -40,7 +42,8 @@ pub enum Special {
     Fish { leader: i32, followers: u8 },
     Vex { charging: bool, life: i32, home: Option<BlockPos> },
     Silverfish { friends: i32 },
-    Wither { next: [u16; 2], idle: [u16; 2], heads: [i32; 2] },
+    /// `breaks`: ticks until it breaks the blocks around it
+    Wither { next: [u16; 2], idle: [u16; 2], heads: [i32; 2], breaks: u8 },
     Witch { drinking: u8, potion: u8 },
     /// Ticks a spell still takes, which one, and the sheep it is about.
     Illager { casting: i32, spell: u8, sheep: i32 },
@@ -892,7 +895,7 @@ pub fn can_use(c: &mut Cx, g: &mut SpecialGoal, _every: bool) -> bool {
             *to = p.unwrap_or(*to);
             p.is_some()
         }
-        WitherIdle => false,
+        WitherIdle => super::hurt::note(c.m(), "Invul") > 0.0,
     }
 }
 
@@ -2095,7 +2098,10 @@ fn wither_step(c: &mut Cx) {
     if v[0] * v[0] + v[2] * v[2] > 0.05 {
         c.mm().yaw = yaw_to(v[0], v[2]);
     }
-    let Special::Wither { mut next, mut idle, mut heads } = c.ai().special else { return };
+    let Special::Wither { mut next, mut idle, mut heads, breaks } = c.ai().special else { return };
+    if super::hurt::note(c.m(), "Invul") > 0.0 {
+        return;
+    }
     let now = c.ai().tick_count;
     for i in 0..2 {
         if next[i] > 0 {
@@ -2127,12 +2133,70 @@ fn wither_step(c: &mut Cx) {
             }
         }
     }
-    c.aim().special = Special::Wither { next, idle, heads };
+    c.aim().special = Special::Wither { next, idle, heads, breaks: breaks.saturating_sub(1) };
+    if breaks == 1 && c.g.rules(c.dim).get_bool(rule::MOB_GRIEFING) {
+        wither_breaks(c);
+    }
     if now % 20 == 0 {
         let max = super::living::max_health(c.m());
         let m = c.mm();
         m.health = (m.health + 1.0).min(max);
     }
+}
+
+/// The blocks around a wither that was hurt.
+fn wither_breaks(c: &mut Cx) {
+    let (w, h, _) = super::dims(c.m());
+    let r = (w / 2.0 + 1.0).floor() as i32;
+    let at = c.block();
+    let (dim, id) = (c.dim, c.id);
+    let mut any = false;
+    for z in -r..=r {
+        for y in 0..=h.floor() as i32 {
+            for x in -r..=r {
+                let p = BlockPos::new(at.x + x, at.y + y, at.z + z);
+                let st = c.w().get_block(p);
+                if blocks::is_air(st) || tagged(st, "wither_immune") {
+                    continue;
+                }
+                any = true;
+                c.rt.world_act(c.g, dim, c.interner, |w, cx| atomic_world::vredstone::destroy_block(w, cx, p, true, atomic_world::vredstone::UPDATE_LIMIT));
+                c.g.block_event(dim, Event::BlockDestroy, p, id);
+            }
+        }
+    }
+    if any {
+        c.g.level_event(dim, 1022, at, 0, false, c.rt.compression());
+    }
+}
+
+/// `WitherBoss.customServerAiStep` while it charges up; false when the mob is gone.
+fn wither_charges(c: &mut Cx) -> bool {
+    let left = super::hurt::note(c.m(), "Invul") as i32 - 1;
+    if left < 0 {
+        return true;
+    }
+    if left == 0 {
+        let (id, dim, p) = (c.id, c.dim, c.pos());
+        let eye = super::dims(c.m()).2;
+        let mut b = Blast::new(7.0, Interaction::Mob).by(Some(id));
+        b.source = Some(id);
+        c.rt.explode(c.g, dim, (p[0], p[1] + eye, p[2]), b, c.interner);
+        if !c.sync() {
+            return false;
+        }
+        if !c.m().ext.as_ref().is_some_and(|e| e.silent) {
+            c.g.global_event(dim, 1023, p, c.rt.compression());
+        }
+    }
+    super::raids::set_note(c.mm(), "Invul", Tag::Int(left));
+    c.aim().bar = 1.0 - left as f32 / 220.0;
+    if c.ai().tick_count % 10 == 0 {
+        let max = super::living::max_health(c.m());
+        let m = c.mm();
+        m.health = (m.health + 10.0).min(max);
+    }
+    true
 }
 
 /// Everything after the AI step; false when the mob is gone.
@@ -2158,6 +2222,7 @@ pub fn after_tick(c: &mut Cx) -> bool {
                 return false;
             }
         }
+        Special::Wither { .. } => return wither_charges(c),
         Special::Slime { on_ground } => {
             let now = c.ai().on_ground;
             if now && !on_ground {

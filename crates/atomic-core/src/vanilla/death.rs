@@ -22,7 +22,7 @@ pub struct CombatEntry {
 }
 
 /// `DamageType.msgId`
-fn message_id(name: &str) -> &str {
+pub(super) fn message_id(name: &str) -> &str {
     match name {
         "bad_respawn_point" => "badRespawnPoint",
         "campfire" | "in_fire" => "inFire",
@@ -191,8 +191,9 @@ impl TenantRuntime {
             screen.write_nbt(w);
         }));
         let name = p.username.clone();
-        tracing::info!(instance = self.whereabouts(), "{}", msg.to_plain());
-        g.push_log("INFO", msg.to_plain());
+        let said = super::english::english(&msg);
+        tracing::info!(instance = self.whereabouts(), "{said}");
+        g.push_log("INFO", said);
         if !shown {
             return;
         }

@@ -443,6 +443,7 @@ impl Layout {
                     let _ = server.store.delete_tenant(AtomicStore::tenant_hash(&id));
                 }
             }
+            layout.plugins.disk().catch_up();
             layout.plugins.forget_room(&id);
             let mut gone = Gone { instance: old, folder: folder.clone(), stuck: None };
             if persistent {

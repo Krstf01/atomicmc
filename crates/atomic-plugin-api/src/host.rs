@@ -47,11 +47,11 @@ pub enum Request {
     /// From 0 to 20.
     SetFood { player: PlayerId, food: i32 },
     /// Health, food, breath and everything else as for somebody new: no effects, no fire, no cooldowns, and a fall
-    /// begins anew. Items, experience and the place stay. Since 1.6.
+    /// begins anew. Items, experience and the place stay. Since 1.7.
     Restore { player: PlayerId },
-    /// The bar above the hotbar and the number on it. `progress` goes from 0 to 1. Since 1.6.
+    /// The bar above the hotbar and the number on it. `progress` goes from 0 to 1. Since 1.7.
     SetExperience { player: PlayerId, level: i32, progress: f32 },
-    /// Nobody can use this item for some ticks, and the client draws that over it. 0 ends it. Since 1.6.
+    /// Nobody can use this item for some ticks, and the client draws that over it. 0 ends it. Since 1.7.
     SetCooldown { player: PlayerId, item: String, ticks: u32 },
     /// → true or false, by the rules that count in this Instance.
     HasPermission { player: PlayerId, permission: String },
@@ -61,7 +61,7 @@ pub enum Request {
     Inventory { player: PlayerId },
     SetSlot { player: PlayerId, slot: u8, item: Option<Item> },
     /// All 41 slots at once. Those beyond the end of the list become empty, and so do the hand of the mouse and the
-    /// crafting grid. Since 1.6.
+    /// crafting grid. Since 1.7.
     SetInventory { player: PlayerId, items: Vec<Option<Item>> },
     /// How many of these would fit → number.
     Fits { player: PlayerId, item: Item },
@@ -144,9 +144,9 @@ pub enum Request {
     /// Take one away that this plugin saved. Writes a file. Since 1.4.
     DeleteFigure { kind: FigureKind, #[serde(default, skip_serializing_if = "World::is_first")] world: World, name: String },
     /// Hear who goes into a box of blocks and out of it, as [`Call::ZoneCrossed`](crate::Call::ZoneCrossed), until the
-    /// plugin stops → its number. Both corners are inside. Since 1.6.
+    /// plugin stops → its number. Both corners are inside. Since 1.7.
     WatchZone { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, from: BlockPos, to: BlockPos },
-    /// Since 1.6.
+    /// Since 1.7.
     UnwatchZone { id: u64 },
     /// Run a vanilla command as a command block at the spawn would → [`CommandResult`]
     RunCommand { line: String },
@@ -160,7 +160,7 @@ pub enum Request {
     /// In a job: do nothing for a while.
     Sleep { ms: u64 },
 
-    /// → [`Stored`] for each key. With `memory`, which is there since 1.6, it is about what is only kept until the server
+    /// → [`Stored`] for each key. With `memory`, which is there since 1.7, it is about what is only kept until the server
     /// stops, and has keys of its own.
     StorageGet { keys: Vec<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] memory: bool },
     /// → list of keys that begin with this, in order; at most `limit`, after `after`.

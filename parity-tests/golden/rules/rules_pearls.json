@@ -1,0 +1,36 @@
+{
+  "category": "rules",
+  "checks": {
+    "false_after_death": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass_count(1)"
+      ]
+    },
+    "false_flies": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass_count(1)"
+      ]
+    },
+    "true_after_death": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.fail"
+      ]
+    },
+    "true_flies": {
+      "kind": "exact",
+      "value": [
+        "commands.execute.conditional.pass_count(1)"
+      ]
+    }
+  },
+  "content_sha256": "27f55b441b68806da70333ba169aeddde91bc100d4ed3de057ade6679b4e0cb4",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T19:59:15.824614+00:00",
+  "scenario_id": "rules_pearls",
+  "scenario_sha256": "c9edc9d4af72da5c2ceec2afdd3dfda6805996126c43caf643ca962067b12f89",
+  "schema_version": 1
+}

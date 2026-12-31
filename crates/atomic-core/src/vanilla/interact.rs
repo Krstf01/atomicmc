@@ -1400,6 +1400,13 @@ impl TenantRuntime {
                 self.lock_compass(g, eid, hand, dim, pos);
                 Use::Success
             }
+            "debug_stick" => {
+                if self.debug_stick(g, eid, hand, dim, pos, true, interner) {
+                    Use::Success
+                } else {
+                    Use::Fail
+                }
+            }
             "honeycomb" => {
                 let Some(ns) = atomic_data::wax_copper_state(st) else { return Use::Pass };
                 self.consume_hand(g, eid, hand);
@@ -1432,6 +1439,9 @@ impl TenantRuntime {
                         && Dir::ALL.iter().any(|&n| name_of(w.get_block(rel(relative, n))) == "obsidian")
                         && behavior::PortalShape::find_empty(w, relative, d.ccw().axis() == 0).is_some();
                     if !behavior::can_survive(w, relative, fire) && !portal {
+                        return Use::Fail;
+                    }
+                    if !self.may_light(g, dim, relative, atomic_plugin_api::FireCause::Player, Some(eid)) {
                         return Use::Fail;
                     }
                     let pitch = self.rand_pitch(g, dim, 0.8, 0.4);
@@ -1587,9 +1597,7 @@ impl TenantRuntime {
                             self.set_state(g, dim, interner, BlockPos::new(corner.x + x, corner.y, corner.z + z), dflt("end_portal"), 2);
                         }
                     }
-                    for d in g.dimensions() {
-                        g.level_event(d, 1038, BlockPos::new(corner.x + 1, corner.y, corner.z + 1), 0, true, self.compression);
-                    }
+                    g.global_event(dim, 1038, [(corner.x + 1) as f64, corner.y as f64, (corner.z + 1) as f64], self.compression);
                 }
                 Use::Success
             }
@@ -1700,6 +1708,9 @@ impl TenantRuntime {
         }
         if is_instance(st, C::CommandBlock) {
             self.command_block_placed(g, dim, pos, interner);
+        }
+        if iname == "wither_skeleton_skull" {
+            self.build_wither(g, dim, pos);
         }
         if is_instance(st, C::SignBlock) {
             self.open_sign_editor(g, &Click { pos, ..*c });

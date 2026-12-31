@@ -13,6 +13,7 @@ pub mod show;
 pub mod skins;
 pub mod words;
 
+use crate::disk::waiting;
 use crate::layout::Instance;
 use crate::looks::Facts;
 use crate::messages::{self, Message, say};
@@ -168,7 +169,7 @@ fn read_text(path: &Path) -> Result<String, String> {
 
 fn read_shelf<T: config::Entry>(folder: &Path) -> Shelf<T> {
     let path = folder.join(T::FILE);
-    let text = match read_text(&path) {
+    let text = match waiting(|| read_text(&path)) {
         Ok(text) => text,
         Err(why) => return Shelf { broken: Some(why), ..Shelf::default() },
     };
@@ -363,6 +364,7 @@ impl TenantRuntime {
     /// Bring in what stands in a World that opens.
     pub(crate) fn open_scene(&self, g: &mut TenantInner, world: World) {
         let Some(folder) = self.scene_folder(world) else { return };
+        self.finish_scenes();
         g.scene.close(world);
         let new = Folder { npcs: read_shelf(&folder), holograms: read_shelf(&folder) };
         for why in [&new.npcs.broken, &new.holograms.broken].into_iter().flatten() {
@@ -386,6 +388,13 @@ impl TenantRuntime {
         names.iter().for_each(|n| self.rebuild(g, T::SORT, world, n));
     }
 
+    /// Bring the files up to date with what plugins have saved, before somebody reads, moves or deletes them.
+    pub(crate) fn finish_scenes(&self) {
+        if let Some(home) = &self.home {
+            home.layout.plugins.disk().catch_up();
+        }
+    }
+
     /// Read the files of a World again. Only what is different comes anew. Says how much that was.
     pub(crate) fn reload_scene(&self, g: &mut TenantInner, world: World) -> Result<usize, String> {
         let Some(folder) = self.scene_folder(world) else { return Ok(0) };
@@ -393,6 +402,10 @@ impl TenantRuntime {
     }
 
     fn reload_shelf<T: Kept>(&self, g: &mut TenantInner, world: World, folder: &Path) -> Result<usize, String> {
+        // What a plugin has just saved is not in the file yet, and nothing older may come back.
+        if self.home.as_ref().is_some_and(|h| h.layout.plugins.disk().is_behind(&folder.join(T::FILE))) {
+            return Ok(0);
+        }
         let Some(old) = g.scene.worlds.get_mut(&world).map(T::shelf_mut) else { return Ok(0) };
         let new: Shelf<T> = read_shelf(folder);
         if let Some(why) = new.broken {
@@ -436,15 +449,22 @@ impl TenantRuntime {
         worlds.into_iter().for_each(|w| drop(self.reload_scene(g, w)));
     }
 
-    /// Change, add or remove something, in the file as well.
+    /// Change, add or remove something, in the file as well. People get to know whether that worked, so they wait for
+    /// the disk. With `later` nobody does, and a problem goes to the log.
     pub(crate) fn keep<T: Kept>(
         &self,
         g: &mut TenantInner,
         world: World,
         name: &str,
         entry: Option<T>,
+        later: bool,
     ) -> Result<(), String> {
+        let home = self.home.clone().ok_or("This needs server.toml or network.toml")?;
+        let disk = home.layout.plugins.disk();
         let folder = self.scene_folder(world).ok_or("This needs server.toml or network.toml")?;
+        if !later {
+            disk.catch_up();
+        }
         // Somebody may have changed it by hand, and nothing of that may be lost.
         let mend = |why: String| format!("Nothing changed. Mend this file first: {why}");
         self.reload_shelf::<T>(g, world, &folder).map_err(mend)?;
@@ -452,11 +472,12 @@ impl TenantRuntime {
             T::shelf_mut(g.scene.worlds.get_mut(&world).ok_or_else(|| format!("{} is not loaded", world.name()))?);
         let path = folder.join(T::FILE);
         let text = config::write(&shelf.text, name, entry.as_ref()).map_err(|e| format!("{}: {e}", path.display()))?;
-        let temp = path.with_extension("tmp");
-        let written = std::fs::create_dir_all(&folder)
-            .and_then(|()| std::fs::write(&temp, &text))
-            .and_then(|()| std::fs::rename(&temp, &path));
-        written.map_err(|e| format!("{}: {e}", path.display()))?;
+        if later {
+            disk.replace_latest(&path, text.clone().into_bytes());
+        } else {
+            let written = waiting(|| crate::disk::replace(&path, text.as_bytes()));
+            written.map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         shelf.text = text;
         match entry {
             Some(e) => drop(shelf.all.insert(name.into(), e)),

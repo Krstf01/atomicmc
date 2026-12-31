@@ -6,6 +6,7 @@ Usage: python tools/gen_vanilla_pack.py
 """
 import json
 import os
+import re
 import zlib
 
 import gen_advancements
@@ -13,6 +14,9 @@ import gen_trades
 from gen_worldgen_pack import DATA, files, records
 
 DIRS = ["loot_table", "enchantment", "enchantment_provider", "instrument", "tags/enchantment", "tags/instrument", "tags/item", "tags/banner_pattern", "tags/damage_type", "trial_spawner", "jukebox_song", "painting_variant", "tags/painting_variant"]
+
+# Of the language file, by the first part of the key
+ENGLISH = {"argument", "arguments", "chat", "command", "death", "entity", "parsing", "particle", "slot", "snbt"}
 
 
 def strip(v):
@@ -62,6 +66,10 @@ if __name__ == "__main__":
     names = {strip(n): lang.get(d["components"]["minecraft:item_name"].get("translate", ""), "") for n, d in items.items() if isinstance(d["components"].get("minecraft:item_name"), dict)}
     for k, v in (("item_repair", repair), ("item_patterns", patterns), ("trim_materials", trims), ("item_names", names)):
         entries.append((k, json.dumps(v, separators=(",", ":")).encode()))
+    # The English of what the console and the log show: names of entities, deaths and what is wrong with a command.
+    # Java reads `%d` as `%s`, too.
+    english = {k: re.sub(r"%(\d+\$)?[\d.]*[df]", r"%\1s", v) for k, v in lang.items() if k.split(".")[0] in ENGLISH}
+    entries.append(("english", json.dumps(english, separators=(",", ":")).encode()))
     # Cooking recipes by name: the item each kind of furnace takes.
     cooking = {}
     for path, p in files(os.path.join(DATA, "recipe"), ".json"):
