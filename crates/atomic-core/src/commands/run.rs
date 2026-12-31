@@ -11,7 +11,8 @@ use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime};
 use crate::transfers::TransferRequest;
 use crate::vanilla::brigadier;
 use crate::vanilla::commands::syntax_error;
-use atomic_plugin_api::Suggestion;
+use crate::hypervisor::Hypervisor;
+use atomic_plugin_api::{ArgValue, Suggestion};
 use std::sync::Arc;
 use atomic_protocol::ids::play_cb;
 use atomic_protocol::packets::{encode_entity_event, encode_system_chat_text};
@@ -167,6 +168,28 @@ pub fn console_plugins(layout: &Arc<Layout>, line: &str) -> Result<Message, Mess
     done.map_err(|why| say!("Nothing changed. {}", why))
 }
 
+/// The place and the seconds of `network stats`.
+fn stats_of(values: &[Option<Value>]) -> (Option<&str>, Option<u32>) {
+    let seconds = match values.get(1) {
+        Some(Some(Value::Api(ArgValue::Integer(n)))) => u32::try_from(*n).ok(),
+        _ => None,
+    };
+    (values.first().and_then(Option::as_ref).map(Value::text), seconds)
+}
+
+/// Run a line of the console that begins with `network`.
+pub fn console_network(server: &Hypervisor, layout: &Arc<Layout>, line: &str) -> Result<Vec<Message>, Message> {
+    let parsed = typed::parse(builtin::network_commands(), &Console(&layout.permissions), line.trim()).map_err(|w| w.message)?;
+    match parsed.spec.run {
+        Some(Owner::Server(Do::ReloadNetwork)) => Ok(layout.reload(matches!(parsed.values.first(), Some(Some(_))))),
+        Some(Owner::Server(Do::NetworkStats)) => {
+            let (place, seconds) = stats_of(&parsed.values);
+            server.network_stats(place, seconds, usize::MAX)
+        }
+        _ => Err("Not here".into()),
+    }
+}
+
 impl TenantInner {
     fn here(&self, eid: i32) -> Option<Here<'_>> {
         Some(Here { home: self.home.as_deref()?, g: self, p: self.players.get(&eid)? })
@@ -293,6 +316,19 @@ impl TenantRuntime {
                         let (layout, tell) = (here.home.layout.clone(), self.say_later(here.p, &path));
                         std::thread::spawn(move || layout.reload(preview).into_iter().for_each(|line| tell(line)));
                         Ok(vec!["Reading the configuration …".into()])
+                    }
+                    Do::NetworkStats => {
+                        let (layout, tell) = (here.home.layout.clone(), self.say_later(here.p, &path));
+                        // It looks into all Instances, and this one is locked right now.
+                        std::thread::spawn(move || {
+                            let Some(server) = layout.server.get().and_then(std::sync::Weak::upgrade) else { return };
+                            let (place, seconds) = stats_of(&values);
+                            match server.network_stats(place, seconds, crate::stats::CHAT_ROWS) {
+                                Ok(lines) => lines.into_iter().for_each(|line| tell(line)),
+                                Err(why) => tell(why.error()),
+                            }
+                        });
+                        Ok(Vec::new())
                     }
                     _ => {
                         let (permissions, place) = (here.permissions(), here.home.place());

@@ -14,6 +14,8 @@ pub enum Kind {
     /// A player by name or id, also one who has not joined yet.
     Somebody,
     Rank,
+    /// A Service or an Instance, such as `survival` or `survival/main`.
+    Place,
     /// Several ranks up to the end of the line.
     Ranks,
     Permission,
@@ -309,6 +311,14 @@ impl<W: World> Line<'_, W> {
                 }
                 return Ok((text(name), end));
             }
+            Kind::Place => {
+                let (name, end) = word(line, from)?;
+                let permissions = self.world.permissions();
+                if !permissions.services().contains(&name) && permissions.place(&name).is_none() {
+                    return wrong(from, say!("There is no Service or Instance {}", Name(name)));
+                }
+                return Ok((text(name), end));
+            }
             Kind::Ranks => {
                 let names: Vec<String> = to_end().split_whitespace().map(String::from).collect();
                 let known = self.world.permissions().rank_names();
@@ -511,6 +521,10 @@ impl<W: World> Line<'_, W> {
                     _ => FLAGS[..if *time { 4 } else { 3 }].iter().filter(|f| !typed.contains(**f)).map(|f| (*f).into()).collect(),
                 };
                 return (start, words.into_iter().map(Into::into).collect());
+            }
+            Kind::Place => {
+                let services = permissions.services().into_iter();
+                services.chain(permissions.places().map(|p| p.address())).map(Into::into).collect()
             }
             Kind::World => self.world.worlds().into_iter().map(Into::into).collect(),
             Kind::Plugin { running } => self.world.plugins(*running).into_iter().map(Into::into).collect(),

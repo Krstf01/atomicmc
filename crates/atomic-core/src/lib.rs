@@ -13,6 +13,7 @@ pub mod looks;
 pub mod messages;
 pub mod saver;
 pub mod scene;
+pub mod stats;
 pub mod mob;
 pub mod mob_ai;
 pub mod net;

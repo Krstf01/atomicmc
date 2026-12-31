@@ -28,7 +28,7 @@ Everybody has the rank `default`. It allows the commands everybody has in vanill
 | `atomicmc.whitelist.bypass` | Joining without being on the whitelist |
 | `atomicmc.permissions.manage` | Changing ranks and permissions, if it is granted for the whole Network |
 | `atomicmc.plugins.manage` | `/plugins` with `load`, `unload` and `reload`, for the place where somebody has it |
-| `atomicmc.network.manage` | [`/network reload`](reload.md) |
+| `atomicmc.network.manage` | [`/network reload`](reload.md) and [`/network stats`](stats.md) |
 | `atomicmc.worlds.manage` | Everything with [`/world`](worlds.md) |
 | `atomicmc.worlds.tp.<world>` | Going to a World with `/world tp`, and to its spawn with `/world spawn` |
 | `atomicmc.spawn.manage` | `/setspawn` and `/unsetspawn` |
