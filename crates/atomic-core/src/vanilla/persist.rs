@@ -48,7 +48,11 @@ pub fn restore_entities(rt: &TenantRuntime, g: &mut TenantInner, saved: &[String
 pub fn restore_block_extras(g: &mut TenantInner, extra: &[(u8, i32, i32, i32, String)], world: World) {
     for (d, x, y, z, snbt) in extra {
         if let Ok(c) = parse_snbt_compound(snbt) {
-            g.block_entity_extra.insert(crate::worlds::load::key(world, *d, *x, *y, *z), c);
+            let key = crate::worlds::load::key(world, *d, *x, *y, *z);
+            if c.get("CookingTimes").is_some() {
+                g.campfires.insert(key);
+            }
+            g.block_entity_extra.insert(key, c);
         }
     }
 }

@@ -9,6 +9,7 @@ use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_protocol::items::{item_name, ItemStack};
 use atomic_protocol::packets::*;
 use atomic_protocol::types::BlockPos;
+use atomic_world::running::Running;
 use atomic_world::sculk::Event;
 use atomic_world::physics::Aabb;
 use atomic_world::vredstone::tagged;
@@ -191,6 +192,21 @@ impl BlockEntities {
         if on {
             self.songs.push(((dim, pos), 0));
         }
+    }
+
+    pub(crate) fn save_running(&self, dim: Dimension, out: &mut Running) {
+        out.songs.extend(self.songs.iter().filter(|s| s.0.0 == dim).map(|((_, p), n)| (p.x, p.y, p.z, *n)));
+        out.crafters.extend(self.crafting.iter().filter(|c| c.0.0 == dim).map(|((_, p), n)| (p.x, p.y, p.z, *n)));
+    }
+
+    /// Songs and crafters go on after the world was loaded.
+    pub(crate) fn go_on(&mut self, dim: Dimension, r: Running) {
+        self.songs.extend(r.songs.into_iter().map(|(x, y, z, n)| ((dim, BlockPos::new(x, y, z)), n)));
+        self.crafting.extend(r.crafters.into_iter().map(|(x, y, z, n)| ((dim, BlockPos::new(x, y, z)), n)));
+    }
+
+    pub(crate) fn is_running(&self) -> bool {
+        !self.songs.is_empty() || !self.crafting.is_empty()
     }
 
     fn is_idle(&self) -> bool {
@@ -875,7 +891,7 @@ impl TenantRuntime {
 
     /// Spawners and hives that came with the terrain start to work when their chunk is first seen.
     pub(crate) fn adopt_generated(&self, g: &mut TenantInner, dim: Dimension, c: ChunkPos) {
-        g.world_for_mut(dim).find_listeners(c);
+        g.world_for_mut(dim).resume_from_file(c);
         let Some(w) = g.world_for(dim) else { return };
         let base = w.base(c);
         // Whatever comes from a file is real from the start: signs, chests with things in them.

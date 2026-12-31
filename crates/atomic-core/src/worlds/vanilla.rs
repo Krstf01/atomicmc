@@ -12,6 +12,7 @@ use crate::vanilla::nbt::{Compound, Tag, to_snbt};
 use crate::vanilla::server_state::Border;
 use crate::vanilla::weather::Weather;
 use atomic_protocol::types::BlockPos;
+use atomic_world::running::{self, Moved, Running};
 use atomic_world::section::SectionBiomes;
 use atomic_world::source::LevelType;
 use atomic_world::world_map::{self, MapWriter, RawChunk};
@@ -359,12 +360,62 @@ fn chunk(kind: DimensionKind, nbt: &Compound, found: Option<&Mutex<Found>>) -> R
             out.block_entities.push(ProtoBlockEntity { pos: BlockPos::new(x, y, z), id, nbt: to_snbt(&Tag::Compound(data)) });
         }
     }
+    out.running = running(nbt, version);
     if let Some(found) = found {
         let mut f = found.lock();
         f.newest = f.newest.max(version);
         unknown.into_iter().for_each(|(name, n)| *f.unknown.entry(name).or_default() += n);
     }
     Ok(out)
+}
+
+/// Redstone, liquids and pistons that were not finished when the chunk was saved.
+fn running(nbt: &Compound, version: i32) -> Running {
+    let list = |k: &str| match nbt.get(k) {
+        Some(Tag::List(l)) => l.iter().filter_map(Tag::as_compound).collect(),
+        _ => Vec::new(),
+    };
+    let num = |c: &Compound, k: &str| c.get(k).and_then(Tag::as_f64);
+    let place = |c: &Compound| Some((num(c, "x")? as i32, num(c, "y")? as i32, num(c, "z")? as i32));
+    let ticks = |k: &str, id: &dyn Fn(&str) -> Option<u16>| -> Vec<running::Tick> {
+        let one = |c: &Compound| {
+            let ((x, y, z), what) = (place(c)?, id(c.get("i")?.as_str()?.trim_start_matches("minecraft:"))?);
+            Some((x, y, z, what, num(c, "t").unwrap_or(0.0) as i64, num(c, "p").unwrap_or(0.0) as i8))
+        };
+        // In the order they run, as far as the file has it.
+        let mut l: Vec<_> = list(k).into_iter().filter_map(one).collect();
+        l.sort_by_key(|t| (t.4, t.5));
+        l
+    };
+    let mut out = Running {
+        blocks: ticks("block_ticks", &|n| atomic_data::block_id_by_name(n)),
+        fluids: ticks("fluid_ticks", &atomic_world::fluids::by_name),
+        ..Running::default()
+    };
+    for c in list("block_entities") {
+        let Some((x, y, z)) = place(c) else { continue };
+        match c.get("id").and_then(Tag::as_str).unwrap_or("").trim_start_matches("minecraft:") {
+            "comparator" => out.comparators.push((x, y, z, num(c, "OutputSignal").unwrap_or(0.0).clamp(0.0, 15.0) as u8)),
+            "piston" => {
+                let on = |k: &str| num(c, k).unwrap_or(0.0) != 0.0;
+                let state = c.get("blockState").and_then(|t| legacy::from_palette(t, version).ok()).unwrap_or(blocks::AIR);
+                let facing = num(c, "facing").unwrap_or(0.0) as u8;
+                let progress = num(c, "progress").unwrap_or(0.0) as f32;
+                out.pistons.push((x, y, z, Moved { state, facing, extending: on("extending"), source: on("source"), progress }));
+            }
+            "jukebox" => {
+                if let Some(t) = num(c, "ticks_since_song_started") {
+                    out.songs.push((x, y, z, t as u32));
+                }
+            }
+            "crafter" => {
+                let left = num(c, "crafting_ticks_remaining").unwrap_or(0.0) as u8;
+                out.crafters.extend((left > 0).then_some((x, y, z, left)));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 fn entities(nbt: &Compound) -> Vec<ProtoEntity> {

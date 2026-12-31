@@ -11,6 +11,7 @@ use crate::vanilla::weather::Weather;
 use atomic_protocol::types::BlockPos;
 use atomic_world::bulk::{decode_sections, encode_sections};
 use atomic_world::overlay::Patch;
+use atomic_world::running::Running;
 use atomic_world::{ChunkPos, Dimension, DimensionKind, World};
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
@@ -79,6 +80,9 @@ pub struct WorldSave {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub time_chosen: bool,
     pub painted: Painted,
+    /// Redstone, liquids and pistons that were not finished, by the kind of their dimension.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<(u8, Running)>,
 }
 
 /// What a World hands over to be saved.
@@ -92,6 +96,28 @@ pub struct WorldSnapshot {
 }
 
 impl TenantInner {
+    /// What goes on in a World and has to go on after it was saved.
+    pub(crate) fn running(&self, world: World) -> Vec<(u8, Running)> {
+        let now = self.meta.world_age.max(0) as u64;
+        let of = |dim: Dimension| {
+            let mut r = self.world_for(dim)?.running(now);
+            self.block_entities.save_running(dim, &mut r);
+            (!r.is_empty()).then_some((dim.kind as u8, r))
+        };
+        world.dimensions().into_iter().filter_map(of).collect()
+    }
+
+    pub(crate) fn resume(&mut self, world: World, saved: Vec<(u8, Running)>) {
+        for (kind, r) in saved {
+            self.world_for_mut(there(world, kind)).resume(r);
+        }
+    }
+
+    /// Whether anything goes on that would stop without a save.
+    pub(crate) fn is_running(&self) -> bool {
+        self.worlds.all().any(|w| w.is_running()) || self.block_entities.is_running()
+    }
+
     /// Copy what has to be saved of all Worlds beside the first. `entities` are those of the whole Instance; the ones of
     /// these Worlds are taken out.
     pub(crate) fn world_snapshots(&mut self, folder: &Path, entities: &mut Vec<(Dimension, Compound)>) -> Vec<WorldSnapshot> {
@@ -115,6 +141,7 @@ impl TenantInner {
                 land: r.settled.as_ref().map(crate::features::Settled::rows),
                 time_chosen: r.time_chosen,
                 painted: crate::vanilla::cmd_more::keep_painted(r.dims.iter().flatten().map(|w| &**w)),
+                running: self.running(world),
                 ..Default::default()
             };
             out.push(WorldSnapshot { world, folder: folder.join(world.name()), entities: own.into_iter().map(|e| e.1).collect(), blocks, rest });

@@ -366,7 +366,7 @@ impl LevelTicks {
         self.queue.keys().next().map(|k| k.0)
     }
 
-    fn schedule(&mut self, pos: BlockPos, block: u16, trigger: u64, priority: i8) {
+    pub(crate) fn schedule(&mut self, pos: BlockPos, block: u16, trigger: u64, priority: i8) {
         let sub = self.sub_tick;
         self.sub_tick += 1;
         if self.pending.insert((pos, block)) {
@@ -394,9 +394,10 @@ impl LevelTicks {
         Some(t)
     }
 
-    /// Queued ticks as `(pos, key, trigger, priority)` in run order (persistence).
+    /// Queued ticks as `(pos, key, trigger, priority)` in run order (persistence). Those whose turn it is are the first.
     pub fn iter(&self) -> impl Iterator<Item = (BlockPos, u16, u64, i8)> + '_ {
-        self.queue.iter().map(|(k, v)| (v.0, v.1, k.0, k.1))
+        let due = self.running.iter().map(|t| (t.0, t.1, 0, i8::MIN));
+        due.chain(self.queue.iter().map(|(k, v)| (v.0, v.1, k.0, k.1)))
     }
 
     pub fn has_scheduled(&self, pos: BlockPos, block: u16) -> bool {
