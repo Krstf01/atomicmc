@@ -371,7 +371,7 @@ An `Entity` has `id` (a number, while it is loaded), `uuid`, `kind` such as `min
 
 `PlayerMove`, `PistonMove`, `LiquidFlow` and `BlockFire` come far more often than the others. A server without a handler for them does not notice them, but every handler runs each time: many players, a flood or a forest fire mean hundreds of calls in a tick. Decide by position first, and do not ask the server for anything before that.
 
-Do not act on every `ImpossibleMove`. The server does not see everything that moves a player, so honest ones get a few with a small `total`. Each movement in order takes 0.02 off it, and denying one halves it. The plugin [`anticheat`](../plugins.md#anticheat) waits until it is more than 1. Without a handler the server does not look for such movements at all.
+Do not act on every `ImpossibleMove`. The server does not see everything that moves a player, so honest ones get a few with a small `total`. Each movement in order takes 0.02 off it, and denying one leaves 0.25 of it at most. The plugin [`anticheat`](../plugins.md#anticheat) waits until it is more than 1. Without a handler the server does not look for such movements at all.
 
 What plugins do themselves fires no block events, though water they place flows, and fire they light spreads, like any other. Commands they run have the usual consequences: `/damage` asks about the damage.
 

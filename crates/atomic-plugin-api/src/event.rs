@@ -363,7 +363,7 @@ events! {
         to: Position,
         /// How many blocks this movement goes beyond what is possible.
         beyond: f64,
-        /// What has added up lately. Movements in order take 0.02 off each, and denying one halves it. At most 100.
+        /// What has added up lately. Movements in order take 0.02 off each, and denying one leaves 0.25 at most. At most 100.
         total: f64,
         /// The client moves more often than time passes for.
         too_often: bool,

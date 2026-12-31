@@ -29,6 +29,7 @@ class Body:
         self.admin, self.test, self.x0 = admin, test, n * 100
         self.bot = test.connect(self.name)
         self.bot.packet_tap = self
+        self.mail, self.delay, self.answers = [], 0.0, False
         x = self.x0
         self.run(f"forceload add {x - 4} -16 {x + 4} 130", "forceload")
         self.run(f"effect give {self.name} resistance 1000 4 true", "effect")
@@ -57,6 +58,7 @@ class Body:
             r.read_varint()
             self.x, self.y, self.z = r.read_f64(), r.read_f64(), r.read_f64()
             self.v = [0.0] * 3
+            self.answers = True
         elif pid == MOTION and r.read_varint() == self.bot.entity_id:
             self.v = [r.read_i16() / 8000 for _ in range(3)]
         elif pid == EXPLODE:
@@ -66,6 +68,8 @@ class Body:
         elif pid == MOVE_VEHICLE:
             self.pulled += 1
             self.x, self.y, self.z = r.read_f64(), r.read_f64(), r.read_f64()
+            self.v = [0.0] * 3
+            self.bot.send_move_vehicle(self.x, self.y, self.z, on_ground=False)
 
     def solids(self):
         yield (-1000.0, -1e6, FLOOR, 1e6, 0.6)
@@ -131,8 +135,17 @@ class Body:
         """Reads what is there. Only for a connection that has something."""
         packet = self.bot._recv_packet(timeout=0.001)
         while packet is not None:
-            self.bot._handle_play_packet(*packet)
+            self.mail.append((time.monotonic() + self.delay, packet))
             packet = self.bot._try_pop_packet()
+        self.read()
+
+    def read(self):
+        """Takes in what has arrived. Like the game, it answers a teleport with a movement of its own."""
+        while self.mail and self.mail[0][0] <= time.monotonic():
+            self.bot._handle_play_packet(*self.mail.pop(0)[1])
+            if self.answers:
+                self.answers = False
+                self.bot.send_move(self.x, self.y, self.z, 0.0, 0.0, on_ground=False)
 
 
 def play(bodies, ticks, act):
@@ -141,6 +154,7 @@ def play(bodies, ticks, act):
     start = time.monotonic()
     for i in range(ticks):
         for b in bodies:
+            b.read()
             act(b, i)
             b.highest = max(b.highest, b.y)
         left = 0.0
@@ -152,8 +166,12 @@ def play(bodies, ticks, act):
                 break
     took = (time.monotonic() - start) / ticks
     assert took < 0.07, f"a tick took {took * 1000:.0f} ms instead of 50, so this says nothing about the plugin"
-    for b in bodies:
-        b.bot.drain(0.2)
+    end = time.monotonic() + 0.2 + max(b.delay for b in bodies)
+    while (left := end - time.monotonic()) > 0:
+        for sock in select.select(list(socks), [], [], min(left, 0.02))[0]:
+            socks[sock].hear()
+        for b in bodies:
+            b.read()
 
 
 class AnticheatTest(layout.ServerTest):
@@ -405,6 +423,59 @@ class AnticheatTest(layout.ServerTest):
                 self.assertLess(b.z, 45)
                 self.assertLess(far[name], 6)
         self.assertLess(bodies["leaps_after_silence"].z, 5)
+
+    def test_it_lets_go(self):
+        """Whoever went on for two seconds while they were put back can move as soon as they stop."""
+        admin = self.begin()
+        names = ["speed", "too_fast", "rises", "speed_and_rises", "timer", "far_away", "horse", "boat_rises"]
+        bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
+        for name, kind in (("horse", "horse"), ("boat_rises", "oak_boat")):
+            b = bodies[name]
+            nbt = '{Tame:1b,equipment:{saddle:{id:"saddle",count:1}},Tags:["%s"]}' % b.name
+            b.run(f"execute at {b.name} run summon {kind} ~ ~ ~ {nbt}", "summon")
+            b.run(f"ride {b.name} mount @e[tag={b.name},limit=1]", "ride")
+        for name, b in bodies.items():
+            b.bot.drain(0.2)
+            b.answers, b.pulled, b.ground = False, 0, True
+            b.delay = 0.2 if name == "far_away" else 0.03
+
+        def cheats(b, i):
+            name = next(k for k, v in bodies.items() if v is b)
+            b.ground = False
+            if name == "timer":
+                b.ground = True
+                b.tick()
+                b.tick()
+                return
+            b.z += {"speed": 1.5, "too_fast": 12.0, "speed_and_rises": 7.4, "far_away": 7.4, "horse": 6.0}.get(name, 0.0)
+            b.y += 0.4 if name in ("rises", "speed_and_rises", "boat_rises") else 0.0
+            b.bot.send_move_vehicle(b.x, b.y, b.z, on_ground=False) if name in ("horse", "boat_rises") else b.send()
+
+        def plays(b, i):
+            if b in (bodies["horse"], bodies["boat_rises"]):
+                b.v[1] = b.v[1] - 0.04 if b.y > FLOOR else 0.0
+                b.y, b.z = max(b.y + b.v[1], FLOOR), b.z + 0.2
+                b.bot.send_move_vehicle(b.x, b.y, b.z, on_ground=b.y <= FLOOR)
+            else:
+                b.tick(jump=i % 20 == 10)
+
+        caught, start = {}, {}
+
+        def act(b, i):
+            # All in one go, because a pause would help them out of it.
+            if i == 40:
+                caught[b.name] = b.pulled
+            elif i == 55:
+                # What was on its way has arrived.
+                b.pulled, start[b.name] = 0, b.z
+            (cheats if i < 40 else plays)(b, i)
+
+        play(list(bodies.values()), 140, act)
+        print({name: (caught[b.name], b.pulled, round(b.z - start[b.name], 1)) for name, b in bodies.items()})
+        self.assertTrue(all(caught.values()), caught)
+        self.assertEqual({name: b.pulled for name, b in bodies.items()}, dict.fromkeys(names, 0))
+        for name, b in bodies.items():
+            self.assertGreater(b.z - start[b.name], 12, name)
 
     def test_it_reports_and_kicks(self):
         admin = self.begin(pull_back=False, kick_after=3)

@@ -729,8 +729,9 @@ impl TenantRuntime {
         let n = p.moves.count(far <= 0.0);
         let name = p.username.clone();
         let comp = self.compression();
-        let back = |g: &TenantInner| {
-            if let Some(p) = g.players.get(&eid) {
+        let back = |g: &mut TenantInner| {
+            if let Some(p) = g.players.get_mut(&eid) {
+                p.moves.watch.told();
                 let _ = p.tx.try_send(encode_move_vehicle_cb(v.pos[0], v.pos[1], v.pos[2], v.yaw, 0.0, comp));
             }
         };

@@ -27,9 +27,14 @@ const FORGIVEN: f64 = 0.02;
 const MOST: f64 = 100.0;
 /// How long a client may take to do what the server told it, in ticks.
 const PUSHED_FOR: i64 = 40;
-/// Movements a client may be ahead of time, and those it may catch up on after a break.
-const AHEAD: i64 = 10;
-const BEHIND: i64 = -60;
+/// What one movement counts, and the time for one. The latter is a little more, because no two clocks agree.
+const ONE: i64 = 100;
+const TICK: i64 = 101;
+/// How far a client may be ahead of time, and what it may catch up on after a break.
+const AHEAD: i64 = 10 * ONE;
+const BEHIND: i64 = -60 * ONE;
+/// Blocks it is still off, at most, once it was put back
+const LEFT: f64 = 0.25;
 
 /// What is known about how a player moves.
 #[derive(Debug, Clone, Copy, Default)]
@@ -44,7 +49,7 @@ pub struct Watch {
     safe: Option<[f64; 3]>,
     /// Blocks it is off
     off: f64,
-    /// Movements it is ahead of time
+    /// How far it is ahead of time
     ahead: i64,
     /// What the server pushed it with, and until when that counts
     push: [f64; 2],
@@ -73,10 +78,23 @@ impl Watch {
         self.safe = None;
     }
 
+    /// It is told where it is, and answers with one movement more than it would make.
+    pub fn told(&mut self) {
+        self.ahead -= ONE;
+    }
+
+    /// It goes back, and gets a chance: what it did until it hears of that must not hold it for longer.
+    fn put_back(&mut self) {
+        self.last = None;
+        self.off = (self.off / 2.0).min(LEFT);
+        self.ahead = self.ahead.min(AHEAD / 2);
+        self.told();
+    }
+
     /// Counts a movement; whether there were more than time has passed for.
     fn hurries(&mut self, now: i64) -> bool {
         let passed = if self.at == 0 { 0 } else { now - self.at };
-        self.ahead = (self.ahead - passed).max(BEHIND) + 1;
+        self.ahead = (self.ahead - passed * TICK).max(BEHIND) + ONE;
         self.at = now;
         self.ahead > AHEAD
     }
@@ -202,7 +220,7 @@ impl TenantRuntime {
         }
         if hurries && !free {
             off += 0.2;
-            s.ahead = s.ahead.min(AHEAD + 5);
+            s.ahead = s.ahead.min(AHEAD + 5 * ONE);
         }
         s.count(off);
         (s.last, s.ground, s.slip) = (Some(d), stood, slip);
@@ -218,7 +236,9 @@ impl TenantRuntime {
         let safe = s.safe.unwrap_or(from);
         let rot = (p.yaw, p.pitch);
         send_teleport(p, safe, rot, 0, self.compression());
-        p.moves.watch = Watch { safe: Some(safe), last: None, off: s.off / 2.0, ..s };
+        s.safe = Some(safe);
+        s.put_back();
+        p.moves.watch = s;
         false
     }
 
@@ -255,7 +275,7 @@ impl TenantRuntime {
         }
         if hurries {
             off += 0.2;
-            s.ahead = s.ahead.min(AHEAD + 5);
+            s.ahead = s.ahead.min(AHEAD + 5 * ONE);
         }
         s.count(off);
         s.last = Some(d);
@@ -268,8 +288,9 @@ impl TenantRuntime {
         if off == 0.0 || self.may_defy(g, eid, Some(root), from, to, off, s.off, hurries) {
             return None;
         }
+        s.put_back();
         if let Some(p) = g.players.get_mut(&eid) {
-            p.moves.watch = Watch { last: None, off: s.off / 2.0, ..s };
+            p.moves.watch = s;
         }
         Some(s.safe.unwrap_or(from))
     }

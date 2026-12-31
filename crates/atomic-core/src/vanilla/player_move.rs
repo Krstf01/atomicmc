@@ -338,6 +338,7 @@ pub fn teleport_packet(p: &mut ConnectedPlayer, to: [f64; 3], rot: (f32, f32), r
     m.teleport_id = if m.teleport_id == i32::MAX - 1 { 0 } else { m.teleport_id + 1 };
     m.awaiting = Some(at);
     m.watch.forget();
+    m.watch.told();
     (m.first_good, m.last_good, m.old) = (at, at, at);
     (m.heard, m.heard_rot, m.just_teleported) = (at, (p.yaw, p.pitch), true);
     let id = m.teleport_id;
