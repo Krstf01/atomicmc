@@ -1,4 +1,5 @@
-//! What plugins keep: a map in memory, and a file every change is appended to.
+//! What plugins keep: a map in memory, and a file every change is appended to, unless it is only to last until the server
+//! stops.
 
 use crate::disk::{Disk, replace};
 use atomic_plugin_api::{Error, ErrorCode, Stored};
@@ -31,8 +32,7 @@ struct Values {
 }
 
 pub struct Storage {
-    path: PathBuf,
-    disk: Arc<Disk>,
+    file: Option<(PathBuf, Arc<Disk>)>,
     values: Mutex<Values>,
 }
 
@@ -67,7 +67,12 @@ impl Storage {
         if whole.len() < text.len() || text.len() > 2 * fresh.len() + 4096 {
             replace(path, fresh.as_bytes()).map_err(|e| format!("{}: {e}", path.display()))?;
         }
-        Ok(Self { path: path.into(), disk, values: Mutex::new(values) })
+        Ok(Self { file: Some((path.into(), disk)), values: Mutex::new(values) })
+    }
+
+    /// One that is gone with the server.
+    pub fn in_memory() -> Self {
+        Self { file: None, values: Mutex::new(Values { version: 1, ..Values::default() }) }
     }
 
     pub fn get(&self, keys: &[String]) -> Vec<Stored> {
@@ -101,15 +106,18 @@ impl Storage {
         if write.is_empty() {
             return Ok(());
         }
-        let mut entry = Entry::default();
-        for (key, value) in &write {
-            match value {
-                Some(value) => drop(entry.set.insert(Cow::from(key), Cow::Borrowed(value))),
-                None => entry.remove.push(Cow::from(key)),
+        let line = self.file.is_some().then(|| {
+            let mut entry = Entry::default();
+            for (key, value) in &write {
+                match value {
+                    Some(value) => drop(entry.set.insert(Cow::from(key), Cow::Borrowed(value))),
+                    None => entry.remove.push(Cow::from(key)),
+                }
             }
-        }
-        let mut line = serde_json::to_vec(&entry).expect("plain data");
-        line.push(b'\n');
+            let mut line = serde_json::to_vec(&entry).expect("plain data");
+            line.push(b'\n');
+            line
+        });
         values.version += 1;
         let version = values.version;
         for (key, value) in write {
@@ -119,7 +127,9 @@ impl Storage {
             }
         }
         // While the lock is held, so that the file has the changes in the same order.
-        self.disk.append(&self.path, line);
+        if let (Some((path, disk)), Some(line)) = (&self.file, line) {
+            disk.append(path, line);
+        }
         Ok(())
     }
 }
@@ -172,6 +182,14 @@ mod tests {
         std::fs::write(&path, "nonsense\n{}\n").unwrap();
         assert!(Storage::open(&path, disk.clone()).err().unwrap().contains("line 1"));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn memory_works_like_a_file() {
+        let s = Storage::in_memory();
+        s.commit(&[("a".into(), 0)], vec![put("a", 1)]).unwrap();
+        assert!(s.commit(&[("a".into(), 0)], vec![put("a", 2)]).is_err());
+        assert_eq!((s.get(&["a".into()])[0].value.clone(), s.list("", None, 9)), (Some(1.into()), vec!["a".to_string()]));
     }
 
     #[test]

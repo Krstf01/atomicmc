@@ -325,7 +325,7 @@ Scripts can start at Network or Instance scope. Use the same host permissions, t
 ## How to prove the design
 
 1. Ship the standalone and Network layouts, standalone upgrade, and same-connection transfers using the operator-only `/instance` command and `/server` alias. Verify access, isolation, and persistence with two or more Instances on one listener.
-2. Build a single Network plugin that implements a playable lobby → queue → arena → lobby flow, including parties, Template-based Instances, match rules, and cleanup. Publish a tutorial and an end-to-end fixture. Build a split implementation and compare both the developer experience and the tick cost.
+2. Build a single Network plugin that implements a playable lobby → queue → arena → lobby flow, including parties, Template-based Instances, match rules, and cleanup. Publish a tutorial and an end-to-end fixture. Build a split implementation and compare both the developer experience and the tick cost. The single plugin, its tutorial and its fixture are there: [The Bridge](docs/thebridge.md). Parties and the split implementation are still to come.
 3. Stress that mixed workload with many active arenas, then deliberately overload one. Measure per-Instance impact while the other arenas and lobbies stay active. Use the results to guide worker scheduling, isolation, and eventual multi-Node placement.
 4. Add the Skript-compatible entry point once the corresponding host APIs are solid. Demonstrate a welcome script and Network-wide `/follow` and `/lobby` commands that reload live.
 5. Promote a narrow SDK surface to stable after real plugins exercise it. Add language bindings, features, and versioned internals as their contracts are proven, with compatibility tests covering existing plugins.

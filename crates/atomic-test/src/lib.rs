@@ -391,6 +391,11 @@ pub struct State {
     pub gamemode: GameMode,
     pub health: f32,
     pub food: i32,
+    /// The number on the experience bar, and how full it is. Since 1.8.
+    #[serde(default)]
+    pub level: i32,
+    #[serde(default)]
+    pub experience: f32,
     pub held_slot: u8,
     /// 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand.
     pub inventory: Vec<Option<Item>>,
@@ -501,6 +506,19 @@ impl Player<'_> {
     #[track_caller]
     pub fn use_item(&self) {
         self.act("use_item", json!({}));
+    }
+
+    /// Let go of the use button, which shoots a bow that was drawn with [`use_item`](Self::use_item) some
+    /// [ticks](Server::tick) before. Since 1.8.
+    #[track_caller]
+    pub fn release_item(&self) {
+        self.act("release_item", json!({}));
+    }
+
+    /// Turn the head: a yaw of 0 is south, 90 west, and a pitch of 90 straight down. Since 1.8.
+    #[track_caller]
+    pub fn look(&self, yaw: f32, pitch: f32) {
+        self.act("look", json!({ "yaw": yaw, "pitch": pitch }));
     }
 
     /// Click the top of a block with the use button, which places a block from the hand on it.

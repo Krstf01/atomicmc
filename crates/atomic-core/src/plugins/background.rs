@@ -213,7 +213,7 @@ impl Desk for AtBench<'_, '_> {
                 wait(|then| bench.layout.retire_instance_aside(instance, then), bench.left()).and_then(ok)
             }
             Request::StorageCommit { .. } if bench.trial.is_some() => ok(()),
-            Request::StorageCommit { expect, write } => ok(plugin.storage.commit(&expect, write)?),
+            Request::StorageCommit { expect, write, memory } => ok(plugin.store(memory).commit(&expect, write)?),
             Request::CallExport { plugin: name, name: export, input } => {
                 let mut there = Vec::new();
                 for index in 0..bench.set.plugins.len() {
@@ -227,6 +227,8 @@ impl Desk for AtBench<'_, '_> {
                 bench.call(there[found].0, &Call::Export { name: export, caller, input })
             }
             request if bench.setup && crate::scene::figures::is_one(&request) => crate::scene::figures::pretend(request),
+            Request::WatchZone { .. } if bench.setup => ok(0),
+            Request::UnwatchZone { .. } if bench.setup => ok(()),
             _ => Err(unavailable("A background job cannot touch the game. Do it with the result of the job")),
         }
     }
@@ -328,7 +330,7 @@ pub fn examine(wasm: &[u8], name: &str, config: &Value, setup: bool) -> Result<V
             transfers: Vec::new(),
         };
         let storage = Arc::new(Storage::open(&folder.join("storage.jsonl"), disk)?);
-        let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage, print: 0, number: 1 })] };
+        let set = Set { number: 1, plugins: vec![Arc::new(Plugin { config, module, storage, memory: Arc::new(Storage::in_memory()), print: 0, number: 1 })] };
         let layout = Arc::new(layout);
         let mut bench = Bench::new(&layout, &set, &place, Frozen::default());
         bench.trial = Some(layout.map());

@@ -2,7 +2,7 @@
 
 Some games need an Instance for each match, or an island for each player. Plugins can make them while the server runs, out of a **Template** that you put into a folder. Your configuration files stay as they are.
 
-This is about what you prepare as the owner of a Network. How a plugin does its part is in the [SDK reference](sdk/reference.md#instances-made-by-plugins).
+This is about what you prepare as the owner of a Network. How a plugin does its part is in the [SDK reference](sdk/reference.md#instances-made-by-plugins). To see all of it at work, play [The Bridge](thebridge.md).
 
 ## Templates
 

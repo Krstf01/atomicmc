@@ -20,6 +20,10 @@ pub struct CommandSpec {
     /// What [`Call::Command`](crate::Call::Command) names when this one is run.
     pub handler: Option<u32>,
     pub subcommands: Vec<CommandSpec>,
+    /// What somebody types behind it is nobody's business: the log and other plugins only get to know the command, not
+    /// its arguments. Counts for the subcommands as well. Since 1.8.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

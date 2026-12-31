@@ -4,8 +4,9 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 
 | Version | ABI | Servers | Reference at that version | Schema |
 | --- | --- | --- | --- | --- |
-| 1.7 | 1 | after 1.21.8-276 | [reference](reference.md) | [1.7.json](schema/1.7.json) |
-| 1.6 | 1 | after 1.21.8-242 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-276/docs/sdk/reference.md) | [1.6.json](schema/1.6.json) |
+| 1.8 | 1 | after 1.21.8-287 | [reference](reference.md) | [1.8.json](schema/1.8.json) |
+| 1.7 | 1 | after 1.21.8-284 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-287/docs/sdk/reference.md) | [1.7.json](schema/1.7.json) |
+| 1.6 | 1 | after 1.21.8-242 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-284/docs/sdk/reference.md) | [1.6.json](schema/1.6.json) |
 | 1.5 | 1 | after 1.21.8-205 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-242/docs/sdk/reference.md) | [1.5.json](schema/1.5.json) |
 | 1.4 | 1 | after 1.21.8-195 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-205/docs/sdk/reference.md) | [1.4.json](schema/1.4.json) |
 | 1.3 | 1 | after 1.21.8-164 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-195/docs/sdk/reference.md) | [1.3.json](schema/1.3.json) |
@@ -14,6 +15,29 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 | 1.0 | 1 | since the first release with plugins | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-104/docs/sdk/reference.md) | [1.0.json](schema/1.0.json) |
 
 When a new version comes out, its row links to the reference at the tag of the last release that had it, so that the documentation of every version stays available.
+
+## 1.8
+
+What a minigame and a login need. All of it came out of [The Bridge](../thebridge.md) and [auth](../auth.md), which are a good place to see it in use. Plugins built with an older version work as before.
+
+- **New:** `app.before::<PlayerDeath>` can deny a death, so that nobody has to see the screen of the dead in an arena.
+- **New:** the events `ItemConsume` and `ItemShoot`, before and after.
+- **New:** `hidden` in `Chat`, for plugins that show the chat in their own way.
+- **New:** `dimension.watch(area)` gives a [`Zone`](reference.md#zones), which tells who goes in and out without a timer.
+- **New:** the module [`memory`](reference.md#memory), a storage all copies share until the server stops.
+- **New:** `player.restore()`, `player.set_inventory(..)`, `player.set_experience(..)` and `player.set_cooldown(..)`.
+- **New:** `player.title_for(..)` with times and `player.sound_at(..)` with a volume and a pitch.
+- **New:** what a [login](reference.md#before-somebody-is-known) needs: `player.freeze(..)`, `player.hold_name(..)`, `app.only_commands()`, `.secret()` for commands, `connection` in `PlayerInfo`, and `server::random(..)`.
+- **New for tests:** `player.look(yaw, pitch)`, `player.release_item()`, and `level` and `experience` in `State`.
+
+Two things work as the reference always said:
+
+- A task that is started in `setup` or in a `before` handler begins when that function is done, and not with whatever happens next. For `PlayerDamage`, `PlayerDeath` and `Explosion` it still has to `wait(1)` before it changes the game. This comes with a new build of your plugin.
+- What `setup` waits for goes on when the copy was started anew after a crash. This comes with the server.
+
+The prelude has the module `memory` and the type `Zone` now. If your plugin has something of its own with these names, yours is still the one that counts.
+
+A `match` on `EventKind` or `Event` of `atomic_sdk::api` without `_` needs lines for the two new events when you build a plugin anew. A `PlayerInfo { .. }` with all of its fields needs `connection`.
 
 ## 1.7
 

@@ -71,6 +71,13 @@ impl App {
         Command::begin(&mut self.registration.commands, name)
     }
 
+    /// In the Instance of this copy, leave nobody any command but those of this plugin: neither vanilla ones, nor those
+    /// of the server and of other plugins. Nobody has a permission there either, whatever their rank. For a place where
+    /// it is not known yet who somebody is. Since 1.8.
+    pub fn only_commands(&mut self) {
+        self.registration.only_commands = true;
+    }
+
     /// Hear of something before it happens. The handler can deny it.
     pub fn before<E: CanBefore>(&mut self, handler: impl Fn(&mut Before<E>) + 'static) {
         self.subscribe(Subscription { event: E::KIND, phase: Phase::Before });

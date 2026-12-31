@@ -2,7 +2,7 @@
 
 How a plugin and the server talk, below the SDK. You need this to write an SDK for another language, not to write a plugin.
 
-This is **ABI 1**. The exact shape of every message is in [`schema/1.7.json`](schema/1.7.json) as JSON Schema, generated from [`crates/atomic-plugin-api`](../../crates/atomic-plugin-api/src). The changes between versions are in the [changelog](changelog.md).
+This is **ABI 1**. The exact shape of every message is in [`schema/1.8.json`](schema/1.8.json) as JSON Schema, generated from [`crates/atomic-plugin-api`](../../crates/atomic-plugin-api/src). The changes between versions are in the [changelog](changelog.md).
 
 ## The module
 
@@ -36,7 +36,7 @@ The first message is `setup`, and its answer is the registration: commands, even
 {"Ok": {"version": "1.0.0", "commands": [{"name": "shop", "handler": 0}], "events": [{"event": "block_break", "phase": "before"}]}}
 ```
 
-Afterwards come `event`, `command`, `suggest`, `complete`, `timer`, `job`, `export`, `route`, `message`, `menu_click`, `menu_closed`, `figure_click`, `figure_gone` and `stop`:
+Afterwards come `event`, `command`, `suggest`, `complete`, `timer`, `job`, `export`, `route`, `message`, `menu_click`, `menu_closed`, `figure_click`, `figure_gone`, `zone_crossed` and `stop`:
 
 ```json
 {"type": "event", "phase": "before", "event": {"event": "block_break", "player": {"id": "0b6f3f3a-1d52-3c0c-9b3c-7c2f4f0a1e11", "name": "Alice"}, "dimension": "overworld", "pos": {"x": 3, "y": 64, "z": -7}, "block": "minecraft:stone"}}
@@ -63,6 +63,8 @@ In a job or a router nothing can arrive later. The three requests about Instance
 ```json
 {"op": "show_figure", "figure": {"npc": {"type": "villager", "name": [{"text": "&6Shop"}]}}, "at": {"x": 0.5, "y": 64, "z": 0.5}}
 ```
+
+`watch_zone` answers with the number of a box. From then on, `zone_crossed` says who went in, with `"inside": true`, or out. The three requests about the storage are about the [memory](reference.md#memory) with `"memory": true`.
 
 A request the server does not know fails with the code `unsupported`.
 

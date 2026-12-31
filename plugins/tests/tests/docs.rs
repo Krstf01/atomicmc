@@ -166,7 +166,8 @@ fn the_reference_is_complete() {
     check("FigureExt", names(part(&figures, "pub trait FigureExt", "\n}\n"), "    fn "), &[], &|n| vec![format!("figure.{n}(")]);
     check("Shown", names(&figures[figures.find("impl<T: FigureType> Shown<T>").unwrap()..figures.find("pub struct FigureClick").unwrap()], "pub fn "), &[], &|n| vec![format!("shown.{n}(")]);
     check("npcs", names(part(&figures, "macro_rules! saved", "\nsaved!"), "pub fn "), &[], &|n| vec![format!("npcs::{n}(")]);
-    for module in ["server", "network", "storage"] {
+    check("Zone", names(part(&sdk("world"), "impl Zone {", "\n}\n"), "pub fn "), &[], &|n| vec![format!("zone.{n}("), format!(".{n}(")]);
+    for module in ["server", "network", "storage", "memory"] {
         let text = sdk(module);
         let end = text.find("/// See [`transaction`].").unwrap_or(text.len());
         check(module, names(&text[..end], "\npub fn "), &["log"], &|n| vec![format!("{module}::{n}(")  , format!("{module}::{n}::<")]);
@@ -195,7 +196,7 @@ fn the_reference_is_complete() {
     let list = part(&events, "\nevents! {", "\nimpl Event {");
     let kinds: BTreeSet<String> =
         list.lines().filter_map(|l| l.strip_prefix("    ")?.strip_suffix(" {")).filter(|l| !l.starts_with(' ')).map(String::from).collect();
-    assert_eq!(kinds.len(), 23);
+    assert_eq!(kinds.len(), 25);
     check("event", kinds.clone(), &[], &|n| vec![format!("| `{n}` |")]);
     for kind in &kinds {
         let row = reference.lines().find(|l| l.starts_with(&format!("| `{kind}` |"))).unwrap_or_default();

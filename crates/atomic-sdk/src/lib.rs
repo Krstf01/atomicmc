@@ -32,6 +32,7 @@ pub mod edit;
 mod events;
 mod figures;
 pub mod instances;
+pub mod memory;
 mod menu;
 pub mod network;
 mod player;
@@ -56,13 +57,13 @@ pub use figures::{FigureClick, FigureExt, Shown, holograms, npcs};
 pub use menu::{Menu, MenuClick, OpenMenu};
 pub use player::PlayerExt;
 pub use tasks::{Operation, spawn, wait};
-pub use world::{Area, DimensionExt};
+pub use world::{Area, DimensionExt, Zone};
 
 /// Events with their own types, for [`App::before`] and [`App::after`].
 pub mod event {
     pub use atomic_plugin_api::{
-        BlockBreak, BlockFire, BlockPlace, BlockUse, Chat, EntityAttack, EntityDeath, EntityUse, Explosion, FireCause, HologramClick, ItemDrop,
-        ItemUse, LiquidFlow, NpcClick, PistonMove, PlayerCommand, PlayerDamage, PlayerDeath, PlayerJoin, PlayerLeave, PlayerMove, PlayerRespawn,
+        BlockBreak, BlockFire, BlockPlace, BlockUse, Chat, EntityAttack, EntityDeath, EntityUse, Explosion, FireCause, HologramClick, ItemConsume,
+        ItemDrop, ItemShoot, ItemUse, LiquidFlow, NpcClick, PistonMove, PlayerCommand, PlayerDamage, PlayerDeath, PlayerJoin, PlayerLeave, PlayerMove, PlayerRespawn,
         PlayerTeleport, TeleportCause,
     };
 }
@@ -77,7 +78,7 @@ pub mod prelude {
         Access, App, Area, Before, Billboard, Block, BlockPos, Click, ClickDo, ClickOn, CommandContext, Dimension, DimensionExt, EquipmentSlot,
         Error, ErrorCode, FigureClick, FigureExt, Hologram, Line, Npc, Pose, Shown,
         Export, GameMode, Hand, Item, Job, Load, Menu, MenuClick, NewInstance, OpenMenu, Player, PlayerExt, PlayerId, PlayerInfo, Position,
-        Result, Route, Scope, Snapshot, Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource, arg, edit, holograms, instances, network, npcs, server, spawn,
+        Result, Route, Scope, Snapshot, Space, Stats, Target, Text, Timings, TransferError, Usage, World, WorldInfo, WorldSource, Zone, arg, edit, holograms, instances, memory, network, npcs, server, spawn,
         storage, wait, worlds,
     };
     pub use crate::{debug, error, info, warn};

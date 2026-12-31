@@ -81,6 +81,8 @@ pub struct Spec {
     pub args: Vec<Arg>,
     pub run: Option<Owner>,
     pub subs: Vec<Spec>,
+    /// What is typed behind it stays between the player and the plugin.
+    pub secret: bool,
 }
 
 /// A slash in front is part of the name, as in `//set`.
@@ -136,6 +138,7 @@ impl Spec {
                 args: args.collect(),
                 run: spec.handler.map(|h| Owner::Plugin(plugin, h)),
                 subs,
+                secret: spec.secret,
             };
             let others = spec.aliases.iter().map(|name| Spec { name: name.clone(), ..main.clone() }).collect::<Vec<_>>();
             Ok([main].into_iter().chain(others).collect())
@@ -595,6 +598,29 @@ pub fn parse<'a, W: World>(list: &'a [Spec], world: &W, line: &str) -> Result<Pa
         return missing(spec, at);
     }
     Ok(Parsed { spec, values })
+}
+
+/// The names a line begins with, if what comes behind them is a secret. It does not matter who typed it.
+pub fn secret(list: &[Spec], line: &str) -> Option<String> {
+    let (mut specs, mut path) = (list, Vec::new());
+    for name in line.split_whitespace() {
+        let spec = specs.iter().find(|s| s.name == name)?;
+        path.push(name);
+        if spec.secret {
+            return Some(path.join(" "));
+        }
+        specs = &spec.subs;
+    }
+    None
+}
+
+/// The plugin a command belongs to.
+pub fn plugin_of(spec: &Spec) -> Option<usize> {
+    match spec.run {
+        Some(Owner::Plugin(plugin, _)) => Some(plugin),
+        Some(Owner::Server(_)) => None,
+        None => spec.subs.iter().find_map(plugin_of),
+    }
 }
 
 /// Whether the command a line begins with comes from a plugin.

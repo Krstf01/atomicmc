@@ -77,6 +77,8 @@ struct Shared {
 pub struct Client {
     shared: Arc<Shared>,
     next: std::cell::Cell<i32>,
+    /// Yaw and pitch of the last [`look`](Self::look).
+    look: Mutex<[f32; 2]>,
 }
 
 impl Shared {
@@ -145,7 +147,7 @@ impl Client {
             (seen.closed, seen.playing) = (true, false);
             reader.news.notify_all();
         });
-        let client = Self { shared, next: std::cell::Cell::new(1) };
+        let client = Self { shared, next: std::cell::Cell::new(1), look: Mutex::default() };
         client.wait(Duration::from_secs(20), |seen| seen.playing || seen.closed);
         let seen = client.seen();
         if seen.closed {
@@ -237,12 +239,11 @@ impl Client {
     }
 
     pub fn use_item(&self, hand: i32) {
-        let sequence = self.number();
+        let (sequence, look) = (self.number(), *self.look.lock().expect("no panics"));
         self.act(play_sb::USE_ITEM, |w| {
             w.write_varint(hand);
             w.write_varint(sequence);
-            w.write_f32(0.0);
-            w.write_f32(0.0);
+            look.iter().for_each(|v| w.write_f32(*v));
         });
     }
 
@@ -259,7 +260,7 @@ impl Client {
         });
     }
 
-    /// 0 begins to dig, 2 is done with it, 3 and 4 throw a stack or one item.
+    /// 0 begins to dig, 2 is done with it, 3 and 4 throw a stack or one item, 5 lets go of the use button.
     pub fn dig(&self, status: i32, pos: BlockPos) {
         let sequence = self.number();
         self.act(play_sb::PLAYER_ACTION, |w| {
@@ -303,6 +304,15 @@ impl Client {
     pub fn move_to(&self, to: [f64; 3]) {
         self.act(play_sb::MOVE_PLAYER_POS, |w| {
             to.iter().for_each(|v| w.write_f64(*v));
+            w.write_u8(1);
+        });
+    }
+
+    pub fn look(&self, yaw: f32, pitch: f32) {
+        *self.look.lock().expect("no panics") = [yaw, pitch];
+        self.act(play_sb::MOVE_PLAYER_ROT, |w| {
+            w.write_f32(yaw);
+            w.write_f32(pitch);
             w.write_u8(1);
         });
     }

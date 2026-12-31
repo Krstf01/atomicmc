@@ -221,6 +221,11 @@ impl Progress {
         self.got.iter().map(|g| (t.all[g.0 as usize].id.into(), t.all[g.0 as usize].criteria[g.1 as usize].name.into(), g.2)).collect()
     }
 
+    /// Forget where something began that would count at its end.
+    pub fn stop_watching(&mut self) {
+        (self.rising, self.falling, self.lava, self.nether) = (None, None, None, None);
+    }
+
     pub fn load(saved: &[(String, String, i64)], recipes: &[String]) -> Self {
         let mut p = Progress::default();
         if saved.is_empty() && recipes.is_empty() {
@@ -644,6 +649,9 @@ type Test<'a> = &'a dyn Fn(&TenantInner, &Value, &Subject) -> bool;
 impl TenantRuntime {
     /// `SimpleCriterionTrigger.trigger`
     pub(crate) fn criterion(&self, g: &mut TenantInner, eid: i32, trigger: &str, test: Test) {
+        if !g.features().advancements {
+            return;
+        }
         let Some(p) = g.players.get(&eid) else { return };
         let Some(l) = tree().triggers.get(trigger) else { return };
         let open: Vec<(u16, u8)> = l.iter().filter(|c| !p.adv.has(c.0, c.1) && !p.adv.done(c.0)).copied().collect();
@@ -901,7 +909,13 @@ impl TenantRuntime {
     /// The part of `ServerPlayer.tick` that concerns advancements.
     pub(crate) fn tick_advancements(&self, g: &mut TenantInner) {
         let ids: Vec<i32> = g.players.keys().copied().collect();
+        let on = g.features().advancements;
         for eid in ids {
+            if !on {
+                // Commands can still give and take some.
+                self.flush_advancements(g, eid);
+                continue;
+            }
             let Some(p) = g.players.get_mut(&eid) else { continue };
             p.adv.ticks = p.adv.ticks.wrapping_add(1);
             let (ticks, alive) = (p.adv.ticks, !p.vitals.is_dead);

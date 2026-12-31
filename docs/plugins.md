@@ -76,7 +76,7 @@ In the game, `load` and `unload` are about the Instance you are in. For another 
 
 ## The reference plugins
 
-Their source is in [`plugins/`](../plugins). All but `profiler`, `tpsbar` and `worldedit` come with the [example Network](example-network.md) in every release; [build](../plugins/README.md#build-and-test) those three yourself.
+Their source is in [`plugins/`](../plugins). Most of them come with the [example Network](example-network.md) in every release, and `thebridge` with [The Bridge](thebridge.md). [Build](../plugins/README.md#build-and-test) `profiler`, `tpsbar` and `worldedit` yourself.
 
 ### economy
 
@@ -88,6 +88,10 @@ Money that follows players through the Network. Install it on the Network.
 | `wallets` | `[]` | Plugins that may take and give money, such as `["shop"]`. |
 
 Commands: `/balance [player]`, `/pay <player> <amount>`, `/eco give|take|set <player> <amount>`. Permissions: `economy.balance` and `economy.pay` (everybody), `economy.balance.others`, `economy.admin`.
+
+### thebridge
+
+A whole minigame, with a [guide of its own](thebridge.md). Install it on the Network. Commands: `/play`, `/leave`, `/bridge stats|top|watch|test`. Permission: `thebridge.admin`.
 
 ### shop
 

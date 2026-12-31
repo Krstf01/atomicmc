@@ -36,6 +36,7 @@ impl World for Here<'_> {
         let permissions = self.permissions();
         match needs {
             Needs::Nothing => true,
+            _ if self.g.locked() => false,
             Needs::Permission(p) => permissions.has(self.p.uuid, p, Some(&self.home.place())),
             Needs::Managing => permissions.manages_something(&actor(self.p)),
             Needs::SomeWorld => {
@@ -171,9 +172,14 @@ impl TenantInner {
         Some(Here { home: self.home.as_deref()?, g: self, p: self.players.get(&eid)? })
     }
 
+    /// Whether a plugin keeps everybody from all commands but its own. Then nobody has a permission either.
+    pub(crate) fn locked(&self) -> bool {
+        self.plugins.as_ref().is_some_and(|c| c.locked)
+    }
+
     /// Whether a player has a permission here. Worlds without a Network only know operators.
     pub(crate) fn allows(&self, eid: i32, permission: &str) -> bool {
-        let Some(p) = self.players.get(&eid) else { return false };
+        let Some(p) = self.players.get(&eid).filter(|_| !self.locked()) else { return false };
         match &self.home {
             Some(home) => home.layout.permissions.has(p.uuid, permission, Some(&home.place())),
             None => self.is_op(&p.username),
@@ -182,7 +188,7 @@ impl TenantInner {
 
     /// Whether a player has a permission for the whole Network.
     pub(crate) fn allows_everywhere(&self, eid: i32, permission: &str) -> bool {
-        let (Some(p), Some(home)) = (self.players.get(&eid), &self.home) else { return false };
+        let (Some(p), Some(home), false) = (self.players.get(&eid), &self.home, self.locked()) else { return false };
         home.layout.permissions.has(p.uuid, permission, None)
     }
 

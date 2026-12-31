@@ -84,6 +84,10 @@ enum Do {
     Hold { player: String, slot: u8 },
     /// Use what is in the hand.
     UseItem { player: String },
+    /// Let go of the use button: a drawn bow shoots.
+    ReleaseItem { player: String },
+    /// Turn the head.
+    Look { player: String, yaw: f32, pitch: f32 },
     /// Click a block with the use button.
     UseBlock { player: String, pos: [i32; 3], #[serde(default = "top")] face: i32 },
     /// Break a block: at once in creative mode, by digging otherwise.
@@ -287,15 +291,21 @@ impl Server {
         self.tick(1);
         // Plugins may start jobs again and again. Only those that are under way now are waited for.
         let jobs = self.jobs();
-        while self.busy() || !jobs.is_disjoint(&self.jobs()) {
-            if Instant::now() > until {
-                return Err("Something is still under way after 20 seconds".into());
+        loop {
+            while self.busy() || !jobs.is_disjoint(&self.jobs()) {
+                if Instant::now() > until {
+                    return Err("Something is still under way after 20 seconds".into());
+                }
+                std::thread::sleep(Duration::from_millis(2));
+                self.tick(1);
             }
-            std::thread::sleep(Duration::from_millis(2));
-            self.tick(1);
+            // Plugins hear of it in the next tick. What they do then may take a while again, such as sending players to
+            // the arena that was just made.
+            self.tick(2);
+            if !self.busy() {
+                return Ok(Value::Null);
+            }
         }
-        self.tick(2);
-        Ok(Value::Null)
     }
 
     /// The Instance a player is in.
@@ -324,6 +334,8 @@ impl Server {
             "gamemode": values::gamemode(p.gamemode),
             "health": p.vitals.health,
             "food": p.vitals.food,
+            "level": p.vitals.xp_level,
+            "experience": p.vitals.xp_progress,
             "held_slot": p.held_slot,
             "inventory": inventory,
             "menu": menu,
@@ -357,9 +369,7 @@ impl Server {
         match what {
             Do::Start { .. } | Do::Restart | Do::Stop => unreachable!("handled by the caller"),
             Do::Join { player } => {
-                if self.clients.get(&player).is_some_and(|c| !c.seen().closed) {
-                    return Err(format!("{player} is here already"));
-                }
+                // Whoever is here already with this name goes, unless the server refuses the new one.
                 let client = Client::join(self.address, &player)?;
                 self.clients.insert(player, client);
                 self.tick(2);
@@ -385,6 +395,8 @@ impl Server {
             Do::Suggest { player, line } => Ok(json!(self.client(&player)?.suggest(&line))),
             Do::Hold { player, slot } => self.act(&player, |c| c.hold(i16::from(slot))),
             Do::UseItem { player } => self.act(&player, |c| c.use_item(0)),
+            Do::ReleaseItem { player } => self.act(&player, |c| c.dig(5, atomic_protocol::types::BlockPos::new(0, 0, 0))),
+            Do::Look { player, yaw, pitch } => self.act(&player, |c| c.look(yaw, pitch)),
             Do::UseBlock { player, pos: [x, y, z], face } => {
                 self.act(&player, |c| c.use_block(atomic_protocol::types::BlockPos::new(x, y, z), face, 0))
             }

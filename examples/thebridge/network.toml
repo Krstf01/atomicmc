@@ -1,0 +1,87 @@
+# The Bridge: a lobby, a queue for the whole Network, and an arena for every two players. docs/thebridge.md explains it.
+bind = "127.0.0.1:25565"
+metrics_bind = "127.0.0.1:25580"
+
+# With false, the server does not ask Mojang who somebody is. The plugin "auth" does it instead, with a password.
+# With true, you do not need it: remove it from plugins, with its settings below, and let entry_service lead to the lobby.
+online_mode = false
+
+# Where players arrive, and what they see in the list of servers.
+entry_service = "auth"
+motd = "The Bridge on AtomicMC"
+
+# auth comes first, so that nobody gets around it. thebridge does all the rest: lobby, queue, arenas, levels and leaderboards.
+plugins = ["auth", "thebridge"]
+
+[plugin.auth.config]
+# Services: where people log in, and where they go afterwards.
+service = "auth"
+destination = "lobby"
+# Seconds to log in, and wrong passwords until one has to connect again.
+seconds = 60
+attempts = 3
+# The shortest password.
+min_length = 6
+# Set this to false to keep new names out.
+register = true
+# Where the sun stands meanwhile. This is midnight; 6000 is noon.
+time = 18000
+
+[plugin.thebridge.config]
+# Services: where people wait, and what the arenas belong to.
+lobby = "lobby"
+arenas = "bridge"
+# Matches at the same time. Whoever comes next waits.
+max_arenas = 50
+
+goals = 5
+minutes = 15
+# Seconds in the cage before each round.
+countdown = 5
+
+blocks = 128
+golden_apples = 8
+# Ticks until a bow can shoot again. 20 are a second.
+bow_cooldown = 70
+# Swords hit without a pause, as before Minecraft 1.9.
+fast_hits = true
+# Show levels in the chat.
+chat = true
+
+# What a match is worth. Level n takes first_level * n ^ growth: 100, 255, 440, 650, 880 …
+[plugin.thebridge.config.exp]
+win = 100
+draw = 50
+loss = 25
+goal = 15
+kill = 5
+first_level = 100.0
+growth = 1.35
+
+# Where things stand in the lobby: x, y, z and which way they look (0 is south, 90 west).
+[plugin.thebridge.config.places]
+world = "lobby"
+spawn = [0.5, 85.0, 8.5, 180.0]
+void = 66
+npc = [0.5, 85.0, -9.5, 0.0]
+leaderboard = [-10.4, 91.4, -0.5, -90.0]
+guide = [11.4, 90.8, -0.5, 90.0]
+
+# The maps take turns. Each one is a folder in templates/.
+[[plugin.thebridge.config.maps]]
+template = "skyreach"
+name = "Skyreach"
+# Blocks can only be placed and broken in here.
+build = { from = [-24, 72, -14], to = [24, 92, 14] }
+# Who falls below this height is dead.
+void = 72
+red = { spawn = [-37.5, 89.0, 0.5, -90.0], cage = [-37.5, 97.0, 0.5], goal = { from = [-30, 80, -2], to = [-26, 82, 2] } }
+blue = { spawn = [38.5, 89.0, 0.5, 90.0], cage = [38.5, 97.0, 0.5], goal = { from = [26, 80, -2], to = [30, 82, 2] } }
+
+[[plugin.thebridge.config.maps]]
+template = "ember"
+name = "Ember"
+build = { from = [-24, 72, -14], to = [24, 92, 14] }
+void = 72
+red = { spawn = [-37.5, 89.0, 0.5, -90.0], cage = [-37.5, 97.0, 0.5], goal = { from = [-30, 80, -2], to = [-26, 82, 2] } }
+blue = { spawn = [38.5, 89.0, 0.5, 90.0], cage = [38.5, 97.0, 0.5], goal = { from = [26, 80, -2], to = [30, 82, 2] } }

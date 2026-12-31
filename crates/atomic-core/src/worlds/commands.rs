@@ -55,6 +55,7 @@ pub fn specs() -> &'static [Spec] {
             args,
             run: Some(Owner::Server(Do::World(what))),
             subs: Vec::new(),
+            secret: false,
         };
         let open = |spec: Spec| Spec { needs: Needs::SomeWorld, ..spec };
         let value = || Kind::Api(ArgKind::Text);
@@ -89,6 +90,7 @@ pub fn specs() -> &'static [Spec] {
             args: Vec::new(),
             run: None,
             subs,
+            secret: false,
         };
         let spawn = |name: &str, about: &str, what: WorldDo| Spec { needs: Needs::Permission(SPAWN.into()), ..run(name, about, what, vec![]) };
         vec![

@@ -26,6 +26,8 @@ pub struct Moves {
     heard: [f64; 3],
     heard_rot: (f32, f32),
     just_teleported: bool,
+    /// Where the player was in the last tick, if they went from there by themselves. For the zones of plugins.
+    pub came_from: Option<[f64; 3]>,
     /// Movement packets this tick and how many are allowed.
     packets: i32,
     allowed: i32,
@@ -149,6 +151,7 @@ impl Moves {
             heard: p,
             heard_rot: (0.0, 0.0),
             just_teleported: false,
+            came_from: None,
             packets: 0,
             allowed: 1,
             last_tick: 0,
@@ -196,6 +199,11 @@ impl Moves {
         if self.grace == 0 {
             self.forget_impulse();
         }
+    }
+
+    /// Forget what was going on in the air.
+    pub fn settle(&mut self) {
+        (self.floating, self.floating_ticks, self.speed) = (false, 0, [0.0; 3]);
     }
 
     /// State of someone who has just died, keeping the teleport count.
@@ -335,6 +343,7 @@ pub fn teleport_packet(p: &mut ConnectedPlayer, to: [f64; 3], rot: (f32, f32), r
     let m = &mut p.moves;
     m.teleport_id = if m.teleport_id == i32::MAX - 1 { 0 } else { m.teleport_id + 1 };
     m.awaiting = Some(at);
+    m.came_from = None;
     (m.first_good, m.last_good, m.old) = (at, at, at);
     (m.heard, m.heard_rot, m.just_teleported) = (at, (p.yaw, p.pitch), true);
     let id = m.teleport_id;
@@ -395,6 +404,14 @@ impl TenantRuntime {
             to[1].unwrap_or(p.y).clamp(-2.0e7, 2.0e7),
             to[2].unwrap_or(p.z).clamp(-3.0e7, 3.0e7),
         ];
+        if p.rooted {
+            (p.yaw, p.pitch) = (yaw, pitch);
+            // Whoever gets away all the same, by a push or another client, is put back without turning the head.
+            if (0..3).any(|i| (d[i] - from[i]).abs() > 0.01) {
+                send_teleport(p, from, (0.0, 0.0), relative::X_ROT | relative::Y_ROT, comp);
+            }
+            return false;
+        }
         let far = farthest(d, p.moves.first_good, from, p.moves.last_good);
         if normal {
             let n = p.moves.count(rot.is_none() && far <= 0.0);
@@ -479,6 +496,7 @@ impl TenantRuntime {
             self.player_fell(g, eid, 0.0, on_ground);
             return false;
         }
+        p.moves.came_from.get_or_insert(from);
         (p.x, p.y, p.z, p.yaw, p.pitch) = (d[0], d[1], d[2], yaw, pitch);
         p.on_ground = on_ground;
         let dy = d[1] - from[1];

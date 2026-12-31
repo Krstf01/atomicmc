@@ -153,6 +153,8 @@ pub struct Control {
     pub requests: tokio::sync::mpsc::UnboundedSender<TransferRequest>,
     /// One is under way.
     pub busy: Arc<AtomicBool>,
+    /// The connection itself, in all Instances.
+    pub session: Arc<crate::conn::LiveSession>,
 }
 
 pub struct ConnectedPlayer {
@@ -234,6 +236,8 @@ pub struct ConnectedPlayer {
     pub pushed: [f64; 2],
     /// Velocity from being hit that the client still has to hear about.
     pub shoved: Option<[f64; 3]>,
+    /// A plugin keeps them where they are.
+    pub rooted: bool,
     /// `Entity.hurtMarked`
     pub hurt_marked: bool,
     /// The speed others were last told.
@@ -1284,6 +1288,7 @@ impl TenantRuntime {
                 adv: Box::new(adv),
                 pushed: [0.0; 2],
                 shoved: None,
+                rooted: false,
                 hurt_marked: false,
                 told_speed: [0.0; 3],
                 bars: Vec::new(),
@@ -1343,7 +1348,7 @@ impl TenantRuntime {
     /// `PlayerList.placeNewPlayer`: what the new player is told, and what the others are.
     fn join_packets(&self, g: &mut TenantInner, eid: i32) -> Vec<Bytes> {
         use crate::vanilla::gamerules::rule;
-        use crate::vanilla::player_sync::{ability_flags, list_players, spawn_info};
+        use crate::vanilla::player_sync::{list_players, spawn_info};
         let comp = self.compression;
         let name = g.entity_views().into_iter().find(|e| e.eid == eid).map(|e| e.display_name());
         let msg = Text::tr("multiplayer.player.joined", vec![name.unwrap_or(Text::lit(""))]).color("yellow");
@@ -1364,7 +1369,7 @@ impl TenantRuntime {
         let mut out = vec![
             encode_login_play(&login, &spawn_info(g, dim, p.gamemode, p.prev_gamemode, p.last_death, 0), comp),
             encode_change_difficulty(g.difficulty(dim), false, comp),
-            encode_player_abilities(ability_flags(p.gamemode, p.flying), 0.05, 0.1, comp),
+            p.abilities(comp),
             encode_set_held_slot(p.held_slot as i8, comp),
             self.assets.recipes.clone(),
         ];
@@ -1372,8 +1377,11 @@ impl TenantRuntime {
         out.extend(self.recipe_book(p));
         out.extend(self.join_state_packets(g, p.uuid));
         out.push(encode_server_data(&Text::lit(g.meta.motd.clone()), comp));
-        out.push(msg.clone());
-        out.push(list_players(self, g.players.values(), comp));
+        let visible = g.features().player_visibility;
+        if visible {
+            out.push(msg.clone());
+        }
+        out.push(list_players(self, g.players.values().filter(|o| visible || o.entity_id == eid), comp));
         out.extend(self.level_info(g, dim));
         out.push(encode_set_center_chunk(p.center_chunk.x, p.center_chunk.z, comp));
         out.push(encode_set_render_distance(p.view_distance, comp));
@@ -1383,7 +1391,7 @@ impl TenantRuntime {
         out.extend(self.player_info(g, p, false));
 
         let listed = list_players(self, std::iter::once(p), comp);
-        for o in g.players.values().filter(|o| o.entity_id != eid) {
+        for o in g.players.values().filter(|o| visible && o.entity_id != eid) {
             let _ = o.tx.try_send(listed.clone());
             let _ = o.tx.try_send(msg.clone());
         }
@@ -1478,7 +1486,8 @@ impl TenantRuntime {
         let comp = self.compression;
         let rm_info = encode_player_info_remove(&[removed.uuid], comp);
         let leave_msg = encode_system_chat_text(&leave_msg, false, comp);
-        for other in guard.players.values() {
+        let visible = guard.features().player_visibility;
+        for other in guard.players.values().filter(|_| visible) {
             let _ = other.tx.try_send(rm_info.clone());
             let _ = other.tx.try_send(leave_msg.clone());
         }
@@ -1916,7 +1925,7 @@ impl TenantRuntime {
             p.vitals.dirty_xp = true;
         }
         let p = &guard.players[&entity_id];
-        let mut out = vec![encode_player_abilities(crate::vanilla::player_sync::ability_flags(gm, p.flying), 0.05, 0.1, comp)];
+        let mut out = vec![p.abilities(comp)];
         out.extend(self.level_info(guard, target_dim));
         out.extend(self.player_info(guard, p, true));
         for b in out {
@@ -2572,14 +2581,17 @@ impl TenantRuntime {
             let _ = guard.players[&entity_id].tx.try_send(encode_system_chat_text(&no, false, self.compression));
             return;
         }
-        let Some(msg) = self.may_chat(&mut guard, entity_id, msg) else { return };
+        let Some((msg, hidden)) = self.may_chat(&mut guard, entity_id, msg) else { return };
         let msg = msg.as_str();
-        self.chatted(&mut guard, entity_id, msg);
+        self.chatted(&mut guard, entity_id, msg, hidden);
         let guard = &mut *guard;
         if self.home.as_ref().is_none_or(|home| home.instance().log_chat) {
             tracing::info!(instance = self.whereabouts(), "<{username}> {}", one_line(msg));
         }
         guard.push_log("CHAT", format!("<{username}> {msg}"));
+        if hidden {
+            return;
+        }
         let line = guard.players.get(&entity_id).and_then(|p| self.chat_line(guard, p, msg));
         if let Some(line) = line {
             let line = encode_system_chat_text(&line, false, self.compression);
@@ -2611,7 +2623,9 @@ impl TenantRuntime {
         if self.home.as_ref().is_none_or(|home| home.instance().log_commands)
             && let Some(p) = guard.players.get(&entity_id)
         {
-            tracing::info!(instance = self.whereabouts(), "{} issued server command: /{}", p.username, one_line(cmd_line));
+            let known = guard.plugins.as_ref().and_then(|c| crate::commands::typed::secret(&c.commands, cmd_line));
+            let line = known.map_or_else(|| one_line(cmd_line).to_string(), |secret| format!("{secret} ***"));
+            tracing::info!(instance = self.whereabouts(), "{} issued server command: /{line}", p.username);
         }
         guard.exec_source = None;
         guard.pending_dim_teleports.clear();
@@ -2626,6 +2640,10 @@ impl TenantRuntime {
         guard.outcome = (false, 0);
         if !block && (!self.may_command(guard, src, line) || self.typed_command(guard, src, line)) {
             return;
+        }
+        if !block && guard.locked() {
+            let msg = crate::vanilla::commands::syntax_error(Text::tr("command.unknown.command", vec![]), line.trim(), 0);
+            return self.cmd_failure(guard, src, msg);
         }
         let root = line.split(' ').next().unwrap_or("").trim_start_matches("minecraft:");
         // Where there are ranks, somebody may have one command of operators and not another.

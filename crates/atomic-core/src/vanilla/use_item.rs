@@ -156,7 +156,12 @@ impl TenantRuntime {
             "crossbow" => {
                 let charged = s.extra().map(|e| e.charged.clone()).unwrap_or_default();
                 if !charged.is_empty() {
+                    if !self.may_shoot(g, eid, hand, &s, 1.0) {
+                        g.resend_hand(eid, hand);
+                        return;
+                    }
                     self.shoot_crossbow(g, eid, hand, s, &charged);
+                    self.has_shot(g, eid, hand, &s, 1.0);
                 } else if self.find_ammo(g, eid, true).is_some() {
                     self.start_using(g, eid, hand);
                 }
@@ -430,7 +435,11 @@ impl TenantRuntime {
                 let f = held as f32 / 20.0;
                 let power = ((f * f + f * 2.0) / 3.0).min(1.0);
                 if power >= 0.1 {
-                    if let Some((slot, ammo)) = self.find_ammo(g, eid, false) {
+                    let ammo = self.find_ammo(g, eid, false);
+                    if ammo.is_some() && !self.may_shoot(g, eid, hand, &s, power) {
+                        // The client has shot already.
+                        ammo.and_then(|a| a.0).into_iter().for_each(|slot| g.resend_slot(eid, slot));
+                    } else if let Some((slot, ammo)) = self.find_ammo(g, eid, false) {
                         let (ammo, intangible) = self.take_ammo(g, eid, &s, slot, ammo);
                         let kind = ProjectileKind::Arrow { punch: 0, flame: false, pierce_left: 0 };
                         let setup = Self::arrow_setup(s, ammo, intangible, power == 1.0);
@@ -439,13 +448,19 @@ impl TenantRuntime {
                         let r = g.world_for_mut(Dimension::OVERWORLD).rand_f32();
                         self.award_used(g, eid, &s);
                         self.player_sound(g, eid, "entity.arrow.shoot", 7, 1.0, 1.0 / (r * 0.4 + 1.2) + power * 0.5, false);
+                        self.has_shot(g, eid, hand, &s, power);
                     }
                 }
             }
             "trident" if held >= 10 => {
                 let riptide = s.enchant_level_by_name("riptide");
+                let flies = riptide == 0 || self.wet(g, eid) && !s.next_damage_breaks();
+                if flies && !self.may_shoot(g, eid, hand, &s, 1.0) {
+                    g.resend_hand(eid, hand);
+                    return self.stop_using(g, eid);
+                }
                 if riptide > 0 {
-                    if self.wet(g, eid) && !s.next_damage_breaks() {
+                    if flies {
                         self.award_used(g, eid, &s);
                         self.hurt_hand(g, eid, hand, 1);
                         let strength = 1.5 + 0.75 * (riptide as f64 - 1.0);
@@ -482,6 +497,9 @@ impl TenantRuntime {
                     self.consume_hand(g, eid, hand);
                     self.award_used(g, eid, &s);
                     self.player_sound(g, eid, "item.trident.throw", 7, 1.0, 1.0, false);
+                }
+                if flies {
+                    self.has_shot(g, eid, hand, &s, 1.0);
                 }
             }
             _ => {}
@@ -571,6 +589,10 @@ impl TenantRuntime {
     /// `Consumable.onConsume` + `ItemStack.applyAfterUseComponentSideEffects`.
     fn finish_consuming(&self, g: &mut TenantInner, eid: i32, hand: u8, s: ItemStack) {
         let Some(c) = super::traits::consumable(&s) else { return };
+        if !self.may_consume(g, eid, hand, &s) {
+            g.resend_hand(eid, hand);
+            return;
+        }
         self.munch(g, eid, &c);
         self.award_used(g, eid, &s);
         self.criterion_item(g, eid, "consume_item", &s);
@@ -609,6 +631,7 @@ impl TenantRuntime {
         g.entity_event(if c.drink { Event::Drink } else { Event::Eat }, eid, eid);
         self.consume_hand(g, eid, hand);
         self.after_use(g, eid, hand, &s);
+        self.has_consumed(g, eid, hand, &s);
         g.survival_dirty = true;
     }
 

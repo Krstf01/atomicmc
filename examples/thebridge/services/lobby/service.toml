@@ -1,0 +1,3 @@
+# Another lobby is a copy of instances/main, without its storage_id, and this: routing = "fewest_players"
+routing = "fixed"
+instance = "main"

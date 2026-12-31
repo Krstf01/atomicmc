@@ -107,6 +107,8 @@ struct Gameplay {
     feature_weather: bool,
     feature_time_cycle: bool,
     feature_mob_ai: bool,
+    feature_advancements: bool,
+    feature_player_visibility: bool,
     /// Where new players come in. `/setspawn` writes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     spawn: Option<SpawnTable>,
@@ -144,6 +146,8 @@ impl Default for Gameplay {
             feature_weather: true,
             feature_time_cycle: true,
             feature_mob_ai: true,
+            feature_advancements: true,
+            feature_player_visibility: true,
             spawn: None,
             operators: None,
         }
@@ -200,6 +204,8 @@ impl Gameplay {
                     weather: self.feature_weather,
                     time_cycle: self.feature_time_cycle,
                     mob_ai: self.feature_mob_ai,
+                    advancements: self.feature_advancements,
+                    player_visibility: self.feature_player_visibility,
                 },
                 ..TenantSettings::default()
             },

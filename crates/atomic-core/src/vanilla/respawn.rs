@@ -2,7 +2,7 @@
 //! `ServerPlayer.startSleepInBed`, `SleepStatus`, `DismountHelper`, `PlayerList.respawn`.
 
 use atomic_data::{is_instance, BlockClass as C};
-use super::player_sync::{ability_flags, spawn_info};
+use super::player_sync::spawn_info;
 use atomic_protocol::packets::*;
 use atomic_protocol::text::Text;
 use atomic_protocol::types::{build_packet, BlockPos};
@@ -662,7 +662,7 @@ impl TenantRuntime {
         out.extend(self.level_info(g, dim));
         out.extend(self.permission_packets(g, p));
         out.extend(self.player_info(g, p, true));
-        out.push(encode_player_abilities(ability_flags(p.gamemode, p.flying), 0.05, 0.1, comp));
+        out.push(p.abilities(comp));
         for b in out {
             let _ = p.tx.try_send(b);
         }

@@ -15,6 +15,8 @@ pub enum Request {
     Log { level: Level, message: String },
     /// Milliseconds since 1970 → number.
     Now,
+    /// So many bytes nobody can guess, at most 1024 → list of numbers. Since 1.8.
+    Random { bytes: u32 },
     /// → [`Stats`](crate::Stats)
     Stats,
     /// Where the time of the latest tick went. The server only measures it while somebody asks → [`Timings`](crate::Timings)
@@ -46,6 +48,19 @@ pub enum Request {
     SetHealth { player: PlayerId, health: f32 },
     /// From 0 to 20.
     SetFood { player: PlayerId, food: i32 },
+    /// Health, food, breath and everything else as for somebody new: no effects, no fire, no cooldowns, and a fall
+    /// begins anew. Items, experience and the place stay. Since 1.8.
+    Restore { player: PlayerId },
+    /// The bar above the hotbar and the number on it. `progress` goes from 0 to 1. Since 1.8.
+    SetExperience { player: PlayerId, level: i32, progress: f32 },
+    /// Nobody can use this item for some ticks, and the client draws that over it. 0 ends it. Since 1.8.
+    SetCooldown { player: PlayerId, item: String, ticks: u32 },
+    /// Keep a player where they are, in the air as well. They can look around. Counts until it is taken back or they
+    /// leave the Instance. Since 1.8.
+    Freeze { player: PlayerId, on: bool },
+    /// While they are connected, nobody else can join with their name. Otherwise the newest connection counts, and the
+    /// one before it ends. Counts in all Instances until it is taken back. Since 1.8.
+    HoldName { player: PlayerId, on: bool },
     /// → true or false, by the rules that count in this Instance.
     HasPermission { player: PlayerId, permission: String },
 
@@ -53,6 +68,9 @@ pub enum Request {
     /// [`Item`](crate::Item) or null.
     Inventory { player: PlayerId },
     SetSlot { player: PlayerId, slot: u8, item: Option<Item> },
+    /// All 41 slots at once. Those beyond the end of the list become empty, and so do the hand of the mouse and the
+    /// crafting grid. Since 1.8.
+    SetInventory { player: PlayerId, items: Vec<Option<Item>> },
     /// How many of these would fit → number.
     Fits { player: PlayerId, item: Item },
     /// → how many did not fit.
@@ -133,6 +151,11 @@ pub enum Request {
     SaveFigure { name: String, figure: Figure, at: Position },
     /// Take one away that this plugin saved. Writes a file. Since 1.4.
     DeleteFigure { kind: FigureKind, #[serde(default, skip_serializing_if = "World::is_first")] world: World, name: String },
+    /// Hear who goes into a box of blocks and out of it, as [`Call::ZoneCrossed`](crate::Call::ZoneCrossed), until the
+    /// plugin stops → its number. Both corners are inside. Since 1.8.
+    WatchZone { #[serde(default, skip_serializing_if = "World::is_first")] world: World, dimension: Dimension, from: BlockPos, to: BlockPos },
+    /// Since 1.8.
+    UnwatchZone { id: u64 },
     /// Run a vanilla command as a command block at the spawn would → [`CommandResult`]
     RunCommand { line: String },
 
@@ -145,12 +168,18 @@ pub enum Request {
     /// In a job: do nothing for a while.
     Sleep { ms: u64 },
 
-    /// → [`Stored`] for each key
-    StorageGet { keys: Vec<String> },
+    /// → [`Stored`] for each key. With `memory`, which is there since 1.8, it is about what is only kept until the server
+    /// stops, and has keys of its own.
+    StorageGet { keys: Vec<String>, #[serde(default, skip_serializing_if = "std::ops::Not::not")] memory: bool },
     /// → list of keys that begin with this, in order; at most `limit`, after `after`.
-    StorageList { prefix: String, after: Option<String>, limit: u32 },
+    StorageList { prefix: String, after: Option<String>, limit: u32, #[serde(default, skip_serializing_if = "std::ops::Not::not")] memory: bool },
     /// Write everything or nothing. Fails with `conflict` when a key in `expect` has another version by now.
-    StorageCommit { expect: Vec<(String, u64)>, write: Vec<(String, Option<Value>)> },
+    StorageCommit {
+        expect: Vec<(String, u64)>,
+        write: Vec<(String, Option<Value>)>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        memory: bool,
+    },
 
     /// Call what another plugin exports → its answer.
     CallExport { plugin: String, name: String, input: Value },

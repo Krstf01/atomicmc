@@ -99,6 +99,32 @@ impl TenantRuntime {
         self.happened(g, ItemDrop { player, item }.into());
     }
 
+    /// Also no if a plugin has put something else into the hand meanwhile.
+    pub(crate) fn may_consume(&self, g: &mut TenantInner, eid: i32, by: u8, stack: &ItemStack) -> bool {
+        let Some(player) = self.asker(g, EventKind::ItemConsume, eid) else { return true };
+        let Some(item) = values::item(stack) else { return true };
+        self.may_happen(g, ItemConsume { player, hand: hand(by), item }.into()).is_some() && self.hand_item(g, eid, by) == *stack
+    }
+
+    pub(crate) fn has_consumed(&self, g: &mut TenantInner, eid: i32, by: u8, item: &ItemStack) {
+        let Some(player) = self.teller(g, EventKind::ItemConsume, eid) else { return };
+        let Some(item) = values::item(item) else { return };
+        self.happened(g, ItemConsume { player, hand: hand(by), item }.into());
+    }
+
+    /// Also no if a plugin has put something else into the hand meanwhile.
+    pub(crate) fn may_shoot(&self, g: &mut TenantInner, eid: i32, by: u8, stack: &ItemStack, power: f32) -> bool {
+        let Some(player) = self.asker(g, EventKind::ItemShoot, eid) else { return true };
+        let Some(item) = values::item(stack) else { return true };
+        self.may_happen(g, ItemShoot { player, hand: hand(by), item, power }.into()).is_some() && self.hand_item(g, eid, by) == *stack
+    }
+
+    pub(crate) fn has_shot(&self, g: &mut TenantInner, eid: i32, by: u8, item: &ItemStack, power: f32) {
+        let Some(player) = self.teller(g, EventKind::ItemShoot, eid) else { return };
+        let Some(item) = values::item(item) else { return };
+        self.happened(g, ItemShoot { player, hand: hand(by), item, power }.into());
+    }
+
     pub(crate) fn may_use_entity(&self, g: &mut TenantInner, eid: i32, target: i32, by: u8) -> bool {
         let Some(player) = self.asker(g, EventKind::EntityUse, eid) else { return true };
         let Some(entity) = values::entity(g, target) else { return true };
@@ -139,6 +165,17 @@ impl TenantRuntime {
         self.happened(g, PlayerDamage { player, amount, cause: format!("minecraft:{cause}"), attacker }.into());
     }
 
+    /// Whether somebody whose health is gone dies of it. If a plugin says no, they have half a heart again.
+    pub(crate) fn may_die(&self, g: &mut TenantInner, eid: i32, cause: &str, by: Option<i32>) -> bool {
+        let Some(player) = self.asker(g, EventKind::PlayerDeath, eid) else { return true };
+        let attacker = by.and_then(|a| values::entity(g, a));
+        let dies = self.may_happen(g, PlayerDeath { player, cause: format!("minecraft:{cause}"), attacker }.into()).is_some();
+        if let Some(p) = g.players.get_mut(&eid).filter(|_| !dies) {
+            (p.vitals.is_dead, p.vitals.health) = (false, 1.0);
+        }
+        dies
+    }
+
     pub(crate) fn player_died(&self, g: &mut TenantInner, eid: i32, cause: &str, by: Option<i32>) {
         let Some(player) = self.teller(g, EventKind::PlayerDeath, eid) else { return };
         let attacker = by.and_then(|a| values::entity(g, a));
@@ -162,23 +199,24 @@ impl TenantRuntime {
         }
     }
 
-    /// What is said in the end, if anything.
-    pub(crate) fn may_chat(&self, g: &mut TenantInner, eid: i32, message: &str) -> Option<String> {
-        let Some(player) = self.asker(g, EventKind::Chat, eid) else { return Some(message.into()) };
-        match self.may_happen(g, Chat { player, message: message.into() }.into())? {
-            Event::Chat(e) => Some(e.message.chars().filter(|c| *c >= ' ' && *c != '\u{7f}').take(256).collect()),
+    /// What is said in the end, if anything, and whether a plugin shows it itself.
+    pub(crate) fn may_chat(&self, g: &mut TenantInner, eid: i32, message: &str) -> Option<(String, bool)> {
+        let Some(player) = self.asker(g, EventKind::Chat, eid) else { return Some((message.into(), false)) };
+        match self.may_happen(g, Chat { player, message: message.into(), hidden: false }.into())? {
+            Event::Chat(e) => Some((e.message.chars().filter(|c| *c >= ' ' && *c != '\u{7f}').take(256).collect(), e.hidden)),
             _ => None,
         }
     }
 
-    pub(crate) fn chatted(&self, g: &mut TenantInner, eid: i32, message: &str) {
+    pub(crate) fn chatted(&self, g: &mut TenantInner, eid: i32, message: &str, hidden: bool) {
         let Some(player) = self.teller(g, EventKind::Chat, eid) else { return };
-        self.happened(g, Chat { player, message: message.into() }.into());
+        self.happened(g, Chat { player, message: message.into(), hidden }.into());
     }
 
     pub(crate) fn may_command(&self, g: &mut TenantInner, eid: i32, line: &str) -> bool {
         let Some(player) = self.asker(g, EventKind::PlayerCommand, eid) else { return true };
-        self.may_happen(g, PlayerCommand { player, line: line.into() }.into()).is_some()
+        let secret = g.plugins.as_ref().and_then(|c| crate::commands::typed::secret(&c.commands, line));
+        self.may_happen(g, PlayerCommand { player, line: secret.unwrap_or_else(|| line.into()) }.into()).is_some()
     }
 
     /// Take out of an explosion what plugins want to keep.
