@@ -65,6 +65,8 @@ pub enum Impossible {
     IgnoresSneaking,
     /// As fast as ever on soul sand, honey and slime, and in cobwebs and berry bushes
     IgnoresBlock,
+    /// As fast in water or lava as on land
+    IgnoresLiquid,
     /// Faster than an elytra goes
     GlidesTooFast,
     /// Higher from the ground than it can jump
@@ -394,7 +396,7 @@ events! {
 
     /// A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up
     /// without a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they
-    /// last stood in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see
+    /// last were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see
     /// everything that moves them. Since 1.8.
     ImpossibleMove {
         player: Player,

@@ -168,7 +168,7 @@ Permissions: `tpsbar.use`, and `tpsbar.others` for the bar of somebody else. The
 
 ### anticheat
 
-Stops players who fly or speed with a cheating client but stay below the limits of the game itself, which are as wide as on Paper. It puts them back to where they last stood. It needs a server with SDK 1.8. Install it on the Network, a Service or an Instance.
+Stops players who fly or speed with a cheating client but stay below the limits of the game itself, which are as wide as on Paper. It puts them back to where they last stood, swam, climbed or glided as they should. It needs a server with SDK 1.8. Install it on the Network, a Service or an Instance.
 
 | Setting | Default | |
 | --- | --- | --- |
@@ -187,6 +187,7 @@ Each report names the check, and how often the player failed it without a minute
 | NoSlow A | Is as fast as ever while eating, blocking, drawing a bow or using another item |
 | NoSlow B | Is as fast as ever while sneaking |
 | NoSlow C | Is as fast as ever in cobwebs and berry bushes, and on soul sand, honey and slime |
+| NoSlow D | Is as fast in water or lava as on land |
 | Fly A | Goes up in the air |
 | Fly B | Stays in the air, or sinks more slowly than things fall |
 | Fly C | The same, while the client hardly says anything |

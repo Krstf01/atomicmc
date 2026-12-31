@@ -21,6 +21,7 @@ use atomic_protocol::types::BlockPos;
 use atomic_world::overlay::TenantWorld;
 use atomic_world::physics::{block_collisions, fluid_push, Aabb};
 use atomic_world::vredstone::tagged;
+use atomic_data::state_bits;
 
 /// Blocks a movement in order takes off the distance that added up.
 const FORGIVEN: f64 = 0.02;
@@ -36,6 +37,10 @@ const AHEAD: i64 = 10 * ONE;
 const BEHIND: i64 = -60 * ONE;
 /// Blocks it is still off, at most, once it was put back
 const LEFT: f64 = 0.25;
+/// What slows it: the ground or air, water, lava. Where it is hard to tell, there are several.
+const DRY: u8 = 1;
+const WATER: u8 = 2;
+const LAVA: u8 = 4;
 
 /// What is known about how a player moves.
 #[derive(Debug, Clone, Copy, Default)]
@@ -46,7 +51,7 @@ pub struct Watch {
     /// Whether it began on the ground, and how slippery that is
     ground: bool,
     slip: f64,
-    /// Where it last stood
+    /// Where it last stood, swam, climbed or glided in order
     safe: Option<[f64; 3]>,
     /// Blocks it is off
     off: f64,
@@ -68,6 +73,16 @@ pub struct Watch {
     /// Whether it was in a cobweb or bush, and until when it may not know of one that somebody put there
     stuck: bool,
     unaware: i64,
+    /// Whether it was in water or lava
+    soaked: bool,
+    /// Whether it sprinted, and whether it may still do so although the server stopped it: a client that
+    /// hits somebody goes on at once if the key is down, and does not tell
+    ran: bool,
+    pub sprints_on: bool,
+    /// Until when Dolphin's Grace and Depth Strider help it, which the client hears of later, and the latter's strength
+    graceful: i64,
+    strides: f64,
+    strides_until: i64,
 }
 
 /// What makes it slower than it could be: how much it counts what keys do, how much of its speed is
@@ -204,6 +219,29 @@ fn wet(w: &TenantWorld, b: &Aabb) -> bool {
     [true, false].iter().any(|&water| fluid_push(w, b, &mut [0.0; 3], water, 0.0, false, true).touching)
 }
 
+/// Water or lava in the block its feet are in.
+fn soaks(w: &TenantWorld, at: [f64; 3]) -> bool {
+    let [x, y, z] = at.map(|v| v.floor() as i32);
+    state_bits::fluid_kind(w.get_block(BlockPos::new(x, y, z))) != 0
+}
+
+/// What slows somebody there. Whoever only just touches water may see that differently.
+fn media(w: &TenantWorld, b: &Aabb) -> u8 {
+    let core = Aabb { min: [b.min[0] + 0.05, b.min[1] + 0.05, b.min[2] + 0.05], max: [b.max[0] - 0.05, b.max[1], b.max[2] - 0.05] };
+    let touches = |b: &Aabb, water| fluid_push(w, b, &mut [0.0; 3], water, 0.0, false, true).touching;
+    if touches(&core, true) {
+        return WATER;
+    }
+    let lava = if touches(&core, false) {
+        LAVA
+    } else if touches(b, false) {
+        LAVA | DRY
+    } else {
+        DRY
+    };
+    lava | if touches(b, true) { WATER } else { 0 }
+}
+
 /// `LivingEntity.onClimbable`, which only looks at the block the feet are in.
 fn climbs(w: &TenantWorld, at: [f64; 3]) -> bool {
     let [x, y, z] = at.map(|v| v.floor() as i32);
@@ -278,7 +316,7 @@ impl TenantRuntime {
     }
 
     /// Whether a player may move from where it is to `to`, which plugins decide when it cannot have
-    /// done so. If not, it is sent back to where it last stood.
+    /// done so. If not, it is sent back to where it last was in order.
     pub(super) fn believes(&self, g: &mut TenantInner, eid: i32, to: [f64; 3]) -> bool {
         if !listens(g, EventKind::ImpossibleMove, Phase::Before) {
             Self::unwatched(g, eid);
@@ -294,6 +332,8 @@ impl TenantRuntime {
         let Some(w) = g.world_for(p.dimension) else { return true };
         let old = bb(p);
         let new = old.moved(d);
+        let soaked = soaks(w, from);
+        let is_sprinting = p.vitals.is_sprinting || s.sprints_on;
         let free = matches!(p.gamemode, 1 | 3) || p.sleep.bed.is_some() || p.vitals.is_dead || p.moves.spin.is_some();
         let (mut stood, mut lands) = (stands(w, &old), stands(w, &new));
         let below = on_pos(w, &old, from, true, 0.500_001f32 as f64);
@@ -308,16 +348,22 @@ impl TenantRuntime {
         let mut off = 0.0;
         let mut what = Impossible::Hovers;
         if let Some(last) = s.last.filter(|_| !free) {
+            let back = last.map(|v| -v);
+            // When the client has heard of what is so now
+            let late = now + 3 + i64::from(p.ping.ms.clamp(0, 1000) / 50);
             // What the movement before leaves of itself, and what keys add to it
             let keeps = if s.ground { s.slip * 0.91 } else { 0.91 };
-            let sprints = if p.vitals.is_sprinting { 1.3 } else { 1.0 };
+            let sprints = if is_sprinting { 1.3 } else { 1.0 };
             let ground = slows(w, from, below.name, stood && s.ground && last[1].abs() < 1.0e-3 && s.sneaks == 0);
             let inside = old.deflate(0.01);
             let mut stuck = within(w, &inside, 0.0).filter_map(|(_, st)| sticks(st)).reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])]);
-            if stuck.is_some() && !s.stuck && within(w, &inside.moved(last.map(|v| -v)), 0.0).any(|(q, st)| sticks(st).is_some() && touches(&inside, q)) {
-                s.unaware = now + 3 + i64::from(p.ping.ms.clamp(0, 1000) / 50);
+            if stuck.is_some() && !s.stuck && within(w, &inside.moved(back), 0.0).any(|(q, st)| sticks(st).is_some() && touches(&inside, q)) {
+                s.unaware = late;
             }
             s.stuck = stuck.is_some();
+            if !s.soaked && soaks(w, [0, 1, 2].map(|k| from[k] + back[k])) {
+                s.unaware = late;
+            }
             if now < s.unaware {
                 stuck = None;
             }
@@ -326,7 +372,7 @@ impl TenantRuntime {
             let over = |slow: Slow, stood: bool, lands: bool, speed: f64, jump: f64, step: f64, gravity: f64| {
                 let hops = stood && d[1] > 0.0;
                 let keys = if stood { speed * 0.216_000_02 / slip.powi(3) } else { 0.02 * sprints };
-                let keys = keys * slow.sneaks * if slow.item { 0.2 } else { 1.0 } + if hops && p.vitals.is_sprinting { 0.2 } else { 0.0 };
+                let keys = keys * slow.sneaks * if slow.item { 0.2 } else { 1.0 } + if hops && is_sprinting { 0.2 } else { 0.0 };
                 let falls = (last[1] - gravity) * 0.98;
                 // It can only step onto something that is there.
                 let steps = if lands { step } else { falls };
@@ -342,7 +388,7 @@ impl TenantRuntime {
                 what = Impossible::GlidesTooFast;
             } else {
                 let (flat_off, up) = over(slow, stood, lands, 0.1 * sprints, 0.42, 0.6, 0.08);
-                if flat_off > 0.0 || too_high(up) > 0.0 {
+                if flat_off > 0.0 || too_high(up) > 0.0 || soaked {
                     let boots = soft_boots(p);
                     // It moves down before it moves to the side, so it may have left the edge it stands on.
                     stood = stood || bears(w, &old, boots) || last[1] <= 0.0 && stands(w, &old.moved([-last[0], 0.0, -last[2]]));
@@ -368,19 +414,63 @@ impl TenantRuntime {
                     }
                     let step = of(attr::STEP_HEIGHT);
                     let (mut flat_off, mut up) = over(slow, stood, lands, speed, jump, step, gravity);
-                    let before = old.moved(last.map(|v| -v));
-                    let swims = (flat_off > 0.0 || too_high(up) > 0.0) && (wet(w, &old) || wet(w, &before));
+                    let before = old.moved(back);
+                    let wets = soaked || flat_off > 0.0 || too_high(up) > 0.0;
+                    let (mut was_in, mut is_in) = if wets { (media(w, &before), media(w, &old)) } else { (DRY, DRY) };
+                    let swims = (was_in | is_in) != DRY;
+                    if swims && now < s.unaware {
+                        (was_in, is_in) = (was_in | DRY, is_in | DRY);
+                    }
+                    if fx.has(effect_id::DOLPHINS_GRACE) {
+                        s.graceful = late;
+                    }
+                    let strides = of(attr::WATER_MOVEMENT_EFFICIENCY);
+                    if strides >= s.strides || now >= s.strides_until {
+                        (s.strides, s.strides_until) = (strides, late);
+                    }
+                    let mut flow = [0.0; 3];
                     if swims {
-                        // It slows less than the ground, and somebody who swims along a wall gets out of it.
-                        let mut flow = [0.0; 3];
                         fluid_push(w, &old, &mut flow, true, 0.014, true, true);
                         fluid_push(w, &old, &mut flow, false, 0.007, true, true);
-                        let more = flow[0].hypot(flow[2]) + if stood && d[1] > 0.0 { 0.2 } else { 0.0 } + 0.006;
-                        let free = if fx.has(effect_id::DOLPHINS_GRACE) { 0.96 } else { 0.91 };
-                        let strides = of(attr::WATER_MOVEMENT_EFFICIENCY);
-                        for h in [strides, strides / 2.0] {
-                            flat_off = flat_off.min((beyond(d, last, free + (0.546 - free) * h) - 0.02 - (speed - 0.02) * h - more).max(0.0));
+                    }
+                    let flow = flow[0].hypot(flow[2]);
+                    // `LivingEntity.travelInFluid`: how far it is too fast in water and lava
+                    let swum = |slow: Slow| {
+                        let factor = if p.moves.swimming { 1.0 } else { slow.sneaks } * if slow.item { 0.2 } else { 1.0 };
+                        let hop = if stood && d[1] > 0.0 && is_sprinting { 0.2 } else { 0.0 };
+                        let on_land = if stood { speed * 0.216_000_02 / slip.powi(3) } else { 0.02 * sprints };
+                        let friction = if is_sprinting || s.ran { 0.9 } else { 0.8 };
+                        let mut least = f64::MAX;
+                        // Depth Strider only does half as much for those who do not stand.
+                        for h in [s.strides, s.strides / 2.0] {
+                            for (was, keeps) in [
+                                (DRY, keeps * slow.ground),
+                                // Dolphin's Grace makes Depth Strider's friction not count.
+                                (WATER, if now < s.graceful { 0.96 } else { friction + (0.546 - friction) * h }),
+                                (LAVA, 0.5),
+                            ] {
+                                for (is, keys) in [(DRY, on_land), (WATER, 0.02 + (speed - 0.02) * h), (LAVA, 0.02)] {
+                                    if was_in & was == 0 || is_in & is == 0 {
+                                        continue;
+                                    }
+                                    let off = beyond(d.map(|v| v / slow.stuck[0]), last, keeps) - keys * factor - hop - flow - 0.003;
+                                    // Speed builds up slowly there, so what counts is what it gains by that in the end.
+                                    // That is for a little in each movement, not for a single one that is far off.
+                                    let off = off.max(0.0);
+                                    let gains = match (was | is) & DRY {
+                                        0 if flow > 0.0 => 2.0,
+                                        0 => (1.0 / (1.0 - keeps)).min(10.0),
+                                        _ => 1.0,
+                                    };
+                                    least = least.min((off + off.min(0.03) * (gains - 1.0)) * slow.stuck[0].max(0.5));
+                                }
+                            }
                         }
+                        least
+                    };
+                    if swims {
+                        flat_off = swum(slow);
+                        // Somebody who swims along a wall gets out of it.
                         let bubbles = within(w, &old, 0.0).chain(within(w, &before, 0.0)).any(|(_, st)| name(st) == "bubble_column");
                         up = up.max(if bubbles { 1.9 } else { 0.5 });
                     }
@@ -408,11 +498,11 @@ impl TenantRuntime {
                         s.spend(flat_off, d[1] - up.max(0.0));
                     } else if flat_off >= up_off {
                         // What it would have to be without to be in order
-                        let without = |slow: Slow| over(slow, stood, lands, speed, jump, step, gravity).0 < flat_off;
+                        let without = |slow: Slow| if swims { swum(slow) } else { over(slow, stood, lands, speed, jump, step, gravity).0 } < flat_off;
                         let fast = over(Slow::NOT, stood, lands, speed, jump, step, gravity).0 > 0.0;
-                        what = if swims {
-                            Impossible::SwimsTooFast
-                        } else if fast {
+                        what = if swims && swum(Slow::NOT) > 0.0 {
+                            if fast { Impossible::SwimsTooFast } else { Impossible::IgnoresLiquid }
+                        } else if fast && !swims {
                             if stood { Impossible::RunsTooFast } else { Impossible::LeapsTooFar }
                         } else if slow.item && without(Slow { item: false, ..slow }) {
                             Impossible::IgnoresItem
@@ -454,8 +544,9 @@ impl TenantRuntime {
             s.ahead = s.ahead.min(AHEAD + 5 * ONE);
         }
         s.count(off);
-        (s.last, s.ground, s.slip) = (Some(d), stood, slip);
-        if stood && s.off == 0.0 {
+        (s.last, s.ground, s.slip, s.soaked, s.ran) = (Some(d), stood, slip, soaked, is_sprinting);
+        // Nobody stands who swims, climbs or glides, and they would go back very far.
+        if s.off == 0.0 && (stood || soaked || p.is_gliding || climbs(w, from)) {
             s.safe = Some(from);
         }
         let Some(p) = g.players.get_mut(&eid) else { return true };

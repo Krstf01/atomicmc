@@ -210,6 +210,7 @@ impl TenantRuntime {
             self.knock(g, target, kb * 0.5, sin, -cos);
             if let Some(p) = g.players.get_mut(&eid) {
                 p.vitals.is_sprinting = false;
+                p.moves.watch.sprints_on = true;
             }
         }
         if sweeps {
@@ -240,6 +241,7 @@ impl TenantRuntime {
             let v = p.shoved;
             if let Some(v) = v.filter(|_| std::mem::take(&mut p.hurt_marked)) {
                 p.shoved = None;
+                p.moves.watch.pushed(v);
                 let _ = p.tx.try_send(encode_set_entity_motion(target, v[0], v[1], v[2], self.compression()));
             }
         }

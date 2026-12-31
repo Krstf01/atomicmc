@@ -333,6 +333,9 @@ class AnticheatTest(layout.ServerTest):
                 b.send()
             elif name == "water":
                 # Swims at its best, then up and out of the water.
+                if not b.sprints:
+                    b.sprints = True
+                    b.bot.send_player_command(1)
                 b.y = min(b.y + 0.1, -45.2) if i % 60 > 20 else b.y
                 v[2] = v[2] * 0.9 + 0.0196
                 b.z += v[2]
@@ -593,6 +596,136 @@ class AnticheatTest(layout.ServerTest):
                     self.assertGreater(b.pulled, 0)
                     kind = name.removesuffix("_not")
                     self.assertIn(f"{b.name} failed NoSlow {({'eats': 'A', 'blocks': 'A', 'sneaks': 'B'}).get(kind, 'C')}", log)
+
+    def test_hits(self):
+        """Whoever is hit flies as far as the server tells them, on foot, on the run, in the air and from many sides."""
+        admin = self.begin()
+        kinds = ["stands", "runs", "jumps", "often", "knockback", "fights"]
+        victims = {name: Body(self, admin, n + 1) for n, name in enumerate(kinds)}
+        hitters = {}
+        for n, (name, b) in enumerate(victims.items()):
+            h = hitters[name] = Body(self, admin, n + 10)
+            if name == "knockback":
+                h.run(f"item replace entity {h.name} weapon.mainhand with diamond_sword[enchantments={{knockback:2}}]", "item")
+            if name == "often":
+                h.run(f"attribute {h.name} attack_speed base set 100", "attribute")
+            h.run(f"tp {h.name} {b.x} {b.y} {b.z - 1.5} 0 0", "teleport")
+        everybody = list(victims.values()) + list(hitters.values())
+        for b in everybody:
+            b.bot.drain(0.1)
+            b.pulled, b.answers, b.hits = 0, False, 0
+
+        def act(b, i):
+            name = next((k for k, v in victims.items() if v is b), None)
+            if name:
+                b.tick(ahead={"runs": 1.0, "fights": 1.0, "jumps": 0.6}.get(name, 0.0), sprint=name in ("runs", "fights"), jump=name == "jumps")
+                return
+            name = next(k for k, v in hitters.items() if v is b)
+            v = victims[name]
+            if name == "fights":
+                # The other one hits here and sprints on, which slows it for a moment, and the server hears nothing of that.
+                if i % 20 == 12:
+                    admin.send_command(f"tp {b.name} {v.x + 1.5} {v.y} {v.z + 1.5} 0 0")
+                if i % 20 == 14:
+                    v.bot.send_interact(b.bot.entity_id, action=1)
+                    v.v[2] *= 0.6
+                return
+            if i % (11 if name == "often" else 20) == 8:
+                # A sprinting player hits harder.
+                admin.send_command(f"tp {b.name} {v.x} {v.y} {v.z - 1.8} 0 0")
+            if i % (11 if name == "often" else 20) == 13:
+                b.bot.send_player_command(1)
+                b.bot.send_interact(v.bot.entity_id, action=1)
+
+        play(everybody, 130, act)
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        print({name: (b.pulled, round(b.z, 1), round(b.bot.health, 1), re.findall(rf"{b.name} failed .*?total", log)[:2]) for name, b in victims.items()})
+        for name, b in victims.items():
+            with self.subTest(name):
+                self.assertEqual(b.pulled, 0)
+        self.assertGreater(victims["stands"].z, 4)
+
+    def test_swimmers(self):
+        """Whatever makes swimmers faster is fine; what makes everybody slower in water has to."""
+        admin = self.begin()
+        honest = ["wades", "swims", "strides", "graceful", "both", "drifts", "eats", "sneaks", "lava", "dips", "far"]
+        cheats = ["drag_not", "eats_not", "sneaks_not", "lava_not"]
+        names = honest + cheats
+        bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
+        for name, b in bodies.items():
+            kind = name.removesuffix("_not")
+            for z in range(3, 120, 40):
+                admin.send_command(f"fill {b.x0 - 1} -61 {z} {b.x0 + 1} -61 {z + 39} stone")
+                if kind != "drifts":
+                    admin.send_command(f"fill {b.x0 - 1} -60 {z} {b.x0 + 1} {-60 if kind in ('wades', 'dips') else -58} {z + 39} {'lava' if kind == 'lava' else 'water'}")
+            if kind == "drifts":
+                admin.send_command(f"fill {b.x0 - 2} -60 3 {b.x0 + 2} -58 30 barrier")
+                admin.send_command(f"fill {b.x0} -60 -3 {b.x0} -58 30 air")
+                admin.send_command(f"setblock {b.x0} -60 -2 water")
+            if kind in ("strides", "both"):
+                b.run(f"item replace entity {b.name} armor.feet with diamond_boots[enchantments={{depth_strider:3}}]", "item")
+            if kind in ("graceful", "both"):
+                b.run(f"effect give {b.name} dolphins_grace 100 0 true", "effect")
+            if kind == "eats":
+                b.run(f"item replace entity {b.name} weapon.offhand with shield", "item")
+            if kind == "lava":
+                b.run(f"effect give {b.name} fire_resistance 100 0 true", "effect")
+        admin.drain(0.5)
+        for b in bodies.values():
+            b.bot.drain(0.05)
+            b.pulled, b.answers = 0, False
+
+        def act(b, i):
+            name = next(k for k, v in bodies.items() if v is b)
+            kind, cheat = name.removesuffix("_not"), name.endswith("_not")
+            if i == 25:
+                if kind == "eats":
+                    b.bot.send_use_item(hand=1)
+                if kind == "sneaks":
+                    b.bot.send_player_input(0x20)
+            sprint = kind in ("swims", "graceful", "both", "drag", "dips", "strides", "far")
+            wet = b.z + 0.3 > 3 and kind != "drifts"
+            if not wet or name == "drag_not":
+                b.tick(sprint=sprint, jump=kind == "dips" and i % 9 == 0)
+                return
+            if sprint != b.sprints:
+                b.sprints = sprint
+                b.bot.send_player_command(1 if sprint else 2)
+            slows = 1.0
+            if i >= 25 and not cheat:
+                slows = {"eats": 0.2, "sneaks": 0.3}.get(kind, 1.0)
+            if kind == "lava" and not cheat:
+                keep, speed = 0.5, 0.02
+            else:
+                keep, speed = 0.9 if sprint else 0.8, 0.02
+                if kind in ("strides", "both"):
+                    keep, speed = 0.546, 0.13
+                if kind in ("graceful", "both"):
+                    keep = 0.96
+            if name == "lava_not":
+                keep, speed = 0.8, 0.05
+            if b.z > 110:
+                return
+            b.v[2] += 0.98 * speed * slows
+            b.z += b.v[2] + (3 if name == "far" and i == 100 else 0)
+            b.v = [0.0, 0.0, b.v[2] * keep]
+            b.y, b.ground = FLOOR, True
+            b.send()
+
+        play(list(bodies.values()), 110, act)
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        print({name: (b.pulled, round(b.z, 1), re.findall(rf"{b.name} failed (.*?):.*?(Moved.*?total)", log)[:2]) for name, b in bodies.items()})
+        for name, b in bodies.items():
+            with self.subTest(name):
+                if name == "far":
+                    # It goes back to where it swam in order, not to the shore.
+                    self.assertEqual(b.pulled, 1)
+                    self.assertGreater(b.z, 15)
+                elif name in honest:
+                    self.assertEqual(b.pulled, 0)
+                else:
+                    self.assertGreater(b.pulled, 0)
+                    self.assertIn(f"{b.name} failed NoSlow {({'eats': 'A', 'sneaks': 'B'}).get(name.removesuffix('_not'), 'D')}", log)
 
     def test_cobwebs(self):
         """Falling through them, a single column of them, and one that somebody puts on a player."""

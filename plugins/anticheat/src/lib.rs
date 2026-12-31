@@ -23,7 +23,7 @@ const BEATS: usize = 20;
 struct Config {
     /// Blocks a player may be off, added up, before something happens. Less is stricter.
     tolerance: f64,
-    /// Put them back to where they last stood. Without it they are only reported.
+    /// Put them back to where they last moved as they should. Without it they are only reported.
     pull_back: bool,
     /// Kick who is caught in this many different seconds of a minute. 0 never does.
     kick_after: usize,
@@ -50,6 +50,7 @@ fn check(what: Impossible) -> (&'static str, &'static str) {
         Impossible::IgnoresItem => ("NoSlow A", "is not slowed by the item they use"),
         Impossible::IgnoresSneaking => ("NoSlow B", "is not slowed by sneaking"),
         Impossible::IgnoresBlock => ("NoSlow C", "is not slowed by the block they are on or in"),
+        Impossible::IgnoresLiquid => ("NoSlow D", "is not slowed by water or lava"),
         Impossible::Rises => ("Fly A", "goes up in the air"),
         Impossible::Hovers => ("Fly B", "stays in the air instead of falling"),
         Impossible::Hangs => ("Fly C", "stays in the air and hardly says anything"),
