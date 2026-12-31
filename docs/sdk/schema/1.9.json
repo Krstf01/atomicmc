@@ -765,7 +765,7 @@
             ]
           },
           {
-            "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
+            "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.9.",
             "type": "object",
             "properties": {
               "event": {
@@ -1819,7 +1819,7 @@
         ]
       },
       "ImpossibleMove": {
-        "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
+        "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.9.",
         "type": "object",
         "properties": {
           "player": {
@@ -3193,7 +3193,7 @@
             ]
           },
           {
-            "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
+            "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.9.",
             "type": "object",
             "properties": {
               "event": {
@@ -4247,7 +4247,7 @@
         ]
       },
       "ImpossibleMove": {
-        "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.8.",
+        "description": "A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up\nwithout a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they\nlast were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see\neverything that moves them. Since 1.9.",
         "type": "object",
         "properties": {
           "player": {

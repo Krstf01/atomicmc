@@ -168,7 +168,7 @@ Permissions: `tpsbar.use`, and `tpsbar.others` for the bar of somebody else. The
 
 ### anticheat
 
-Stops players who fly or speed with a cheating client but stay below the limits of the game itself, which are as wide as on Paper. It puts them back to where they last stood, swam, climbed or glided as they should. It needs a server with SDK 1.8. Install it on the Network, a Service or an Instance.
+Stops players who fly or speed with a cheating client but stay below the limits of the game itself, which are as wide as on Paper. It puts them back to where they last stood, swam, climbed or glided as they should. It needs a server with SDK 1.9. Install it on the Network, a Service or an Instance.
 
 | Setting | Default | |
 | --- | --- | --- |

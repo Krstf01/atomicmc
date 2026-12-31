@@ -428,7 +428,7 @@ events! {
     /// A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up
     /// without a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they
     /// last were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see
-    /// everything that moves them. Since 1.8.
+    /// everything that moves them. Since 1.9.
     ImpossibleMove {
         player: Player,
         /// What they steer, if anything.
