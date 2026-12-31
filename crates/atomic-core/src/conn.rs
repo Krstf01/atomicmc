@@ -192,6 +192,20 @@ async fn prepare_instance(
     rx.await.ok()
 }
 
+/// Say why somebody cannot come in, and wait until they have hung up. The client has just begun to tell of itself. If the
+/// connection were closed with something unread, it would be reset, and the reason lost with it.
+async fn turn_away(stream: &mut TcpStream, cipher: &mut Option<Aes128Cfb8Pair>, why: &str, comp: Option<usize>) {
+    let packet = build_packet(config_cb::DISCONNECT, comp, |w| w.write_nbt_text(why));
+    if write_encrypted(stream, cipher, &packet).await.is_err() || stream.shutdown().await.is_err() {
+        return;
+    }
+    let rest = async {
+        let mut unread = [0u8; 512];
+        while matches!(stream.read(&mut unread).await, Ok(1..)) {}
+    };
+    let _ = tokio::time::timeout(REPLACED_GRACE, rest).await;
+}
+
 async fn send_configuration_assets(
     stream: &mut TcpStream,
     cipher: &mut Option<Aes128Cfb8Pair>,
@@ -531,9 +545,7 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                             _managed_session = ManagedSession::claim(&hv, player_uuid, session).await;
                             if _managed_session.is_none() {
                                 let comp = if compression_enabled { comp_cfg } else { None };
-                                let packet = build_packet(config_cb::DISCONNECT, comp, |w| w.write_nbt_text("Somebody with this name is playing already"));
-                                let _ = write_encrypted(&mut stream, &mut cipher, &packet).await;
-                                return;
+                                return turn_away(&mut stream, &mut cipher, "Somebody with this name is playing already", comp).await;
                             }
                         }
                         if let Some(layout) = &hv.layout {
@@ -549,9 +561,7 @@ async fn serve_connection(mut stream: TcpStream, hv: Arc<Hypervisor>, session: &
                             Ok(ready) => ready,
                             Err(why) => {
                                 let comp = if compression_enabled { comp_cfg } else { None };
-                                let packet = build_packet(config_cb::DISCONNECT, comp, |w| w.write_nbt_text(why));
-                                let _ = write_encrypted(&mut stream, &mut cipher, &packet).await;
-                                return;
+                                return turn_away(&mut stream, &mut cipher, why, comp).await;
                             }
                         };
                         tenant_opt = Some(tenant);

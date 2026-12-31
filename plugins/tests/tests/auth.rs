@@ -151,8 +151,11 @@ fn guessing_and_waiting_end_at_the_door() {
     arrives(&server, &alice, "lobby/main");
 
     // Nobody can throw out who is playing by joining with the same name, nor with another spelling.
-    let why = server.try_join("Alice").err().expect("the name is taken");
-    assert!(why.contains("playing already"), "{why}");
+    // They always hear why, though their client is still talking when the connection ends.
+    for _ in 0..20 {
+        let why = server.try_join("Alice").err().expect("the name is taken");
+        assert!(why.contains("playing already"), "{why}");
+    }
     assert_eq!(alice.instance(), "lobby/main");
     let other = server.join("ALICE");
     hears(&server, &other, "This name is registered as Alice");
