@@ -15,6 +15,7 @@ pub enum Do {
     /// One of them, or all.
     ReloadPlugins,
     ReloadNetwork,
+    NetworkStats,
     RankList,
     RankInfo,
     RankCreate,
@@ -191,6 +192,22 @@ pub fn plugins() -> &'static [Spec] {
     })
 }
 
+/// `/network`, also for the console.
+pub fn network_commands() -> &'static [Spec] {
+    static L: OnceLock<Vec<Spec>> = OnceLock::new();
+    L.get_or_init(|| {
+        let maybe = |name: &str, kind| Arg { optional: true, ..arg(name, kind) };
+        let preview = maybe("preview", Kind::Api(ArgKind::Choice { values: vec!["--preview".into()] }));
+        let seconds = maybe("seconds", Kind::Api(ArgKind::Integer { min: Some(1), max: Some(crate::stats::MOST_SECONDS.into()) }));
+        let subs = vec![
+            run("reload", "Read all configuration files again. --preview only says what would change", Do::ReloadNetwork, vec![preview]),
+            run("stats", "TPS, MSPT, pings and load of all, a Service or an Instance", Do::NetworkStats, vec![maybe("place", Kind::Place), seconds]),
+        ];
+        let all = group("network", "The whole Network: its configuration, and how it is doing", subs);
+        vec![Spec { needs: Needs::Permission(NETWORK.into()), ..all }]
+    })
+}
+
 /// Everything an Instance has before plugins come. Only a Network has Instances to switch.
 pub fn commands(network: bool) -> Vec<Spec> {
     let mut all = managing().to_vec();
@@ -203,11 +220,9 @@ pub fn commands(network: bool) -> Vec<Spec> {
         }
     }
     all.extend_from_slice(plugins());
-    let preview = Arg { optional: true, ..arg("preview", Kind::Api(ArgKind::Choice { values: vec!["--preview".into()] })) };
-    let reload = run("reload", "Read all configuration files again. --preview only says what would change", Do::ReloadNetwork, vec![preview]);
     all.extend_from_slice(crate::worlds::commands::specs());
     all.extend_from_slice(crate::scene::commands::specs());
-    all.push(Spec { needs: Needs::Permission(NETWORK.into()), ..group("network", "The configuration of the whole Network", vec![reload]) });
+    all.extend_from_slice(network_commands());
     all
 }
 
@@ -318,7 +333,7 @@ pub fn manage(p: &Permissions, actor: &Actor, what: Do, values: &[Option<Value>]
         Do::UndelegateRank | Do::UndelegateUser => {
             Change::Undelegate { to: holder(what == Do::UndelegateRank)?, permission: text(1), at: at(2) }
         }
-        Do::Switch | Do::Plugins | Do::LoadPlugin | Do::UnloadPlugin | Do::ReloadPlugins | Do::ReloadNetwork | Do::World(_) | Do::Scene(_) => return Err("Not here".into()),
+        Do::Switch | Do::Plugins | Do::LoadPlugin | Do::UnloadPlugin | Do::ReloadPlugins | Do::ReloadNetwork | Do::NetworkStats | Do::World(_) | Do::Scene(_) => return Err("Not here".into()),
     };
     p.change(actor, change).map(|did| vec![did])
 }

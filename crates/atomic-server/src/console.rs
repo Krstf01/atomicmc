@@ -14,7 +14,7 @@ pub struct Said {
 
 const NO_PLUGINS: &str = "Plugins need server.toml or network.toml";
 
-const HELP: [&str; 15] = [
+const HELP: [&str; 16] = [
     "op <player>, deop <player> – make somebody an admin of the whole Network, or not any more",
     "rank ... – ranks: list, info, create, delete, grant, revoke, parent, prefix, suffix, weight",
     "perm ... – permissions: rank, user, why, restrict, delegate, history",
@@ -23,6 +23,7 @@ const HELP: [&str; 15] = [
     "plugins reload [plugin] – load a plugin and its configuration anew, or all of them",
     "network reload – read all configuration files again: settings, Services, Instances and plugins",
     "network reload --preview – only say what that would change",
+    "network stats [place] [seconds] – TPS, MSPT, pings and load of the whole Network, a Service such as survival, or an Instance such as survival/main",
     "world ... – Worlds: list, info, create, schematic, import, clone, tp, set, gamerule, reset, delete. In a Network, end with --instance survival/main",
     "whitelist ... – who may join an Instance: on, off, list, add <player>, remove <player>, reload. In a Network, end with --instance survival/main",
     "npc ..., holo ... – NPCs and holograms. End with --id <npc>, --world farms and --instance survival/main to say which",
@@ -63,9 +64,9 @@ fn plugins(hv: &Hypervisor) -> Vec<String> {
     set.plugins.iter().map(one).chain(off).collect()
 }
 
-fn network(hv: &Hypervisor, preview: bool) -> Vec<String> {
+fn network(hv: &Hypervisor, line: &str) -> Vec<String> {
     match &hv.layout {
-        Some(layout) => plain(layout.reload(preview)),
+        Some(layout) => plain(atomic_core::commands::run::console_network(hv, layout, line).unwrap_or_else(|why| vec![why])),
         None => vec!["This needs server.toml or network.toml".into()],
     }
 }
@@ -147,9 +148,7 @@ pub fn run(hv: &Hypervisor, line: &str) -> Said {
         ["help"] => HELP.map(String::from).to_vec(),
         ["plugins"] => plugins(hv),
         ["plugins", ..] => change_plugins(hv, line),
-        ["network", "reload"] => network(hv, false),
-        ["network", "reload", "--preview"] => network(hv, true),
-        ["network", ..] => vec!["Usage: network reload [--preview]".into()],
+        ["network", ..] => network(hv, line),
         ["whitelist", ..] => whitelist(hv, line),
         ["list"] => list(hv),
         ["save-all", ..] => {

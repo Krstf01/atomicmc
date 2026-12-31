@@ -122,6 +122,7 @@ pub struct Home {
     pub(crate) instance: RwLock<Arc<Instance>>,
     pub room: Arc<Room>,
     pub pace: Pace,
+    pub(crate) paces: crate::stats::Paces,
     pub watch: Watch,
     /// The configuration does not have it any more. Its players go to the entry Service, and then it falls asleep.
     pub(crate) closing: AtomicBool,
@@ -135,7 +136,7 @@ impl Home {
     pub(crate) fn new(layout: Arc<Layout>, instance: Arc<Instance>, place: Arc<Place>) -> Self {
         let (instance, room) = (RwLock::new(instance), Room::new(place));
         let (closing, discard) = (AtomicBool::new(false), AtomicBool::new(false));
-        Self { layout, instance, room, pace: Pace::default(), watch: Watch::default(), closing, discard, after: Mutex::default() }
+        Self { layout, instance, room, pace: Pace::default(), paces: Default::default(), watch: Watch::default(), closing, discard, after: Mutex::default() }
     }
 
     pub fn place(&self) -> Arc<Place> {

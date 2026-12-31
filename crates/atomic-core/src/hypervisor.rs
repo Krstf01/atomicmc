@@ -176,6 +176,7 @@ pub struct Hypervisor {
     pub http_client: reqwest::Client,
 
     // Telemetry
+    pub(crate) pulse: crate::stats::Pulse,
     pub global_tick: AtomicU64,
     pub total_wakes: AtomicU64,
     pub total_wake_ns: AtomicU64,
@@ -254,6 +255,7 @@ impl Hypervisor {
             layout,
             managed_sessions: Mutex::new(std::collections::HashMap::new()),
             started_at: Instant::now(),
+            pulse: crate::stats::Pulse::new(Instant::now()),
             store,
             saver: crate::saver::SaveThread::start().expect("failed to spawn save thread"),
             protocol_assets,
@@ -563,6 +565,7 @@ impl Hypervisor {
         }
         if self.active_tenants.is_empty() {
             // ZERO CPU WHEN NO TENANTS ARE ACTIVE!
+            self.pulse.add(tick, Instant::now(), std::time::Duration::ZERO);
             return;
         }
 
@@ -576,6 +579,7 @@ impl Hypervisor {
         let grace = self.config.hibernate_grace_ticks;
         let interner = &self.interner;
         let parallel = active_list.len() >= self.config.parallel_tick_min;
+        let second = self.pulse.second(t0);
         let run_tenant = |(index, t): (usize, &Arc<TenantRuntime>)| {
             let start = profile_start.map(|_| Instant::now());
             let pace = t.home.as_ref().map(|home| (home, Instant::now()));
@@ -584,6 +588,7 @@ impl Hypervisor {
             if let Some((home, begun)) = pace {
                 let took = begun.elapsed();
                 home.pace.add(took);
+                home.paces.add(second, took);
                 if watched {
                     home.watch.put(tick, took, &result.timings);
                 }
@@ -639,7 +644,9 @@ impl Hypervisor {
             }
         }
 
-        let dt_ns = t0.elapsed().as_nanos() as u64;
+        let took = t0.elapsed();
+        self.pulse.add(tick, t0, took);
+        let dt_ns = took.as_nanos() as u64;
         if let (Some(samples), Some(start), Some(commit)) = (&self.tick_profile, profile_start, commit_start) {
             let end = Instant::now();
             let mut samples = samples.lock();
