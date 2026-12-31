@@ -4,8 +4,8 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 
 | Version | ABI | Servers | Reference at that version | Schema |
 | --- | --- | --- | --- | --- |
-| 1.7 | 1 | after 1.21.8-245 | [reference](reference.md) | [1.7.json](schema/1.7.json) |
-| 1.6 | 1 | after 1.21.8-242 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-245/docs/sdk/reference.md) | [1.6.json](schema/1.6.json) |
+| 1.7 | 1 | after 1.21.8-276 | [reference](reference.md) | [1.7.json](schema/1.7.json) |
+| 1.6 | 1 | after 1.21.8-242 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-276/docs/sdk/reference.md) | [1.6.json](schema/1.6.json) |
 | 1.5 | 1 | after 1.21.8-205 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-242/docs/sdk/reference.md) | [1.5.json](schema/1.5.json) |
 | 1.4 | 1 | after 1.21.8-195 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-205/docs/sdk/reference.md) | [1.4.json](schema/1.4.json) |
 | 1.3 | 1 | after 1.21.8-164 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-195/docs/sdk/reference.md) | [1.3.json](schema/1.3.json) |
