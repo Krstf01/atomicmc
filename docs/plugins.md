@@ -203,6 +203,7 @@ It only knows about movement, so it does not notice reach, automatic fighting or
 - Whoever glides with an elytra only has a limit to their speed.
 - Next to pistons, shulker boxes, shulkers, boats and minecarts, slow movements are free.
 - In water and lava, players can go up faster than they swim.
+- A cobweb that appears where a player already is counts once their client can know of it.
 - Jumps that are only a little higher than normal pass if they are rare.
 - Once within two seconds after a hit, an explosion or slime on a piston, players may move as far as it can have thrown them.
 - Boats that go up a little and then sink slowly get further than they should.

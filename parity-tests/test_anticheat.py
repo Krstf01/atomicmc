@@ -594,6 +594,62 @@ class AnticheatTest(layout.ServerTest):
                     kind = name.removesuffix("_not")
                     self.assertIn(f"{b.name} failed NoSlow {({'eats': 'A', 'blocks': 'A', 'sneaks': 'B'}).get(kind, 'C')}", log)
 
+    def test_cobwebs(self):
+        """Falling through them, a single column of them, and one that somebody puts on a player."""
+        admin = self.begin()
+        names = ["falls", "column", "jumps", "surprised", "falls_not", "falls_slowly_not", "column_not", "jumps_not"]
+        bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
+        for name, b in bodies.items():
+            if name.startswith("falls"):
+                admin.send_command(f"fill {b.x0 - 1} -58 -1 {b.x0 + 1} -48 1 cobweb")
+                # Just above, or from a height
+                b.run(f"tp {b.name} {b.x} {-46.9 if 'slowly' in name else -42} 0.5 0 0", "teleport")
+            elif name != "surprised":
+                admin.send_command(f"fill {b.x0 - 1} -60 6 {b.x0 + 1} -57 6 cobweb")
+            b.bot.drain(0.2)
+            b.pulled, b.answers, b.v, b.ground, b.free = 0, False, [0.0] * 3, b.y == FLOOR, None
+
+        def inside(b, name):
+            low, high, near, far = (-58, -47, -1, 2) if name.startswith("falls") else (-60, -56, 6, 7)
+            if name == "surprised":
+                # It hears of the cobweb four ticks later than the server has it.
+                return b.free is not None and b.y < -58 and b.z - 0.3 < b.free + 1 and b.z + 0.3 > b.free
+            return b.y < high and b.y + 1.8 > low and b.z - 0.3 < far and b.z + 0.3 > near
+
+        def act(b, i):
+            name = next(k for k, v in bodies.items() if v is b)
+            if name == "surprised" and i == 20:
+                b.cell = math.floor(b.z)
+                admin.send_command(f"fill {b.x0} -60 {b.cell} {b.x0} -59 {b.cell} cobweb")
+            if name == "surprised" and i == 23:
+                b.free = b.cell
+            ahead = 0.0 if name.startswith("falls") else 1.0
+            if name.endswith("_not") or not inside(b, name):
+                b.tick(ahead=ahead, jump=name.startswith("jumps"))
+                return
+            # `makeStuckInBlock`: a part of the movement, and no speed is left.
+            v = b.v
+            if b.ground and name == "jumps":
+                v[1] = b.jump
+                v[2] += 0.2
+            v[2] += ahead * 0.98 * (0.13 * 0.21600002 / 0.216 if b.ground else 0.026)
+            dy, dz = b.collide(b.y, b.z, v[1] * 0.05, v[2] * 0.25)
+            b.ground = dy != v[1] * 0.05 and v[1] < 0
+            b.y, b.z, b.v = b.y + dy, b.z + dz, [0.0, -0.0784, 0.0]
+            b.send()
+
+        play(list(bodies.values()), 90, act)
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        print({name: (b.pulled, round(b.y, 1), round(b.z, 1), sorted(set(re.findall(rf"{b.name} failed (\w+ \w) ", log)))) for name, b in bodies.items()})
+        for name, b in bodies.items():
+            with self.subTest(name):
+                if name.endswith("_not"):
+                    self.assertIn(f"{b.name} failed NoSlow C", log)
+                    # Nobody gets to the other side.
+                    self.assertTrue(b.y > -58 if name.startswith("falls") else b.z < 7.3, (b.y, b.z))
+                else:
+                    self.assertEqual(b.pulled, 0)
+
     def test_slime_on_pistons_throws(self):
         """Up and to the side. The client works out the throw by itself; whoever does so without a piston is held back."""
         admin = self.begin()

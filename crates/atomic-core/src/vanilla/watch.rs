@@ -65,6 +65,9 @@ pub struct Watch {
     used: i64,
     /// For how many movements it has been sneaking
     sneaks: u8,
+    /// Whether it was in a cobweb or bush, and until when it may not know of one that somebody put there
+    stuck: bool,
+    unaware: i64,
 }
 
 /// What makes it slower than it could be: how much it counts what keys do, how much of its speed is
@@ -74,11 +77,11 @@ struct Slow {
     item: bool,
     sneaks: f64,
     ground: f64,
-    stuck: f64,
+    stuck: [f64; 2],
 }
 
 impl Slow {
-    const NOT: Self = Self { item: false, sneaks: 1.0, ground: 1.0, stuck: 1.0 };
+    const NOT: Self = Self { item: false, sneaks: 1.0, ground: 1.0, stuck: [1.0; 2] };
 }
 
 impl Watch {
@@ -165,6 +168,10 @@ fn within<'a>(w: &'a TenantWorld, b: &Aabb, room: f64) -> impl Iterator<Item = (
     .map(|q| (q, w.get_block(q)))
 }
 
+fn touches(b: &Aabb, q: BlockPos) -> bool {
+    [q.x, q.y, q.z].into_iter().enumerate().all(|(k, v)| b.min[k] < f64::from(v) + 1.0 && b.max[k] > f64::from(v))
+}
+
 fn name(st: u16) -> &'static str {
     atomic_data::block_def_for_state(st).name
 }
@@ -215,22 +222,24 @@ fn lifts(w: &TenantWorld, b: &Aabb, at: [f64; 3]) -> Option<f64> {
     inside.chain(honey).chain(climbs(w, at).then_some(0.2)).max_by(f64::total_cmp)
 }
 
-/// How much of its speed the ground leaves to a player, and how much of a movement cobwebs and bushes do. Only if
-/// it is in the middle of them, because the client may see it differently at the edge.
-fn slows(w: &TenantWorld, at: [f64; 3], below: &str, steady: bool) -> (f64, f64) {
+/// How much of its speed the ground leaves to a player. Only if it is in the middle of it, because the client may see
+/// it differently at the edge.
+fn slows(w: &TenantWorld, at: [f64; 3], below: &str, steady: bool) -> f64 {
     let block = |y: f64| name(w.get_block(BlockPos::new(at[0].floor() as i32, y.floor() as i32, at[2].floor() as i32)));
-    let feet = block(at[1]);
-    let ground = match below {
-        "soul_sand" | "honey_block" if block(at[1] - 0.500_001) == below && matches!(feet, "air" | "soul_sand" | "honey_block") => 0.4,
+    match below {
+        "soul_sand" | "honey_block" if block(at[1] - 0.500_001) == below && matches!(block(at[1]), "air" | "soul_sand" | "honey_block") => 0.4,
         "slime_block" if steady && block(at[1] - 0.2) == below => 0.4,
         _ => 1.0,
-    };
-    let stuck = [feet, block(at[1] + 1.0)].map(|n| match n {
-        "cobweb" => 0.25,
-        "sweet_berry_bush" => 0.8,
-        _ => 1.0,
-    });
-    (ground, f64::min(stuck[0], stuck[1]))
+    }
+}
+
+/// How much of a movement cobwebs and bushes let through, to the side and down.
+fn sticks(st: u16) -> Option<[f64; 2]> {
+    match name(st) {
+        "cobweb" => Some([0.25, 0.05]),
+        "sweet_berry_bush" => Some([0.8, 0.75]),
+        _ => None,
+    }
 }
 
 /// How high something gets that goes up that fast.
@@ -302,8 +311,17 @@ impl TenantRuntime {
             // What the movement before leaves of itself, and what keys add to it
             let keeps = if s.ground { s.slip * 0.91 } else { 0.91 };
             let sprints = if p.vitals.is_sprinting { 1.3 } else { 1.0 };
-            let (ground, stuck) = slows(w, from, below.name, stood && s.ground && last[1].abs() < 1.0e-3 && s.sneaks == 0);
-            let mut slow = Slow { item: s.uses.is_some() && s.used > 0, sneaks: if s.sneaks > 2 { 0.3 } else { 1.0 }, ground, stuck };
+            let ground = slows(w, from, below.name, stood && s.ground && last[1].abs() < 1.0e-3 && s.sneaks == 0);
+            let inside = old.deflate(0.01);
+            let mut stuck = within(w, &inside, 0.0).filter_map(|(_, st)| sticks(st)).reduce(|a, b| [a[0].max(b[0]), a[1].max(b[1])]);
+            if stuck.is_some() && !s.stuck && within(w, &inside.moved(last.map(|v| -v)), 0.0).any(|(q, st)| sticks(st).is_some() && touches(&inside, q)) {
+                s.unaware = now + 3 + i64::from(p.ping.ms.clamp(0, 1000) / 50);
+            }
+            s.stuck = stuck.is_some();
+            if now < s.unaware {
+                stuck = None;
+            }
+            let mut slow = Slow { item: s.uses.is_some() && s.used > 0, sneaks: if s.sneaks > 2 { 0.3 } else { 1.0 }, ground, stuck: stuck.unwrap_or([1.0; 2]) };
             // How far it is too fast, and how far too high
             let over = |slow: Slow, stood: bool, lands: bool, speed: f64, jump: f64, step: f64, gravity: f64| {
                 let hops = stood && d[1] > 0.0;
@@ -313,7 +331,10 @@ impl TenantRuntime {
                 // It can only step onto something that is there.
                 let steps = if lands { step } else { falls };
                 let up = if stood { jump.max(steps).max(falls) } else { steps.max(falls) };
-                ((beyond(d.map(|v| v / slow.stuck), last, keeps * slow.ground) - keys - 0.003).max(0.0) * slow.stuck, up)
+                // One cobweb is soon behind it, so what it ignores there counts double.
+                let flat = (beyond(d.map(|v| v / slow.stuck[0]), last, keeps * slow.ground) - keys - 0.003).max(0.0) * slow.stuck[0].max(0.5);
+                let down = if slow.stuck[1] < 1.0 { (falls.min(-gravity) * slow.stuck[1] - d[1] - 0.003).max(0.0) } else { 0.0 };
+                (flat + down, up)
             };
             let too_high = |up: f64| if d[1] - up <= 0.003 { 0.0 } else { (d[1] - up).max(height(d[1]) - height(up)) };
             if p.is_gliding {
@@ -342,8 +363,8 @@ impl TenantRuntime {
                         slow.sneaks = player_attribute(p, "sneaking_speed").clamp(0.0, 1.0);
                     }
                     slow.ground += (1.0 - slow.ground) * if below.name == "slime_block" { 0.0 } else { of(attr::MOVEMENT_EFFICIENCY) };
-                    if slow.stuck == 0.25 && fx.has(effect_id::WEAVING) {
-                        slow.stuck = 0.5;
+                    if slow.stuck[0] == 0.25 && fx.has(effect_id::WEAVING) {
+                        slow.stuck = [0.5, 0.25];
                     }
                     let step = of(attr::STEP_HEIGHT);
                     let (mut flat_off, mut up) = over(slow, stood, lands, speed, jump, step, gravity);
