@@ -64,7 +64,7 @@ It has to be in `network.toml`, because it also looks after all other Instances.
 - Passwords are not stored, only what [Argon2id](https://en.wikipedia.org/wiki/Argon2) makes of them, with a salt of its own for each. They are in `state/plugins/`.
 - Whoever only has the name of an admin has none of their rights before the password. That is so in all Instances.
 - Being logged in counts for one connection. The next one has to log in again.
-- Nobody can throw out a player who is logged in by joining with the same name.
+- Nobody can throw out a player who is logged in by joining with the same name. That counts for the player as well: if their connection breaks off without being closed, such as when the Wi-Fi is gone, they have to wait for about half a minute until the server notices.
 - `Alice` and `alice` are the same account. Whoever joins with another spelling is told the right one.
 - After three wrong passwords for a name, every further one takes longer, up to five seconds, also after connecting again.
 
