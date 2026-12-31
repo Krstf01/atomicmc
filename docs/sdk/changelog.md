@@ -25,6 +25,10 @@ Plugins built with an older version work as before.
 
 A `match` on `EventKind` or `Event` of `atomic_sdk::api` without `_` needs a line for the new event when you build a plugin anew.
 
+### Servers with 1.9
+
+- **After 1.21.8-318:** text the game cannot read does not end the connection of whoever gets it any more. Such were a `Text::default()` inside another text, which the prefix of a rank without one is, a color that is none, and a link without `https://`. The server puts it right. For the names of items and other text your plugin writes as JSON itself, this comes with a new build of your plugin.
+
 ## 1.8
 
 What a minigame and a login need. All of it came out of [The Bridge](../thebridge.md) and [auth](../auth.md), which are a good place to see it in use. Plugins built with an older version work as before.
