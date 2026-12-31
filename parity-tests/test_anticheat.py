@@ -17,7 +17,7 @@ from harness import mc_protocol as mc
 PLUGINS = Path(__file__).resolve().parent.parent / "plugins"
 TARGET = "wasm32-unknown-unknown"
 FLOOR = -60.0
-EXPLODE, MOTION, MOVE_VEHICLE = 0x20, 0x5E, 0x32
+ENTITY_EVENT, EXPLODE, MOTION, MOVE_VEHICLE = 0x1E, 0x20, 0x5E, 0x32
 
 
 class Body:
@@ -32,6 +32,7 @@ class Body:
         self.bot = test.connect(self.name)
         self.bot.packet_tap = self
         self.mail, self.delay, self.answers, self.lies = [], 0.0, False, False
+        self.fisher, self.reeled = None, 0
         x = self.x0
         self.run(f"forceload add {x - 4} -16 {x + 4} 130", "forceload")
         self.run(f"effect give {self.name} resistance 1000 4 true", "effect")
@@ -67,6 +68,11 @@ class Body:
             r.read_bytes(24)
             if r.read_bool():
                 self.v = [a + r.read_f64() for a in self.v]
+        elif pid == ENTITY_EVENT and self.fisher and payload[4] == 31:
+            # `FishingHook.pullEntity`, which the client of who is on the hook does by itself. The hook is in its chest.
+            f, self.reeled = self.fisher, self.reeled + 1
+            hook = (self.x, self.y + 1.8 * 0.8, self.z)
+            self.v = [v + (a - b) * 0.1 for v, a, b in zip(self.v, (f.x, f.y, f.z), hook)]
         elif pid == MOVE_VEHICLE:
             self.pulled += 1
             self.x, self.y, self.z = r.read_f64(), r.read_f64(), r.read_f64()
@@ -644,6 +650,43 @@ class AnticheatTest(layout.ServerTest):
             with self.subTest(name):
                 self.assertEqual(b.pulled, 0)
         self.assertGreater(victims["stands"].z, 4)
+
+    def test_fished(self):
+        """Whoever is on the hook of a fishing rod flies towards who reels it in."""
+        admin = self.begin()
+        # How far away the other one stands, how far above, and where they look
+        kinds = {"stands": (10, 0, -8), "far": (12, 0, -20), "above": (8, 8, 38), "runs": (4, 0, -5), "jumps": (5, 0, -5)}
+        fished = {name: Body(self, admin, n + 1) for n, name in enumerate(kinds)}
+        for n, (name, b) in enumerate(fished.items()):
+            b.fisher = Body(self, admin, n + 10)
+            b.fisher.run(f"item replace entity {b.fisher.name} weapon.mainhand with fishing_rod", "item")
+            b.run(f"tp {b.name} {b.x} {b.y} 40.5 0 0", "teleport")
+        everybody = list(fished.values()) + [b.fisher for b in fished.values()]
+        for b in everybody:
+            b.bot.drain(0.1)
+            b.pulled, b.answers = 0, False
+
+        def act(b, i):
+            name = next((k for k, v in fished.items() if v is b), None)
+            if name:
+                b.tick(ahead={"runs": 1.0, "jumps": 0.5}.get(name, 0.0), sprint=name == "runs", jump=name == "jumps")
+                return
+            name, v = next((k, v) for k, v in fished.items() if v.fisher is b)
+            away, up, pitch = kinds[name]
+            if i % 40 == 5:
+                if up:
+                    admin.send_command(f"setblock {v.x0} {int(FLOOR) + up - 1} {math.floor(v.z - away)} barrier")
+                admin.send_command(f"tp {b.name} {v.x} {FLOOR + up} {v.z - away} 0 {pitch}")
+            if i % 40 in (10, 32):
+                b.bot.send_use_item(yaw=0.0, pitch=float(pitch))
+
+        play(everybody, 130, act)
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        print({name: (b.reeled, b.pulled, round(b.y, 1), round(b.z, 1), re.findall(rf"{b.name} failed .*?total", log)[:2]) for name, b in fished.items()})
+        for name, b in fished.items():
+            with self.subTest(name):
+                self.assertGreater(b.reeled, 0)
+                self.assertEqual(b.pulled, 0)
 
     def test_swimmers(self):
         """Whatever makes swimmers faster is fine; what makes everybody slower in water has to."""
