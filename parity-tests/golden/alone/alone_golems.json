@@ -1,0 +1,20 @@
+{
+  "category": "alone",
+  "checks": {
+    "after": {
+      "kind": "exact",
+      "value": true
+    },
+    "before": {
+      "kind": "exact",
+      "value": false
+    }
+  },
+  "content_sha256": "b2983f72bd398caa8b4460ee60f3de79c5c88b30bbaa5fe17295ad0097402b1c",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T20:38:21.669357+00:00",
+  "scenario_id": "alone_golems",
+  "scenario_sha256": "da0049a6585c263232108135d4eeac71c64b08744dbbeb19fd54ada781133ac8",
+  "schema_version": 1
+}

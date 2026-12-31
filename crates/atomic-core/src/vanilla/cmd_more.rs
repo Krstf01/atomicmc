@@ -865,12 +865,8 @@ impl TenantInner {
         if self.players.values().any(|p| p.dimension == dim && near(p.center_chunk.x, p.center_chunk.z, p.view_distance + 2)) {
             return true;
         }
-        let radius = self.rules(dim).get_int(GameRules::index_of("spawnChunkRadius").unwrap_or(0));
-        if dim == Dimension::OVERWORLD && radius > 0 {
-            let s = self.spawn_point(dim);
-            if near(s.x >> 4, s.z >> 4, radius + 1) {
-                return true;
-            }
+        if self.tickets.loads(dim, c) {
+            return true;
         }
         self.state.forced.contains(&(dim, c.x, c.z))
     }

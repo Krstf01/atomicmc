@@ -487,6 +487,9 @@ pub struct TenantInner {
     pub last_entity: i32,
     /// `ServerLevel.noSave`, until the world sleeps.
     pub no_save: bool,
+    /// What keeps chunks going without a player near.
+    pub tickets: crate::vanilla::block_entities::Tickets,
+    pub naps: crate::mob::Naps,
     /// Chunks whose animals wait for the terrain next to them.
     pub unpopulated: Vec<(Dimension, ChunkPos)>,
     /// Chunks that something was teleported to, and until when they stay loaded.
@@ -632,7 +635,7 @@ impl TenantInner {
         let TenantInner { players, worlds, .. } = self;
         for w in worlds.all_mut() {
             let dim = w.dimension;
-            w.pinned.retain(|c, _| players.values().any(|p| p.dimension == dim && p.loaded_chunks.contains(c)));
+            w.pinned.retain(|c, _| w.running.get(c) == Some(&true) || players.values().any(|p| p.dimension == dim && p.loaded_chunks.contains(c)));
             w.forget_light();
             if w.pinned.is_empty() {
                 w.pinned.shrink_to_fit();
@@ -993,6 +996,8 @@ impl TenantRuntime {
                 no_save: false,
                 arrivals: Vec::new(),
                 unseen: false,
+                tickets: Default::default(),
+                naps: Default::default(),
                 unpopulated: Vec::new(),
                 result: None,
                 pending_dim_teleports: Vec::new(),
@@ -2751,7 +2756,8 @@ impl TenantRuntime {
         // ServerGamePacketListenerImpl.tick -> PlayerChunkSender.sendNextChunks (every server tick)
         let chunk_prepare = profile.then(Instant::now);
         {
-            let mut fresh: Vec<(Dimension, ChunkPos)> = Vec::new();
+            let mut fresh = crate::vanilla::block_entities::bring_running(&mut guard);
+            fresh.retain(|(dim, c)| !guard.populated.has(*dim, *c));
             let spectators_generate = guard.gamerules.get_bool(crate::vanilla::gamerules::rule::SPECTATORS_GENERATE_CHUNKS);
             let TenantInner { players, worlds, populated, .. } = &mut *guard;
             for p in players.values_mut() {
@@ -2769,7 +2775,7 @@ impl TenantRuntime {
             }
             if !guard.unpopulated.is_empty() && global_tick % 5 == 0 {
                 let mut l = std::mem::take(&mut guard.unpopulated);
-                l.retain(|(dim, c)| guard.players.values().any(|p| p.dimension == *dim && p.loaded_chunks.contains(c)));
+                l.retain(|(dim, c)| guard.world_for(*dim).is_some_and(|w| w.running.get(c) == Some(&true)) || guard.players.values().any(|p| p.dimension == *dim && p.loaded_chunks.contains(c)));
                 fresh.extend(l);
             }
             for (dim, c) in fresh {
@@ -2851,7 +2857,7 @@ impl TenantRuntime {
                     .filter(|p| p.dimension == dim)
                     .map(|p| BlockPos::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32))
                     .collect();
-                if !anchors.is_empty() {
+                if !anchors.is_empty() || guard.world_for(dim).is_some_and(|w| w.running.values().any(|r| *r)) {
                     let sim = guard.view_distance(dim).clamp(2, 10);
                     let ev = guard.world_for_mut(dim).process_random_ticks(global_tick, &anchors, sim, tick_speed, interner);
                     self.broadcast_world_events_locked(&mut guard, dim, ev);

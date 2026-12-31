@@ -384,21 +384,14 @@ pub(crate) fn ticks_here(g: &TenantInner, dim: Dimension, pos: BlockPos) -> bool
         let p = ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
         (p.x - c.x).abs().max((p.z - c.z).abs()) <= r
     };
-    if g.players.values().any(|p| p.dimension == dim && near(p.x, p.z, far)) || g.state.forced.contains(&(dim, c.x, c.z)) {
-        return true;
-    }
-    let s = g.spawn_point(dim);
-    dim == Dimension::OVERWORLD && near(s.x as f64, s.z as f64, 2)
+    g.players.values().any(|p| p.dimension == dim && near(p.x, p.z, far)) || g.world_for(dim).is_some_and(|w| w.running.contains_key(&c))
 }
 
 /// Tell the worlds where chunks tick, as [`ticks_here`] has it.
 pub(crate) fn find_ticking(g: &mut TenantInner) {
     let chunk = |x: f64, z: f64| ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
-    let mut all: Vec<(Dimension, ChunkPos, i32)> =
+    let all: Vec<(Dimension, ChunkPos, i32)> =
         g.players.values().map(|p| (p.dimension, chunk(p.x, p.z), g.view_distance(p.dimension).clamp(2, 10))).collect();
-    all.extend(g.state.forced.iter().map(|(dim, x, z)| (*dim, ChunkPos::new(*x, *z), 0)));
-    let s = g.spawn_point(Dimension::OVERWORLD);
-    all.push((Dimension::OVERWORLD, ChunkPos::from_block(s.x, s.z), 2));
     let players: Vec<(Dimension, [f64; 2])> = g.players.values().filter(|p| p.gamemode != 3).map(|p| (p.dimension, [p.x, p.z])).collect();
     for w in g.worlds.all_mut() {
         w.players.clear();
@@ -406,6 +399,107 @@ pub(crate) fn find_ticking(g: &mut TenantInner) {
         w.ticking.clear();
         w.ticking.extend(all.iter().filter(|t| t.0 == w.dimension).map(|t| (t.1, t.2)));
     }
+    find_running(g);
+}
+
+/// Chunks that something other than a player keeps loaded (`TicketType`), as [`TenantInner::tickets`] has them.
+#[derive(Default)]
+pub struct Tickets {
+    /// What `running` of the worlds was made from: a chunk, and how far around it entities tick.
+    held: Vec<(Dimension, ChunkPos, i32)>,
+    /// Those that run out, and when.
+    short: Vec<(Dimension, ChunkPos, i32, i64)>,
+    /// Chunks where entities tick that have not been generated yet.
+    missing: Vec<(Dimension, ChunkPos)>,
+}
+
+impl Tickets {
+    /// `addTicketWithRadius` for some ticks.
+    pub fn add(&mut self, dim: Dimension, c: ChunkPos, radius: i32, until: i64) {
+        match self.short.iter_mut().find(|t| (t.0, t.1, t.2) == (dim, c, radius)) {
+            Some(t) => t.3 = t.3.max(until),
+            None => self.short.push((dim, c, radius, until)),
+        }
+    }
+
+    /// A World was unloaded.
+    pub fn forget(&mut self, world: atomic_world::World) {
+        self.short.retain(|t| t.0.world != world);
+        self.missing.retain(|m| m.0.world != world);
+    }
+
+    /// Whether a chunk is loaded without a player: around those with ticking blocks there is one more.
+    pub fn loads(&self, dim: Dimension, c: ChunkPos) -> bool {
+        self.held.iter().any(|h| h.0 == dim && (h.1.x - c.x).abs().max((h.1.z - c.z).abs()) <= h.2 + 2)
+    }
+}
+
+/// Entities tick within the radius of a ticket, blocks one chunk further.
+fn find_running(g: &mut TenantInner) {
+    let now = g.meta.world_age;
+    // Pearls keep the chunks around them going while their owner is there.
+    for i in 0..g.arrows.len() {
+        let a = &g.arrows[i];
+        if matches!(a.kind, crate::mob_ai::ProjectileKind::EnderPearl) && g.players.contains_key(&a.shooter_id) {
+            let c = ChunkPos::from_block(a.x.floor() as i32, a.z.floor() as i32);
+            g.tickets.add(a.dimension, c, 0, now + 40);
+        }
+    }
+    g.tickets.short.retain(|t| t.3 > now);
+    let mut held: Vec<(Dimension, ChunkPos, i32)> = g.state.forced.iter().map(|(dim, x, z)| (*dim, ChunkPos::new(*x, *z), 0)).collect();
+    let radius = g.rules(Dimension::OVERWORLD).get_int(super::gamerules::rule::SPAWN_CHUNK_RADIUS);
+    if radius > 0 {
+        let s = g.spawn_point(Dimension::OVERWORLD);
+        held.push((Dimension::OVERWORLD, ChunkPos::from_block(s.x, s.z), radius - 1));
+    }
+    held.extend(g.tickets.short.iter().map(|t| (t.0, t.1, t.2)));
+    held.retain(|h| h.0.world.is_first() || g.worlds.realm(h.0.world).is_some());
+    // A dimension may have been made, or loaded again, since then.
+    let new = |h: &(Dimension, ChunkPos, i32)| g.worlds.get(h.0).is_none_or(|w| w.running.is_empty());
+    if held != g.tickets.held || held.iter().any(new) {
+        for h in &held {
+            g.worlds.get_mut(h.0);
+        }
+        g.tickets.missing.clear();
+        for w in g.worlds.all_mut() {
+            w.running.clear();
+            for (_, c, r) in held.iter().filter(|t| t.0 == w.dimension) {
+                for x in -r - 1..=r + 1 {
+                    for z in -r - 1..=r + 1 {
+                        *w.running.entry(ChunkPos::new(c.x + x, c.z + z)).or_default() |= x.abs().max(z.abs()) <= *r;
+                    }
+                }
+            }
+            g.tickets.missing.extend(w.running.iter().filter(|r| *r.1).map(|r| (w.dimension, *r.0)));
+        }
+        g.tickets.held = held;
+        g.unpin_unseen();
+    }
+}
+
+/// Generate what is missing of the chunks that run without a player, a few at a time. Those that have come and may
+/// still lack their animals are returned.
+pub(crate) fn bring_running(g: &mut TenantInner) -> Vec<(Dimension, ChunkPos)> {
+    const AT_ONCE: usize = 16;
+    let mut come = Vec::new();
+    let mut waiting = 0;
+    let TenantInner { tickets, worlds, .. } = g;
+    tickets.missing.retain(|(dim, c)| {
+        if waiting >= AT_ONCE {
+            return true;
+        }
+        let w = worlds.get_mut(*dim);
+        if !w.pinned.contains_key(c) {
+            let Some(base) = w.source.request(*c) else {
+                waiting += 1;
+                return true;
+            };
+            w.pinned.insert(*c, base);
+        }
+        come.push((*dim, *c));
+        false
+    });
+    come
 }
 
 impl TenantRuntime {

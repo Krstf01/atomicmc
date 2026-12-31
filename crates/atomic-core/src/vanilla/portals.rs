@@ -837,6 +837,9 @@ impl TenantRuntime {
             self.travel(g, *r, Transition { pos, ..t });
         }
         self.arrive(g, id, t);
+        // Entity.placePortalTicket
+        let c = ChunkPos::from_block(t.pos[0].floor() as i32, t.pos[2].floor() as i32);
+        g.tickets.add(t.dim, c, 1, g.meta.world_age + 300);
         for r in riders {
             self.start_riding(g, r, id, true);
         }

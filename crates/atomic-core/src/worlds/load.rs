@@ -177,6 +177,7 @@ impl TenantRuntime {
         g.inhabited.retain(|k, _| stays(k.0));
         g.populated.forget(world);
         g.state.forced.retain(|f| stays(f.0));
+        g.tickets.forget(world);
         g.state.raids.retain(|r| stays(r.dim()));
         g.worlds.more.retain(|r| r.world != world);
         self.close_scene(g, world);

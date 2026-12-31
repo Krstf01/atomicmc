@@ -1,0 +1,57 @@
+{
+  "category": "alone",
+  "checks": {
+    "chunk0_ages": {
+      "kind": "exact",
+      "value": 100.0
+    },
+    "chunk0_falls": {
+      "kind": "exact",
+      "value": true
+    },
+    "chunk0_grows": {
+      "kind": "exact",
+      "value": true
+    },
+    "chunk1_ages": {
+      "kind": "exact",
+      "value": 0.0
+    },
+    "chunk1_falls": {
+      "kind": "exact",
+      "value": false
+    },
+    "chunk1_grows": {
+      "kind": "exact",
+      "value": false
+    },
+    "chunk2_ages": {
+      "kind": "exact",
+      "value": 0.0
+    },
+    "chunk2_falls": {
+      "kind": "exact",
+      "value": false
+    },
+    "chunk2_grows": {
+      "kind": "exact",
+      "value": false
+    },
+    "loaded": {
+      "kind": "exact",
+      "value": [
+        true,
+        true,
+        true,
+        false
+      ]
+    }
+  },
+  "content_sha256": "2d729725eccfababdd6d731d595bc6d884f6d8a6affa80d86e3d40b46a0811e3",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T20:38:21.668757+00:00",
+  "scenario_id": "alone_forced",
+  "scenario_sha256": "241efb87b25c6dd472e490a03752bfa511725aa4c509071caa32c6f0594198ff",
+  "schema_version": 1
+}

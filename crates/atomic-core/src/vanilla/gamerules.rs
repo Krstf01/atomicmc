@@ -71,6 +71,7 @@ pub mod rule {
     pub const ANNOUNCE_ADVANCEMENTS: usize = 27;
     pub const DO_FIRE_TICK: usize = 0;
     pub const ALLOW_FIRE_TICKS_AWAY_FROM_PLAYER: usize = 1;
+    pub const SPAWN_CHUNK_RADIUS: usize = 53;
     pub const SPECTATORS_GENERATE_CHUNKS: usize = 17;
     pub const MAX_COMMAND_FORK_COUNT: usize = 25;
     pub const GLOBAL_SOUND_EVENTS: usize = 49;

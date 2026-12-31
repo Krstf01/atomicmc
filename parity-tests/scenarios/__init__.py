@@ -38,6 +38,7 @@ from .nether import get_scenarios as get_nether
 from .flying import get_scenarios as get_flying
 from .cheats import get_scenarios as get_cheats
 from .rules import get_scenarios as get_rules
+from .alone import get_scenarios as get_alone
 from .sculk import get_scenarios as get_sculk
 from .maps import get_scenarios as get_maps
 from .hurting import get_scenarios as get_hurting
@@ -116,4 +117,5 @@ def get_handwritten_scenarios() -> list[Scenario]:
     out.extend(get_protection())
     out.extend(get_item_uses())
     out.extend(get_rules())
+    out.extend(get_alone())
     return out

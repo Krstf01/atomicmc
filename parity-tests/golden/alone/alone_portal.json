@@ -1,0 +1,28 @@
+{
+  "category": "alone",
+  "checks": {
+    "before": {
+      "kind": "exact",
+      "value": false
+    },
+    "in_the_end": {
+      "kind": "exact",
+      "value": false
+    },
+    "just_after": {
+      "kind": "exact",
+      "value": true
+    },
+    "later": {
+      "kind": "exact",
+      "value": true
+    }
+  },
+  "content_sha256": "89e627ae94c949f9eb4ba14739eab85b37c6edae491a5f1d4b3c3229ac853f9c",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-30T20:38:21.669176+00:00",
+  "scenario_id": "alone_portal",
+  "scenario_sha256": "9d9bf14b5e2f24d3a1fd06d9553225e91038a7faab2e7e2edf53893c00ab00d5",
+  "schema_version": 1
+}
