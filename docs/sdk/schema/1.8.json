@@ -1665,6 +1665,21 @@
             "const": "swims_too_fast"
           },
           {
+            "description": "As fast as ever while it eats, blocks, draws a bow or uses another item",
+            "type": "string",
+            "const": "ignores_item"
+          },
+          {
+            "description": "As fast as ever while it sneaks",
+            "type": "string",
+            "const": "ignores_sneaking"
+          },
+          {
+            "description": "As fast as ever on soul sand, honey and slime, and in cobwebs and berry bushes",
+            "type": "string",
+            "const": "ignores_block"
+          },
+          {
             "description": "Faster than an elytra goes",
             "type": "string",
             "const": "glides_too_fast"
@@ -3993,6 +4008,21 @@
             "description": "Faster than it can swim",
             "type": "string",
             "const": "swims_too_fast"
+          },
+          {
+            "description": "As fast as ever while it eats, blocks, draws a bow or uses another item",
+            "type": "string",
+            "const": "ignores_item"
+          },
+          {
+            "description": "As fast as ever while it sneaks",
+            "type": "string",
+            "const": "ignores_sneaking"
+          },
+          {
+            "description": "As fast as ever on soul sand, honey and slime, and in cobwebs and berry bushes",
+            "type": "string",
+            "const": "ignores_block"
           },
           {
             "description": "Faster than an elytra goes",

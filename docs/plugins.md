@@ -179,11 +179,14 @@ Stops players who fly or speed with a cheating client but stay below the limits 
 | `report_every` | `2` | Seconds between two reports of the same check about the same player. 0 reports every movement. |
 | `bypass` | `true` | Leave those with `anticheat.bypass` alone. **The rank `admin` has it**, so switch this off to try the plugin yourself. |
 
-Each report names the check, and how often the player failed it without a minute's break in between: `[Anticheat] Steve failed Fly B x12: stays in the air instead of falling`. Hovering over it in the chat shows the movement, the place, how far it was off, and the ping. A click prepares `/tp`.
+Each report names the check, and how often the player failed it without a minute's break in between: `[Anticheat] Steve failed Fly B x12: stays in the air instead of falling`. Hovering over it in the chat shows the movement, the place, how far it was off, the ping, and the TPS measured over the last five seconds. The log has the same. A click prepares `/tp`.
 
 | Check | What the player does |
 | --- | --- |
 | Speed A, B, C | Runs, moves through the air, or swims faster than possible |
+| NoSlow A | Is as fast as ever while eating, blocking, drawing a bow or using another item |
+| NoSlow B | Is as fast as ever while sneaking |
+| NoSlow C | Is as fast as ever in cobwebs and berry bushes, and on soul sand, honey and slime |
 | Fly A | Goes up in the air |
 | Fly B | Stays in the air, or sinks more slowly than things fall |
 | Fly C | The same, while the client hardly says anything |
@@ -201,7 +204,7 @@ It only knows about movement, so it does not notice reach, automatic fighting or
 - Next to pistons, shulker boxes, shulkers, boats and minecarts, slow movements are free.
 - In water and lava, players can go up faster than they swim.
 - Jumps that are only a little higher than normal pass if they are rare.
-- For two seconds after a hit or an explosion, players may move as far as it can have thrown them.
+- Once within two seconds after a hit, an explosion or slime on a piston, players may move as far as it can have thrown them.
 - Boats that go up a little and then sink slowly get further than they should.
 
 Permissions: `anticheat.bypass` and `anticheat.alerts`. The rank `admin` has both.

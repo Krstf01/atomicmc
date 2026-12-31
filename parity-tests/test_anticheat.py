@@ -530,6 +530,111 @@ class AnticheatTest(layout.ServerTest):
             with self.subTest(name):
                 self.assertIn(check, failed[name])
 
+    def test_slowed_players(self):
+        """What slows players is respected, and whoever ignores it is held back."""
+        admin = self.begin()
+        honest = ["eats", "blocks", "sneaks", "soul_sand", "slime", "honey", "webs"]
+        names = honest + [f"{name}_not" for name in honest]
+        bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
+        for name, b in bodies.items():
+            kind = name.removesuffix("_not")
+            block = {"soul_sand": "soul_sand", "slime": "slime_block", "honey": "honey_block"}.get(kind)
+            if block:
+                admin.send_command(f"fill {b.x0 - 3} -61 1 {b.x0 + 3} -61 120 {block}")
+            if kind == "webs":
+                admin.send_command(f"fill {b.x0 - 3} -60 3 {b.x0 + 3} -59 120 cobweb")
+            if kind == "eats":
+                b.run(f"item replace entity {b.name} weapon.mainhand with golden_apple 64", "item")
+            if kind == "blocks":
+                b.run(f"item replace entity {b.name} weapon.offhand with shield", "item")
+            # Soul sand and honey are a bit lower than a block.
+            b.top = FLOOR - {"soul_sand": 0.125, "honey": 0.0625}.get(kind, 0.0)
+        for b in bodies.values():
+            b.bot.drain(0.1)
+            b.pulled, b.answers = 0, False
+        start = {}
+
+        def act(b, i):
+            name = next(k for k, v in bodies.items() if v is b)
+            kind, cheats = name.removesuffix("_not"), name.endswith("_not")
+            keys, left, stuck = 0.98, 1.0, 1.0
+            sprint = kind not in ("eats", "blocks", "sneaks")
+            if i == 30:
+                start[name] = b.z
+                if kind in ("eats", "blocks"):
+                    b.bot.send_use_item(hand=int(kind == "blocks"))
+                elif kind == "sneaks":
+                    b.bot.send_player_input(0x20)
+            if i >= 30 and not cheats:
+                keys *= {"eats": 0.2 if i < 62 else 1.0, "blocks": 0.2, "sneaks": 0.3}.get(kind, 1.0)
+            if not cheats and b.z > 1:
+                left = 0.4 if kind in ("soul_sand", "slime", "honey") else 1.0
+            if not cheats and kind == "webs" and b.z + 0.3 > 3:
+                stuck = 0.25
+            if sprint != b.sprints:
+                b.sprints = sprint
+                b.bot.send_player_command(1)
+            slip = 0.8 if kind == "slime" and b.z > 1 else 0.6
+            b.v[2] += keys * (0.13 if sprint else 0.1) * 0.216 / slip ** 3
+            b.z += b.v[2] * stuck
+            b.v[2] = 0.0 if stuck < 1 else b.v[2] * slip * 0.91 * left
+            b.y = b.top if b.z - 0.3 > 1 else FLOOR
+            b.ground = True
+            b.send()
+
+        play(list(bodies.values()), 110, act)
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        print({name: (b.pulled, round(b.z - start[name], 1), sorted(set(re.findall(rf"{b.name} failed (\w+ \w) ", log)))) for name, b in bodies.items()})
+        for name, b in bodies.items():
+            with self.subTest(name):
+                if name in honest:
+                    self.assertEqual(b.pulled, 0)
+                else:
+                    self.assertGreater(b.pulled, 0)
+                    kind = name.removesuffix("_not")
+                    self.assertIn(f"{b.name} failed NoSlow {({'eats': 'A', 'blocks': 'A', 'sneaks': 'B'}).get(kind, 'C')}", log)
+
+    def test_slime_on_pistons_throws(self):
+        """Up and to the side. The client works out the throw by itself; whoever does so without a piston is held back."""
+        admin = self.begin()
+        names = ["up", "side", "up_not", "side_not"]
+        bodies = {name: Body(self, admin, n + 1) for n, name in enumerate(names)}
+        for name, b in bodies.items():
+            if name == "up":
+                b.run(f"setblock {b.x0} -60 0 sticky_piston[facing=up]", "setblock")
+                b.run(f"setblock {b.x0} -59 0 slime_block", "setblock")
+                b.run(f"tp {b.name} {b.x} -58 0.5 0 0", "teleport")
+                b.boxes.append((-60, 0, -58, 1, 0.8))
+            elif name == "side":
+                # Slime would stick to grass and stay where it is.
+                b.run(f"setblock {b.x0} -61 -1 obsidian", "setblock")
+                b.run(f"setblock {b.x0} -60 -2 sticky_piston[facing=south]", "setblock")
+                b.run(f"setblock {b.x0} -60 -1 slime_block", "setblock")
+            b.bot.drain(0.2)
+            b.pulled, b.answers, b.thrown = 0, False, None
+        bodies["side"].z = bodies["side_not"].z = 0.35
+
+        def act(b, i):
+            name = next(k for k, v in bodies.items() if v is b)
+            if i == 10 and name == "up":
+                for power, at in (("up", "-60 -1"), ("side", "-60 -3")):
+                    t = bodies[power]
+                    admin.send_command(f"setblock {t.x0} {at} redstone_block")
+            if i in (13, 14):
+                # Two halves of a block, each with the speed of the throw
+                if name.startswith("up"):
+                    b.y, b.v[1], b.ground = b.y + 0.51, 1.0, False
+                    b.boxes = [(-60, 0, -57, 1, 0.8)] if name == "up" else []
+                else:
+                    b.z, b.v[2] = b.z + 0.51, 1.0
+            b.tick(ahead=0.0, sprint=False)
+
+        play(list(bodies.values()), 45, act)
+        log = (self.root / "test-console.log").read_text(encoding="utf-8")
+        print({name: (b.pulled, round(b.z, 1), round(b.highest, 1)) for name, b in bodies.items()}, re.findall(r"Mover\d failed .*", log)[:6])
+        self.assertEqual([bodies[n].pulled for n in ("up", "side")], [0, 0])
+        self.assertTrue(all(bodies[n].pulled for n in ("up_not", "side_not")))
+
     def test_falls_hurt(self):
         """Whoever says that they stand while they fall gets hurt like everybody else, and is not held."""
         admin = self.begin()
@@ -632,6 +737,7 @@ class AnticheatTest(layout.ServerTest):
         admin.drain(0.3)
         said = [x for x in admin.chat_log if " failed Fly A x" in x]
         self.assertTrue(any("and was kicked" in x for x in said), admin.chat_log)
+        self.assertRegex((self.root / "test-console.log").read_text(encoding="utf-8"), r"failed Fly A x.*, Ping: \d+ ms, TPS: (20\.0|1\d\.\d)")
         self.assertFalse([x for x in said if exempt.name in x])
 
     def test_nothing_happens_without_it(self):

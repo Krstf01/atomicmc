@@ -8,9 +8,11 @@
 //! see, and it is forgotten.
 
 use super::attributes::{self as at, attr, AttrHolder};
-use super::living::player_attributes;
+use super::living::{player_attribute, player_attributes};
 use super::player_move::{bb, now_ticks, on_pos, send_teleport};
 use super::riding;
+use super::traits::consumable;
+use super::use_item::name_of;
 use crate::combat::effect_id;
 use crate::plugins::listens;
 use crate::tenant::{ConnectedPlayer, TenantInner, TenantRuntime};
@@ -58,6 +60,25 @@ pub struct Watch {
     /// Blocks it fell that it made the server forget by saying that it stood, and when it last did
     hidden: f64,
     hid: i64,
+    /// Since when it uses the item in its hand, and for how many ticks of its own
+    uses: Option<u64>,
+    used: i64,
+    /// For how many movements it has been sneaking
+    sneaks: u8,
+}
+
+/// What makes it slower than it could be: how much it counts what keys do, how much of its speed is
+/// left on what it stands on, and how much of a movement what it is stuck in lets through.
+#[derive(Clone, Copy)]
+struct Slow {
+    item: bool,
+    sneaks: f64,
+    ground: f64,
+    stuck: f64,
+}
+
+impl Slow {
+    const NOT: Self = Self { item: false, sneaks: 1.0, ground: 1.0, stuck: 1.0 };
 }
 
 impl Watch {
@@ -69,6 +90,19 @@ impl Watch {
         }
         self.push = [self.push[0] + (v[0] * v[0] + v[2] * v[2]).sqrt(), self.push[1] + v[1].max(0.0)];
         self.push_until = now + PUSHED_FOR;
+    }
+
+    /// A piston throws it off with slime, which the client works out by itself. Half a block comes on top.
+    pub fn flung(&mut self, to: [f64; 3]) {
+        self.pushed(to.map(|v| v * 1.51));
+    }
+
+    /// It made use of a push, which only counts once.
+    fn spend(&mut self, flat: f64, up: f64) {
+        self.push = [(self.push[0] - flat).max(0.0), (self.push[1] - up.max(0.01)).max(0.0)];
+        if self.push[0] < 0.01 && self.push[1] < 0.01 {
+            self.push_until = 0;
+        }
     }
 
     /// Adds up how far it is beyond what it can do.
@@ -181,6 +215,24 @@ fn lifts(w: &TenantWorld, b: &Aabb, at: [f64; 3]) -> Option<f64> {
     inside.chain(honey).chain(climbs(w, at).then_some(0.2)).max_by(f64::total_cmp)
 }
 
+/// How much of its speed the ground leaves to a player, and how much of a movement cobwebs and bushes do. Only if
+/// it is in the middle of them, because the client may see it differently at the edge.
+fn slows(w: &TenantWorld, at: [f64; 3], below: &str, steady: bool) -> (f64, f64) {
+    let block = |y: f64| name(w.get_block(BlockPos::new(at[0].floor() as i32, y.floor() as i32, at[2].floor() as i32)));
+    let feet = block(at[1]);
+    let ground = match below {
+        "soul_sand" | "honey_block" if block(at[1] - 0.500_001) == below && matches!(feet, "air" | "soul_sand" | "honey_block") => 0.4,
+        "slime_block" if steady && block(at[1] - 0.2) == below => 0.4,
+        _ => 1.0,
+    };
+    let stuck = [feet, block(at[1] + 1.0)].map(|n| match n {
+        "cobweb" => 0.25,
+        "sweet_berry_bush" => 0.8,
+        _ => 1.0,
+    });
+    (ground, f64::min(stuck[0], stuck[1]))
+}
+
 /// How high something gets that goes up that fast.
 fn height(v: f64) -> f64 {
     v.max(0.0).powi(2) / 0.16
@@ -236,29 +288,39 @@ impl TenantRuntime {
         let free = matches!(p.gamemode, 1 | 3) || p.sleep.bed.is_some() || p.vitals.is_dead || p.moves.spin.is_some();
         let (mut stood, mut lands) = (stands(w, &old), stands(w, &new));
         let below = on_pos(w, &old, from, true, 0.500_001f32 as f64);
-        let slip = atomic_data::block_def_for_state(w.get_block(below)).slipperiness as f64;
+        let below = atomic_data::block_def_for_state(w.get_block(below));
+        let slip = below.slipperiness as f64;
+        if p.use_item_start_tick != s.uses {
+            (s.uses, s.used) = (p.use_item_start_tick, 0);
+        } else {
+            s.used += gap.max(1);
+        }
+        s.sneaks = if p.vitals.is_sneaking { s.sneaks.saturating_add(1) } else { 0 };
         let mut off = 0.0;
         let mut what = Impossible::Hovers;
         if let Some(last) = s.last.filter(|_| !free) {
             // What the movement before leaves of itself, and what keys add to it
             let keeps = if s.ground { s.slip * 0.91 } else { 0.91 };
             let sprints = if p.vitals.is_sprinting { 1.3 } else { 1.0 };
+            let (ground, stuck) = slows(w, from, below.name, stood && s.ground && last[1].abs() < 1.0e-3 && s.sneaks == 0);
+            let mut slow = Slow { item: s.uses.is_some() && s.used > 0, sneaks: if s.sneaks > 2 { 0.3 } else { 1.0 }, ground, stuck };
             // How far it is too fast, and how far too high
-            let over = |stood: bool, lands: bool, speed: f64, jump: f64, step: f64, gravity: f64| {
+            let over = |slow: Slow, stood: bool, lands: bool, speed: f64, jump: f64, step: f64, gravity: f64| {
                 let hops = stood && d[1] > 0.0;
-                let keys = if stood { speed * 0.216_000_02 / slip.powi(3) } else { 0.02 * sprints } + if hops && p.vitals.is_sprinting { 0.2 } else { 0.0 };
+                let keys = if stood { speed * 0.216_000_02 / slip.powi(3) } else { 0.02 * sprints };
+                let keys = keys * slow.sneaks * if slow.item { 0.2 } else { 1.0 } + if hops && p.vitals.is_sprinting { 0.2 } else { 0.0 };
                 let falls = (last[1] - gravity) * 0.98;
                 // It can only step onto something that is there.
                 let steps = if lands { step } else { falls };
                 let up = if stood { jump.max(steps).max(falls) } else { steps.max(falls) };
-                ((beyond(d, last, keeps) - keys - 0.003).max(0.0), up)
+                ((beyond(d.map(|v| v / slow.stuck), last, keeps * slow.ground) - keys - 0.003).max(0.0) * slow.stuck, up)
             };
             let too_high = |up: f64| if d[1] - up <= 0.003 { 0.0 } else { (d[1] - up).max(height(d[1]) - height(up)) };
             if p.is_gliding {
                 off = ((d[0] * d[0] + d[2] * d[2]).sqrt() - 4.0).max(0.0);
                 what = Impossible::GlidesTooFast;
             } else {
-                let (flat_off, up) = over(stood, lands, 0.1 * sprints, 0.42, 0.6, 0.08);
+                let (flat_off, up) = over(slow, stood, lands, 0.1 * sprints, 0.42, 0.6, 0.08);
                 if flat_off > 0.0 || too_high(up) > 0.0 {
                     let boots = soft_boots(p);
                     // It moves down before it moves to the side, so it may have left the edge it stands on.
@@ -270,7 +332,21 @@ impl TenantRuntime {
                     let jump = of(attr::JUMP_STRENGTH) + 0.1 * fx.level(effect_id::JUMP_BOOST) as f64;
                     let gravity = if fx.has(effect_id::SLOW_FALLING) { of(attr::GRAVITY).min(0.01) } else { of(attr::GRAVITY) };
                     let speed = of(attr::MOVEMENT_SPEED).max(0.1 * sprints);
-                    let (mut flat_off, mut up) = over(stood, lands, speed, jump, of(attr::STEP_HEIGHT), gravity);
+                    if slow.item {
+                        // The client knows itself when it has finished.
+                        let held = self.hand_item(g, eid, p.use_hand);
+                        let lasts = consumable(&held).map_or(140, |c| c.ticks as i64);
+                        slow.item = s.used < lasts - 1 || consumable(&held).is_none() && name_of(&held) != "goat_horn";
+                    }
+                    if slow.sneaks < 1.0 {
+                        slow.sneaks = player_attribute(p, "sneaking_speed").clamp(0.0, 1.0);
+                    }
+                    slow.ground += (1.0 - slow.ground) * if below.name == "slime_block" { 0.0 } else { of(attr::MOVEMENT_EFFICIENCY) };
+                    if slow.stuck == 0.25 && fx.has(effect_id::WEAVING) {
+                        slow.stuck = 0.5;
+                    }
+                    let step = of(attr::STEP_HEIGHT);
+                    let (mut flat_off, mut up) = over(slow, stood, lands, speed, jump, step, gravity);
                     let before = old.moved(last.map(|v| -v));
                     let swims = (flat_off > 0.0 || too_high(up) > 0.0) && (wet(w, &old) || wet(w, &before));
                     if swims {
@@ -289,7 +365,7 @@ impl TenantRuntime {
                     }
                     if too_high(up) > 0.0 {
                         up = up.max(lifts(w, &old, from).unwrap_or(up));
-                        if stood && (name(w.get_block(below)) == "slime_block" || name(w.get_block(below)).ends_with("_bed")) {
+                        if stood && (below.name == "slime_block" || below.name.ends_with("_bed")) {
                             up = up.max(s.fell);
                         }
                     }
@@ -301,17 +377,28 @@ impl TenantRuntime {
                     let (carried, shoved) = if off > 0.0 && flat < 0.7 && d[1] < 1.0 { odd_entities(g, eid, p) } else { (false, false) };
                     if off == 0.0 {
                     } else if fx.has(effect_id::LEVITATION) && d[1] < 0.06 * fx.level(effect_id::LEVITATION) as f64
-                        || pushed != [0.0; 2] && flat <= was + pushed[0] + 0.3 && d[1] <= last[1].max(0.0) + pushed[1] + 0.1
                         || carried
                         || shoved && up_off == 0.0
                         || flat < 0.7 && d[1] < 1.0 && shoves(w, &old)
                     {
                         off = 0.0;
+                    } else if pushed != [0.0; 2] && flat <= was + pushed[0] + 0.3 && d[1] <= last[1].max(0.0) + pushed[1] + 0.1 {
+                        off = 0.0;
+                        s.spend(flat_off, d[1] - up.max(0.0));
                     } else if flat_off >= up_off {
-                        what = match (swims, stood) {
-                            (true, _) => Impossible::SwimsTooFast,
-                            (_, true) => Impossible::RunsTooFast,
-                            _ => Impossible::LeapsTooFar,
+                        // What it would have to be without to be in order
+                        let without = |slow: Slow| over(slow, stood, lands, speed, jump, step, gravity).0 < flat_off;
+                        let fast = over(Slow::NOT, stood, lands, speed, jump, step, gravity).0 > 0.0;
+                        what = if swims {
+                            Impossible::SwimsTooFast
+                        } else if fast {
+                            if stood { Impossible::RunsTooFast } else { Impossible::LeapsTooFar }
+                        } else if slow.item && without(Slow { item: false, ..slow }) {
+                            Impossible::IgnoresItem
+                        } else if slow.sneaks < 1.0 && without(Slow { sneaks: 1.0, ..slow }) {
+                            Impossible::IgnoresSneaking
+                        } else {
+                            Impossible::IgnoresBlock
                         };
                     } else if stood {
                         what = Impossible::JumpsTooHigh;

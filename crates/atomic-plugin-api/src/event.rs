@@ -59,6 +59,12 @@ pub enum Impossible {
     LeapsTooFar,
     /// Faster than it can swim
     SwimsTooFast,
+    /// As fast as ever while it eats, blocks, draws a bow or uses another item
+    IgnoresItem,
+    /// As fast as ever while it sneaks
+    IgnoresSneaking,
+    /// As fast as ever on soul sand, honey and slime, and in cobwebs and berry bushes
+    IgnoresBlock,
     /// Faster than an elytra goes
     GlidesTooFast,
     /// Higher from the ground than it can jump

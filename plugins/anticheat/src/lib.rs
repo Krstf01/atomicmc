@@ -5,7 +5,8 @@
 
 use atomic_sdk::prelude::*;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
 const BYPASS: &str = "anticheat.bypass";
 const ALERTS: &str = "anticheat.alerts";
@@ -13,6 +14,9 @@ const ALERTS: &str = "anticheat.alerts";
 /// Milliseconds after which being caught counts again, and after which it is forgotten.
 const AGAIN: u64 = 1_000;
 const FORGOTTEN: u64 = 60_000;
+/// Ticks between two looks at the clock, and how many of them the shown TPS cover: five seconds.
+const BEAT: u32 = 5;
+const BEATS: usize = 20;
 
 #[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -43,6 +47,9 @@ fn check(what: Impossible) -> (&'static str, &'static str) {
         Impossible::RunsTooFast => ("Speed A", "runs faster than possible"),
         Impossible::LeapsTooFar => ("Speed B", "moves faster through the air than possible"),
         Impossible::SwimsTooFast => ("Speed C", "swims faster than possible"),
+        Impossible::IgnoresItem => ("NoSlow A", "is not slowed by the item they use"),
+        Impossible::IgnoresSneaking => ("NoSlow B", "is not slowed by sneaking"),
+        Impossible::IgnoresBlock => ("NoSlow C", "is not slowed by the block they are on or in"),
         Impossible::Rises => ("Fly A", "goes up in the air"),
         Impossible::Hovers => ("Fly B", "stays in the air instead of falling"),
         Impossible::Hangs => ("Fly C", "stays in the air and hardly says anything"),
@@ -54,6 +61,31 @@ fn check(what: Impossible) -> (&'static str, &'static str) {
         Impossible::TooOften => ("Timer A", "moves more often than time passes for"),
         Impossible::RidesTooFast => ("Vehicle A", "rides faster than possible"),
         Impossible::RideFlies => ("Vehicle B", "flies with what they ride"),
+    }
+}
+
+/// Real time against ticks over the last seconds. The TPS the server tells of are worked out from how long ticks take,
+/// so they say nothing about a tick that came late.
+#[derive(Default)]
+struct Clock(VecDeque<u64>);
+
+impl Clock {
+    fn beat(&mut self, now: u64) {
+        self.0.push_back(now);
+        while self.0.len() > BEATS + 1 {
+            self.0.pop_front();
+        }
+    }
+
+    /// Counts a tick that is late already.
+    fn tps(&self, now: u64) -> f64 {
+        let (Some(first), Some(last)) = (self.0.front(), self.0.back()) else { return 20.0 };
+        let late = (now - last).saturating_sub(u64::from(BEAT) * 50);
+        let ticks = (self.0.len() - 1) as f64 * f64::from(BEAT);
+        match last - first + late {
+            0 => 20.0,
+            passed => (ticks * 1000.0 / passed as f64).min(20.0),
+        }
     }
 }
 
@@ -78,6 +110,19 @@ fn setup(app: &mut App) -> Result<()> {
     app.permission(BYPASS, "Move in ways the anti-cheat stops", Access::Granted);
     app.permission(ALERTS, "Hear whom the anti-cheat catches", Access::Granted);
 
+    let clock = Rc::new(RefCell::new(Clock::default()));
+    app.every(BEAT, {
+        let clock = clock.clone();
+        move || {
+            // An empty World sleeps, which is no lag.
+            if server::players().is_empty() {
+                clock.borrow_mut().0.clear();
+            } else {
+                clock.borrow_mut().beat(server::now_ms());
+            }
+        }
+    });
+
     let records: RefCell<HashMap<PlayerId, Record>> = RefCell::default();
     app.before::<ImpossibleMove>(move |e| {
         if e.total <= config.tolerance || config.bypass && e.player.has(BYPASS) {
@@ -97,7 +142,7 @@ fn setup(app: &mut App) -> Result<()> {
         *last = now;
         if kick || told.is_none_or(|at| now - at >= quiet) {
             *told = Some(now);
-            report(e, *times, kick, config.alerts);
+            report(e, *times, kick, config.alerts, clock.borrow().tps(now));
         }
         if kick {
             records.remove(&e.player.id);
@@ -110,7 +155,7 @@ fn setup(app: &mut App) -> Result<()> {
     Ok(())
 }
 
-fn report(e: &ImpossibleMove, times: u32, kicked: bool, alerts: bool) {
+fn report(e: &ImpossibleMove, times: u32, kicked: bool, alerts: bool, tps: f64) {
     let (name, does) = check(e.what);
     let player = &e.player.name;
     let Position { x, y, z, .. } = e.from;
@@ -126,6 +171,7 @@ fn report(e: &ImpossibleMove, times: u32, kicked: bool, alerts: bool) {
     if let Ok(info) = e.player.info() {
         details.push(format!("Ping: {} ms", info.ping_ms));
     }
+    details.push(format!("TPS: {tps:.1}"));
     let end = if kicked { ", and was kicked" } else { "" };
     warn!("{player} failed {name} x{times}{end}: {does}. {}", details.join(", "));
     if alerts {
@@ -145,3 +191,20 @@ fn report(e: &ImpossibleMove, times: u32, kicked: bool, alerts: bool) {
 }
 
 atomic_sdk::plugin!(setup);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clock_sees_ticks_that_come_late() {
+        let mut clock = Clock::default();
+        assert_eq!(clock.tps(0), 20.0);
+        (0..50).for_each(|i| clock.beat(i * 250));
+        assert_eq!(clock.tps(49 * 250 + 100), 20.0);
+        // The server hangs for five seconds.
+        assert_eq!(clock.tps(49 * 250 + 5250), 10.0);
+        (0..50).for_each(|i| clock.beat(100_000 + i * 500));
+        assert_eq!(clock.tps(100_000 + 49 * 500), 10.0);
+    }
+}
