@@ -470,7 +470,10 @@ fn find_running(g: &mut TenantInner) {
                     }
                 }
             }
-            g.tickets.missing.extend(w.running.iter().filter(|r| *r.1).map(|r| (w.dimension, *r.0)));
+            // One area after the other. Neighbors share most of the work of making them, which is not kept forever.
+            let mut missing: Vec<ChunkPos> = w.running.iter().filter(|r| *r.1).map(|r| *r.0).collect();
+            missing.sort_by_key(|c| (c.x >> 5, c.z >> 5));
+            g.tickets.missing.extend(missing.into_iter().map(|c| (w.dimension, c)));
         }
         g.tickets.held = held;
         g.unpin_unseen();
