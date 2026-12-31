@@ -656,8 +656,7 @@ impl TenantRuntime {
         let ids: Vec<i32> = g.players.values().filter(|p| p.dimension == dim && p.gamemode != 3).map(|p| p.entity_id).collect();
         for eid in ids {
             let p = &g.players[&eid];
-            let d = (p.x.floor() as i32 - pos.x, p.y.floor() as i32 - pos.y, p.z.floor() as i32 - pos.z);
-            if (d.0 * d.0 + d.1 * d.1 + d.2 * d.2) < range * range && self.wet(g, eid) {
+            if closer(pos, [p.x, p.y, p.z], range) && self.wet(g, eid) {
                 if let Some(p) = g.players.get_mut(&eid) {
                     p.vitals.effects.add_effect(ActiveEffect {
                         effect_id: id,
@@ -672,10 +671,7 @@ impl TenantRuntime {
 
     fn conduit_attack(&self, g: &mut TenantInner, dim: Dimension, pos: BlockPos, c: &mut Conduit, hunting: bool) {
         let old = c.target;
-        let near = |m: &crate::mob_ai::WorldMob| {
-            let d = (m.x.floor() as i32 - pos.x, m.y.floor() as i32 - pos.y, m.z.floor() as i32 - pos.z);
-            d.0 * d.0 + d.1 * d.1 + d.2 * d.2 < 64
-        };
+        let near = |m: &crate::mob_ai::WorldMob| closer(pos, [m.x, m.y, m.z], 8);
         c.target = match old.filter(|_| hunting) {
             None if hunting => {
                 let b = Aabb {
@@ -936,6 +932,13 @@ fn conduit_frame(w: &atomic_world::overlay::TenantWorld, pos: BlockPos) -> i32 {
     n
 }
 
+/// `Vec3i.closerThan`: whether the block something is in is closer than `range`. The squares of far ones
+/// do not fit into an i32.
+fn closer(pos: BlockPos, at: [f64; 3], range: i32) -> bool {
+    let d = [at[0].floor() as i64 - pos.x as i64, at[1].floor() as i64 - pos.y as i64, at[2].floor() as i64 - pos.z as i64];
+    d.iter().map(|v| v * v).sum::<i64>() < range as i64 * range as i64
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -965,5 +968,15 @@ mod tests {
             b.tick();
         }
         assert_eq!((name(&b.slots[0]), b.fuel_charges), ("splash_potion", 19));
+    }
+
+    #[test]
+    fn a_conduit_does_not_reach_far() {
+        let pos = BlockPos::new(0, 60, 0);
+        assert!(closer(pos, [95.5, 60.0, 0.5], 96) && !closer(pos, [96.5, 60.0, 0.5], 96));
+        // Squared, these are negative or close to 0 in an i32.
+        for x in [46_341.0, -60_000.0, 65_536.0, 29_999_983.0] {
+            assert!(!closer(pos, [x, 60.0, 0.0], 96), "{x}");
+        }
     }
 }
