@@ -326,6 +326,7 @@ impl TenantRuntime {
             land: g.worlds.settled.as_ref().map(Settled::rows),
             time_chosen: g.state.time_chosen,
             painted: crate::vanilla::cmd_more::keep_painted(own.into_iter().flatten()),
+            running: g.running(from),
             ..WorldSave::default()
         };
         let blocks = own.map(super::save::Changes::of);

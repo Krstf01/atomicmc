@@ -21,6 +21,16 @@ pub const WATER_FLOWING: u16 = 2;
 pub const LAVA_SOURCE: u16 = 3;
 pub const LAVA_FLOWING: u16 = 4;
 
+const NAMES: [(&str, u16); 4] = [("water", WATER_SOURCE), ("flowing_water", WATER_FLOWING), ("lava", LAVA_SOURCE), ("flowing_lava", LAVA_FLOWING)];
+
+pub fn by_name(name: &str) -> Option<u16> {
+    NAMES.iter().find(|f| f.0 == name).map(|f| f.1)
+}
+
+pub fn name(fluid: u16) -> &'static str {
+    NAMES.iter().find(|f| f.1 == fluid).map_or("empty", |f| f.0)
+}
+
 /// `FluidState`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fluid {

@@ -1,0 +1,41 @@
+{
+  "category": "persistence",
+  "checks": {
+    "after_restart": {
+      "kind": "exact",
+      "value": {
+        "chest": "commands.data.block.query(161, 120, -5, 2)",
+        "command_block": true,
+        "comparator": true,
+        "observers": true,
+        "repeaters": true
+      }
+    },
+    "before_restart": {
+      "kind": "exact",
+      "value": {
+        "chest": "commands.data.block.query(161, 120, -5, 2)",
+        "command_block": true,
+        "comparator": true,
+        "observers": true,
+        "repeaters": true
+      }
+    },
+    "finished_after_restart": {
+      "kind": "exact",
+      "value": {
+        "piston": true,
+        "pushed": true,
+        "repeater": true,
+        "water": true
+      }
+    }
+  },
+  "content_sha256": "1cef2f5c5d62633c5c2f250a7c2f7ea28b871a7be00fcd691e93e16fd1bb35d8",
+  "paper_jar_sha256": "8de7c52c3b02403503d16fac58003f1efef7dd7a0256786843927fa92ee57f1e",
+  "paper_version": "1.21.8",
+  "recorded_at": "2026-12-31T00:59:38.746309+00:00",
+  "scenario_id": "persist_running_redstone",
+  "scenario_sha256": "18592d930710316ede31295c5273e554b2612189d7dcd4ce87b253c1482f1e4a",
+  "schema_version": 1
+}

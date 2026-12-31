@@ -397,6 +397,66 @@ class WorldsTest(layout.ServerTest):
         self.go(admin, "again")
         self.block(admin, 2, -60, 2, "air")
 
+    def redstone(self, client):
+        """A clock of repeaters across the border of two chunks, and a command block that repeats."""
+        for command in ("fill 15 -60 3 16 -60 3 redstone_wire", "fill 15 -60 6 16 -60 6 redstone_wire",
+                        "fill 15 -60 4 15 -60 5 repeater[facing=north,delay=4]", "fill 16 -60 4 16 -60 5 repeater[facing=south,delay=4]",
+                        "setblock 14 -60 3 redstone_block"):
+            client.send_command(command)
+        client.drain(0.25)
+        client.send_command("setblock 14 -60 3 air")
+        client.send_command('setblock 10 -60 3 repeating_command_block{auto:1b,Command:"execute if block ~ ~ ~ stone"}')
+        # A comparator shows how full a chest is.
+        client.send_command('setblock 6 -60 3 chest{Items:[{Slot:0b,id:"minecraft:stone",count:64},{Slot:1b,id:"minecraft:stone",count:64}]}')
+        client.send_command("setblock 6 -60 4 comparator[facing=north]")
+        client.send_command("setblock 6 -60 5 redstone_wire")
+        self.goes_on(client)
+
+    def goes_on(self, client):
+        def answers(command, enough):
+            seen = set()
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline and not enough(seen):
+                client.clear_capture()
+                client.send_command(command)
+                self.wait(client, lambda c: c.chat_log, command)
+                seen.add(client.chat_log[-1])
+                client.drain(0.07)
+            self.assertTrue(enough(seen), f"{command}: {seen}")
+
+        answers("execute if block 15 -60 4 repeater[powered=true]", lambda seen: len(seen) > 1)
+        answers("data get block 10 -60 3 LastExecution", lambda seen: len(seen) > 1)
+        self.command(client, "data get block 6 -60 4 OutputSignal", " 2")
+
+    def test_redstone_goes_on_after_a_break(self):
+        admin = self.begin()
+        self.make("world create farms flat", "farms")
+        for world in ("survival", "farms"):
+            self.go(admin, world)
+            self.command(admin, "tp @s 12 -60 8", "commands.teleport.success")
+            self.redstone(admin)
+        self.make("world clone survival copy", "copy")
+        self.console("save-all", "Saved the game")
+        (self.root / "imports").mkdir(exist_ok=True)
+        shutil.copytree(self.root / "worlds/survival/tenants/standalone/world", self.root / "imports/old")
+        (self.root / "imports/old/level.dat").write_bytes(gzip.compress(nbt({"Data": {"WorldGenSettings": {"seed": ("l", 1)}}}, "")))
+        self.make("world import museum old", "museum")
+        for world in ("copy", "museum"):
+            self.go(admin, world)
+            self.command(admin, "tp @s 12 -60 8", "commands.teleport.success")
+            self.goes_on(admin)
+        for sleeps in (False, True):
+            if sleeps:
+                self.leave(admin)
+                self.wait_until_asleep()
+            else:
+                self.stop()
+                self.start("--hibernate-ticks", "20")
+            admin = self.connect()
+            for world in ("survival", "farms", "copy", "museum"):
+                self.go(admin, world)
+                self.goes_on(admin)
+
     def test_a_building_and_a_vanilla_world(self):
         # A platform with a chest and a sign, and a pillar in the middle nobody can stand in
         palette = {"minecraft:air": ("i", 0), "minecraft:oak_planks": ("i", 1), "minecraft:chest[facing=south,type=single,waterlogged=false]": ("i", 2),

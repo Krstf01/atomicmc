@@ -1,4 +1,4 @@
-"""Hand-written Persistence, Save-All, Restart & Anvil .mca NBT scenarios (8 scenarios)."""
+"""Hand-written Persistence, Save-All, Restart & Anvil .mca NBT scenarios (10 scenarios)."""
 
 from __future__ import annotations
 
@@ -140,6 +140,83 @@ def _sc_persist_ender_chest_across_restart(ctx: ScenarioContext) -> None:
     ctx.record_check("ender_chest_after_restart", ec, kind="exact")
 
 
+def _sc_persist_running_redstone(ctx: ScenarioContext) -> None:
+    """Clocks and repeating command blocks go on after a restart, and whatever was not finished gets finished."""
+
+    def is_block(x: int, y: int, z: int, block: str) -> bool:
+        px, py, pz = ctx.abs_pos(x, y, z)
+        return "pass" in str(ctx.ask(f"execute if block {px} {py} {pz} {block}"))
+
+    def changes(x: int, y: int, z: int, block: str) -> bool:
+        seen = set()
+        for _ in range(100):
+            seen.add(is_block(x, y, z, block))
+            if len(seen) == 2:
+                return True
+            ctx.bot.drain(0.05)
+        return False
+
+    def running() -> dict:
+        px, py, pz = ctx.abs_pos(-6, 0, -6)
+        last = str(ctx.ask(f"data get block {px} {py} {pz} LastExecution"))
+        ctx.ticks(10)
+        runs = str(ctx.ask(f"data get block {px} {py} {pz} LastExecution")) != last
+        px, py, pz = ctx.abs_pos(1, 0, -5)
+        return {
+            "command_block": runs,
+            "repeaters": changes(4, 0, 1, "repeater[powered=true]"),
+            "comparator": changes(-2, 0, -4, "redstone_wire[power=15]"),
+            "observers": changes(-6, 0, 0, "observer[powered=true]"),
+            "chest": ctx.query_data_get(f"block {px} {py} {pz}", "OutputSignal"),
+        }
+
+    ctx.cmd("gamerule commandBlockOutput false")
+    ctx.setblock(-6, 0, -6, 'repeating_command_block{auto:1b,Command:"execute if block ~ ~ ~ stone"}')
+    for x in (4, 5):
+        ctx.setblock(x, 0, 0, "redstone_wire")
+        ctx.setblock(x, 0, 3, "redstone_wire")
+        for z in (1, 2):
+            ctx.setblock(x, 0, z, f"repeater[facing={'north' if x == 4 else 'south'},delay=4]")
+    ctx.setblock(3, 0, 0, "redstone_block")
+    ctx.ticks(5)
+    ctx.setblock(3, 0, 0, "air")
+    ctx.setblock(-2, 0, -6, "redstone_block")
+    ctx.setblock(-2, 0, -5, "comparator[facing=north,mode=subtract]")
+    for x, z in ((-2, -4), (-1, -4), (-1, -5)):
+        ctx.setblock(x, 0, z, "redstone_wire")
+    ctx.setblock(1, 0, -6, 'chest{Items:[{Slot:0b,id:"minecraft:stone",count:64},{Slot:1b,id:"minecraft:stone",count:64}]}')
+    ctx.setblock(1, 0, -5, "comparator[facing=north]")
+    ctx.setblock(1, 0, -4, "redstone_wire")
+    ctx.setblock(-6, 0, 0, "observer[facing=east]")
+    ctx.setblock(-5, 0, 0, "observer[facing=west]")
+    ctx.ticks(10)
+    ctx.record_check("before_restart", running(), kind="exact")
+    # The world is saved while these wait for their turn.
+    ctx.setblock(3, 0, 6, "repeater[facing=west,delay=4]")
+    ctx.setblock(6, 3, 6, "water")
+    ctx.setblock(-1, 0, 6, "sticky_piston[facing=up]")
+    ctx.setblock(-1, 1, 6, "stone")
+    ctx.cmd("tick freeze")
+    ctx.setblock(2, 0, 6, "redstone_block")
+    ctx.setblock(-2, 0, 6, "redstone_block")
+    ctx.cmd("tick step 1")
+    ctx.bot.drain(0.3)
+    bot, server = ctx.bot, ctx.server
+    bot.close()
+    server.restart(timeout=240.0)
+    ctx.bot = type(bot).connect(bot.host, bot.port, username=bot.username, virtual_host=bot.virtual_host, view_distance=4)
+    ctx.bot.drain(1.0)
+    ctx.record_check("after_restart", running(), kind="exact")
+    ctx.ticks(40)
+    done = {
+        "repeater": is_block(3, 0, 6, "repeater[powered=true]"),
+        "water": is_block(6, 0, 6, "water"),
+        "piston": is_block(-1, 1, 6, "piston_head"),
+        "pushed": is_block(-1, 2, 6, "stone"),
+    }
+    ctx.record_check("finished_after_restart", done, kind="exact")
+
+
 def get_scenarios() -> list[Scenario]:
     return [
         Scenario(id="persist_player_inventory", category="persistence", description="Player inventory & item components survive restart", run_fn=_sc_persist_player_inventory_and_components, needs_fresh_server=True),
@@ -151,4 +228,5 @@ def get_scenarios() -> list[Scenario]:
         Scenario(id="persist_mca_blocks_be", category="persistence", description="Direct Anvil .mca block & block-entity NBT verification", run_fn=_sc_persist_mca_region_blocks_and_be_nbt, needs_fresh_server=True),
         Scenario(id="persist_mca_entities", category="persistence", description="Direct Anvil entities/*.mca NBT verification", run_fn=_sc_persist_mca_entities_region_nbt, needs_fresh_server=True),
         Scenario(id="persist_ender_chest", category="persistence", description="Player Ender Chest contents survive restart", run_fn=_sc_persist_ender_chest_across_restart, needs_fresh_server=True),
+        Scenario(id="persist_running_redstone", category="persistence", description="Clocks and command blocks go on after a restart, pistons and repeaters finish", run_fn=_sc_persist_running_redstone, needs_fresh_server=True, use_tick_freeze=False),
     ]

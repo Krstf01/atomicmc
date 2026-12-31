@@ -1008,6 +1008,9 @@ impl TenantRuntime {
         }
         let all: Vec<(Dimension, BlockPos)> = g.campfires.iter().copied().collect();
         for (dim, pos) in all {
+            if !super::block_entities::ticks_here(g, dim, pos) || !g.world_for_mut(dim).awake(pos.x as f64, pos.z as f64) {
+                continue;
+            }
             let st = g.world_for_mut(dim).get_block(pos);
             if block_class(st) != C::CampfireBlock {
                 g.campfires.remove(&(dim, pos));

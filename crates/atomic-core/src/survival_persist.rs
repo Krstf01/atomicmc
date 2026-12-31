@@ -182,6 +182,9 @@ pub struct TenantSurvivalSave {
     /// Who has to wait before they can click an NPC or a hologram again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rests: Vec<crate::scene::clicks::SavedRests>,
+    /// Redstone, liquids and pistons that were not finished, by the kind of their dimension.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<(u8, atomic_world::running::Running)>,
 }
 
 /// What a world hands over to be saved, as it was cheapest to copy.
@@ -265,16 +268,18 @@ pub fn save_survival_state(
     host: &str,
     save: &TenantSurvivalSave,
 ) -> std::io::Result<()> {
+    let dir = tenant_root_dir(data_dir, host).join(".atomic");
     if save.players.is_empty()
         && save.block_entities.is_empty()
         && save.nether_deltas.is_empty()
         && save.end_deltas.is_empty()
         && save.sections.is_empty()
         && save.land.is_none()
+        && save.running.is_empty()
+        && !dir.join("survival.json").exists()
     {
         return Ok(());
     }
-    let dir = tenant_root_dir(data_dir, host).join(".atomic");
     fs::create_dir_all(&dir)?;
     let bytes = serde_json::to_vec(save)?;
     // Never leave half a file behind: it has everybody's inventory.

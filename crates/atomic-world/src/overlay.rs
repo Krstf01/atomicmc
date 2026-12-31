@@ -362,6 +362,10 @@ pub struct TenantWorld {
     /// Vanilla redstone engine state (scheduled block ticks, torch toggles, comparator
     /// outputs); created on first use.
     pub vr: Option<Box<crate::vredstone::VrState>>,
+    /// What was going on when it was saved, in chunks nobody has been near since.
+    pub(crate) held: FxHashMap<ChunkPos, crate::running::Running>,
+    /// Chunks that were looked through by [`Self::find_devices`].
+    searched: crate::source::Land,
     /// `DaylightDetectorBlockEntity` positions (ticked every 20 game ticks by the server).
     pub daylight_detectors: FxHashSet<BlockPos>,
     /// Beds, workstations and the like of the chunks somebody asked about.
@@ -468,6 +472,8 @@ impl TenantWorld {
             deafened: Vec::new(),
             mobs_listen: false,
             vr: None,
+            held: FxHashMap::default(),
+            searched: Default::default(),
             daylight_detectors: FxHashSet::default(),
             pois: Default::default(),
             touched_sections: FxHashMap::default(),
@@ -489,20 +495,22 @@ impl TenantWorld {
         self.mobs_listen || !self.listeners.is_empty()
     }
 
-    /// Listeners that came with the terrain of a chunk.
-    pub fn find_listeners(&mut self, c: ChunkPos) {
-        let base = self.base(c);
-        let min_y = self.dimension.min_y();
-        for (i, s) in base.sections.iter().enumerate() {
-            if !s.any_state(listens) {
+    /// Listeners and daylight detectors of a chunk: those that came with the terrain, and those from before it was saved.
+    pub fn find_devices(&mut self, c: ChunkPos) {
+        if self.searched.has(c) {
+            return;
+        }
+        self.searched.insert(c);
+        let detector = |st| atomic_data::state_to_block_id(st) == daylight_detector_block();
+        for (i, s) in self.sections(c).iter().enumerate() {
+            if !s.any_state(|st| listens(st) || detector(st)) {
                 continue;
             }
             for (k, st) in s.to_dense().into_iter().enumerate() {
                 if listens(st) {
-                    let p = BlockPos::new(c.x * 16 + (k & 15) as i32, min_y + i as i32 * 16 + (k >> 8) as i32, c.z * 16 + (k >> 4 & 15) as i32);
-                    if listens(self.get_block(p)) {
-                        self.listeners.insert(p);
-                    }
+                    self.listeners.insert(self.section_pos(c, i as u8, k));
+                } else if detector(st) {
+                    self.daylight_detectors.insert(self.section_pos(c, i as u8, k));
                 }
             }
         }
@@ -585,6 +593,11 @@ impl TenantWorld {
     /// `ComparatorBlockEntity.getOutputSignal`
     pub fn comparator_output(&self, pos: BlockPos) -> u8 {
         self.vr.as_ref().and_then(|v| v.comparator_out.get(&pos)).copied().unwrap_or(0)
+    }
+
+    /// Its data was given by a command or a file. Nobody is told, as in vanilla.
+    pub fn set_comparator_output(&mut self, pos: BlockPos, n: u8) {
+        self.vr.get_or_insert_with(Default::default).comparator_out.insert(pos, n.min(15));
     }
 
     /// `TrappedChestBlockEntity.signalOpenCount` and jukeboxes that start or stop.
