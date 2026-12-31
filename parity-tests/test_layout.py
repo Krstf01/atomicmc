@@ -531,6 +531,48 @@ class LayoutTest(ServerTest):
         for quiet in ("seed quiet", "Quiet words", "Quiet again"):
             self.assertNotIn(quiet, text)
 
+    def test_offline_clients_are_not_warned_about_the_chat(self):
+        """The client warns of messages without signatures as soon as it joins, unless the server says it takes care of them.
+        Then it refuses messages of players, so everything has to come from the server."""
+        vanilla = 'chat_format = "<{PREFIX}{NAME}{SUFFIX}> {MESSAGE}"\n'
+        self.install_network(survival="", lobby=vanilla)
+        self.start()
+
+        def follow(player):
+            seen, handle = {"kinds": []}, player._handle_play_packet
+
+            def look(packet, payload):
+                if not player.configuring:
+                    if packet == mc.CB_LOGIN:
+                        # `enforcesSecureChat` comes last.
+                        seen["secure"] = payload[-1] == 1
+                    elif packet in (0x1D, 0x3A, 0x72) and b"Hello" in payload:
+                        seen["kinds"].append({0x1D: "disguised", 0x3A: "player", 0x72: "system"}[packet])
+                handle(packet, payload)
+
+            player._handle_play_packet = look
+            return seen
+
+        def says(player, seen, *kinds):
+            seen["kinds"].clear()
+            player.send_chat("Hello")
+            self.wait(player, lambda c: len(seen["kinds"]) >= len(kinds), "The own words")
+            self.assertEqual(seen["kinds"], list(kinds))
+
+        player = self.connect("Player")
+        seen = follow(player)
+        self.switch(player, "instance lobby", "lobby/main")
+        self.assertFalse(seen["secure"])
+        says(player, seen, "player")
+        self.switch(player, "instance survival", "survival/main")
+        self.assertTrue(seen["secure"])
+        says(player, seen, "system")
+        # Another format while they are here. The client still refuses messages of players.
+        config = self.root / "services/survival/instances/main/instance.toml"
+        config.write_text(config.read_text(encoding="utf-8") + vanilla, encoding="utf-8")
+        self.console("network reload", "chat_format")
+        says(player, seen, "disguised")
+
     def test_the_log_is_split_and_complete(self):
         self.install_network(survival="", lobby="")
         logs = self.root / "logs"
