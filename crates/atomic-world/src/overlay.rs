@@ -322,8 +322,10 @@ pub struct TenantWorld {
     /// Base chunks players of this tenant see, so reads near them never wait for the generator.
     pub pinned: FxHashMap<ChunkPos, Arc<BaseChunk>>,
     pub chunks: FxHashMap<ChunkPos, ChunkOverlay>,
-    /// Where chunks tick, and how far around: players, the world spawn, forced chunks.
+    /// Around whom chunks tick, and how far.
     pub ticking: Vec<(ChunkPos, i32)>,
+    /// Chunks that tick with nobody near. `true` where entities and random ticks do as well, not just blocks.
+    pub running: FxHashMap<ChunkPos, bool>,
     /// Where players are who are not just looking on (x and z).
     pub players: Vec<[f64; 2]>,
     /// Heightmaps of changed chunks.
@@ -452,6 +454,7 @@ impl TenantWorld {
             source,
             pinned: FxHashMap::default(),
             ticking: Vec::new(),
+            running: FxHashMap::default(),
             players: Vec::new(),
             chunks: FxHashMap::default(),
             tops: FxHashMap::default(),
@@ -985,7 +988,7 @@ impl TenantWorld {
     #[inline]
     pub fn awake(&self, x: f64, z: f64) -> bool {
         let c = ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
-        let near = || self.ticking.iter().any(|(at, r)| (at.x - c.x).abs().max((at.z - c.z).abs()) <= *r);
+        let near = || self.ticking.iter().any(|(at, r)| (at.x - c.x).abs().max((at.z - c.z).abs()) <= *r) || self.running.contains_key(&c);
         self.pinned.contains_key(&c) || !crate::source::Live::is_on() || self.is_ready(c) || near() && self.source.request(c).is_some()
     }
 
@@ -994,6 +997,12 @@ impl TenantWorld {
     pub fn awake_or_ask(&self, x: f64, z: f64) -> bool {
         let c = ChunkPos::from_block(x.floor() as i32, z.floor() as i32);
         self.pinned.contains_key(&c) || !crate::source::Live::is_on() || self.is_ready(c) || self.source.request(c).is_some()
+    }
+
+    /// Whether entities tick at this place without a player near (`isPositionEntityTicking`).
+    #[inline]
+    pub fn runs_at(&self, x: f64, z: f64) -> bool {
+        !self.running.is_empty() && self.running.get(&ChunkPos::from_block(x.floor() as i32, z.floor() as i32)) == Some(&true)
     }
 
     /// Current first free y (`getHeight(kind, x, z)`), player changes included.

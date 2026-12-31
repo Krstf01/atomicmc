@@ -16,7 +16,7 @@ pub use crate::worlds::commands::Who as By;
 use crate::worlds::config::Spot;
 use crate::worlds::make::{Say, below};
 use crate::worlds::places::{SpawnPlace, describe};
-use atomic_plugin_api::{ArgKind, ArgValue};
+use atomic_plugin_api::{ArgKind, ArgValue, TeleportCause};
 use atomic_protocol::items::ItemStack;
 use atomic_world::{Dimension, World};
 use std::sync::{OnceLock, Weak};
@@ -714,11 +714,11 @@ impl TenantRuntime {
     fn go_to<T: Kept>(&self, g: &mut TenantInner, w: &Giver, (world, name): (World, String)) -> Said {
         let By::Player(eid) = w.by else { return Err("Only somebody in the game can do this".into()) };
         let (at, kind) = g.scene.get::<T>(world, &name).map(Entry::place).ok_or("It is gone")?;
-        self.send_to(
-            g,
-            eid,
-            SpawnPlace { dim: world.dimension(kind), at: Spot { yaw: w.at.yaw, pitch: w.at.pitch, ..at } },
-        );
+        let (dim, at) = (world.dimension(kind), Spot { yaw: w.at.yaw, pitch: w.at.pitch, ..at });
+        if !self.may_teleport(g, eid, dim, at, TeleportCause::Command) {
+            return Err("A plugin does not allow this teleport".into());
+        }
+        self.send_to(g, eid, SpawnPlace { dim, at });
         Ok(vec![say!("You are at {}", Name(name))])
     }
 

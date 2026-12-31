@@ -4,7 +4,8 @@ Every change to the plugin SDK is written down here, with what plugins have to d
 
 | Version | ABI | Servers | Reference at that version | Schema |
 | --- | --- | --- | --- | --- |
-| 1.8 | 1 | after 1.21.8-284 | [reference](reference.md) | [1.8.json](schema/1.8.json) |
+| 1.8 | 1 | after 1.21.8-287 | [reference](reference.md) | [1.8.json](schema/1.8.json) |
+| 1.7 | 1 | after 1.21.8-284 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-287/docs/sdk/reference.md) | [1.7.json](schema/1.7.json) |
 | 1.6 | 1 | after 1.21.8-242 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-284/docs/sdk/reference.md) | [1.6.json](schema/1.6.json) |
 | 1.5 | 1 | after 1.21.8-205 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-242/docs/sdk/reference.md) | [1.5.json](schema/1.5.json) |
 | 1.4 | 1 | after 1.21.8-195 | [reference](https://github.com/matyas-toth/atomicmc/blob/1.21.8-205/docs/sdk/reference.md) | [1.4.json](schema/1.4.json) |
@@ -37,6 +38,15 @@ Two things work as the reference always said:
 The prelude has the module `memory` and the type `Zone` now. If your plugin has something of its own with these names, yours is still the one that counts.
 
 A `match` on `EventKind` or `Event` of `atomic_sdk::api` without `_` needs lines for the two new events when you build a plugin anew. A `PlayerInfo { .. }` with all of its fields needs `connection`.
+
+## 1.7
+
+Plugins can keep players from teleporting, such as with ender pearls into a place they protect. Plugins built with an older version work as before.
+
+- **New:** the event `PlayerTeleport`, before and after a player is teleported within an Instance, with a `TeleportCause`.
+- `player.teleport` and `player.teleport_to` fail when another plugin denies the teleport: the first with `Forbidden`, the second with the new `TransferError::Denied`. Plugins built with an older version see `Unavailable` for the second.
+
+The prelude has more names now. If your plugin has a type of its own with one of them, yours is still the one that counts.
 
 ## 1.6
 

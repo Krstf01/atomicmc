@@ -10,7 +10,7 @@ use crate::messages::{Detail, Message, Name, Quiet, count, joined, say, shown};
 use crate::permissions::{Permissions, SPAWN, WORLDS, of_world};
 use crate::tenant::{ConnectedPlayer, Home, TenantInner, TenantRuntime};
 use crate::vanilla::gamerules::{GameRules, RULES};
-use atomic_plugin_api::{ArgKind, ArgValue};
+use atomic_plugin_api::{ArgKind, ArgValue, TeleportCause};
 use atomic_protocol::packets::{encode_default_spawn_position, encode_set_simulation_distance, encode_system_chat_text};
 use atomic_world::World;
 use std::path::Path;
@@ -265,6 +265,9 @@ impl TenantRuntime {
                     (_, Who::Console) => return Err(say!("Say who goes there: `/world tp <world> <player>`")),
                 };
                 let to = g.arrival(named);
+                if !self.may_teleport(g, eid, to.dim, to.at, TeleportCause::Command) {
+                    return Err("A plugin does not allow this teleport".into());
+                }
                 self.send_to(g, eid, to);
                 let name = g.players.get(&eid).map_or("", |p| p.username.as_str());
                 if who == Who::Player(eid) { one(say!("You are in {} now", Name(first))) } else { one(say!("{} is in {} now", name, Name(first))) }
@@ -278,6 +281,9 @@ impl TenantRuntime {
                 }
                 let to = g.arrival(world);
                 let at = on_ground(g.world_for_mut(to.dim), to.at);
+                if !self.may_teleport(g, eid, to.dim, at, TeleportCause::Command) {
+                    return Err("A plugin does not allow this teleport".into());
+                }
                 self.send_to(g, eid, SpawnPlace { at, ..to });
                 one(say!("You are at the spawn of {} now", Name(world.name())))
             }

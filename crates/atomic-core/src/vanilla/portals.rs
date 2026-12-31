@@ -10,6 +10,8 @@ use super::nbt::Tag;
 use super::player_move::{relative, send_teleport};
 use super::riding::{body, Body};
 use crate::tenant::{TenantInner, TenantRuntime};
+use crate::worlds::config::Spot;
+use atomic_plugin_api::TeleportCause;
 use atomic_data::block_state::{get_property, with_property};
 use atomic_data::state_bits;
 use atomic_protocol::packets::{encode_block_event, encode_game_event, encode_level_event};
@@ -67,6 +69,7 @@ struct Transition {
     /// [`relative`] flags
     rel: u32,
     sound: bool,
+    cause: TeleportCause,
 }
 
 /// `Relative.ROTATE_DELTA`
@@ -580,7 +583,7 @@ impl TenantRuntime {
         let (dx, dz) = if x_there { (along, across) } else { (across, along) };
         let pos = free_position(world, [rect.min.x as f64 + dx, rect.min.y as f64 + up, rect.min.z as f64 + dz], w, h);
         let turn = if x_axis == x_there { 0.0 } else { 90.0 };
-        Exit::To(Transition { dim: to, pos, rot: (turn, 0.0), rel: DELTA | ROTATION, sound: true })
+        Exit::To(Transition { dim: to, pos, rot: (turn, 0.0), rel: DELTA | ROTATION, sound: true, cause: TeleportCause::NetherPortal })
     }
 
     /// `PortalForcer.createPortal`
@@ -667,7 +670,7 @@ impl TenantRuntime {
         if dim.is_end() {
             if g.players.contains_key(&id) {
                 let (dim, pos, yaw, _) = self.find_respawn(g, id, interner);
-                return Exit::To(Transition { dim, pos, rot: (yaw, 0.0), rel: 0, sound: false });
+                return Exit::To(Transition { dim, pos, rot: (yaw, 0.0), rel: 0, sound: false, cause: TeleportCause::EndPortal });
             }
             let (p, turn, out) = (g.spawn_point(dim), g.spawn_angle(dim), dim.beside(DimensionKind::Overworld));
             let w = g.world_for_mut(out);
@@ -676,7 +679,7 @@ impl TenantRuntime {
             }
             let y = w.height(HeightmapKind::MotionBlockingNoLeaves, p.x, p.z);
             let pos = [p.x as f64 + 0.5, y as f64, p.z as f64 + 0.5];
-            return Exit::To(Transition { dim: out, pos, rot: (yaw + turn, pitch), rel: DELTA, sound: true });
+            return Exit::To(Transition { dim: out, pos, rot: (yaw + turn, pitch), rel: DELTA, sound: true, cause: TeleportCause::EndPortal });
         }
         let to = dim.beside(DimensionKind::TheEnd);
         // ServerLevel.END_SPAWN_POINT
@@ -699,7 +702,7 @@ impl TenantRuntime {
             }
         }
         let y = if g.players.contains_key(&id) { 49.0 } else { 50.0 };
-        Exit::To(Transition { dim: to, pos: [100.5, y, 0.5], rot: (90.0, pitch), rel: DELTA, sound: true })
+        Exit::To(Transition { dim: to, pos: [100.5, y, 0.5], rot: (90.0, pitch), rel: DELTA, sound: true, cause: TeleportCause::EndPortal })
     }
 
     fn gateway_exit(&self, g: &mut TenantInner, id: i32, at: BlockPos, interner: &SectionInterner) -> Exit {
@@ -730,7 +733,7 @@ impl TenantRuntime {
         };
         let pearl = g.arrows.iter().any(|a| a.entity_id == id && matches!(a.kind, crate::mob_ai::ProjectileKind::EnderPearl));
         let rel = if pearl { 0 } else { DELTA | ROTATION };
-        Exit::To(Transition { dim, pos: [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5], rot: (0.0, 0.0), rel, sound: false })
+        Exit::To(Transition { dim, pos: [p.x as f64 + 0.5, p.y as f64, p.z as f64 + 0.5], rot: (0.0, 0.0), rel, sound: false, cause: TeleportCause::EndGateway })
     }
 
     /// The other end of a gateway the dragon left behind, a thousand blocks out
@@ -821,27 +824,38 @@ impl TenantRuntime {
         Some(gate)
     }
 
-    /// `Entity.teleport`, passengers and all.
-    fn travel(&self, g: &mut TenantInner, id: i32, t: Transition) {
-        let Some((_, old, ..)) = where_is(g, id) else { return };
-        let riders = g.riding.passengers(id).to_vec();
+    /// `Entity.teleport`, passengers and all but those a plugin does not let go.
+    fn travel(&self, g: &mut TenantInner, id: i32, t: Transition) -> bool {
+        let Some((_, old, ..)) = where_is(g, id) else { return false };
+        if let Some(p) = g.players.get(&id) {
+            let turned = |own: f32, by: f32, bit: u32| if t.rel & bit != 0 { own + by } else { by };
+            let rot = (turned(p.yaw, t.rot.0, relative::Y_ROT), turned(p.pitch, t.rot.1, relative::X_ROT));
+            if !self.may_teleport(g, id, t.dim, Spot::of(t.pos, rot), t.cause) {
+                return false;
+            }
+        }
+        let mut riders = g.riding.passengers(id).to_vec();
         let turn = if t.rel & relative::Y_ROT != 0 { t.rot.0 } else { 0.0 };
         for r in riders.iter().rev() {
             self.leave_vehicle(g, *r);
         }
-        for r in &riders {
-            let Some((_, p, ..)) = where_is(g, *r) else { continue };
+        riders.retain(|r| {
+            let Some((_, p, ..)) = where_is(g, *r) else { return false };
             let pos = std::array::from_fn(|i| t.pos[i] + p[i] - old[i]);
             let c = g.portals.crossings.entry(*r).or_default();
             c.cooldown = c.cooldown.max(10);
-            self.travel(g, *r, Transition { pos, ..t });
-        }
+            self.travel(g, *r, Transition { pos, ..t })
+        });
         self.arrive(g, id, t);
+        // Entity.placePortalTicket
+        let c = ChunkPos::from_block(t.pos[0].floor() as i32, t.pos[2].floor() as i32);
+        g.tickets.add(t.dim, c, 1, g.meta.world_age + 300);
         for r in riders {
             self.start_riding(g, r, id, true);
         }
         let _ = turn;
         g.survival_dirty = true;
+        true
     }
 
     fn arrive(&self, g: &mut TenantInner, id: i32, t: Transition) {

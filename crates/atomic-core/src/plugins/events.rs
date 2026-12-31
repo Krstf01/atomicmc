@@ -3,6 +3,7 @@
 
 use super::values;
 use crate::tenant::{TenantInner, TenantRuntime};
+use crate::worlds::config::Spot;
 use atomic_plugin_api::*;
 use atomic_protocol::items::ItemStack;
 use atomic_protocol::types::BlockPos;
@@ -260,6 +261,25 @@ impl TenantRuntime {
         let dim = g.players[&eid].dimension;
         let (world, dimension) = (values::api_world(dim), values::api_dimension(dim));
         PlayerMove { player, world, dimension, from: values::api_pos(from), to: values::api_pos(to) }.into()
+    }
+
+    /// Whether somebody may be teleported within this Instance. Those who listen for it afterwards hear of it in the next
+    /// tick, so whoever asks has to do it if this says yes.
+    pub(crate) fn may_teleport(&self, g: &mut TenantInner, eid: i32, dim: Dimension, to: Spot, cause: TeleportCause) -> bool {
+        let [before, after] = [Phase::Before, Phase::After].map(|phase| listens(g, EventKind::PlayerTeleport, phase));
+        if !before && !after {
+            return true;
+        }
+        let Some(from) = g.players.get(&eid).map(values::position) else { return true };
+        let Some(player) = Self::plugin_player(g, eid) else { return true };
+        let event = PlayerTeleport { player, from, to: values::api_position(dim, to), cause };
+        if before && self.may_happen(g, event.clone().into()).is_none() {
+            return false;
+        }
+        if after {
+            self.happened(g, event.into());
+        }
+        true
     }
 
     /// Whether fire may appear in the air at `pos`.

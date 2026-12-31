@@ -22,6 +22,8 @@ struct Config {
     immortal: bool,
     /// Hear of movement, pistons, liquids and fire, and let none of them get to this x or further.
     border: Option<i32>,
+    /// Do nothing but keep teleports from getting to this x or further. `/guard` tells of all of them.
+    guard: Option<f64>,
 }
 
 pub const ECHO: Export<String, String> = Export::new("probe", "echo");
@@ -178,10 +180,31 @@ fn figures(p: &mut Commands) {
     });
 }
 
+fn guard(app: &mut App, limit: f64) -> Result<()> {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let said = log.clone();
+    app.before::<PlayerTeleport>(move |e| {
+        let refused = debug(server::run_command("time set noon"));
+        said.borrow_mut().push(format!("before {:?} {} to {}, {refused}", e.cause, e.from.x, e.to.x));
+        if e.to.x >= limit {
+            e.deny("No way in");
+        }
+    });
+    let said = log.clone();
+    app.after::<PlayerTeleport>(move |e| said.borrow_mut().push(format!("after {:?} {} to {}", e.cause, e.from.x, e.to.x)));
+    app.command("guard").run(move |cx, ()| {
+        log.borrow_mut().drain(..).for_each(|line| cx.reply(line));
+    });
+    Ok(())
+}
+
 fn setup(app: &mut App) -> Result<()> {
     let config: Config = app.config()?;
     if config.broken {
         panic!("broken on purpose");
+    }
+    if let Some(limit) = config.guard {
+        return guard(app, limit);
     }
     app.permission("probe.secret", "For the tests", Access::Granted);
     let here = app.instance().address();
@@ -655,6 +678,10 @@ fn setup(app: &mut App) -> Result<()> {
         });
         p.command("die").run(|cx, ()| cx.player.set_health(0.0));
         p.command("kick").run(|cx, ()| cx.player.kick("Out with you"));
+        p.command("leap").arg(arg::text("x")).run(|cx, (x,): (String,)| {
+            let at = Position::new(Dimension::Overworld, x.parse().unwrap(), -60.0, 0.5);
+            cx.reply(debug(cx.player.teleport(at)));
+        });
         p.command("nether").run(|cx, ()| cx.player.teleport(Position::new(Dimension::TheNether, 0.5, 100.0, 0.5)));
         p.command("vanilla").arg(arg::text("line")).run(|cx, (line,)| cx.reply(debug(server::run_command(&line))));
         p.command("menu").run(|cx, ()| {

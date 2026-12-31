@@ -1793,7 +1793,8 @@ impl Cx<'_> {
 }
 
 /// `customServerAiStep` and the parts of `aiStep` that come before travelling.
-pub fn server_step(c: &mut Cx) {
+/// The part of `customServerAiStep` that is the brain.
+pub fn think(c: &mut Cx) {
     if c.m().keep.as_ref().is_some_and(|k| k.brain.is_some()) && super::ghasts::thinks(c.m()) {
         super::brain::tick(c);
         if !c.sync() {
@@ -1808,6 +1809,13 @@ pub fn server_step(c: &mut Cx) {
         if let Some(v) = crate::vanilla::villager::villager_mut(c.mm()) {
             v.new_in_village = false;
         }
+    }
+}
+
+pub fn server_step(c: &mut Cx) {
+    think(c);
+    if !c.sync() {
+        return;
     }
     let name = c.name();
     match name {

@@ -11,6 +11,8 @@ use super::args::{parse_vec3, Source};
 use super::commands::syntax_error;
 use super::selector::{EntityKind, EntityView, Selector};
 use crate::tenant::{TenantInner, TenantRuntime};
+use crate::worlds::config::Spot;
+use atomic_plugin_api::TeleportCause;
 
 /// `damage_type` registry id of `minecraft:generic_kill` (sorted registry order).
 pub const GENERIC_KILL: i32 = 19;
@@ -86,6 +88,20 @@ impl TenantRuntime {
             return Err(Text::tr(if players_only { "argument.entity.notfound.player" } else { "argument.entity.notfound.entity" }, vec![]));
         }
         Ok(found)
+    }
+
+    /// [`Self::teleport_entity_locked`] for a command, which plugins may keep from teleporting a player. `false` if one did.
+    pub(crate) fn command_teleports(
+        &self, g: &mut TenantInner, e: &EntityView, dim: Dimension, pos: (f64, f64, f64), rot: Option<(f32, f32)>, rel: u32,
+    ) -> bool {
+        if let Some(p) = g.players.get(&e.eid) {
+            let to = Spot::of([pos.0, pos.1, pos.2], rot.unwrap_or((p.yaw, p.pitch)));
+            if !self.may_teleport(g, e.eid, dim, to, TeleportCause::Command) {
+                return false;
+            }
+        }
+        self.teleport_entity_locked(g, e, dim, pos, rot, rel);
+        true
     }
 
     /// Move any entity to `(x, y, z)` with optional rotation, broadcasting the right packet.
@@ -344,7 +360,7 @@ impl TenantRuntime {
             let d = &dest[0];
             let rot = Some(g.rotation(d.eid));
             for t in &targets {
-                self.teleport_entity_locked(g, t, d.dim, d.pos, rot, 0);
+                self.command_teleports(g, t, d.dim, d.pos, rot, 0);
             }
             g.result = Some(targets.len() as i32);
             let msg = if targets.len() == 1 {
@@ -412,8 +428,8 @@ impl TenantRuntime {
         };
         for t in &targets {
             let deferred = t.kind == EntityKind::Player && t.dim != src.dim;
-            self.teleport_entity_locked(g, t, src.dim, pos, rot, rel);
-            if let Some((to, at)) = look {
+            let went = self.command_teleports(g, t, src.dim, pos, rot, rel);
+            if let Some((to, at)) = look.filter(|_| went) {
                 if deferred {
                     g.pending_dim_looks.push((t.eid, src.eyes, to, at));
                 } else {
