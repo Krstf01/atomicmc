@@ -12,6 +12,7 @@ feature_world_generation = false
 feature_weather = false
 feature_time_cycle = false
 feature_mob_ai = false
+feature_advancements = false
 spawn_monsters = false
 spawn_animals = false
 allow_nether = false

@@ -20,23 +20,25 @@ pub struct Features {
     pub weather: bool,
     pub time_cycle: bool,
     pub mob_ai: bool,
+    pub advancements: bool,
 }
 
 impl Default for Features {
     fn default() -> Self {
-        Self { world_generation: true, combat: true, weather: true, time_cycle: true, mob_ai: true }
+        Self { world_generation: true, combat: true, weather: true, time_cycle: true, mob_ai: true, advancements: true }
     }
 }
 
 impl Features {
     /// Every feature with its name in the configuration.
-    pub fn all(self) -> [(&'static str, bool); 5] {
+    pub fn all(self) -> [(&'static str, bool); 6] {
         [
             ("feature_world_generation", self.world_generation),
             ("feature_combat", self.combat),
             ("feature_weather", self.weather),
             ("feature_time_cycle", self.time_cycle),
             ("feature_mob_ai", self.mob_ai),
+            ("feature_advancements", self.advancements),
         ]
     }
 }
@@ -196,6 +198,10 @@ impl TenantRuntime {
             g.world_list().for_each(|w| g.settle_sky(w));
             self.sync_time(g);
             g.survival_dirty = true;
+        }
+        if !new.advancements && old.advancements {
+            // Nobody is on the way to something any more, wherever they are when it goes on.
+            g.players.values_mut().for_each(|p| p.adv.stop_watching());
         }
         if !new.weather && old.weather {
             let comp = self.compression();

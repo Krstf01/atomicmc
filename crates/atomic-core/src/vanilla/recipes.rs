@@ -783,7 +783,7 @@ impl TenantRuntime {
                     None => false,
                 })
         });
-        if !r.special() {
+        if !r.special() && g.features().advancements {
             self.award_recipes(g, eid, &[r.id]);
         }
     }

@@ -242,6 +242,11 @@ fn a_whole_match_from_the_lobby_and_back() {
     for part in ["VICTORY!", "THE BRIDGE SOLO  5 - 1", "+185 EXP", "LEVEL UP! [1✫] → [2✫]"] {
         assert!(said.iter().any(|s| s.contains(part)), "{part} is missing in {said:#?}");
     }
+    // Nobody stays down in a goal, also when they jump in once more.
+    assert_eq!(red.state().position.block(), BlockPos::new(-38, 89, 0));
+    let [x, y, z] = BLUE_GOAL;
+    put(&server, &red, x, y, z);
+    assert_eq!(red.state().position.block(), BlockPos::new(-38, 89, 0));
     let said: Vec<String> = blue.messages().into_iter().map(|m| m.text).collect();
     assert!(said.iter().any(|s| s == "DEFEAT") && said.iter().any(|s| s.contains("+40 EXP")), "{said:#?}");
 

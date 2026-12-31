@@ -510,10 +510,14 @@ impl Game {
     }
 
     fn in_goal(&mut self, player: &Player, of: Team) {
-        if self.phase != Phase::Playing {
+        let playing = self.phase == Phase::Playing;
+        let Some(f) = self.fighter(player.id).filter(|f| f.here) else { return };
+        if !playing {
+            // There is no way out of a goal on foot.
+            let team = f.team;
+            let _ = player.teleport(self.map.spawn(team));
             return;
         }
-        let Some(f) = self.fighter(player.id).filter(|f| f.here) else { return };
         if f.team == of {
             // Nobody scores against themselves.
             f.hit = None;
@@ -647,6 +651,8 @@ impl Game {
             let mut slots: Vec<Option<Item>> = vec![None; 9];
             slots[3] = Some(kit::marked(Item::new("emerald").name(use_it(Text::new("Play again").green().bold())), "again"));
             slots[5] = Some(kit::marked(Item::new("red_bed").name(use_it(Text::new("Back to the lobby").red().bold())), "home"));
+            // Whoever scored last is still down in the goal.
+            let _ = f.player.teleport(self.map.spawn(f.team));
             let _ = f.player.restore();
             let _ = f.player.set_inventory(slots);
             let _ = f.player.set_gamemode(GameMode::Adventure);
@@ -655,14 +661,14 @@ impl Game {
         self.sidebars();
     }
 
-    /// Over whoever won.
+    /// In front of whoever won.
     fn fireworks(&self) {
         for f in self.fighters.iter().filter(|f| f.here && Some(f.team) == self.winner) {
             let color = f.team.dye();
             let rocket = format!(
                 "{{LifeTime:18,FireworksItem:{{id:\"minecraft:firework_rocket\",count:1,components:{{\"minecraft:fireworks\":{{flight_duration:1b,explosions:[{{shape:\"large_ball\",colors:[I;{color},16777215],has_trail:true}}]}}}}}}}}"
             );
-            let _ = server::run_command(&format!("execute at {} run summon firework_rocket ~ ~2 ~ {rocket}", f.player.name));
+            let _ = server::run_command(&format!("execute at {} rotated ~ 0 run summon firework_rocket ^ ^1 ^8 {rocket}", f.player.name));
         }
     }
 
