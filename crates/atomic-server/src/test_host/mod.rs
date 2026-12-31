@@ -363,9 +363,7 @@ impl Server {
         match what {
             Do::Start { .. } | Do::Restart | Do::Stop => unreachable!("handled by the caller"),
             Do::Join { player } => {
-                if self.clients.get(&player).is_some_and(|c| !c.seen().closed) {
-                    return Err(format!("{player} is here already"));
-                }
+                // Whoever is here already with this name goes, unless the server refuses the new one.
                 let client = Client::join(self.address, &player)?;
                 self.clients.insert(player, client);
                 self.tick(2);

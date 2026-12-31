@@ -1,4 +1,4 @@
-"""Build the maps of examples/thebridge out of code: two arenas and a lobby.
+"""Build the maps of examples/thebridge out of code: two arenas, a lobby, and what one sees while logging in.
 
     python tools/thebridge_maps.py --server target/release/atomic-server
 
@@ -453,14 +453,71 @@ def lobby():
     return b
 
 
+def gate():
+    """What everybody sees while they log in: a closed gate on an island at night. They hang in the air in the east of
+    it."""
+    b = Build("gate")
+    theme = THEMES["skyreach"]
+    columns = b.island(-9, 0, 11, 13, 13, theme, power=2.1, rough=0.12)
+    b.hang(columns, theme, 0.08)
+    for x, z in columns:
+        # A round square in front of the gate, with a way that leads to it.
+        r = math.hypot(x + 7, z)
+        if r <= 6.4 or abs(z) <= 1 and x > -7:
+            ring = 5.4 < r <= 6.4 and abs(z) > 1
+            b.put(x, FLOOR, z, "polished_deepslate" if ring else b.pick(theme["floor"] if (x + z) % 2 else theme["floor2"]))
+    for x in (-3, -7, -11):
+        for z in (-1, 1):
+            b.put(x, FLOOR, z, "sea_lantern")
+
+    # The gate, filled with light.
+    for z in range(-6, 7):
+        height = FLOOR + 1 + round(10 * math.sqrt(max(0.0, 1 - (z / 6.6) ** 2)))
+        inner = -1 if abs(z) >= 5 else FLOOR + 1 + round(8 * math.sqrt(max(0.0, 1 - (z / 4.9) ** 2)))
+        for y in range(FLOOR + 1, height + 1):
+            if y >= inner:
+                b.put(-13, y, z, "chiseled_quartz_block" if y == height else theme["wall"])
+                b.put(-14, y, z, theme["wall"])
+        for y in range(FLOOR + 1, max(FLOOR, inner)):
+            middle = abs(z) + abs(y - FLOOR - 4) <= 2
+            b.put(-13, y, z, "white_stained_glass" if middle else "purple_stained_glass" if (y + z) % 2 else "magenta_stained_glass")
+            b.put(-14, y, z, "sea_lantern")
+    for z in (-7, 7):
+        b.box((-13, FLOOR + 1, z), (-13, FLOOR + 4, z), theme["pillar"])
+        b.put(-13, FLOOR + 5, z, theme["lamp"])
+    for x, z in ((-3, -5), (-3, 5), (-9, -6), (-9, 6)):
+        b.put(x, FLOOR + 1, z, theme["fence"])
+        b.put(x, FLOOR + 2, z, theme["fence"])
+        b.put(x, FLOOR + 3, z, theme["lamp"])
+    for x, z, height, spread in ((-6, -9, 5, 3), (-8, 10, 6, 4), (-16, -8, 6, 3)):
+        b.tree(x, FLOOR + 1, z, theme, height, spread)
+
+    # Stones that lead over from where one hangs, and islands far away.
+    for i, x in enumerate((6, 10, 14)):
+        b.box((x, FLOOR, -1), (x + 1, FLOOR, 1), theme["wall"])
+        b.box((x, FLOOR, 0), (x + 1, FLOOR, 0), "sea_lantern")
+        b.put(x, FLOOR - 1, 0, theme["wall"])
+        b.put(x, FLOOR - 2, 0, "chain[axis=y]")
+    for i, (x, z, r) in enumerate(((-24, -27, 5), (-30, 25, 6), (-6, -34, 4), (-8, 33, 5), (-44, -8, 5))):
+        top = FLOOR + (4, 7, -5, -3, -6)[i]
+        around = b.island(x, z, r, r, 8, theme, power=2.0, rough=0.16, top=top)
+        b.tree(x, top + 1, z, theme, 4 + i % 3, 3)
+        b.put(x + 2, top + 1, z + 2, theme["lamp"])
+        plants(b, around, theme, 0.4, top)
+    plants(b, columns, theme, 0.3, FLOOR)
+    b.connect()
+    return b
+
+
 def maps():
-    return {"skyreach": arena("skyreach"), "ember": arena("ember"), "lobby": lobby()}
+    return {"skyreach": arena("skyreach"), "ember": arena("ember"), "lobby": lobby(), "gate": gate()}
 
 
 PLACES = {
     "skyreach": EXAMPLE / "templates/skyreach/worlds/arena",
     "ember": EXAMPLE / "templates/ember/worlds/arena",
     "lobby": EXAMPLE / "services/lobby/instances/main/worlds/lobby",
+    "gate": EXAMPLE / "services/auth/instances/main/worlds/gate",
 }
 
 

@@ -2,15 +2,30 @@
 bind = "127.0.0.1:25565"
 metrics_bind = "127.0.0.1:25580"
 
-# Set this to true before anybody from outside can connect. Without it, players are whoever they say they are.
+# With false, the server does not ask Mojang who somebody is. The plugin "auth" does it instead, with a password.
+# With true, you do not need it: remove it from plugins, with its settings below, and let entry_service lead to the lobby.
 online_mode = false
 
 # Where players arrive, and what they see in the list of servers.
-entry_service = "lobby"
+entry_service = "auth"
 motd = "The Bridge on AtomicMC"
 
-# One plugin does all of it: lobby, queue, arenas, levels and leaderboards.
-plugins = ["thebridge"]
+# auth comes first, so that nobody gets around it. thebridge does all the rest: lobby, queue, arenas, levels and leaderboards.
+plugins = ["auth", "thebridge"]
+
+[plugin.auth.config]
+# Services: where people log in, and where they go afterwards.
+service = "auth"
+destination = "lobby"
+# Seconds to log in, and wrong passwords until one has to connect again.
+seconds = 60
+attempts = 3
+# The shortest password.
+min_length = 6
+# Set this to false to keep new names out.
+register = true
+# Where the sun stands meanwhile. This is midnight; 6000 is noon.
+time = 18000
 
 [plugin.thebridge.config]
 # Services: where people wait, and what the arenas belong to.

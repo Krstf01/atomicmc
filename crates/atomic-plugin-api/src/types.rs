@@ -49,6 +49,10 @@ pub struct PlayerInfo {
     /// Hotbar slot in the hand, from 0 to 8.
     pub held_slot: u8,
     pub rank: RankInfo,
+    /// Which connection this is: the same in all Instances, and another one whenever somebody joins the Network, until
+    /// the server stops. Since 1.7.
+    #[serde(default)]
+    pub connection: u64,
 }
 
 /// The rank a player shows: the one with the highest weight.

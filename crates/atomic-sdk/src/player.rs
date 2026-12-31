@@ -77,6 +77,14 @@ pub trait PlayerExt {
     /// Since 1.7.
     fn set_cooldown(&self, item: &str, ticks: u32) -> Result<()>;
 
+    /// Keep the player where they are, or let them go. They can look around, but not walk, jump or fall: who is in the
+    /// air stays there. It ends when they leave the Instance. Since 1.7.
+    fn freeze(&self, on: bool) -> Result<()>;
+
+    /// While this player is connected, nobody else can join with their name, in no Instance. Otherwise the newest
+    /// connection counts, and ends the one before it. Since 1.7.
+    fn hold_name(&self, on: bool) -> Result<()>;
+
     /// The 41 slots of the player: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand.
     fn inventory(&self) -> Result<Vec<Option<Item>>>;
 
@@ -188,6 +196,14 @@ impl PlayerExt for Player {
 
     fn set_cooldown(&self, item: &str, ticks: u32) -> Result<()> {
         ask(&Request::SetCooldown { player: self.id, item: item.into(), ticks })
+    }
+
+    fn freeze(&self, on: bool) -> Result<()> {
+        ask(&Request::Freeze { player: self.id, on })
+    }
+
+    fn hold_name(&self, on: bool) -> Result<()> {
+        ask(&Request::HoldName { player: self.id, on })
     }
 
     fn inventory(&self) -> Result<Vec<Option<Item>>> {

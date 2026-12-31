@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # The folders in examples/, and the plugins each of them needs.
 EXAMPLES = {
     "network": ("economy", "lobby-compass", "scoreboard", "shop", "spawn-protection"),
-    "thebridge": ("thebridge",),
+    "thebridge": ("auth", "thebridge"),
 }
 TARGET = "wasm32-unknown-unknown"
 

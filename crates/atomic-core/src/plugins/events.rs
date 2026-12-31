@@ -214,7 +214,8 @@ impl TenantRuntime {
 
     pub(crate) fn may_command(&self, g: &mut TenantInner, eid: i32, line: &str) -> bool {
         let Some(player) = self.asker(g, EventKind::PlayerCommand, eid) else { return true };
-        self.may_happen(g, PlayerCommand { player, line: line.into() }.into()).is_some()
+        let secret = g.plugins.as_ref().and_then(|c| crate::commands::typed::secret(&c.commands, line));
+        self.may_happen(g, PlayerCommand { player, line: secret.unwrap_or_else(|| line.into()) }.into()).is_some()
     }
 
     /// Take out of an explosion what plugins want to keep.

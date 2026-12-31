@@ -201,6 +201,11 @@ impl Moves {
         }
     }
 
+    /// Forget what was going on in the air.
+    pub fn settle(&mut self) {
+        (self.floating, self.floating_ticks, self.speed) = (false, 0, [0.0; 3]);
+    }
+
     /// State of someone who has just died, keeping the teleport count.
     pub fn fresh(&self) -> Self {
         Moves { teleport_id: self.teleport_id, ..Moves::at(self.last_good) }
@@ -399,6 +404,14 @@ impl TenantRuntime {
             to[1].unwrap_or(p.y).clamp(-2.0e7, 2.0e7),
             to[2].unwrap_or(p.z).clamp(-3.0e7, 3.0e7),
         ];
+        if p.rooted {
+            (p.yaw, p.pitch) = (yaw, pitch);
+            // Whoever gets away all the same, by a push or another client, is put back without turning the head.
+            if (0..3).any(|i| (d[i] - from[i]).abs() > 0.01) {
+                send_teleport(p, from, (0.0, 0.0), relative::X_ROT | relative::Y_ROT, comp);
+            }
+            return false;
+        }
         let far = farthest(d, p.moves.first_good, from, p.moves.last_good);
         if normal {
             let n = p.moves.count(rot.is_none() && far <= 0.0);

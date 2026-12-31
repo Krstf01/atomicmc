@@ -1,6 +1,6 @@
 # The Bridge
 
-Two players, two islands, and a bridge one block wide between them. Whoever jumps into the goal of the other one five times wins. This is the whole minigame as a Network that is ready to start: a lobby with a queue, an arena for every match, levels, and a leaderboard. One plugin does all of it, and its [source](../plugins/thebridge/src/lib.rs) is a good start for a game of your own.
+Two players, two islands, and a bridge one block wide between them. Whoever jumps into the goal of the other one five times wins. This is the whole minigame as a Network that is ready to start: a lobby with a queue, an arena for every match, levels, and a leaderboard. One plugin does all of it, and its [source](../plugins/thebridge/src/lib.rs) is a good start for a game of your own. A second plugin, [auth](auth.md), asks everybody for a password first.
 
 ![Skyreach, one of the two maps](thebridge.png)
 
@@ -10,8 +10,9 @@ Two players, two islands, and a bridge one block wide between them. Whoever jump
 2. Unpack the zip into a new folder and put the server next to `network.toml`.
 3. Start the server there. On Linux, run `chmod +x` on it first.
 4. In Minecraft Java 1.21.8, choose **Multiplayer → Direct Connection** and enter `127.0.0.1`.
+5. Type `/register <password> <password>`. The next time it is `/login <password>`.
 
-From source, `python tools/example_network.py --example thebridge my-bridge` builds the plugin and makes the same folder. Then run `cargo run --release -p atomic-server -- --root my-bridge`.
+From source, `python tools/example_network.py --example thebridge my-bridge` builds the plugins and makes the same folder. Then run `cargo run --release -p atomic-server -- --root my-bridge`.
 
 A match needs two players. To look at the maps alone, type `op YourName` into the console and `/bridge test skyreach` in the game. Such a match counts for nothing.
 
@@ -78,7 +79,10 @@ The maps that come with it are made by [a script](../tools/thebridge_maps.py), s
 
 ## Before you open it to others
 
-As for [every Network](example-network.md#before-you-open-it-to-others): set `online_mode = true` and `bind = "0.0.0.0:25565"`, and leave `metrics_bind` alone.
+As for [every Network](example-network.md#before-you-open-it-to-others): set `bind = "0.0.0.0:25565"`, and leave `metrics_bind` alone. Then decide who may come:
+
+- **Only people who bought the game.** Set `online_mode = true`. Nobody needs a password then: write `plugins = ["thebridge"]` and `entry_service = "lobby"`, and remove `[plugin.auth.config]` with what is below it.
+- **Everybody.** Leave `online_mode = false`. [auth](auth.md) makes sure that a name belongs to whoever registered it first. Register your own before you give it a rank with `op`.
 
 ## How it works
 

@@ -10,6 +10,7 @@ Small, complete plugins that only use the public [SDK](../docs/sdk/README.md). R
 | [spawn-protection](spawn-protection/src/lib.rs) | Denying events, permissions |
 | [lobby-compass](lobby-compass/src/lib.rs) | An item that does something, transfers to other Instances |
 | [scoreboard](scoreboard/src/lib.rs) | Background jobs, the sidebar, a configuration for each Instance |
+| [auth](auth/src/lib.rs) | `/register` and `/login` for servers with `online_mode = false`: a place where nobody can do anything, passwords hashed in a job, and who is logged in in memory |
 | [thebridge](thebridge/src/lib.rs) | A minigame in one plugin of the Network: a queue in memory, arenas out of Templates, zones, deaths that are none, levels and leaderboards |
 | [profiler](profiler/src/lib.rs) | Timings and usage of the server, a command that goes on over several ticks, boss bars |
 | [tpsbar](tpsbar/src/lib.rs) | A boss bar through vanilla commands, remembering what a player chose |
@@ -33,6 +34,7 @@ ATOMIC_SERVER=../target/release/atomic-server cargo test
 ```
 
 - `tests/tests/network.rs` plays through the example Network.
+- `tests/tests/auth.rs` tries to get past the login.
 - `tests/tests/thebridge.rs` plays whole matches of The Bridge, from the lobby and back.
 - `tests/tests/permissions.rs` checks ranks and permissions the way players meet them.
 - `tests/tests/sdk.rs` tries every part of the SDK with the plugin in `tests/probe`.

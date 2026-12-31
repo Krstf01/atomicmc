@@ -69,6 +69,9 @@ pub struct Copies {
     pub deciding: bool,
     /// Ranks and rules as the command trees of the players have them.
     pub epoch: u64,
+    /// Only the commands of the plugins that asked for it are there, and nobody has a permission. It stays when such a
+    /// plugin crashes.
+    pub locked: bool,
 }
 
 fn bit(kind: EventKind) -> u32 {
@@ -92,6 +95,7 @@ impl Copies {
             zones: Vec::new(),
             deciding: false,
             epoch: 0,
+            locked: false,
         }
     }
 
@@ -371,6 +375,11 @@ impl TenantRuntime {
             }
         }
         if let Some(c) = &mut g.plugins {
+            let only: Vec<usize> = c.installed.iter().enumerate().filter(|(_, p)| p.registration.only_commands).map(|(i, _)| i).collect();
+            c.locked = !only.is_empty();
+            if c.locked {
+                c.commands.retain(|s| crate::commands::typed::plugin_of(s).is_some_and(|p| only.contains(&p)));
+            }
             c.listen();
             c.epoch = 0;
         }

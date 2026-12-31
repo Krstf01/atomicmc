@@ -15,6 +15,8 @@ pub enum Request {
     Log { level: Level, message: String },
     /// Milliseconds since 1970 → number.
     Now,
+    /// So many bytes nobody can guess, at most 1024 → list of numbers. Since 1.7.
+    Random { bytes: u32 },
     /// → [`Stats`](crate::Stats)
     Stats,
     /// Where the time of the latest tick went. The server only measures it while somebody asks → [`Timings`](crate::Timings)
@@ -53,6 +55,12 @@ pub enum Request {
     SetExperience { player: PlayerId, level: i32, progress: f32 },
     /// Nobody can use this item for some ticks, and the client draws that over it. 0 ends it. Since 1.7.
     SetCooldown { player: PlayerId, item: String, ticks: u32 },
+    /// Keep a player where they are, in the air as well. They can look around. Counts until it is taken back or they
+    /// leave the Instance. Since 1.7.
+    Freeze { player: PlayerId, on: bool },
+    /// While they are connected, nobody else can join with their name. Otherwise the newest connection counts, and the
+    /// one before it ends. Counts in all Instances until it is taken back. Since 1.7.
+    HoldName { player: PlayerId, on: bool },
     /// → true or false, by the rules that count in this Instance.
     HasPermission { player: PlayerId, permission: String },
 

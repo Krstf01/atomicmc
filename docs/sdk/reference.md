@@ -174,6 +174,7 @@ The server runs `setup` once for every Instance before it opens its port, withou
 | `app.in_background() -> bool` | Whether this copy only exists for a job or for a check. Its handlers never run. |
 | `app.permission(name, description, Access)` | Makes a [permission](#20-permissions) known. |
 | `app.command(name)` | Begins a [command](#5-commands-and-arguments). |
+| `app.only_commands()` | Leaves nobody in this Instance any [other command](#before-somebody-is-known) or permission. Since 1.7. |
 | `app.before::<E>(handler)` | Hears of an [event](#6-events) before it happens. |
 | `app.after::<E>(handler)` | Hears of an event that happened. |
 | `app.every(ticks, handler)` | Runs again and again while the Instance is awake. 20 ticks are a second. |
@@ -215,6 +216,7 @@ The server parses the line, checks it, completes it with Tab, colors it while it
 | `.about(text)` | Shown by `/help` and next to suggestions. |
 | `.alias(name)` | Another name. |
 | `.permission(name)` | Who lacks it neither sees nor runs the command or its subcommands. The server checks it on every run, whatever the client sends. |
+| `.secret()` | Keeps what is typed behind it, such as a password, out of the log and from other plugins that hear of `PlayerCommand`. They only get the name of the command. Counts for subcommands, too. Since 1.7. |
 | `.arg(argument)` | Adds an argument, up to eight. |
 | `.run(\|cx, args\| ...)` | What it does. This registers the command. |
 | `.run_async(\|cx, args\| async move { ... })` | The same for a handler that waits for something. |
@@ -373,7 +375,7 @@ app.before::<PlayerDeath>(|e| {
 | `PlayerJoin` | after | A player is in this Instance now, from outside or from another Instance. | `player`, `first_time: bool` (never in this Instance before), `from: Option<String>` (the Instance they came from) |
 | `PlayerLeave` | after | A player left this Instance. They cannot be talked to any more. | `player`, `to: Option<String>` (the Instance they went to, `None` when they are gone) |
 | `Chat` | before, after | A player says something. | `player`, `message: String` (*can be changed*) |
-| `PlayerCommand` | before | A player runs any command, vanilla ones included. | `player`, `line: String` without the slash |
+| `PlayerCommand` | before | A player runs any command, vanilla ones included. | `player`, `line: String` without the slash, and without the arguments of a `.secret()` command |
 | `Explosion` | before | Something explodes and would break blocks. Denied, it breaks none, but still hurts. | `world`, `dimension`, `x`, `y`, `z`, `blocks: Vec<BlockPos>` (*can be changed*: take out what is to stay), `source: Option<Entity>` |
 | `NpcClick` | before, after | A player clicks an [NPC](#npcs-and-holograms) of a World: one of `/npc`, or one a plugin saved. Denied, its actions do not happen. Since 1.4. | `player`, `world`, `name`, `click`: `Click::Left`, `Right`, `ShiftLeft` or `ShiftRight` |
 | `HologramClick` | before, after | The same for a hologram that has actions or is `clickable`. Since 1.4. | `player`, `world`, `name`, `page` (from 1), `click` |
@@ -415,6 +417,8 @@ What needs the player themselves is asked of the server each time. When they are
 | `player.restore() -> Result<()>` | As somebody new: full health, food and breath, no effects, no fire, no cooldowns, and a fall begins anew. Items, experience and the place stay. Not for the dead. Since 1.7. |
 | `player.set_experience(level, progress) -> Result<()>` | The number on the experience bar, and how full it is, from 0 to 1. Since 1.7. |
 | `player.set_cooldown(item, ticks) -> Result<()>` | Nobody can use an item such as `bow` for this long, and the client draws that over it. 0 ends it. Since 1.7. |
+| `player.freeze(true) -> Result<()>` | Keeps them where they are, in the air as well. They can still look around, use what they hold and be teleported. It ends with `false`, or when they leave the Instance. Since 1.7. |
+| `player.hold_name(true) -> Result<()>` | While they are connected, nobody else can join with their name. Otherwise the newest connection ends the one before it. Counts in all Instances until it is `false`. Since 1.7. |
 | `player.inventory() -> Result<Vec<Option<Item>>>` | 41 slots: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand. |
 | `player.held_item() -> Result<Option<Item>>` | What is in the main hand. |
 | `player.looks_at(range) -> Result<Option<Target>>` | The block they look at, up to 512 blocks away: `pos`, `block`, and `face`, one step out of the side that was hit. Since 1.3. |
@@ -426,7 +430,7 @@ What needs the player themselves is asked of the server each time. When they are
 | `player.sidebar(title, lines)` | See [the sidebar](#11-the-sidebar). |
 | `player.clear_sidebar()` | Takes it away. |
 
-`PlayerInfo` has `id`, `name`, `position: Position`, `gamemode`, `health`, `max_health`, `food`, `level`, `sneaking`, `ping_ms`, `held_slot`, and `rank: RankInfo` with the `name`, `prefix`, `suffix` and `weight` of the rank they show.
+`PlayerInfo` has `id`, `name`, `position: Position`, `gamemode`, `health`, `max_health`, `food`, `level`, `sneaking`, `ping_ms`, `held_slot`, `rank: RankInfo` with the `name`, `prefix`, `suffix` and `weight` of the rank they show, and since 1.7 `connection`: a number that stays the same in all Instances and is another one whenever they join the Network anew, until the server stops.
 
 ```rust,handler
 let info = player.info()?;
@@ -436,6 +440,36 @@ if info.position.distance(&Position::new(Dimension::Overworld, 0.5, 64.0, 0.5)) 
 ```
 
 For effects, particles and much else, use [`server::run_command`](#13-the-instance-server).
+
+### Before somebody is known
+
+*Since 1.7.* With `online_mode = false` players are whoever they say they are, and the rank `admin` belongs to a name. A plugin that asks for a password first needs a place where that does no harm:
+
+```rust,setup
+if app.instance().service == "auth" {
+    // Not even an admin has a command here, apart from this one.
+    app.only_commands();
+    app.after::<PlayerJoin>(|e| {
+        let _ = e.player.freeze(true);
+    });
+    app.command("login").secret().arg(arg::text("password")).run_async(|cx, (password,)| async move {
+        if password != "swordfish" {
+            return atomic_sdk::fail("Wrong password");
+        }
+        // Counts for this connection only.
+        memory::set(&format!("in/{}", cx.player.id), &cx.player.info()?.connection)?;
+        cx.player.hold_name(true)?;
+        cx.player.transfer("lobby").await?;
+        Ok(())
+    });
+}
+```
+
+- `only_commands` counts for the Instance of the copy that calls it. If several plugins do, the commands of all of them are there. It stays when the plugin crashes.
+- `player.has` is false for everybody there, and vanilla features for operators do not work either.
+- [`feature_player_visibility = false`](../features.md#feature_player_visibility) keeps the players of such an Instance from seeing each other.
+
+The plugin [auth](../auth.md) is a complete one.
 
 ## 8. Text
 
@@ -749,6 +783,7 @@ app.command("round").run(move |_, ()| board.set("rounds", "1"));
 | `server::usage() -> Result<Usage>` | What the server uses of its machine, with all of its Instances. See [below](#what-the-server-uses). |
 | `server::spawn_point() -> Result<BlockPos>` | Where players appear for the first time. |
 | `server::names(Registry::Block) -> Vec<String>` | All there are, without `minecraft:`. Also `Item`, `Biome`, `Entity` and `Feature`. Since 1.3. |
+| `server::random(bytes) -> Result<Vec<u8>>` | Up to 1024 bytes nobody can guess, for codes and the salt of passwords. Also in jobs. Since 1.7. |
 | `server::now_ms() -> u64` | Milliseconds since 1970. `std::time` does not work in plugins. |
 | `server::run_command(line) -> Result<CommandResult>` | Runs a vanilla command with the rights of a command block, at the spawn of the overworld. `success: bool` and `result: i32`, as for `/execute store`. Nobody sees any output. |
 | `server::snapshot()`, `server::sleep_ms(ms)` | Only in [jobs](#17-background-jobs). |

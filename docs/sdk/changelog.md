@@ -17,7 +17,7 @@ When a new version comes out, its row links to the reference at the tag of the l
 
 ## 1.7
 
-What a minigame needs. All of it came out of [The Bridge](../thebridge.md), which is a good place to see it in use. Plugins built with an older version work as before.
+What a minigame and a login need. All of it came out of [The Bridge](../thebridge.md) and [auth](../auth.md), which are a good place to see it in use. Plugins built with an older version work as before.
 
 - **New:** `app.before::<PlayerDeath>` can deny a death, so that nobody has to see the screen of the dead in an arena.
 - **New:** the events `ItemConsume` and `ItemShoot`, before and after.
@@ -25,6 +25,7 @@ What a minigame needs. All of it came out of [The Bridge](../thebridge.md), whic
 - **New:** the module [`memory`](reference.md#memory), a storage all copies share until the server stops.
 - **New:** `player.restore()`, `player.set_inventory(..)`, `player.set_experience(..)` and `player.set_cooldown(..)`.
 - **New:** `player.title_for(..)` with times and `player.sound_at(..)` with a volume and a pitch.
+- **New:** what a [login](reference.md#before-somebody-is-known) needs: `player.freeze(..)`, `player.hold_name(..)`, `app.only_commands()`, `.secret()` for commands, `connection` in `PlayerInfo`, and `server::random(..)`.
 - **New for tests:** `player.look(yaw, pitch)`, `player.release_item()`, and `level` and `experience` in `State`.
 
 Two things work as the reference always said:
@@ -34,7 +35,7 @@ Two things work as the reference always said:
 
 The prelude has the module `memory` and the type `Zone` now. If your plugin has something of its own with these names, yours is still the one that counts.
 
-A `match` on `EventKind` or `Event` of `atomic_sdk::api` without `_` needs lines for the two new events when you build a plugin anew.
+A `match` on `EventKind` or `Event` of `atomic_sdk::api` without `_` needs lines for the two new events when you build a plugin anew. A `PlayerInfo { .. }` with all of its fields needs `connection`.
 
 ## 1.6
 

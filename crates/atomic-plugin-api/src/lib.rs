@@ -105,6 +105,9 @@ pub struct Registration {
     /// Names of the routers a `service.toml` can use as `handler = "plugin/router"`. Since 1.5.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub routers: Vec<String>,
+    /// Nobody in this Instance has any commands but those of this plugin, nor any permission. Since 1.7.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub only_commands: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

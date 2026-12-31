@@ -2082,6 +2082,10 @@
         "items": {
           "type": "string"
         }
+      },
+      "only_commands": {
+        "description": "Nobody in this Instance has any commands but those of this plugin, nor any permission. Since 1.7.",
+        "type": "boolean"
       }
     },
     "$defs": {
@@ -2136,6 +2140,10 @@
               "$ref": "#/$defs/CommandSpec"
             },
             "default": []
+          },
+          "secret": {
+            "description": "What somebody types behind it is nobody's business: the log and other plugins only get to know the command, not\nits arguments. Counts for the subcommands as well. Since 1.7.",
+            "type": "boolean"
           }
         }
       },
@@ -4076,6 +4084,25 @@
         ]
       },
       {
+        "description": "So many bytes nobody can guess, at most 1024 → list of numbers. Since 1.7.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "random"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "op",
+          "bytes"
+        ]
+      },
+      {
         "description": "→ [`Stats`](crate::Stats)",
         "type": "object",
         "properties": {
@@ -4467,6 +4494,48 @@
           "player",
           "item",
           "ticks"
+        ]
+      },
+      {
+        "description": "Keep a player where they are, in the air as well. They can look around. Counts until it is taken back or they\nleave the Instance. Since 1.7.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "freeze"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "on"
+        ]
+      },
+      {
+        "description": "While they are connected, nobody else can join with their name. Otherwise the newest connection counts, and the\none before it ends. Counts in all Instances until it is taken back. Since 1.7.",
+        "type": "object",
+        "properties": {
+          "op": {
+            "type": "string",
+            "const": "hold_name"
+          },
+          "player": {
+            "$ref": "#/$defs/PlayerId"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "op",
+          "player",
+          "on"
         ]
       },
       {

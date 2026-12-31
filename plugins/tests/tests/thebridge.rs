@@ -27,7 +27,7 @@ impl Drop for Folder {
     }
 }
 
-/// The example as it comes, with the plugin in its folder.
+/// The example as it comes, with the plugin in its folder, but without the login in front of it.
 fn example(change: impl Fn(&Path)) -> (Server, Folder) {
     static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -37,6 +37,11 @@ fn example(change: impl Fn(&Path)) -> (Server, Folder) {
     let _ = Plugin::build(repository().join("plugins/thebridge"));
     let built = repository().join("plugins/target/wasm32-unknown-unknown/release/thebridge.wasm");
     std::fs::copy(built, root.join("plugins/thebridge.wasm")).unwrap();
+    edit(&root, "entry_service = \"auth\"", "entry_service = \"lobby\"");
+    edit(&root, "plugins = [\"auth\", \"thebridge\"]", "plugins = [\"thebridge\"]");
+    let text = std::fs::read_to_string(root.join("network.toml")).unwrap();
+    let (begin, end) = (text.find("[plugin.auth.config]").unwrap(), text.find("[plugin.thebridge.config]").unwrap());
+    edit(&root, &text[begin..end], "");
     change(&root);
     (TestServer::new().root(&root).start(), Folder(root))
 }

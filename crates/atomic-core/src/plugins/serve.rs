@@ -87,6 +87,8 @@ pub(super) fn anywhere(
         }
         Request::Names { of } => ok(names(*of)),
         Request::Now => ok(crate::vanilla::server_state::now_ms()),
+        Request::Random { bytes } if *bytes > 1024 => Err(invalid("That is more than 1024 bytes")),
+        Request::Random { bytes } => ok((0..*bytes).map(|_| rand::random::<u8>()).collect::<Vec<_>>()),
         Request::Usage => crate::usage::now().map_or_else(|| Err(unavailable("The server cannot measure this on its system")), ok),
         Request::StorageGet { keys, memory } => ok(plugin.store(*memory).get(keys)),
         Request::StorageList { prefix, after, limit, memory } => {
@@ -457,6 +459,16 @@ impl InWorld<'_> {
                 self.rt.add_cooldown(self.g, eid, &stack, ticks.min(1 << 24) as i32);
                 ok(())
             }
+            Request::Freeze { player, on } => {
+                let eid = self.eid(player)?;
+                self.rt.root(self.g, eid, on);
+                ok(())
+            }
+            Request::HoldName { player, on } => {
+                let control = self.player(player)?.control.as_ref().ok_or_else(|| unavailable("There is no Network"))?;
+                control.session.holds_name.store(on, Ordering::Relaxed);
+                ok(())
+            }
             Request::HasPermission { player, permission } => {
                 let eid = self.eid(player)?;
                 ok(self.g.allows(eid, &permission))
@@ -660,7 +672,7 @@ impl InWorld<'_> {
                 unreachable!("answered above")
             }
             Request::Snapshot | Request::Sleep { .. } => Err(unavailable("Only a background job can do that")),
-            Request::Log { .. } | Request::Now | Request::Names { .. } | Request::Usage | Request::StorageGet { .. } | Request::StorageList { .. } | Request::Instances | Request::NetworkPlayers => {
+            Request::Log { .. } | Request::Now | Request::Random { .. } | Request::Names { .. } | Request::Usage | Request::StorageGet { .. } | Request::StorageList { .. } | Request::Instances | Request::NetworkPlayers => {
                 unreachable!("answered by anywhere")
             }
         }
@@ -710,7 +722,7 @@ fn changes_the_game(request: &Request) -> bool {
     use Request::*;
     matches!(
         request,
-        Teleport { .. } | TeleportTo { .. } | SetGameMode { .. } | SetHealth { .. } | Restore { .. } | SetSlot { .. } | SetInventory { .. } | Give { .. } | Take { .. } | OpenMenu { .. }
+        Teleport { .. } | TeleportTo { .. } | SetGameMode { .. } | SetHealth { .. } | Restore { .. } | Freeze { .. } | SetSlot { .. } | SetInventory { .. } | Give { .. } | Take { .. } | OpenMenu { .. }
             | CloseMenu { .. } | SetBlocks { .. } | Edit { .. } | Fill { .. } | RunCommand { .. } | MakeWorld { .. } | ResetWorld { .. } | DeleteWorld { .. }
     )
 }
@@ -843,6 +855,7 @@ impl TenantRuntime {
             ping_ms: p.ping.ms.max(0) as u32,
             held_slot: p.held_slot,
             rank: home.layout.permissions.shown_rank(p.uuid, Some(&home.place())),
+            connection: p.control.as_ref().map_or(0, |c| c.session.number),
         })
     }
 

@@ -6,7 +6,7 @@ use crate::tenant::{TenantInner, TenantRuntime};
 use crate::vanilla::damage_data::tag;
 use crate::vanilla::gamerules::rule;
 use crate::vanilla::weather::Weather;
-use atomic_protocol::packets::encode_game_event;
+use atomic_protocol::packets::{encode_game_event, encode_player_info_remove};
 use atomic_world::source::{Land, LevelType, WorldSource};
 use atomic_world::world_map::WorldMap;
 use atomic_world::{ChunkPos, Dimension, DimensionKind, World};
@@ -21,17 +21,26 @@ pub struct Features {
     pub time_cycle: bool,
     pub mob_ai: bool,
     pub advancements: bool,
+    pub player_visibility: bool,
 }
 
 impl Default for Features {
     fn default() -> Self {
-        Self { world_generation: true, combat: true, weather: true, time_cycle: true, mob_ai: true, advancements: true }
+        Self {
+            world_generation: true,
+            combat: true,
+            weather: true,
+            time_cycle: true,
+            mob_ai: true,
+            advancements: true,
+            player_visibility: true,
+        }
     }
 }
 
 impl Features {
     /// Every feature with its name in the configuration.
-    pub fn all(self) -> [(&'static str, bool); 6] {
+    pub fn all(self) -> [(&'static str, bool); 7] {
         [
             ("feature_world_generation", self.world_generation),
             ("feature_combat", self.combat),
@@ -39,6 +48,7 @@ impl Features {
             ("feature_time_cycle", self.time_cycle),
             ("feature_mob_ai", self.mob_ai),
             ("feature_advancements", self.advancements),
+            ("feature_player_visibility", self.player_visibility),
         ]
     }
 }
@@ -202,6 +212,16 @@ impl TenantRuntime {
         if !new.advancements && old.advancements {
             // Nobody is on the way to something any more, wherever they are when it goes on.
             g.players.values_mut().for_each(|p| p.adv.stop_watching());
+        }
+        if new.player_visibility != old.player_visibility {
+            // Those in the world come and go with the tracker.
+            let comp = self.compression();
+            let all: Vec<_> = g.players.values().map(|p| p.uuid).collect();
+            let everybody = crate::vanilla::player_sync::list_players(self, g.players.values(), comp);
+            for p in g.players.values() {
+                let others: Vec<_> = all.iter().copied().filter(|u| *u != p.uuid).collect();
+                let _ = p.tx.try_send(if new.player_visibility { everybody.clone() } else { encode_player_info_remove(&others, comp) });
+            }
         }
         if !new.weather && old.weather {
             let comp = self.compression();

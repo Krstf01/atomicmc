@@ -170,13 +170,19 @@ fn synced_attributes(p: &ConnectedPlayer) -> Vec<AttrOverride> {
     for a in [attr::ENTITY_INTERACTION_RANGE, attr::BLOCK_INTERACTION_RANGE, attr::MOVEMENT_SPEED] {
         at::get_mut(&mut l, a);
     }
+    if p.rooted {
+        // On the ground, where flying ends. In the air, gravity would pull for a moment.
+        for a in [attr::MOVEMENT_SPEED, attr::JUMP_STRENGTH, attr::GRAVITY] {
+            *at::get_mut(&mut l, a) = AttrOverride { attr: a, base: Some(0.0), modifiers: Vec::new() };
+        }
+    }
     l
 }
 
 /// Changes whenever [`synced_attributes`] may (equipment aside).
 fn attribute_key(p: &ConnectedPlayer) -> u64 {
     let mut h = rustc_hash::FxHasher::default();
-    (p.vitals.is_sprinting, p.gamemode == 1, p.moves.frozen.min(140)).hash(&mut h);
+    (p.vitals.is_sprinting, p.gamemode == 1, p.rooted, p.moves.frozen.min(140)).hash(&mut h);
     p.vitals.effects.list.iter().for_each(|e| (e.effect_id, e.amplifier).hash(&mut h));
     for o in &p.attributes {
         (o.attr, o.base.map(f64::to_bits)).hash(&mut h);
@@ -276,7 +282,31 @@ pub fn ability_flags(gamemode: u8, flying: bool) -> u8 {
     }
 }
 
+impl ConnectedPlayer {
+    /// What the client may do, and how fast it flies. Who is frozen hovers without getting anywhere. The walking speed
+    /// only decides how wide the client sees, and 0 leaves that as it is.
+    pub(crate) fn abilities(&self, comp: Option<usize>) -> Bytes {
+        let flags = ability_flags(self.gamemode, self.flying);
+        if self.rooted { encode_player_abilities(flags | 2, 0.0, 0.0, comp) } else { encode_player_abilities(flags, 0.05, 0.1, comp) }
+    }
+}
+
 impl TenantRuntime {
+    /// Keep a player where they are, or let them go.
+    pub(crate) fn root(&self, g: &mut TenantInner, eid: i32, on: bool) {
+        if g.players.get(&eid).is_none_or(|p| p.rooted == on) {
+            return;
+        }
+        if on {
+            self.stop_riding(g, eid);
+        }
+        let Some(p) = g.players.get_mut(&eid) else { return };
+        p.rooted = on;
+        p.vitals.fall_distance = 0.0;
+        p.moves.settle();
+        let _ = p.tx.try_send(p.abilities(self.compression()));
+    }
+
     /// Names in the list of players, after ranks changed.
     pub(crate) fn refresh_names(&self, g: &TenantInner) {
         let names: Vec<_> = g.players.values().map(|p| (p.uuid, self.decorated_name(p))).collect();
@@ -413,7 +443,7 @@ impl TenantRuntime {
         p.prev_gamemode = p.gamemode as i8;
         p.gamemode = mode;
         p.flying = mode == 3 || p.flying && mode == 1;
-        let abilities = encode_player_abilities(ability_flags(mode, p.flying), 0.05, 0.1, comp);
+        let abilities = p.abilities(comp);
         let _ = p.tx.try_send(abilities.clone());
         let info = encode_player_info_gamemode(p.uuid, mode, comp);
         for o in g.players.values() {
