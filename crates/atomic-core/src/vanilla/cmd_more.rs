@@ -204,6 +204,9 @@ impl TenantInner {
             }
             return true;
         }
+        if let Some(world) = self.mob(eid).map(|m| m.dimension.world) {
+            self.touch(world);
+        }
         if let Some(m) = self.mobs.iter_mut().find(|m| m.entity_id == eid) {
             if let Some(k) = worn(slot) {
                 m.equipment.get_or_insert_with(|| Box::new([ItemStack::EMPTY; 8]))[k] = s;

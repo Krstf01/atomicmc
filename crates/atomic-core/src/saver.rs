@@ -21,7 +21,7 @@ pub struct SaveJob {
 impl SaveJob {
     fn write(self, known: &Mutex<FxHashMap<PathBuf, u64>>, failed: &Mutex<FxHashSet<PathBuf>>) {
         let host = self.host.clone();
-        let all: Vec<PathBuf> = self.snapshot.more_worlds.iter().filter(|w| w.blocks.is_some()).map(|w| w.folder.clone()).collect();
+        let all: Vec<PathBuf> = self.snapshot.more_worlds.iter().map(|w| w.folder.clone()).collect();
         let write = AssertUnwindSafe(|| {
             // Only one thread writes for an Instance, so what it knows of its folders can go with it.
             let folders: Vec<PathBuf> = self.snapshot.more_worlds.iter().map(|w| w.folder.clone()).collect();
@@ -60,7 +60,7 @@ pub struct Saver {
     changed: Condvar,
     /// What the files of Worlds have in them, so that those nobody was in are not written again.
     known: Mutex<FxHashMap<PathBuf, u64>>,
-    /// Worlds whose changed blocks did not get into their files.
+    /// Worlds that did not get into their files.
     failed: Mutex<FxHashSet<PathBuf>>,
 }
 
@@ -70,9 +70,11 @@ impl Saver {
         let mut q = self.queue.lock();
         if let Some(old) = q.waiting.get_mut(&tenant) {
             // Changed blocks are only handed over once.
-            for w in &mut old.snapshot.more_worlds {
-                if let Some(new) = job.snapshot.more_worlds.iter_mut().find(|n| n.folder == w.folder && n.blocks.is_none()) {
-                    new.blocks = w.blocks.take();
+            for mut w in std::mem::take(&mut old.snapshot.more_worlds) {
+                match job.snapshot.more_worlds.iter_mut().find(|n| n.folder == w.folder) {
+                    Some(new) => new.blocks = new.blocks.take().or(w.blocks.take()),
+                    // So are Worlds in which nothing changes any more.
+                    None => job.snapshot.carry(w, &mut old.snapshot),
                 }
             }
         }
@@ -100,7 +102,7 @@ impl Saver {
         self.changed.notify_all();
     }
 
-    /// Whether the changed blocks of a World have to be handed over again.
+    /// Whether a World has to be handed over again, with all of its changed blocks.
     pub fn take_failed(&self, folder: &std::path::Path) -> bool {
         self.failed.lock().remove(folder)
     }
@@ -195,6 +197,11 @@ mod tests {
         let (save, blocks) = read(&folder).unwrap();
         assert_eq!((save.unwrap().day_time, blocks[0].blocks.as_slice()), (2, &[(BlockPos::new(1, 2, 3), 7)][..]));
         assert!(!saver.take_failed(&folder));
+        // The second one leaves the World out, as nothing changed there since the first.
+        submit(None, 4);
+        saver.submit(1, SaveJob { data_dir: dir.clone(), host: "w".into(), snapshot: SurvivalSnapshot::default() });
+        saver.settle(1);
+        assert_eq!(read(&folder).unwrap().0.unwrap().day_time, 4);
         // Something is in the way of the file.
         std::fs::remove_file(folder.join("blocks.dat")).unwrap();
         std::fs::create_dir(folder.join("blocks.dat")).unwrap();

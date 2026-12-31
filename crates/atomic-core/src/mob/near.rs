@@ -19,6 +19,9 @@ type Cell = (Dimension, i32, i32);
 pub struct Near {
     cells: FxHashMap<Cell, Vec<i32>>,
     at: FxHashMap<i32, Cell>,
+    /// Dimensions with players. Mobs of the others are not in `cells`: hardly anything happens there, and there can
+    /// be many of them.
+    dims: Vec<Dimension>,
     /// Mobs with higher ids came during this tick, and are looked at one by one.
     last: i32,
     /// Half of the width of the widest mob.
@@ -35,9 +38,15 @@ fn cell(v: f64) -> i32 {
 
 impl Near {
     pub fn new(g: &TenantInner) -> Self {
-        let players = g.players.values().map(|p| (p.dimension, p.x, p.z)).collect();
+        let players: Vec<_> = g.players.values().map(|p| (p.dimension, p.x, p.z)).collect();
+        let mut dims = Vec::new();
+        for (dim, ..) in &players {
+            if !dims.contains(dim) {
+                dims.push(*dim);
+            }
+        }
         let last = g.mobs.last().map_or(0, |m| m.entity_id);
-        let mut near = Near { cells: FxHashMap::default(), at: FxHashMap::default(), last, reach: 0.0, kinds: Vec::new(), players };
+        let mut near = Near { cells: FxHashMap::default(), at: FxHashMap::default(), dims, last, reach: 0.0, kinds: Vec::new(), players };
         g.mobs.iter().for_each(|m| near.put(m));
         near
     }
@@ -51,6 +60,9 @@ impl Near {
             self.kinds.push(m.entity_type_id);
         }
         self.reach = self.reach.max(dims(m).0 / 2.0);
+        if !self.dims.contains(&m.dimension) && !self.at.contains_key(&m.entity_id) {
+            return;
+        }
         let (id, to) = (m.entity_id, (m.dimension, cell(m.x), cell(m.z)));
         let from = self.at.insert(id, to);
         if from == Some(to) {
@@ -83,7 +95,7 @@ impl Near {
 pub fn touching(g: &TenantInner, dim: Dimension, b: &Aabb) -> Vec<usize> {
     let small = (b.max[0] - b.min[0]) * (b.max[2] - b.min[2]) <= 24.0 * 24.0;
     match &g.near {
-        Some(near) if small => near.touching(g, dim, b),
+        Some(near) if small && near.dims.contains(&dim) => near.touching(g, dim, b),
         _ => (0..g.mobs.len()).collect(),
     }
 }

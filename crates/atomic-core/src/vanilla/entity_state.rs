@@ -332,7 +332,28 @@ pub(crate) fn uuid_from(t: Option<&Tag>) -> Option<Uuid> {
     (a.len() == 4).then(|| Uuid::from_u128(a.iter().fold(0u128, |u, v| u << 32 | *v as u32 as u128)))
 }
 
+/// The lists of entities are nearly always in the order of their ids. There can be hundreds of thousands in one, and
+/// saving asks for each of them.
+fn by_id<T>(l: &[T], id: i32, of: impl Fn(&T) -> i32) -> Option<&T> {
+    let at = l.binary_search_by_key(&id, &of).ok().or_else(|| l.iter().position(|e| of(e) == id));
+    at.map(|i| &l[i])
+}
+
 impl TenantInner {
+    pub(crate) fn mob(&self, id: i32) -> Option<&WorldMob> {
+        by_id(&self.mobs, id, |m| m.entity_id)
+    }
+
+    /// Like [`Self::extra_nbt`], without looking for it in lists it cannot be in.
+    pub fn extra_nbt_of(&self, kind: EntityKind, id: i32) -> Option<&Compound> {
+        match (self.extras.get(&id), kind) {
+            (Some(c), _) => Some(c),
+            (None, EntityKind::Generic) => by_id(&self.generic_entities, id, |e| e.entity_id)?.nbt.as_deref(),
+            (None, EntityKind::Mob) => self.mob(id)?.keep.as_ref()?.nbt.as_deref(),
+            _ => None,
+        }
+    }
+
     /// What is kept as NBT for an entity.
     pub fn extra_nbt(&self, id: i32) -> Option<&Compound> {
         if let Some(c) = self.extras.get(&id) {
@@ -369,7 +390,7 @@ impl TenantInner {
     pub fn entity_nbt(&self, e: &EntityView, short: bool) -> Compound {
         let s = schema(e.type_name);
         let mut c = s.defaults.clone();
-        if let Some(x) = self.extra_nbt(e.eid) {
+        if let Some(x) = self.extra_nbt_of(e.kind, e.eid) {
             x.0.iter().for_each(|(k, v)| {
                 c.put(k.clone(), v.clone());
             });
@@ -420,7 +441,7 @@ impl TenantInner {
                 }
             }
             EntityKind::Mob => {
-                if let Some(m) = self.mobs.iter().find(|m| m.entity_id == e.eid) {
+                if let Some(m) = self.mob(e.eid) {
                     save_mob(m, c, self.meta.world_age);
                     if let Some(w) = crate::mob::warden::state(m) {
                         c.put("anger", w.save(self));
@@ -429,7 +450,7 @@ impl TenantInner {
                 }
             }
             EntityKind::Item => {
-                let Some(i) = self.dropped_items.iter().find(|i| i.entity_id == e.eid) else { return };
+                let Some(i) = by_id(&self.dropped_items, e.eid, |i| i.entity_id) else { return };
                 moving(c, [i.vx, i.vy, i.vz], i.on_ground);
                 c.put("fall_distance", Tag::Double(i.fall_distance));
                 c.put("Age", Tag::Short(i.age_ticks));
@@ -441,17 +462,13 @@ impl TenantInner {
                 c.put("Item", Tag::Compound(item_nbt(&i.item)));
             }
             EntityKind::Tnt => {
-                // Lit TNT is nearly always in the order of its ids. There can be hundreds of thousands, and
-                // saving asks for each of them.
-                let l = &self.primed_tnts;
-                let at = l.binary_search_by_key(&e.eid, |t| t.entity_id).ok().or_else(|| l.iter().position(|t| t.entity_id == e.eid));
-                let Some(t) = at.map(|i| &l[i]) else { return };
+                let Some(t) = by_id(&self.primed_tnts, e.eid, |t| t.entity_id) else { return };
                 moving(c, [t.vx, t.vy, t.vz], t.on_ground);
                 c.put("fall_distance", Tag::Double(t.fall_distance));
                 c.put("fuse", Tag::Short(t.fuse_ticks as i16));
             }
             EntityKind::FallingBlock => {
-                let Some(f) = self.falling_blocks.iter().find(|f| f.entity_id == e.eid) else { return };
+                let Some(f) = by_id(&self.falling_blocks, e.eid, |f| f.entity_id) else { return };
                 moving(c, [f.vx, f.vy, f.vz], f.on_ground);
                 c.put("fall_distance", Tag::Double(f.fall_distance));
                 c.put("BlockState", Tag::Compound(block_state_nbt(f.state)));
@@ -459,7 +476,7 @@ impl TenantInner {
                 c.put("DropItem", Tag::Byte(f.drop_item as i8));
             }
             EntityKind::XpOrb => {
-                let Some(o) = self.xp_orbs.iter().find(|o| o.entity_id == e.eid) else { return };
+                let Some(o) = by_id(&self.xp_orbs, e.eid, |o| o.entity_id) else { return };
                 moving(c, [o.vx, o.vy, o.vz], o.on_ground);
                 c.put("fall_distance", Tag::Double(o.fall_distance));
                 c.put("Health", Tag::Short(o.health));
@@ -468,7 +485,7 @@ impl TenantInner {
                 c.put("Count", Tag::Int(o.count));
             }
             EntityKind::Projectile => {
-                let Some(a) = self.arrows.iter().find(|a| a.entity_id == e.eid) else { return };
+                let Some(a) = by_id(&self.arrows, e.eid, |a| a.entity_id) else { return };
                 moving(c, [a.vx, a.vy, a.vz], false);
                 turn(c, a.yaw, a.pitch);
                 c.put("HasBeenShot", Tag::Byte((a.age_ticks > 0) as i8));
@@ -523,7 +540,7 @@ impl TenantInner {
                 }
             }
             EntityKind::Vehicle => {
-                let Some(v) = self.vehicles.iter().find(|v| v.entity_id == e.eid) else { return };
+                let Some(v) = by_id(&self.vehicles, e.eid, |v| v.entity_id) else { return };
                 moving(c, [v.vx, v.vy, v.vz], v.phys.on_ground);
                 turn(c, v.yaw, v.pitch);
                 if let Some(items) = v.container.as_deref().filter(|_| c.get("LootTable").is_none()) {
@@ -541,7 +558,7 @@ impl TenantInner {
                 }
             }
             EntityKind::Generic => {
-                let Some(g) = self.generic_entities.iter().find(|x| x.entity_id == e.eid) else { return };
+                let Some(g) = by_id(&self.generic_entities, e.eid, |x| x.entity_id) else { return };
                 turn(c, g.yaw, g.pitch);
                 c.put("Motion", doubles(g.vel));
                 c.remove("Attached");

@@ -203,6 +203,13 @@ pub struct SurvivalSnapshot {
 }
 
 impl SurvivalSnapshot {
+    /// Bring over a World that this one left out from an older one that was not written.
+    pub(crate) fn carry(&mut self, w: WorldSnapshot, old: &mut SurvivalSnapshot) {
+        self.block_entities.carry(w.world, &mut old.block_entities);
+        self.block_entity_extra.extend(old.block_entity_extra.extract_if(.., |(k, _)| k.0.world == w.world));
+        self.more_worlds.push(w);
+    }
+
     /// The save of the Instance with its first World, and what is needed to write the other ones.
     pub fn into_save(self) -> TenantSurvivalSave {
         self.split().0

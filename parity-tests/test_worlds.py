@@ -136,6 +136,54 @@ class WorldsTest(layout.ServerTest):
             self.wait(admin, lambda c: any("commands.time.query" in m for m in c.chat_log), "Time")
             self.assertLess(int(admin.chat_log[-1].split("(")[1].split(")")[0]), 9000)
 
+    def test_a_world_nobody_is_in_is_saved_as_well(self):
+        admin = self.begin()
+        self.make("world create farms flat 42", "farms")
+        self.go(admin, "farms")
+        self.command(admin, "forceload add 0 0", "commands.forceload.added.single")
+        self.command(admin, 'setblock 4 -60 3 chest{Items:[{Slot:2b,id:"minecraft:apple",count:7}]}', "commands.setblock.success")
+        self.command(admin, 'summon pig 5 -60 5 {Tags:["mine"],NoAI:1b}', "commands.summon.success")
+        self.command(admin, 'summon item 7 -60 7 {Item:{id:"minecraft:apple"},NoGravity:1b,Age:-32768,Tags:["mine"]}', "commands.summon.success")
+        self.go(admin, "survival")
+        path = self.root / "worlds/farms/world.json"
+        there = "execute in atomicmc:farms positioned 5 -60 5"
+
+        def change(count, health):
+            self.command(admin, f"execute in atomicmc:farms run data modify block 4 -60 3 Items[0].count set value {count}", "commands.data.block.modified")
+            self.command(admin, f"{there} as @e[type=pig,distance=..9] run data merge entity @s {{Health:{health}f}}", "commands.data.entity.modified")
+            self.command(admin, f"{there} run item replace block 4 -60 3 container.5 with stick {count}", "commands.item.block.set.success")
+            self.command(admin, f"{there} run tag @e[type=pig,distance=..9] add t{count}", "commands.tag.add.success.single")
+
+        def check(count, health):
+            self.command(admin, "execute in atomicmc:farms run data get block 4 -60 3 Items", f"count: {count}")
+            self.command(admin, f"{there} as @e[type=pig,distance=..9] run data get entity @s Health", f"{health}")
+            self.command(admin, f"{there} if items block 4 -60 3 container.5 stick[count={count}]", "commands.execute.conditional.pass")
+            self.command(admin, f"{there} if entity @e[type=pig,tag=t{count},distance=..9]", "commands.execute.conditional.pass")
+            self.command(admin, f"{there} if entity @e[type=item,tag=mine,distance=..9]", "commands.execute.conditional.pass")
+
+        # Until the World rests: the save after the one that comes next leaves it out.
+        admin.drain(21)
+        old = path.read_text(encoding="utf-8")
+        change(9, 3)
+        deadline = time.monotonic() + 25
+        while path.read_text(encoding="utf-8") == old and time.monotonic() < deadline:
+            admin.drain(0.5)
+        admin.drain(0.5)
+        # Nothing is saved any more when the process is just gone.
+        self.server.kill()
+        self.server.communicate()
+        self.server = None
+        self.stop()
+        self.start()
+        admin = self.connect()
+        check(9, 3)
+        admin.drain(11)
+        change(11, 5)
+        self.stop()
+        self.start()
+        admin = self.connect()
+        check(11, 5)
+
     def test_what_is_different_in_a_world(self):
         admin = self.begin()
         self.make("world create arena empty", "arena")

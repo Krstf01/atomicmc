@@ -225,6 +225,9 @@ impl TenantRuntime {
         if !allowed {
             return false;
         }
+        if let Some(at) = g.exec_source {
+            g.maybe_touched(at.dim.world);
+        }
         match root {
             "loot" => self.cmd_loot(g, src, line, &args, interner),
             "tick" => self.cmd_tick(g, src, line, &args),

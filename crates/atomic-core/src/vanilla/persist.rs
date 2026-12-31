@@ -2,7 +2,7 @@
 //! inside the tenant's survival save (so dormant worlds stay a single compact file).
 
 use super::nbt::{parse_snbt_compound, Compound, Tag};
-use super::selector::EntityKind;
+use super::selector::{EntityKind, EntityView};
 use crate::tenant::{TenantInner, TenantRuntime};
 use atomic_world::{Dimension, DimensionKind, World};
 use uuid::Uuid;
@@ -10,10 +10,12 @@ use uuid::Uuid;
 /// Serialize every non-player entity as vanilla SNBT (`id`, `saveWithoutId` without defaults,
 /// `Dimension`). Passengers are saved with their vehicle.
 /// `Dimension` is the one of the first World; where it really is stands next to it.
-pub fn snapshot_entities(g: &TenantInner) -> Vec<(Dimension, Compound)> {
-    g.entity_views()
+pub fn snapshot_entities(g: &TenantInner, views: Vec<EntityView>, wanted: impl Fn(World) -> bool) -> Vec<(Dimension, Compound)> {
+    // Of all that rides, only mobs know it themselves.
+    let rides = |e: &EntityView| e.kind == EntityKind::Mob && g.vehicle_of(e.eid).is_some_and(|v| !g.players.contains_key(&v));
+    views
         .into_iter()
-        .filter(|e| e.kind != EntityKind::Player && g.vehicle_of(e.eid).is_none_or(|v| g.players.contains_key(&v)))
+        .filter(|e| e.kind != EntityKind::Player && wanted(e.dim.world) && !rides(e))
         .map(|e| {
             let mut c = Compound::new();
             c.put("id", Tag::String(format!("minecraft:{}", e.type_name)));
