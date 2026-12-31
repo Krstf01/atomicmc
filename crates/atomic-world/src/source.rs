@@ -517,7 +517,9 @@ impl ChunkCache {
             let mut ages: Vec<u32> =
                 self.map.iter().map(|e| now.wrapping_sub(e.used.load(Ordering::Relaxed))).collect();
             let keep = max - max / 10;
-            let (_, limit, _) = ages.select_nth_unstable(keep.min(self.map.len().saturating_sub(1)));
+            // Other threads put chunks in and drop some meanwhile, so the map may have another size by now.
+            let Some(last) = ages.len().checked_sub(1) else { return };
+            let (_, limit, _) = ages.select_nth_unstable(keep.min(last));
             let limit = *limit;
             self.map.retain(|_, e| now.wrapping_sub(e.used.load(Ordering::Relaxed)) < limit.max(1));
         }
@@ -1293,6 +1295,19 @@ pub fn is_empty_section(s: &ChunkSection) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn several_threads_can_make_room_at_once() {
+        let cache = ChunkCache { map: DashMap::default(), clock: AtomicU32::new(0), max: AtomicUsize::new(256) };
+        let chunk = Arc::new(BaseChunk::empty(DimensionKind::Overworld, ChunkPos::new(9, 9), SectionInterner::global()));
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let (cache, chunk) = (&cache, &chunk);
+                s.spawn(move || (0..5000).for_each(|x| cache.put((0, t, x), chunk.clone())));
+            }
+        });
+        assert!(cache.map.len() <= 2 * 256);
+    }
 
     #[test]
     fn what_was_generated_stays_and_the_rest_is_flat() {
