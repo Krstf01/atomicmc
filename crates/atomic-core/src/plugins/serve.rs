@@ -344,7 +344,7 @@ impl InWorld<'_> {
         let comp = self.rt.compression;
         if self.g.plugins.as_ref().is_some_and(|c| c.deciding) && changes_the_game(&request) {
             return Err(unavailable(
-                "The game cannot be changed while damage, a death, an explosion, a teleport or some kinds of fire are being decided. \
+                "The game cannot be changed while damage, a death, an explosion, a teleport, an impossible movement or some kinds of fire are being decided. \
                  Do it a tick later: spawn(async { wait(1).await; ... })",
             ));
         }

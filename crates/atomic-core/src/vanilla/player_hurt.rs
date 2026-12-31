@@ -139,6 +139,7 @@ impl TenantRuntime {
             let Some(p) = g.players.get_mut(&eid) else { continue };
             let impulse = p.shoved.take().is_some();
             if impulse {
+                p.moves.watch.pushed(v);
                 p.moves.speed = v;
             }
             let marked = std::mem::take(&mut p.hurt_marked);

@@ -46,6 +46,7 @@ pub struct Moves {
     held: bool,
     /// What the player steers
     pub mount: Option<Mount>,
+    pub watch: super::watch::Watch,
     /// Position when blocks last acted on the player.
     old: [f64; 3],
     in_powder_snow: bool,
@@ -163,6 +164,7 @@ impl Moves {
             floating_ticks: 0,
             held: false,
             mount: None,
+            watch: Default::default(),
             old: p,
             in_powder_snow: false,
             frozen: 0,
@@ -320,7 +322,7 @@ fn back_off(w: &TenantWorld, b: &Aabb, d: [f64; 3], step: f64) -> [f64; 3] {
     [x, d[1], z]
 }
 
-fn now_ticks() -> i64 {
+pub(super) fn now_ticks() -> i64 {
     crate::tenant::lag_compensation_tick()
 }
 
@@ -344,6 +346,8 @@ pub fn teleport_packet(p: &mut ConnectedPlayer, to: [f64; 3], rot: (f32, f32), r
     m.teleport_id = if m.teleport_id == i32::MAX - 1 { 0 } else { m.teleport_id + 1 };
     m.awaiting = Some(at);
     m.came_from = None;
+    m.watch.forget();
+    m.watch.told();
     (m.first_good, m.last_good, m.old) = (at, at, at);
     (m.heard, m.heard_rot, m.just_teleported) = (at, (p.yaw, p.pitch), true);
     let id = m.teleport_id;
@@ -425,6 +429,8 @@ impl TenantRuntime {
                 return false;
             }
         }
+        let on_ground = on_ground && self.believes_ground(g, eid, d);
+        let Some(p) = g.players.get_mut(&eid) else { return false };
         let spectator = p.gamemode == 3;
         let delta = [0, 1, 2].map(|i| d[i] - p.moves.last_good[i]);
         let (was_grounded, sneaking, flying) = (p.on_ground, p.vitals.is_sneaking, p.flying);
@@ -473,6 +479,10 @@ impl TenantRuntime {
             self.player_fell(g, eid, 0.0, on_ground);
             return false;
         }
+        if !self.believes(g, eid, d) {
+            return false;
+        }
+        let Some(p) = g.players.get_mut(&eid) else { return false };
         // Paper hands PlayerMoveEvents the place it told of last, and gives up the first movement
         // after a teleport that does not start there.
         let m = &mut p.moves;

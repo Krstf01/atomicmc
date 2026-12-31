@@ -76,7 +76,7 @@ In the game, `load` and `unload` are about the Instance you are in. For another 
 
 ## The reference plugins
 
-Their source is in [`plugins/`](../plugins). Most of them come with the [example Network](example-network.md) in every release, and `thebridge` with [The Bridge](thebridge.md). [Build](../plugins/README.md#build-and-test) `profiler`, `tpsbar` and `worldedit` yourself.
+Their source is in [`plugins/`](../plugins). Most of them come with the [example Network](example-network.md) in every release, and `thebridge` with [The Bridge](thebridge.md). [Build](../plugins/README.md#build-and-test) `anticheat`, `profiler`, `tpsbar` and `worldedit` yourself.
 
 ### economy
 
@@ -169,6 +169,51 @@ Permissions: `profiler.tps` for `/tps` and `/mspt`, `profiler.use` for `/profile
 | `fill` | `"mspt"` | What the length and color of the bar show: `"mspt"` or `"tps"`. |
 
 Permissions: `tpsbar.use`, and `tpsbar.others` for the bar of somebody else. The rank `admin` has both.
+
+### anticheat
+
+Stops players who fly or speed with a cheating client but stay below the limits of the game itself, which are as wide as on Paper. It puts them back to where they last stood, swam, climbed or glided as they should. It needs a server with SDK 1.9. Install it on the Network, a Service or an Instance.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `tolerance` | `1.0` | Blocks a player may be off, added up, from 0.5 to 50. Less is stricter. Raise it if honest players with bad connections are put back. |
+| `pull_back` | `true` | Without it, players are only reported. |
+| `kick_after` | `0` | Kick who is caught in this many different seconds of a minute. 0 never kicks. |
+| `alerts` | `true` | Tell everybody with `anticheat.alerts` in the chat. The log always has it. |
+| `report_every` | `2` | Seconds between two reports of the same check about the same player. 0 reports every movement. |
+| `bypass` | `true` | Leave those with `anticheat.bypass` alone. **The rank `admin` has it**, so switch this off to try the plugin yourself. |
+
+Each report names the check, and how often the player failed it without a minute's break in between: `[Anticheat] Steve failed Fly B x12: stays in the air instead of falling`. Hovering over it in the chat shows the movement, the place, how far it was off, the ping, and the TPS measured over the last five seconds. The log has the same. A click prepares `/tp`.
+
+| Check | What the player does |
+| --- | --- |
+| Speed A, B, C | Runs, moves through the air, or swims faster than possible |
+| NoSlow A | Is as fast as ever while eating, blocking, drawing a bow or using another item |
+| NoSlow B | Is as fast as ever while sneaking |
+| NoSlow C | Is as fast as ever in cobwebs and berry bushes, and on soul sand, honey and slime |
+| NoSlow D | Is as fast in water or lava as on land |
+| Fly A | Goes up in the air |
+| Fly B | Stays in the air, or sinks more slowly than things fall |
+| Fly C | The same, while the client hardly says anything |
+| Jump A | Jumps higher than possible |
+| Spider A | Climbs a wall that has nothing to climb |
+| Jesus A | Walks on water or lava |
+| NoFall A | Claims to stand while falling. They are not put back, but take the damage of the fall |
+| Elytra A | Glides faster than possible |
+| Timer A | Moves more often than time passes for |
+| Vehicle A, B | Rides faster than possible, or flies with what they ride |
+
+It only knows about movement, so it does not notice reach, automatic fighting or seeing through walls. It is lenient where the server cannot tell what moves a player:
+
+- Whoever glides with an elytra only has a limit to their speed.
+- Next to pistons, shulker boxes, shulkers, boats and minecarts, slow movements are free.
+- In water and lava, players can go up faster than they swim.
+- A cobweb that appears where a player already is counts once their client can know of it.
+- Jumps that are only a little higher than normal pass if they are rare.
+- Once within two seconds after a hit, an explosion or slime on a piston, players may move as far as it can have thrown them.
+- Boats that go up a little and then sink slowly get further than they should.
+
+Permissions: `anticheat.bypass` and `anticheat.alerts`. The rank `admin` has both.
 
 ### worldedit
 

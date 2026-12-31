@@ -36,6 +36,7 @@ pub mod effect_id {
     pub const HERO_OF_THE_VILLAGE: u8 = 31;
     pub const SLOW_FALLING: u8 = 27;
     pub const DARKNESS: u8 = 32;
+    pub const WEAVING: u8 = 36;
 }
 
 /// `MobEffectInstance` display flags.

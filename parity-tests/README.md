@@ -56,9 +56,10 @@ python parity-tests/run.py --target atomic --compare --no-generated --jobs 4
 cmd /c tools\dev\cargo_vc.cmd build --profile fast --locked -p atomic-server
 python parity-tests/test_layout.py
 python parity-tests/test_worlds.py
+python parity-tests/test_anticheat.py
 ```
 
-The acceptance test uses an isolated server directory and ports 28980–28981. It exercises first boot, the standalone upgrade, permissions, routing, same-connection transfers, and restart persistence. The second one does the same for the [Worlds](../docs/worlds.md) of an Instance, schematics, imports, the spawn, chat and tab. The tests only use AtomicMC and leave the Paper goldens untouched.
+The acceptance test uses an isolated server directory and ports 28980–28981. It exercises first boot, the standalone upgrade, permissions, routing, same-connection transfers, and restart persistence. The second one does the same for the [Worlds](../docs/worlds.md) of an Instance, schematics, imports, the spawn, chat and tab. The third one builds the plugin [`anticheat`](../docs/plugins.md#anticheat) and moves like the vanilla client, which it must not notice, and like cheating ones. The tests only use AtomicMC and leave the Paper goldens untouched.
 
 ---
 

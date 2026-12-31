@@ -210,9 +210,11 @@ impl TenantRuntime {
                 (m.vx, m.vy, m.vz) = (m.vx + pull[0], m.vy + pull[1], m.vz + pull[2]);
             } else if let Some(v) = g.vehicles.iter_mut().find(|v| v.entity_id == t) {
                 (v.vx, v.vy, v.vz) = (v.vx + pull[0], v.vy + pull[1], v.vz + pull[2]);
+            } else if let Some(p) = g.players.get_mut(&t) {
+                // Players pull themselves when they hear of it.
+                p.moves.watch.pushed(pull);
             }
             self.rod_hooked(g, eid, rod, Some(t), item.as_slice());
-            // Players pull themselves when they hear of it.
             g.to_watchers(h.id, encode_entity_event(h.id, 31, self.compression()));
             wear = if item.is_some() { 3 } else { 5 };
         } else if h.nibble > 0 {

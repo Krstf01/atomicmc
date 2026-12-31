@@ -1,6 +1,6 @@
 //! What happens in an Instance.
 
-use crate::{Block, BlockPos, Click, Dimension, World, Entity, Hand, Item, Player, PlayerId, Position, Text};
+use crate::{Block, BlockPos, Click, Dimension, Entity, Hand, Item, Player, PlayerId, Position, Text, World};
 use serde::{Deserialize, Serialize};
 
 /// When a handler hears of an event.
@@ -67,6 +67,49 @@ pub enum TeleportCause {
     Action,
     /// A spectator goes to somebody, or looks through their eyes.
     Spectate,
+}
+
+/// What about a movement is not possible.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Impossible {
+    /// Faster than it can run
+    RunsTooFast,
+    /// Faster through the air than its jump or fall carries it
+    LeapsTooFar,
+    /// Faster than it can swim
+    SwimsTooFast,
+    /// As fast as ever while it eats, blocks, draws a bow or uses another item
+    IgnoresItem,
+    /// As fast as ever while it sneaks
+    IgnoresSneaking,
+    /// As fast as ever on soul sand, honey and slime, and in cobwebs and berry bushes
+    IgnoresBlock,
+    /// As fast in water or lava as on land
+    IgnoresLiquid,
+    /// Faster than an elytra goes
+    GlidesTooFast,
+    /// Higher from the ground than it can jump
+    JumpsTooHigh,
+    /// Upwards in the air
+    Rises,
+    /// Upwards along a wall that has nothing to climb
+    Climbs,
+    /// It does not fall, or too slowly
+    Hovers,
+    /// It hardly says anything while it stays in the air
+    Hangs,
+    /// It does not sink into water or lava below it
+    WalksOnLiquid,
+    /// It says that it stands somewhere, where nothing is, which would spare it the damage of a fall
+    ClaimsGround,
+    /// More movements than time passes for
+    TooOften,
+    /// What it steers is faster than it can be
+    RidesTooFast,
+    /// What it steers flies
+    RideFlies,
 }
 
 macro_rules! events {
@@ -406,6 +449,24 @@ events! {
         /// Who lit it.
         player: Option<Player>,
     }
+
+    /// A player, or what they steer, moves in a way that the game does not allow: faster than they can run, up
+    /// without a jump, or not down although nothing holds them. Before only. Denying it puts them back to where they
+    /// last were in order, or with `ClaimsGround` lets them move on but fall as far as they do. Honest players get a few of these with a small `total`, because the server does not see
+    /// everything that moves them. Since 1.9.
+    ImpossibleMove {
+        player: Player,
+        /// What they steer, if anything.
+        vehicle: Option<Entity>,
+        from: Position,
+        to: Position,
+        what: Impossible,
+        /// How many blocks this movement goes beyond what is possible. Upwards it is what it gains in height by it.
+        beyond: f64,
+        /// What has added up lately. Movements in order take 0.02 off each, and denying one leaves 0.25 at most. At most 100.
+        /// With `ClaimsGround` it is how far they have fallen instead.
+        total: f64,
+    }
 }
 
 impl Event {
@@ -431,6 +492,7 @@ impl Event {
             Event::NpcClick(e) => e.player.id,
             Event::HologramClick(e) => e.player.id,
             Event::PlayerMove(e) => e.player.id,
+            Event::ImpossibleMove(e) => e.player.id,
             Event::PlayerTeleport(e) => e.player.id,
             Event::BlockFire(e) => e.player.as_ref()?.id,
             Event::EntityDeath(_) | Event::Explosion(_) | Event::PistonMove(_) | Event::LiquidFlow(_) => return None,
@@ -445,7 +507,7 @@ impl EventKind {
         match self {
             BlockBreak | BlockPlace | BlockUse | ItemUse | ItemConsume | ItemShoot | ItemDrop | PlayerDamage | PlayerDeath | Chat | NpcClick
             | HologramClick | PlayerMove | PlayerTeleport => (true, true),
-            EntityUse | EntityAttack | PlayerCommand | Explosion | PistonMove | LiquidFlow | BlockFire => (true, false),
+            EntityUse | EntityAttack | PlayerCommand | Explosion | PistonMove | LiquidFlow | BlockFire | ImpossibleMove => (true, false),
             EntityDeath | PlayerRespawn | PlayerJoin | PlayerLeave => (false, true),
         }
     }

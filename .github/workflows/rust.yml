@@ -151,6 +151,8 @@ jobs:
           export ATOMIC_SERVER
           cd plugins
           cargo test --locked --no-fail-fast
+          cd ..
+          PARITY_ATOMIC_BIN=$ATOMIC_SERVER python -W ignore parity-tests/test_anticheat.py
 
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'

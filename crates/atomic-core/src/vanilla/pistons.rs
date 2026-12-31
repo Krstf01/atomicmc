@@ -78,6 +78,7 @@ impl TenantRuntime {
             })
         };
         let mut moves: Vec<(i32, f64, bool, bool)> = Vec::new();
+        let mut flung = Vec::new();
         if let Some(whole) = boxes.iter().copied().reduce(|a, b| around(&a, &b)) {
             let reach = around(&area(&whole, to, by), &whole);
             for (id, kind, b, marker) in bodies().filter(|e| e.2.intersects(&reach)) {
@@ -86,6 +87,7 @@ impl TenantRuntime {
                 }
                 let slime = name == "slime_block";
                 if slime && kind == EntityKind::Player {
+                    flung.push(id);
                     continue;
                 }
                 let mut d: f64 = 0.0;
@@ -111,6 +113,12 @@ impl TenantRuntime {
                 if on && !marker && g.grounded(id) {
                     moves.push((id, by, false, true));
                 }
+            }
+        }
+        for id in flung {
+            if let Some(p) = g.players.get_mut(&id) {
+                let (a, s) = axis(to);
+                p.moves.watch.flung(std::array::from_fn(|k| if k == a { s } else { 0.0 }));
             }
         }
         let push = Pushing { to: Some(to), behind: turns };

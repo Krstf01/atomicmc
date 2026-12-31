@@ -14,6 +14,7 @@ Small, complete plugins that only use the public [SDK](../docs/sdk/README.md). R
 | [thebridge](thebridge/src/lib.rs) | A minigame in one plugin of the Network: a queue in memory, arenas out of Templates, zones, deaths that are none, levels and leaderboards |
 | [profiler](profiler/src/lib.rs) | Timings and usage of the server, a command that goes on over several ticks, boss bars |
 | [tpsbar](tpsbar/src/lib.rs) | A boss bar through vanilla commands, remembering what a player chose |
+| [anticheat](anticheat/src/lib.rs) | Deciding what the server only measures, remembering things about players for a while |
 | [worldedit](worldedit/src/lib.rs) | Large edits, tools in the hand, a table of a hundred commands that complete what is typed |
 | [worldedit-api](worldedit-api/src/lib.rs) | What it offers to others: selections, edits in the name of a player, and fences |
 

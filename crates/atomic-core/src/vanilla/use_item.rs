@@ -472,6 +472,7 @@ impl TenantRuntime {
                         }
                         if let Some(p) = g.players.get_mut(&eid) {
                             p.moves.spin = Some((20, s));
+                            p.moves.watch.pushed([3.0, 3.0, 0.0]);
                         }
                         self.hops(g, eid);
                         let sound = format!("item.trident.riptide_{}", riptide.min(3));

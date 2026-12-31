@@ -532,7 +532,7 @@ impl TenantRuntime {
     /// is the event as they left it.
     pub(crate) fn may_happen(&self, g: &mut TenantInner, event: Event) -> Option<Event> {
         let fragile = match &event {
-            Event::PlayerDamage(_) | Event::PlayerDeath(_) | Event::Explosion(_) | Event::PlayerTeleport(_) => true,
+            Event::PlayerDamage(_) | Event::PlayerDeath(_) | Event::Explosion(_) | Event::PlayerTeleport(_) | Event::ImpossibleMove(_) => true,
             // Entities have their turn while these light a fire.
             Event::BlockFire(e) => matches!(e.cause, FireCause::Lightning | FireCause::Explosion | FireCause::Fireball | FireCause::Dispenser),
             _ => false,

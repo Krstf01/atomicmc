@@ -210,6 +210,7 @@ impl TenantRuntime {
             self.knock(g, target, kb * 0.5, sin, -cos);
             if let Some(p) = g.players.get_mut(&eid) {
                 p.vitals.is_sprinting = false;
+                p.moves.watch.sprints_on = true;
             }
         }
         if sweeps {
@@ -240,6 +241,7 @@ impl TenantRuntime {
             let v = p.shoved;
             if let Some(v) = v.filter(|_| std::mem::take(&mut p.hurt_marked)) {
                 p.shoved = None;
+                p.moves.watch.pushed(v);
                 let _ = p.tx.try_send(encode_set_entity_motion(target, v[0], v[1], v[2], self.compression()));
             }
         }
@@ -415,6 +417,7 @@ impl TenantRuntime {
         let by = p.moves.impulse.and_then(|i| i.1);
         p.moves.thrown(from, by, true);
         p.moves.speed[1] = 0.01f32 as f64;
+        p.moves.watch.pushed([0.0, 0.01, 0.0]);
         p.moves.lands_hard |= h.on_ground;
         let _ = p.tx.try_send(encode_set_entity_motion(eid, 0.0, 0.01f32 as f64, 0.0, comp));
         let s = match (h.on_ground, fall > 5.0) {
@@ -446,7 +449,8 @@ impl TenantRuntime {
 
     /// `Entity.push`, told to players at once.
     pub(crate) fn shove(&self, g: &mut TenantInner, id: i32, v: [f64; 3]) {
-        if let Some(p) = g.players.get(&id) {
+        if let Some(p) = g.players.get_mut(&id) {
+            p.moves.watch.pushed(v);
             let _ = p.tx.try_send(encode_set_entity_motion(id, v[0], v[1], v[2], self.compression()));
         } else if let Some(i) = g.mobs.iter().position(|m| m.entity_id == id) {
             let m = &mut g.mobs[i];

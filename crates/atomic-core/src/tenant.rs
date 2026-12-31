@@ -2543,8 +2543,7 @@ impl TenantRuntime {
                     self.wake_up(&mut guard, entity_id, false, true, &interner);
                     return;
                 }
-                1 => p.vitals.is_sprinting = true,
-                2 => p.vitals.is_sprinting = false,
+                1 | 2 => (p.vitals.is_sprinting, p.moves.watch.sprints_on) = (action == 1, false),
                 // START_RIDING_JUMP
                 3 => return self.rides_jump(&mut guard, entity_id, jump_boost),
                 6 => {
