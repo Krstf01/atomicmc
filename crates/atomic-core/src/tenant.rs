@@ -538,6 +538,8 @@ pub struct TenantInner {
     pub inhabited: FxHashMap<(Dimension, atomic_world::ChunkPos), u32>,
     /// NPCs and holograms.
     pub scene: crate::scene::Scene,
+    /// Worlds beside the first one in which commands found entities since the last save.
+    pub(crate) selected: Mutex<Vec<World>>,
 }
 
 /// Whether `pos` is at most `radius` blocks from `mid` along both axes, at any height.
@@ -698,6 +700,14 @@ impl TenantInner {
     /// Copies what has to be saved. The world is locked meanwhile, so whatever can wait is left to
     /// [`SurvivalSnapshot::into_save`].
     pub fn survival_snapshot(&mut self) -> SurvivalSnapshot {
+        self.snapshot(false)
+    }
+
+    /// The `regular` ones, every few seconds, leave out Worlds that are saved already as they are.
+    fn snapshot(&mut self, regular: bool) -> SurvivalSnapshot {
+        let views = self.entity_views();
+        let resting = self.resting_worlds(&views, regular);
+        let wanted = |w: World| !resting.contains(&w);
         let online: FxHashSet<Uuid> = self.players.values().map(|p| p.uuid).collect();
         let offline = self.offline_survival.iter().filter(|(uuid, _)| !online.contains(*uuid)).map(|(_, p)| Arc::clone(p));
         let players = offline
@@ -714,16 +724,16 @@ impl TenantInner {
             all.blocks.into_iter().map(|(p, st)| (p.x, p.y, p.z, st)).collect()
         };
         let (nether_deltas, end_deltas) = (old(self.worlds.nether.as_deref()), old(self.worlds.end.as_deref()));
-        let mut entities = crate::vanilla::persist::snapshot_entities(self);
+        let mut entities = crate::vanilla::persist::snapshot_entities(self, views, wanted);
         let more = self.home.as_ref().map(|home| home.instance().more_worlds.clone());
-        let more_worlds = more.map_or_else(Vec::new, |folder| self.world_snapshots(&folder, &mut entities));
+        let more_worlds = more.map_or_else(Vec::new, |folder| self.world_snapshots(&folder, &mut entities, &resting));
         SurvivalSnapshot {
             players,
-            block_entities: self.block_entities.snapshot(),
+            block_entities: self.block_entities.snapshot(wanted),
             entities: entities.into_iter().map(|e| e.1).collect(),
             more_worlds,
             sections,
-            block_entity_extra: self.block_entity_extra.iter().map(|(&k, c)| (k, c.clone())).collect(),
+            block_entity_extra: self.block_entity_extra.iter().filter(|(k, _)| wanted(k.0.world)).map(|(&k, c)| (k, c.clone())).collect(),
             rest: TenantSurvivalSave {
                 nether_deltas,
                 end_deltas,
@@ -971,6 +981,7 @@ impl TenantRuntime {
                 empty_since_tick: None,
                 last_flush_tick: current_tick,
                 saved_running: false,
+                selected: Mutex::default(),
                 survival_dirty: ends_now,
                 tick_rate: Default::default(),
                 gamerules: Default::default(),
@@ -1381,6 +1392,10 @@ impl TenantRuntime {
     /// Hand the survival state over to be written. Under the world's lock, so that a later state
     /// can never be overtaken by an earlier one.
     pub(crate) fn queue_save(&self, g: &mut TenantInner) {
+        self.save(g, false);
+    }
+
+    fn save(&self, g: &mut TenantInner, regular: bool) {
         g.survival_dirty = false;
         if self.is_discarded() {
             return;
@@ -1393,7 +1408,7 @@ impl TenantRuntime {
                 }
             }
         }
-        let job = SaveJob { data_dir: self.data_dir(), host: self.host.clone(), snapshot: g.survival_snapshot() };
+        let job = SaveJob { data_dir: self.data_dir(), host: self.host.clone(), snapshot: g.snapshot(regular) };
         self.saver.0.submit(self.tenant_hash, job);
     }
 
@@ -2662,6 +2677,12 @@ impl TenantRuntime {
             // Worlds beside the first one only keep their working data while somebody is there.
             let used = |w: &&TenantWorld| w.dimension.world.is_first() || g.players.values().any(|p| p.dimension == w.dimension);
             g.worlds.all().filter(used).for_each(|w| w.source.touch());
+            let g = &mut *guard;
+            for p in g.players.values() {
+                if let Some(r) = g.worlds.realm_mut(p.dimension.world) {
+                    r.touched = true;
+                }
+            }
         }
 
         if guard.players.is_empty() {
@@ -2686,7 +2707,7 @@ impl TenantRuntime {
                 let deltas = guard.worlds.first.take_dirty_deltas();
                 let sections = guard.worlds.first.take_dirty_sections();
                 let meta = guard.meta.clone();
-                if guard.survival_dirty || guard.saved_running || guard.is_running() {
+                if guard.survival_dirty || guard.saved_running || guard.is_running() || guard.worlds.more.iter().any(|r| r.left_out > 0) {
                     self.queue_save(&mut guard);
                 }
                 let access = guard.take_access();
@@ -3376,7 +3397,7 @@ impl TenantRuntime {
             meta_out = Some(guard.meta.clone());
             // Blocks without the ticks that belong to them would stand still.
             if guard.survival_dirty || guard.saved_running || guard.is_running() {
-                self.queue_save(&mut guard);
+                self.save(&mut guard, true);
             }
             guard.last_flush_tick = global_tick;
         }

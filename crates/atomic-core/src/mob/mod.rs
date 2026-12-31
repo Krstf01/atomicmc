@@ -791,12 +791,17 @@ impl TenantRuntime {
             g.players.values().filter(|p| p.gamemode != 3 && !p.vitals.is_dead).map(|p| (p.dimension, p.x, p.y, p.z)).collect();
         g.near = Some(near::Near::new(g));
         let last = g.mobs.last().map_or(0, |m| m.entity_id);
-        let mut next = i32::MIN;
+        let mut before: Option<(usize, i32)> = None;
         loop {
-            let i = g.mobs.partition_point(|m| m.entity_id < next);
+            let i = match before {
+                None => 0,
+                // Hardly ever has somebody come or gone meanwhile.
+                Some((i, id)) if g.mobs.get(i).is_some_and(|m| m.entity_id == id) => i + 1,
+                Some((_, id)) => g.mobs.partition_point(|m| m.entity_id <= id),
+            };
             let Some(m) = g.mobs.get(i).filter(|m| m.entity_id <= last) else { break };
             let id = m.entity_id;
-            next = id.saturating_add(1);
+            before = Some((i, id));
             // Passengers tick with their vehicle.
             let flies = dragon::is_dragon(m);
             if m.health <= 0.0 && !flies || m.vehicle.is_some() || still && !has_no_mind(m) {

@@ -320,7 +320,7 @@ impl TenantRuntime {
         if let Some(n) = nbt.get("OutputSignal").and_then(Tag::as_f64).filter(|_| atomic_data::block_class(st) == C::ComparatorBlock) {
             g.world_for_mut(dim).set_comparator_output(pos, n as u8);
         }
-        g.survival_dirty = true;
+        g.touch(dim.world);
         let interner = self.interner.clone();
         self.block_entity_changed_locked(g, dim, pos, &interner);
         self.command_block_loaded(g, dim, pos, was, &interner);

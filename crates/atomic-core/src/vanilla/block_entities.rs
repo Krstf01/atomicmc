@@ -75,6 +75,11 @@ impl BlockEntitySnapshot {
         self.all.is_empty()
     }
 
+    /// Bring over those of a World from an older copy.
+    pub(crate) fn carry(&mut self, world: World, old: &mut Self) {
+        self.all.extend(old.all.extract_if(.., |(k, _)| k.0.world == world));
+    }
+
     /// Those that tick come first, in the order they tick.
     pub fn ordered(&self) -> impl Iterator<Item = (Key, &BlockEntityState)> {
         let ranks: FxHashMap<Key, usize> = self.first.iter().enumerate().rev().map(|(i, k)| (*k, i)).collect();
@@ -162,11 +167,11 @@ impl BlockEntities {
         Some(old)
     }
 
-    /// Everything, ticking ones first and in their order.
-    pub fn snapshot(&self) -> BlockEntitySnapshot {
+    /// Everything in the wanted Worlds, ticking ones first and in their order.
+    pub fn snapshot(&self, wanted: impl Fn(World) -> bool) -> BlockEntitySnapshot {
         BlockEntitySnapshot {
             first: self.tickers.iter().map(|t| t.0).chain(self.fresh.iter().copied()).collect(),
-            all: self.map.iter().map(|(k, v)| (*k, v.clone())).collect(),
+            all: self.map.iter().filter(|(k, _)| wanted(k.0.world)).map(|(k, v)| (*k, v.clone())).collect(),
         }
     }
 

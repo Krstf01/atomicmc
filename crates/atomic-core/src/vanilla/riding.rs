@@ -387,7 +387,7 @@ impl TenantInner {
     pub fn vehicle_of(&self, id: i32) -> Option<i32> {
         match self.players.get(&id) {
             Some(p) => p.riding_vehicle,
-            None => self.mobs.iter().find(|m| m.entity_id == id).and_then(|m| m.vehicle),
+            None => self.mob(id).and_then(|m| m.vehicle),
         }
     }
 
