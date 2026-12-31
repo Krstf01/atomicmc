@@ -9,9 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use atomic_world::mca::{build_region_file, encode_chunks, MC_1_21_8_DATA_VERSION};
+use atomic_world::running::{At, Moved, Tick};
 use atomic_world::{ChunkPos, Dimension, DimensionKind, World};
 
-use super::entity_nbt::block_entity_nbt;
+use super::entity_nbt::{block_entity_nbt, block_state_nbt};
 use super::nbt::{encode_root, write_named, Compound, Tag};
 use super::selector::EntityKind;
 use crate::tenant::{TenantInner, TenantRuntime};
@@ -77,6 +78,37 @@ fn chunks_of(g: &TenantInner, dim: Dimension) -> BTreeSet<(i32, i32)> {
     changed.chain(holding).collect()
 }
 
+/// `SavedTick.saveTick`
+fn ticks_nbt(l: &[Tick], name: impl Fn(u16) -> &'static str) -> Tag {
+    let one = |&(x, y, z, what, left, priority): &Tick| {
+        let mut c = Compound::new();
+        c.put("i", Tag::String(format!("minecraft:{}", name(what))));
+        c.put("p", Tag::Int(priority.into()));
+        c.put("t", Tag::Int(left.clamp(i32::MIN.into(), i32::MAX.into()) as i32));
+        c.put("x", Tag::Int(x));
+        c.put("y", Tag::Int(y));
+        c.put("z", Tag::Int(z));
+        Tag::Compound(c)
+    };
+    Tag::List(l.iter().map(one).collect())
+}
+
+/// `PistonMovingBlockEntity.saveAdditional`
+fn moved_nbt((x, y, z, m): &At<Moved>) -> Tag {
+    let mut c = Compound::new();
+    c.put("id", Tag::String("minecraft:piston".into()));
+    c.put("x", Tag::Int(*x));
+    c.put("y", Tag::Int(*y));
+    c.put("z", Tag::Int(*z));
+    c.put("blockState", Tag::Compound(block_state_nbt(m.state)));
+    c.put("facing", Tag::Int(m.facing.into()));
+    c.put("progress", Tag::Float(m.progress));
+    c.put("extending", Tag::Byte(m.extending.into()));
+    c.put("source", Tag::Byte(m.source.into()));
+    c.put("keepPacked", Tag::Byte(0));
+    Tag::Compound(c)
+}
+
 /// Everything the export writes, as the world is now.
 fn collect(g: &TenantInner, root: &Path) -> Regions {
     let mut out = Regions::new();
@@ -84,6 +116,7 @@ fn collect(g: &TenantInner, root: &Path) -> Regions {
     for dim in World::FIRST.dimensions() {
         let Some(world) = g.world_for(dim) else { continue };
         let base = dim_dir(root, dim);
+        let mut running = world.running(g.meta.world_age.max(0) as u64).by_chunk();
 
         let mut chunk_bes: BTreeMap<(i32, i32), Vec<Tag>> = BTreeMap::new();
         for (&(bdim, pos), be) in g.block_entities.iter() {
@@ -96,7 +129,22 @@ fn collect(g: &TenantInner, root: &Path) -> Regions {
                     c.put(k.clone(), v.clone());
                 }
             }
-            c.put("id", Tag::String(block_entity_id(world.get_block(pos))));
+            if let Some(song) = g.block_entities.song_ticks(&(dim, pos)) {
+                c.put("ticks_since_song_started", Tag::Long(song as i64));
+            }
+            let id = block_entity_id(world.get_block(pos));
+            match id.as_str() {
+                "minecraft:comparator" => {
+                    c.put("OutputSignal", Tag::Int(world.comparator_output(pos) as i32));
+                }
+                "minecraft:crafter" => {
+                    c.put("crafting_ticks_remaining", Tag::Int(g.block_entities.crafting_left(&(dim, pos)) as i32));
+                }
+                // They are not among these, see `moved_nbt`.
+                "minecraft:moving_piston" => continue,
+                _ => {}
+            }
+            c.put("id", Tag::String(id));
             c.put("x", Tag::Int(pos.x));
             c.put("y", Tag::Int(pos.y));
             c.put("z", Tag::Int(pos.z));
@@ -104,11 +152,18 @@ fn collect(g: &TenantInner, root: &Path) -> Regions {
             c.put("keepPacked", Tag::Byte(0));
             chunk_bes.entry((pos.x.div_euclid(16), pos.z.div_euclid(16))).or_default().push(Tag::Compound(c));
         }
-        let chunks = chunks_of(g, dim)
+        let mut all = chunks_of(g, dim);
+        // Water can also flow where nothing has changed yet.
+        all.extend(running.iter().filter(|(_, r)| !r.is_still()).map(|(c, _)| (c.x, c.z)));
+        let chunks = all
             .into_iter()
             .map(|(x, z)| {
                 let mut extra = Vec::new();
-                let bes = chunk_bes.remove(&(x, z)).unwrap_or_default();
+                let mut bes = chunk_bes.remove(&(x, z)).unwrap_or_default();
+                let r = running.remove(&ChunkPos { x, z }).unwrap_or_default();
+                bes.extend(r.pistons.iter().map(moved_nbt));
+                write_named("block_ticks", &ticks_nbt(&r.blocks, |b| atomic_data::BLOCKS[b as usize].name), &mut extra);
+                write_named("fluid_ticks", &ticks_nbt(&r.fluids, atomic_world::fluids::name), &mut extra);
                 write_named("block_entities", &Tag::List(bes), &mut extra);
                 (ChunkPos { x, z }, extra)
             })

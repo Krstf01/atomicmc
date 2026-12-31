@@ -6,15 +6,19 @@ use crate::survival_persist::{SavedBlockEntity, serialize_block_entities};
 use crate::tenant::TenantInner;
 use crate::vanilla::block_entities::BlockEntitySnapshot;
 use crate::vanilla::nbt::{Compound, Tag, to_snbt};
+use crate::vanilla::selector::{EntityKind, EntityView};
 use crate::vanilla::server_state::Border;
 use crate::vanilla::weather::Weather;
+use crate::worlds::Realm;
 use atomic_protocol::types::BlockPos;
 use atomic_world::bulk::{decode_sections, encode_sections};
 use atomic_world::overlay::Patch;
+use atomic_world::running::Running;
 use atomic_world::{ChunkPos, Dimension, DimensionKind, World};
 use flate2::Compression;
 use flate2::read::DeflateDecoder;
 use flate2::write::DeflateEncoder;
+use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::path::{Path, PathBuf};
@@ -79,6 +83,9 @@ pub struct WorldSave {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub time_chosen: bool,
     pub painted: Painted,
+    /// Redstone, liquids and pistons that were not finished, by the kind of their dimension.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<(u8, Running)>,
 }
 
 /// What a World hands over to be saved.
@@ -91,10 +98,117 @@ pub struct WorldSnapshot {
     pub rest: WorldSave,
 }
 
+/// After so many saves that left it out, a World is copied even if nothing seems to have changed: 5 minutes, which is
+/// how often vanilla saves.
+const REST: u32 = 30;
+
 impl TenantInner {
-    /// Copy what has to be saved of all Worlds beside the first. `entities` are those of the whole Instance; the ones of
-    /// these Worlds are taken out.
-    pub(crate) fn world_snapshots(&mut self, folder: &Path, entities: &mut Vec<(Dimension, Compound)>) -> Vec<WorldSnapshot> {
+    /// What goes on in a World and has to go on after it was saved.
+    pub(crate) fn running(&self, world: World) -> Vec<(u8, Running)> {
+        let now = self.meta.world_age.max(0) as u64;
+        let of = |dim: Dimension| {
+            let mut r = self.world_for(dim)?.running(now);
+            self.block_entities.save_running(dim, &mut r);
+            (!r.is_empty()).then_some((dim.kind as u8, r))
+        };
+        world.dimensions().into_iter().filter_map(of).collect()
+    }
+
+    pub(crate) fn resume(&mut self, world: World, saved: Vec<(u8, Running)>) {
+        for (kind, r) in saved {
+            self.world_for_mut(there(world, kind)).resume(r);
+        }
+    }
+
+    /// Whether anything goes on that would stop without a save.
+    pub(crate) fn is_running(&self) -> bool {
+        self.worlds.all().any(|w| w.is_running()) || self.block_entities.is_running()
+    }
+
+    /// Something was changed that [`Self::looks`] does not see, and has to be saved.
+    pub(crate) fn touch(&mut self, world: World) {
+        self.survival_dirty = true;
+        self.maybe_touched(world);
+    }
+
+    /// Something may have been changed in a World.
+    pub(crate) fn maybe_touched(&mut self, world: World) {
+        if let Some(r) = self.worlds.realm_mut(world) {
+            r.touched = true;
+        }
+    }
+
+    /// Everything of a World except its terrain, entities and block entities.
+    fn world_rest(&self, r: &Realm) -> WorldSave {
+        let mut populated = self.populated.save(r.world);
+        // The order in memory changes from time to time without a reason.
+        populated.sort_unstable();
+        WorldSave {
+            day_time: r.day_time,
+            weather: r.weather,
+            border: r.border,
+            fight: r.fight.clone(),
+            populated,
+            land: r.settled.as_ref().map(crate::features::Settled::rows),
+            time_chosen: r.time_chosen,
+            painted: crate::vanilla::cmd_more::keep_painted(r.dims.iter().flatten().map(|w| &**w)),
+            running: self.running(r.world),
+            ..Default::default()
+        }
+    }
+
+    /// A sum over what is in every World beside the first, in their order: which entities are where, how many block
+    /// entities there are, and the rest as it is saved.
+    fn looks(&self, views: &[EntityView]) -> Vec<u64> {
+        let mut sums: FxHashMap<World, u64> = FxHashMap::default();
+        let mut add = |world: World, what: &[u8]| {
+            let sum = sums.entry(world).or_default();
+            *sum = sum.wrapping_add(xxhash_rust::xxh3::xxh3_64(what));
+        };
+        let bytes = |parts: [u64; 5]| parts.map(u64::to_le_bytes).concat();
+        for e in views.iter().filter(|e| !e.dim.world.is_first() && e.kind != EntityKind::Player) {
+            let (x, y, z) = e.pos;
+            add(e.dim.world, &bytes([e.eid as u64, x.to_bits(), y.to_bits(), z.to_bits(), (e.dim.kind as u64) << 1 | e.alive as u64]));
+        }
+        let kept = self.block_entities.keys().chain(self.block_entity_extra.keys());
+        kept.filter(|k| !k.0.world.is_first()).for_each(|k| add(k.0.world, &bytes([k.0.kind as u64, k.1.x as u64, k.1.y as u64, k.1.z as u64, 0])));
+        for r in &self.worlds.more {
+            let mut rest = self.world_rest(r);
+            // What waits in land that is not loaded only gets more and more late.
+            for (_, running) in &mut rest.running {
+                running.blocks.iter_mut().chain(&mut running.fluids).for_each(|t| t.4 = 0);
+            }
+            add(r.world, &serde_json::to_vec(&rest).unwrap_or_default());
+        }
+        self.worlds.more.iter().map(|r| sums.get(&r.world).copied().unwrap_or_default()).collect()
+    }
+
+    /// Worlds that are saved already as they are. Copying them again takes long when there are many mobs, and all of
+    /// that happens within a tick. What was changed there without a trace waits for [`REST`], or for the next save
+    /// that is not one of the regular ones: when a player leaves, the World closes or the server stops.
+    pub(crate) fn resting_worlds(&mut self, views: &[EntityView], regular: bool) -> Vec<World> {
+        for world in std::mem::take(self.selected.get_mut()) {
+            self.maybe_touched(world);
+        }
+        let looks = self.looks(views);
+        let mut resting = Vec::new();
+        let mut late = false;
+        for (r, look) in self.worlds.more.iter_mut().zip(looks) {
+            let same = regular && !r.touched && r.copied == Some(look) && r.saved == r.mutations();
+            // One at a time, so that they do not add up.
+            if same && (r.left_out < REST || std::mem::replace(&mut late, true)) {
+                r.left_out += 1;
+                resting.push(r.world);
+            } else {
+                (r.copied, r.touched, r.left_out) = (Some(look), false, 0);
+            }
+        }
+        resting
+    }
+
+    /// Copy what has to be saved of the Worlds beside the first, without the `resting` ones. `entities` are those of the
+    /// whole Instance; the ones of these Worlds are taken out.
+    pub(crate) fn world_snapshots(&mut self, folder: &Path, entities: &mut Vec<(Dimension, Compound)>, resting: &[World]) -> Vec<WorldSnapshot> {
         if self.worlds.more.is_empty() {
             return Vec::new();
         }
@@ -102,21 +216,14 @@ impl TenantInner {
         for i in 0..self.worlds.more.len() {
             let r = &self.worlds.more[i];
             let (world, mutations) = (r.world, r.mutations());
+            if resting.contains(&world) {
+                continue;
+            }
             let new = mutations != r.saved;
             let blocks = new.then(|| std::array::from_fn(|k| Changes::of(r.dims[k].as_deref())));
             let own;
             (own, *entities) = std::mem::take(entities).into_iter().partition(|(d, _)| d.world == world);
-            let rest = WorldSave {
-                day_time: r.day_time,
-                weather: r.weather,
-                border: r.border,
-                fight: r.fight.clone(),
-                populated: self.populated.save(world),
-                land: r.settled.as_ref().map(crate::features::Settled::rows),
-                time_chosen: r.time_chosen,
-                painted: crate::vanilla::cmd_more::keep_painted(r.dims.iter().flatten().map(|w| &**w)),
-                ..Default::default()
-            };
+            let rest = self.world_rest(r);
             out.push(WorldSnapshot { world, folder: folder.join(world.name()), entities: own.into_iter().map(|e| e.1).collect(), blocks, rest });
             self.worlds.more[i].saved = mutations;
         }
@@ -134,8 +241,6 @@ impl WorldSnapshot {
             replace(&self.folder.join(BLOCKS), &pack(blocks)?)?;
         }
         let mut save = self.rest;
-        // The order in memory changes from time to time without a reason.
-        save.populated.sort_unstable();
         save.block_entities = serialize_block_entities(block_entities, self.world);
         save.entities = self.entities.into_iter().map(|c| to_snbt(&Tag::Compound(c))).collect();
         let own = extra.iter().filter(|((d, _), _)| d.world == self.world);

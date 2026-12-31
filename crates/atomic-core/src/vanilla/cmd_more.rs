@@ -204,6 +204,9 @@ impl TenantInner {
             }
             return true;
         }
+        if let Some(world) = self.mob(eid).map(|m| m.dimension.world) {
+            self.touch(world);
+        }
         if let Some(m) = self.mobs.iter_mut().find(|m| m.entity_id == eid) {
             if let Some(k) = worn(slot) {
                 m.equipment.get_or_insert_with(|| Box::new([ItemStack::EMPTY; 8]))[k] = s;
@@ -342,17 +345,18 @@ impl TenantRuntime {
     }
 
     /// `BlockPosArgument.getLoadedBlockPos`
-    pub(crate) fn loaded_pos(&self, g: &TenantInner, dim: Dimension, p: BlockPos) -> Result<BlockPos, Text> {
+    pub(crate) fn loaded_pos(&self, g: &mut TenantInner, dim: Dimension, p: BlockPos) -> Result<BlockPos, Text> {
         if !g.chunk_loaded(dim, ChunkPos::from_block(p.x, p.z)) {
             return Err(Text::tr("argument.pos.unloaded", vec![]));
         }
         if !(dim.min_y()..=dim.max_y()).contains(&p.y) || p.x.abs() > 30_000_000 || p.z.abs() > 30_000_000 {
             return Err(Text::tr("argument.pos.outofworld", vec![]));
         }
+        self.visit_map(g, dim, ChunkPos::from_block(p.x, p.z));
         Ok(p)
     }
 
-    fn block_at(&self, g: &TenantInner, src: &Source, a: &[&str]) -> Result<BlockPos, Text> {
+    fn block_at(&self, g: &mut TenantInner, src: &Source, a: &[&str]) -> Result<BlockPos, Text> {
         let (x, y, z) = parse_block_pos(a, src).ok_or_else(unknown)?;
         self.loaded_pos(g, src.dim, BlockPos::new(x, y, z))
     }
@@ -360,7 +364,7 @@ impl TenantRuntime {
     // ---- items ----
 
     /// `block <pos>` or `entity <who>`, and how many words that took.
-    fn spot(&self, g: &TenantInner, src: &Source, a: &[&str], want: Want) -> Result<(Spot, usize), Text> {
+    fn spot(&self, g: &mut TenantInner, src: &Source, a: &[&str], want: Want) -> Result<(Spot, usize), Text> {
         match a {
             ["block", rest @ ..] if rest.len() >= 3 => Ok((Spot::Block(self.block_at(g, src, &rest[..3])?), 4)),
             ["entity", who, ..] => Ok((Spot::Entities(self.targets(g, src, who, want)?), 2)),

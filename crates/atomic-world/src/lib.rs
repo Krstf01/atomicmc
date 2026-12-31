@@ -17,6 +17,7 @@ pub mod physics;
 pub mod placement;
 pub mod rails;
 pub mod random_tick;
+pub mod running;
 pub mod sculk;
 pub mod section;
 pub mod shapes;

@@ -53,6 +53,12 @@ pub struct Realm {
     pub sleep: SleepStatus,
     /// Mutations of its blocks when they were last saved.
     pub(crate) saved: u64,
+    /// How it looked when it was last copied to be saved, see [`TenantInner::resting_worlds`].
+    pub(crate) copied: Option<u64>,
+    /// Somebody was there or something was changed there since.
+    pub(crate) touched: bool,
+    /// How many saves in a row left it out since.
+    pub(crate) left_out: u32,
 }
 
 impl Realm {
@@ -73,6 +79,9 @@ impl Realm {
             visits: Visits::default(),
             sleep: SleepStatus::default(),
             saved: 0,
+            copied: None,
+            touched: false,
+            left_out: 0,
         }
     }
 

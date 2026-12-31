@@ -131,7 +131,13 @@ const DECORATION_CACHE: usize = 1024;
 const LOAD_ORDER: [[i32; 5]; 5] =
     [[21, 10, 16, 11, 22], [12, 8, 2, 9, 20], [17, 4, 0, 3, 19], [18, 6, 1, 5, 15], [23, 13, 7, 14, 24]];
 /// Chunks around the origin decorated exactly in order.
-const EXACT_RADIUS: i32 = 8;
+const EXACT_RADIUS: i64 = 8;
+
+/// Squared distance of a chunk from the origin. From 46,341 chunks on it does not fit into an i32.
+fn from_origin2(c: (i32, i32)) -> i64 {
+    let (x, z) = (c.0 as i64, c.1 as i64);
+    x * x + z * z
+}
 
 /// How long the working data of land is kept once nothing asks for it, if there is room.
 const KEEP: Duration = Duration::from_secs(15);
@@ -398,8 +404,8 @@ impl Generator {
     /// shows in the blocks. In vanilla it is the order of loading: first the chunks around the
     /// world spawn, then rings around whoever explores. Here every chunk has a fixed place, as if
     /// one player walked outwards from the origin, so a seed always gives the same world.
-    pub fn order(&self, c: (i32, i32)) -> [i32; 5] {
-        let near = |x: i32, z: i32| (x.abs().max(z.abs()) <= 2).then(|| LOAD_ORDER[(z + 2) as usize][(x + 2) as usize]);
+    pub fn order(&self, c: (i32, i32)) -> [i64; 5] {
+        let near = |x: i32, z: i32| (x.abs().max(z.abs()) <= 2).then(|| LOAD_ORDER[(z + 2) as usize][(x + 2) as usize] as i64);
         if self.noise.dim == DimensionKind::Overworld {
             let s = self.spawn_chunk();
             if let Some(i) = near(c.0 - s.0, c.1 - s.1) {
@@ -408,7 +414,7 @@ impl Generator {
         }
         match near(c.0, c.1) {
             Some(i) => [1, i, 0, 0, 0],
-            None => [2, c.0 * c.0 + c.1 * c.1, c.0.abs(), c.1, c.0],
+            None => [2, from_origin2(c), c.0.abs() as i64, c.1 as i64, c.0 as i64],
         }
     }
 
@@ -426,14 +432,14 @@ impl Generator {
     /// Whether a chunk's decoration sees all earlier chunks. Further out that would need a chain
     /// of chunks back to the origin, so there it only sees what the earlier ones do on their own.
     fn is_exact(&self, c: (i32, i32)) -> bool {
-        self.order(c)[0] == 0 || c.0 * c.0 + c.1 * c.1 <= EXACT_RADIUS * EXACT_RADIUS
+        self.order(c)[0] == 0 || from_origin2(c) <= EXACT_RADIUS * EXACT_RADIUS
     }
 
     /// `ChunkGenerator.applyBiomeDecoration` of one chunk on top of the chunks before it.
     pub fn decoration(&self, cx: i32, cz: i32) -> Arc<Decoration> {
         self.decoration_cache.get((cx, cz), || {
             let me = self.order((cx, cz));
-            let mut earlier: Vec<([i32; 5], (i32, i32))> = (-2..=2)
+            let mut earlier: Vec<([i64; 5], (i32, i32))> = (-2..=2)
                 .flat_map(|x| (-2..=2).map(move |z| (cx + x, cz + z)))
                 .map(|c| (self.order(c), c))
                 .filter(|c| c.0 < me)
@@ -801,5 +807,25 @@ mod tests {
         assert_eq!(room(), ROOM);
         drop(b);
         assert_eq!(room(), 1);
+    }
+
+    #[test]
+    fn far_land_is_not_exact() {
+        let g = Generator::new(DimensionKind::TheEnd, 1);
+        assert!(g.is_exact((8, 0)) && !g.is_exact((9, 0)));
+        // The last is the corner of the world border.
+        for c in [(46_340, 0), (46_341, 0), (62_500, 0), (0, -62_500), (625_000, 0), (-1_875_000, 1_875_000)] {
+            assert!(!g.is_exact(c), "{c:?}");
+            assert!(g.order(c) > g.order((9, 0)), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn far_land_generates() {
+        for dim in [DimensionKind::Overworld, DimensionKind::TheNether, DimensionKind::TheEnd] {
+            let g = Generator::new(dim, 1);
+            g.prepare(&[(62_500, 0)]);
+            g.finished(62_500, 0);
+        }
     }
 }

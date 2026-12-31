@@ -136,6 +136,54 @@ class WorldsTest(layout.ServerTest):
             self.wait(admin, lambda c: any("commands.time.query" in m for m in c.chat_log), "Time")
             self.assertLess(int(admin.chat_log[-1].split("(")[1].split(")")[0]), 9000)
 
+    def test_a_world_nobody_is_in_is_saved_as_well(self):
+        admin = self.begin()
+        self.make("world create farms flat 42", "farms")
+        self.go(admin, "farms")
+        self.command(admin, "forceload add 0 0", "commands.forceload.added.single")
+        self.command(admin, 'setblock 4 -60 3 chest{Items:[{Slot:2b,id:"minecraft:apple",count:7}]}', "commands.setblock.success")
+        self.command(admin, 'summon pig 5 -60 5 {Tags:["mine"],NoAI:1b}', "commands.summon.success")
+        self.command(admin, 'summon item 7 -60 7 {Item:{id:"minecraft:apple"},NoGravity:1b,Age:-32768,Tags:["mine"]}', "commands.summon.success")
+        self.go(admin, "survival")
+        path = self.root / "worlds/farms/world.json"
+        there = "execute in atomicmc:farms positioned 5 -60 5"
+
+        def change(count, health):
+            self.command(admin, f"execute in atomicmc:farms run data modify block 4 -60 3 Items[0].count set value {count}", "commands.data.block.modified")
+            self.command(admin, f"{there} as @e[type=pig,distance=..9] run data merge entity @s {{Health:{health}f}}", "commands.data.entity.modified")
+            self.command(admin, f"{there} run item replace block 4 -60 3 container.5 with stick {count}", "commands.item.block.set.success")
+            self.command(admin, f"{there} run tag @e[type=pig,distance=..9] add t{count}", "commands.tag.add.success.single")
+
+        def check(count, health):
+            self.command(admin, "execute in atomicmc:farms run data get block 4 -60 3 Items", f"count: {count}")
+            self.command(admin, f"{there} as @e[type=pig,distance=..9] run data get entity @s Health", f"{health}")
+            self.command(admin, f"{there} if items block 4 -60 3 container.5 stick[count={count}]", "commands.execute.conditional.pass")
+            self.command(admin, f"{there} if entity @e[type=pig,tag=t{count},distance=..9]", "commands.execute.conditional.pass")
+            self.command(admin, f"{there} if entity @e[type=item,tag=mine,distance=..9]", "commands.execute.conditional.pass")
+
+        # Until the World rests: the save after the one that comes next leaves it out.
+        admin.drain(21)
+        old = path.read_text(encoding="utf-8")
+        change(9, 3)
+        deadline = time.monotonic() + 25
+        while path.read_text(encoding="utf-8") == old and time.monotonic() < deadline:
+            admin.drain(0.5)
+        admin.drain(0.5)
+        # Nothing is saved any more when the process is just gone.
+        self.server.kill()
+        self.server.communicate()
+        self.server = None
+        self.stop()
+        self.start()
+        admin = self.connect()
+        check(9, 3)
+        admin.drain(11)
+        change(11, 5)
+        self.stop()
+        self.start()
+        admin = self.connect()
+        check(11, 5)
+
     def test_what_is_different_in_a_world(self):
         admin = self.begin()
         self.make("world create arena empty", "arena")
@@ -397,6 +445,66 @@ class WorldsTest(layout.ServerTest):
         self.go(admin, "again")
         self.block(admin, 2, -60, 2, "air")
 
+    def redstone(self, client):
+        """A clock of repeaters across the border of two chunks, and a command block that repeats."""
+        for command in ("fill 15 -60 3 16 -60 3 redstone_wire", "fill 15 -60 6 16 -60 6 redstone_wire",
+                        "fill 15 -60 4 15 -60 5 repeater[facing=north,delay=4]", "fill 16 -60 4 16 -60 5 repeater[facing=south,delay=4]",
+                        "setblock 14 -60 3 redstone_block"):
+            client.send_command(command)
+        client.drain(0.25)
+        client.send_command("setblock 14 -60 3 air")
+        client.send_command('setblock 10 -60 3 repeating_command_block{auto:1b,Command:"execute if block ~ ~ ~ stone"}')
+        # A comparator shows how full a chest is.
+        client.send_command('setblock 6 -60 3 chest{Items:[{Slot:0b,id:"minecraft:stone",count:64},{Slot:1b,id:"minecraft:stone",count:64}]}')
+        client.send_command("setblock 6 -60 4 comparator[facing=north]")
+        client.send_command("setblock 6 -60 5 redstone_wire")
+        self.goes_on(client)
+
+    def goes_on(self, client):
+        def answers(command, enough):
+            seen = set()
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline and not enough(seen):
+                client.clear_capture()
+                client.send_command(command)
+                self.wait(client, lambda c: c.chat_log, command)
+                seen.add(client.chat_log[-1])
+                client.drain(0.07)
+            self.assertTrue(enough(seen), f"{command}: {seen}")
+
+        answers("execute if block 15 -60 4 repeater[powered=true]", lambda seen: len(seen) > 1)
+        answers("data get block 10 -60 3 LastExecution", lambda seen: len(seen) > 1)
+        self.command(client, "data get block 6 -60 4 OutputSignal", " 2")
+
+    def test_redstone_goes_on_after_a_break(self):
+        admin = self.begin()
+        self.make("world create farms flat", "farms")
+        for world in ("survival", "farms"):
+            self.go(admin, world)
+            self.command(admin, "tp @s 12 -60 8", "commands.teleport.success")
+            self.redstone(admin)
+        self.make("world clone survival copy", "copy")
+        self.console("save-all", "Saved the game")
+        (self.root / "imports").mkdir(exist_ok=True)
+        shutil.copytree(self.root / "worlds/survival/tenants/standalone/world", self.root / "imports/old")
+        (self.root / "imports/old/level.dat").write_bytes(gzip.compress(nbt({"Data": {"WorldGenSettings": {"seed": ("l", 1)}}}, "")))
+        self.make("world import museum old", "museum")
+        for world in ("copy", "museum"):
+            self.go(admin, world)
+            self.command(admin, "tp @s 12 -60 8", "commands.teleport.success")
+            self.goes_on(admin)
+        for sleeps in (False, True):
+            if sleeps:
+                self.leave(admin)
+                self.wait_until_asleep()
+            else:
+                self.stop()
+                self.start("--hibernate-ticks", "20")
+            admin = self.connect()
+            for world in ("survival", "farms", "copy", "museum"):
+                self.go(admin, world)
+                self.goes_on(admin)
+
     def test_a_building_and_a_vanilla_world(self):
         # A platform with a chest and a sign, and a pillar in the middle nobody can stand in
         palette = {"minecraft:air": ("i", 0), "minecraft:oak_planks": ("i", 1), "minecraft:chest[facing=south,type=single,waterlogged=false]": ("i", 2),
@@ -525,6 +633,49 @@ class WorldsTest(layout.ServerTest):
         admin.drain(12)
         self.command(admin, "fill -3 40 -3 3 90 3 air replace dragon_egg", "commands.fill.success")
         self.command(admin, "fill -3 40 -3 3 90 3 air replace end_portal", "commands.fill.success")
+
+    def test_a_map_does_not_bring_old_data_back(self):
+        admin = self.begin()
+        command = "repeating_command_block{auto:1b,TrackOutput:0b,Command:'%s'}"
+        for at, block in ((1, command % "execute if block ~ ~ ~ stone"), (2, 'chest{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}'), (3, "oak_sign{front_text:{messages:['old','','','']}}"),
+                          (4, 'barrel{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}'), (5, 'chest{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}'),
+                          (6, 'barrel{Items:[{Slot:0b,id:"minecraft:apple",count:5}]}')):
+            self.command(admin, f"setblock {at} -60 1 {block}", "commands.setblock.success")
+        self.console("save-all", "Saved the game")
+        (self.root / "imports").mkdir(exist_ok=True)
+        shutil.copytree(self.root / "worlds/survival/tenants/standalone/world", self.root / "imports/old")
+        (self.root / "imports/old/level.dat").write_bytes(gzip.compress(nbt({"Data": {"WorldGenSettings": {"seed": ("l", 1)}}}, "")))
+        self.make("world import museum old", "museum")
+        self.command(admin, "gamemode spectator", "commands.gamemode.success")
+        # Chunks can be changed before anybody but spectators has seen them.
+        there = "execute in atomicmc:museum run "
+        self.command(admin, there + "forceload add 0 0", "commands.forceload.added.single")
+        for what in ("setblock 1 -60 1 " + command % "execute if block ~ ~ ~ dirt", 'setblock 2 -60 1 chest{Items:[{Slot:0b,id:"minecraft:emerald",count:1}]}',
+                     "setblock 3 -60 1 oak_sign{front_text:{messages:['new','','','']}}", "setblock 5 -60 1 air"):
+            self.command(admin, there + what, "commands.setblock.success")
+        self.command(admin, there + "item replace block 4 -60 1 container.1 with emerald", "commands.item.block.set.success")
+        self.command(admin, there + "setblock 6 -60 1 barrel[facing=up]", "commands.setblock.success")
+
+        def shows():
+            self.command(admin, there + "data get block 1 -60 1 Command", "~ dirt")
+            self.command(admin, there + "data get block 2 -60 1 Items", "minecraft:emerald")
+            self.command(admin, there + "data get block 3 -60 1 front_text", "new")
+            self.command(admin, there + "data get block 4 -60 1 Items", "minecraft:apple")
+            self.command(admin, there + "data get block 4 -60 1 Items", "minecraft:emerald")
+            self.command(admin, there + "execute if block 5 -60 1 air", "commands.execute.conditional.pass")
+            # Another state of the same block keeps its data.
+            self.command(admin, there + "data get block 6 -60 1 Items", "count: 5")
+
+        shows()
+        self.stop()
+        self.start()
+        admin = self.connect()
+        shows()
+        self.command(admin, "gamemode survival", "commands.gamemode.success")
+        self.go(admin, "museum")
+        self.command(admin, "tp @s 3 -60 3", "commands.teleport.success")
+        admin.drain(1)
+        shows()
 
     def test_the_spawn_of_the_instance(self):
         admin = self.begin(gameplay='motd = "Hi" # there\n')

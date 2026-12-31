@@ -278,6 +278,10 @@ fn write(c: &BaseChunk) -> Vec<u8> {
         text(&mut o, &e.id);
         text(&mut o, &e.nbt);
     }
+    // Most have nothing. Files from before there was this end here as well.
+    if let Some(r) = &c.running {
+        o.extend(serde_json::to_vec(&**r).unwrap_or_default());
+    }
     o
 }
 
@@ -372,9 +376,13 @@ fn read(b: &[u8]) -> Option<BaseChunk> {
         let pos = [i.get().map(f64::from_le_bytes)?, i.get().map(f64::from_le_bytes)?, i.get().map(f64::from_le_bytes)?];
         entities.push(ProtoEntity { pos, id: i.text()?, nbt: i.text()? });
     }
+    let running = match i.0 {
+        [] => None,
+        rest => Some(Arc::new(serde_json::from_slice(rest).ok()?)),
+    };
     let sections: Vec<Arc<ChunkSection>> = sections;
     let ticking = crate::source::ticking_sections(&sections);
-    Some(BaseChunk { spawning: Arc::default(), ticking, sections: sections.into(), heights, block_entities: block_entities.into(), entities: entities.into(), light })
+    Some(BaseChunk { spawning: Arc::default(), ticking, sections: sections.into(), heights, block_entities: block_entities.into(), entities: entities.into(), light, running })
 }
 
 #[cfg(test)]

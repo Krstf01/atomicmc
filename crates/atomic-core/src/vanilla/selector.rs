@@ -391,7 +391,7 @@ impl TenantInner {
         }
         if !self.extras.is_empty() || !self.generic_entities.is_empty() {
             for e in out.iter_mut().filter(|e| !matches!(e.kind, EntityKind::Player | EntityKind::Mob)) {
-                if let Some(c) = self.extra_nbt(e.eid) {
+                if let Some(c) = self.extra_nbt_of(e.kind, e.eid) {
                     e.tags = self.tags_of(e.eid);
                     if let Some(n) = c.get("CustomName") {
                         e.name = Some(super::server_state::component(n).to_plain());
@@ -798,6 +798,18 @@ impl Selector {
         nbt_ok: &dyn Fn(&EntityView, &str) -> bool,
         rng_seed: u64,
     ) -> Vec<EntityView> {
+        let found = self.find(g, src, nbt_ok, rng_seed);
+        // Whoever asked may change them, and the next save should know.
+        for e in found.iter().filter(|e| e.kind != EntityKind::Player && !e.dim.world.is_first()) {
+            let mut selected = g.selected.lock();
+            if !selected.contains(&e.dim.world) {
+                selected.push(e.dim.world);
+            }
+        }
+        found
+    }
+
+    fn find(&self, g: &TenantInner, src: &Source, nbt_ok: &dyn Fn(&EntityView, &str) -> bool, rng_seed: u64) -> Vec<EntityView> {
         let views = g.entity_views();
         if let Some(n) = &self.player_name {
             return views

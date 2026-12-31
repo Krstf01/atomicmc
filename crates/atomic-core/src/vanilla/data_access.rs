@@ -99,6 +99,7 @@ impl TenantRuntime {
                 if e.kind == EntityKind::Player {
                     return Err(err("commands.data.entity.invalid", &[]));
                 }
+                g.touch(e.dim.world);
                 if let Some(m) = g.mobs.iter_mut().find(|m| m.entity_id == e.eid) {
                     super::entity_state::load_mob(m, &nbt);
                 } else {

@@ -537,6 +537,8 @@ class SceneTest(worlds.WorldsTest):
         # Pages are turned for one player at a time.
         self.command(admin, "holo page add board &bSecond {PAGE}/{PAGES}", "board:2 is there")
         self.command(admin, "holo action add board any next_page", "Action 1")
+        # A click counts right after a change, too, when clients do not have the new one yet.
+        self.see(admin, lambda c: c.all("interaction"), "Something to click")
         self.command(admin, "holo action add board:2 any next_page", "Action 1")
         self.see(admin, lambda c: c.all("interaction") and len(c.texts()) == 2, "It can be clicked")
         self.see(bob, lambda c: c.all("interaction") and len(c.texts()) == 2, "By Bob, too")

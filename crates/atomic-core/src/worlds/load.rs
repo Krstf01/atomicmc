@@ -151,6 +151,7 @@ impl TenantRuntime {
             g.block_entities.insert(key, state);
         }
         restore_block_extras(g, &save.block_entity_extra, world);
+        g.resume(world, save.running);
         restore_entities(self, g, &save.entities, world);
         self.open_scene(g, world);
     }
