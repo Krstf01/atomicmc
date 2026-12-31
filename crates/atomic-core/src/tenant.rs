@@ -1281,6 +1281,10 @@ impl TenantRuntime {
                 tx,
             },
         );
+        // These are sent at once, without the look at new chunks the others get.
+        for (c, _) in &core_chunks {
+            self.visit_map(&mut guard, dimension, *c);
+        }
         guard.empty_since_tick = None;
         self.pinned_hot.store(false, Ordering::Relaxed);
         let header_packets = self.join_packets(&mut guard, entity_id);
@@ -2726,9 +2730,9 @@ impl TenantRuntime {
                     continue;
                 }
                 let Some(w) = worlds.existing_mut(p.dimension) else { continue };
-                // Spectators may have to do with what others have seen.
-                let (dim, all) = (p.dimension, p.gamemode != 3 || spectators_generate);
-                p.chunk_sender.poll_generation(p.center_chunk, p.view_distance, w, |c| all || populated.has(dim, c));
+                // Spectators may have to do with what others have seen, and with what comes from a file.
+                let (dim, all, source) = (p.dimension, p.gamemode != 3 || spectators_generate, w.source.clone());
+                p.chunk_sender.poll_generation(p.center_chunk, p.view_distance, w, |c| all || populated.has(dim, c) || source.in_map(c));
                 let Some(batch) = p.chunk_sender.next_batch(p.center_chunk) else { continue };
                 fresh.extend(batch.iter().filter(|c| !populated.has(p.dimension, **c)).map(|c| (p.dimension, *c)));
                 chunk_jobs.push((p.entity_id, p.chunk_sender.epoch, batch));
@@ -2739,8 +2743,7 @@ impl TenantRuntime {
                 fresh.extend(l);
             }
             for (dim, c) in fresh {
-                self.populate_chunk(&mut guard, dim, c);
-                self.adopt_generated(&mut guard, dim, c);
+                self.first_visit(&mut guard, dim, c);
             }
         }
         timings.chunk_prepare_ns += profile_elapsed(chunk_prepare);

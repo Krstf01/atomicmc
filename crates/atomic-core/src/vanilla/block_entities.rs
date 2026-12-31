@@ -865,6 +865,18 @@ impl TenantRuntime {
         n
     }
 
+    /// Somebody comes to a chunk nobody was in yet: it gets its mobs, and its block entities start to work.
+    pub(crate) fn first_visit(&self, g: &mut TenantInner, dim: Dimension, c: ChunkPos) {
+        if g.populated.has(dim, c) {
+            return;
+        }
+        self.populate_chunk(g, dim, c);
+        // Otherwise a chunk next to it is missing, and this happens again soon.
+        if g.populated.has(dim, c) {
+            self.adopt_generated(g, dim, c);
+        }
+    }
+
     /// Spawners and hives that came with the terrain start to work when their chunk is first seen.
     pub(crate) fn adopt_generated(&self, g: &mut TenantInner, dim: Dimension, c: ChunkPos) {
         g.world_for_mut(dim).find_listeners(c);
@@ -872,16 +884,41 @@ impl TenantRuntime {
         let base = w.base(c);
         // Whatever comes from a file is real from the start: signs, chests with things in them.
         let all = w.source.in_map(c);
+        let block = |st: u16| atomic_data::state_to_block_id(st);
+        let was = |p: BlockPos| base.get((p.x & 15) as usize, (p.y - dim.min_y()) as usize, (p.z & 15) as usize);
         let found: Vec<(BlockPos, String)> = base
             .block_entities
             .iter()
-            .filter(|b| all || ["mob_spawner", "beehive", "trial_spawner", "vault", "creaking_heart"].contains(&b.id.trim_start_matches("minecraft:")) && !g.block_entities.contains_key(&(dim, b.pos)))
+            .filter(|b| all || ["mob_spawner", "beehive", "trial_spawner", "vault", "creaking_heart"].contains(&b.id.trim_start_matches("minecraft:")))
+            // Not where something was put before anybody came.
+            .filter(|b| !g.block_entities.contains_key(&(dim, b.pos)))
+            .filter(|b| !all || b.pos.y >= dim.min_y() && block(w.get_block(b.pos)) == block(was(b.pos)))
             .filter(|b| all || matches!(state_name(w.get_block(b.pos)), "spawner" | "beehive" | "bee_nest" | "trial_spawner" | "vault" | "creaking_heart"))
             .map(|b| (b.pos, b.nbt.clone()))
             .collect();
         for (pos, nbt) in found {
             if let Ok(c) = super::nbt::parse_snbt_compound(&nbt) {
                 self.set_block_entity(g, dim, pos, &c);
+            }
+        }
+    }
+
+    /// [`Self::first_visit`] of a chunk from a file that something is done to while nobody is there. What is in the file must not
+    /// replace that later.
+    pub(crate) fn visit_map(&self, g: &mut TenantInner, dim: Dimension, c: ChunkPos) {
+        if g.world_for(dim).is_some_and(|w| w.source.in_map(c)) {
+            self.first_visit(g, dim, c);
+        }
+    }
+
+    /// [`Self::visit_map`] for all chunks of a box.
+    pub(crate) fn visit_maps(&self, g: &mut TenantInner, dim: Dimension, a: BlockPos, b: BlockPos) {
+        if !g.world_for(dim).is_some_and(|w| w.source.has_map()) {
+            return;
+        }
+        for x in a.x.min(b.x) >> 4..=a.x.max(b.x) >> 4 {
+            for z in a.z.min(b.z) >> 4..=a.z.max(b.z) >> 4 {
+                self.visit_map(g, dim, ChunkPos::new(x, z));
             }
         }
     }

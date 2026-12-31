@@ -526,6 +526,49 @@ class WorldsTest(layout.ServerTest):
         self.command(admin, "fill -3 40 -3 3 90 3 air replace dragon_egg", "commands.fill.success")
         self.command(admin, "fill -3 40 -3 3 90 3 air replace end_portal", "commands.fill.success")
 
+    def test_a_map_does_not_bring_old_data_back(self):
+        admin = self.begin()
+        command = "repeating_command_block{auto:1b,TrackOutput:0b,Command:'%s'}"
+        for at, block in ((1, command % "execute if block ~ ~ ~ stone"), (2, 'chest{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}'), (3, "oak_sign{front_text:{messages:['old','','','']}}"),
+                          (4, 'barrel{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}'), (5, 'chest{Items:[{Slot:0b,id:"minecraft:apple",count:1}]}'),
+                          (6, 'barrel{Items:[{Slot:0b,id:"minecraft:apple",count:5}]}')):
+            self.command(admin, f"setblock {at} -60 1 {block}", "commands.setblock.success")
+        self.console("save-all", "Saved the game")
+        (self.root / "imports").mkdir(exist_ok=True)
+        shutil.copytree(self.root / "worlds/survival/tenants/standalone/world", self.root / "imports/old")
+        (self.root / "imports/old/level.dat").write_bytes(gzip.compress(nbt({"Data": {"WorldGenSettings": {"seed": ("l", 1)}}}, "")))
+        self.make("world import museum old", "museum")
+        self.command(admin, "gamemode spectator", "commands.gamemode.success")
+        # Chunks can be changed before anybody but spectators has seen them.
+        there = "execute in atomicmc:museum run "
+        self.command(admin, there + "forceload add 0 0", "commands.forceload.added.single")
+        for what in ("setblock 1 -60 1 " + command % "execute if block ~ ~ ~ dirt", 'setblock 2 -60 1 chest{Items:[{Slot:0b,id:"minecraft:emerald",count:1}]}',
+                     "setblock 3 -60 1 oak_sign{front_text:{messages:['new','','','']}}", "setblock 5 -60 1 air"):
+            self.command(admin, there + what, "commands.setblock.success")
+        self.command(admin, there + "item replace block 4 -60 1 container.1 with emerald", "commands.item.block.set.success")
+        self.command(admin, there + "setblock 6 -60 1 barrel[facing=up]", "commands.setblock.success")
+
+        def shows():
+            self.command(admin, there + "data get block 1 -60 1 Command", "~ dirt")
+            self.command(admin, there + "data get block 2 -60 1 Items", "minecraft:emerald")
+            self.command(admin, there + "data get block 3 -60 1 front_text", "new")
+            self.command(admin, there + "data get block 4 -60 1 Items", "minecraft:apple")
+            self.command(admin, there + "data get block 4 -60 1 Items", "minecraft:emerald")
+            self.command(admin, there + "execute if block 5 -60 1 air", "commands.execute.conditional.pass")
+            # Another state of the same block keeps its data.
+            self.command(admin, there + "data get block 6 -60 1 Items", "count: 5")
+
+        shows()
+        self.stop()
+        self.start()
+        admin = self.connect()
+        shows()
+        self.command(admin, "gamemode survival", "commands.gamemode.success")
+        self.go(admin, "museum")
+        self.command(admin, "tp @s 3 -60 3", "commands.teleport.success")
+        admin.drain(1)
+        shows()
+
     def test_the_spawn_of_the_instance(self):
         admin = self.begin(gameplay='motd = "Hi" # there\n')
         self.make("world create lobby empty", "lobby")
