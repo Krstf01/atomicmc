@@ -44,7 +44,7 @@ impl<'a, A: Args> Command<'a, A> {
     }
 
     /// Keep what somebody types behind it out of the log, and from the other plugins that hear of commands. For
-    /// passwords and the like. Since 1.7.
+    /// passwords and the like. Since 1.8.
     pub fn secret(mut self) -> Self {
         self.spec.secret = true;
         self

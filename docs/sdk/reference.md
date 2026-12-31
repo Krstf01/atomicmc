@@ -1,6 +1,6 @@
 # Plugin SDK reference
 
-Everything the SDK can do, in one file. It describes **SDK version 1.7** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
+Everything the SDK can do, in one file. It describes **SDK version 1.8** (see the [changelog](changelog.md)) for Minecraft Java 1.21.8.
 
 People may prefer to start with the [tutorial](tutorial.md). Coding agents can work from this file alone.
 
@@ -174,7 +174,7 @@ The server runs `setup` once for every Instance before it opens its port, withou
 | `app.in_background() -> bool` | Whether this copy only exists for a job or for a check. Its handlers never run. |
 | `app.permission(name, description, Access)` | Makes a [permission](#20-permissions) known. |
 | `app.command(name)` | Begins a [command](#5-commands-and-arguments). |
-| `app.only_commands()` | Leaves nobody in this Instance any [other command](#before-somebody-is-known) or permission. Since 1.7. |
+| `app.only_commands()` | Leaves nobody in this Instance any [other command](#before-somebody-is-known) or permission. Since 1.8. |
 | `app.before::<E>(handler)` | Hears of an [event](#6-events) before it happens. |
 | `app.after::<E>(handler)` | Hears of an event that happened. |
 | `app.every(ticks, handler)` | Runs again and again while the Instance is awake. 20 ticks are a second. |
@@ -216,7 +216,7 @@ The server parses the line, checks it, completes it with Tab, colors it while it
 | `.about(text)` | Shown by `/help` and next to suggestions. |
 | `.alias(name)` | Another name. |
 | `.permission(name)` | Who lacks it neither sees nor runs the command or its subcommands. The server checks it on every run, whatever the client sends. |
-| `.secret()` | Keeps what is typed behind it, such as a password, out of the log and from other plugins that hear of `PlayerCommand`. They only get the name of the command. Counts for subcommands, too. Since 1.7. |
+| `.secret()` | Keeps what is typed behind it, such as a password, out of the log and from other plugins that hear of `PlayerCommand`. They only get the name of the command. Counts for subcommands, too. Since 1.8. |
 | `.arg(argument)` | Adds an argument, up to eight. |
 | `.run(\|cx, args\| ...)` | What it does. This registers the command. |
 | `.run_async(\|cx, args\| async move { ... })` | The same for a handler that waits for something. |
@@ -339,7 +339,7 @@ app.before::<PlayerDamage>(|e| {
 });
 ```
 
-A death can be denied, too. *Since 1.7.* Then the player goes on with half a heart where they are. Nobody sees the screen of the dead, nothing is dropped, and `after::<PlayerDeath>` does not come. Whatever killed them may still be there, so take them somewhere else in the next tick:
+A death can be denied, too. *Since 1.8.* Then the player goes on with half a heart where they are. Nobody sees the screen of the dead, nothing is dropped, and `after::<PlayerDeath>` does not come. Whatever killed them may still be there, so take them somewhere else in the next tick:
 
 ```rust,setup
 app.before::<PlayerDeath>(|e| {
@@ -363,18 +363,18 @@ app.before::<PlayerDeath>(|e| {
 | `BlockPlace` | before, after | A player places a block or empties a bucket. A door or bed is one event for its first half. | `player`, `world`, `dimension`, `pos`, `block` (the new one), `hand` |
 | `BlockUse` | before, after | A player clicks a block with the use button: a chest, a door, or any block with something in the hand. Denying it also keeps the item from being used on the block. After only if it did something. | `player`, `world`, `dimension`, `pos`, `block`, `hand`, `item: Option<Item>` |
 | `ItemUse` | before, after | A player presses the use button with an item, and no block or entity took the click. | `player`, `hand`, `item` |
-| `ItemConsume` | before, after | A player finishes eating or drinking. Denied, nothing is used up. Since 1.7. | `player`, `hand`, `item` as it was before |
-| `ItemShoot` | before, after | A player lets go of a bow, fires a crossbow or throws a trident. Denied, no arrow is used up. Snowballs and the like are an `ItemUse`. Since 1.7. | `player`, `hand`, `item` (the weapon), `power: f32` (how far a bow was drawn, 0 to 1) |
+| `ItemConsume` | before, after | A player finishes eating or drinking. Denied, nothing is used up. Since 1.8. | `player`, `hand`, `item` as it was before |
+| `ItemShoot` | before, after | A player lets go of a bow, fires a crossbow or throws a trident. Denied, no arrow is used up. Snowballs and the like are an `ItemUse`. Since 1.8. | `player`, `hand`, `item` (the weapon), `power: f32` (how far a bow was drawn, 0 to 1) |
 | `ItemDrop` | before, after | A player throws an item away, with the key or out of a screen. Denied, it goes back. | `player`, `item` |
 | `EntityUse` | before | A player clicks an entity with the use button. | `player`, `entity`, `hand`, `item: Option<Item>` |
 | `EntityAttack` | before | A player hits an entity or another player. | `player`, `entity`, `item: Option<Item>` |
 | `EntityDeath` | after | A mob dies. | `entity`, `killer: Option<Player>` |
 | `PlayerDamage` | before, after | A player gets hurt. Not asked when the damage would do nothing anyway. | `player`, `amount: f32` (*can be changed*; half hearts before armor, afterwards the health that was lost), `cause: String` such as `minecraft:fall`, `attacker: Option<Entity>` |
-| `PlayerDeath` | before, after | A player dies. Denied, they live on with half a heart; before only since 1.7. | `player`, `cause`, `attacker: Option<Entity>` |
+| `PlayerDeath` | before, after | A player dies. Denied, they live on with half a heart; before only since 1.8. | `player`, `cause`, `attacker: Option<Entity>` |
 | `PlayerRespawn` | after | A player comes back after dying. | `player` |
 | `PlayerJoin` | after | A player is in this Instance now, from outside or from another Instance. | `player`, `first_time: bool` (never in this Instance before), `from: Option<String>` (the Instance they came from) |
 | `PlayerLeave` | after | A player left this Instance. They cannot be talked to any more. | `player`, `to: Option<String>` (the Instance they went to, `None` when they are gone) |
-| `Chat` | before, after | A player says something. | `player`, `message: String` (*can be changed*), `hidden: bool` (*can be changed*: with `true` the server does not show it, because your plugin does so itself. It still counts as said, for the log and for `after`. Since 1.7) |
+| `Chat` | before, after | A player says something. | `player`, `message: String` (*can be changed*), `hidden: bool` (*can be changed*: with `true` the server does not show it, because your plugin does so itself. It still counts as said, for the log and for `after`. Since 1.8) |
 | `PlayerCommand` | before | A player runs any command, vanilla ones included. | `player`, `line: String` without the slash, and without the arguments of a `.secret()` command |
 | `Explosion` | before | Something explodes and would break blocks. Denied, it breaks none, but still hurts. | `world`, `dimension`, `x`, `y`, `z`, `blocks: Vec<BlockPos>` (*can be changed*: take out what is to stay), `source: Option<Entity>` |
 | `NpcClick` | before, after | A player clicks an [NPC](#npcs-and-holograms) of a World: one of `/npc`, or one a plugin saved. Denied, its actions do not happen. Since 1.4. | `player`, `world`, `name`, `click`: `Click::Left`, `Right`, `ShiftLeft` or `ShiftRight` |
@@ -402,9 +402,9 @@ What needs the player themselves is asked of the server each time. When they are
 | `player.tell(text)` | A line of chat. |
 | `player.action_bar(text)` | A line above the hotbar. |
 | `player.title(title, subtitle)` | Large text in the middle of the screen. |
-| `player.title_for(title, subtitle, [0, 25, 5])` | With the ticks it comes up, stays and goes away. Since 1.7. |
+| `player.title_for(title, subtitle, [0, 25, 5])` | With the ticks it comes up, stays and goes away. Since 1.8. |
 | `player.sound(name)` | Plays a sound to this player, such as `entity.experience_orb.pickup`. |
-| `player.sound_at(name, volume, pitch)` | With a volume, and a pitch from 0.5 to 2. Since 1.7. |
+| `player.sound_at(name, volume, pitch)` | With a volume, and a pitch from 0.5 to 2. Since 1.8. |
 | `player.has(permission) -> bool` | Whether they have a [permission](#20-permissions) here. |
 | `player.teleport(position) -> Result<()>` | Within this Instance, also to another dimension or [World](#worlds). |
 | `player.transfer(destination)` | To another Instance, see [transfers](#16-transfers). |
@@ -414,23 +414,23 @@ What needs the player themselves is asked of the server each time. When they are
 | `player.set_gamemode(GameMode::Creative) -> Result<()>` | `Survival`, `Creative`, `Adventure` or `Spectator`. |
 | `player.set_health(half_hearts) -> Result<()>` | Up to their maximum. 0 kills. |
 | `player.set_food(points) -> Result<()>` | 0 to 20. |
-| `player.restore() -> Result<()>` | As somebody new: full health, food and breath, no effects, no fire, no cooldowns, and a fall begins anew. Items, experience and the place stay. Not for the dead. Since 1.7. |
-| `player.set_experience(level, progress) -> Result<()>` | The number on the experience bar, and how full it is, from 0 to 1. Since 1.7. |
-| `player.set_cooldown(item, ticks) -> Result<()>` | Nobody can use an item such as `bow` for this long, and the client draws that over it. 0 ends it. Since 1.7. |
-| `player.freeze(true) -> Result<()>` | Keeps them where they are, in the air as well. They can still look around, use what they hold and be teleported. It ends with `false`, or when they leave the Instance. Since 1.7. |
-| `player.hold_name(true) -> Result<()>` | While they are connected, nobody else can join with their name. Otherwise the newest connection ends the one before it. Counts in all Instances until it is `false`. Since 1.7. |
+| `player.restore() -> Result<()>` | As somebody new: full health, food and breath, no effects, no fire, no cooldowns, and a fall begins anew. Items, experience and the place stay. Not for the dead. Since 1.8. |
+| `player.set_experience(level, progress) -> Result<()>` | The number on the experience bar, and how full it is, from 0 to 1. Since 1.8. |
+| `player.set_cooldown(item, ticks) -> Result<()>` | Nobody can use an item such as `bow` for this long, and the client draws that over it. 0 ends it. Since 1.8. |
+| `player.freeze(true) -> Result<()>` | Keeps them where they are, in the air as well. They can still look around, use what they hold and be teleported. It ends with `false`, or when they leave the Instance. Since 1.8. |
+| `player.hold_name(true) -> Result<()>` | While they are connected, nobody else can join with their name. Otherwise the newest connection ends the one before it. Counts in all Instances until it is `false`. Since 1.8. |
 | `player.inventory() -> Result<Vec<Option<Item>>>` | 41 slots: 0–8 hotbar, 9–35 main part, 36–39 boots to helmet, 40 off hand. |
 | `player.held_item() -> Result<Option<Item>>` | What is in the main hand. |
 | `player.looks_at(range) -> Result<Option<Target>>` | The block they look at, up to 512 blocks away: `pos`, `block`, and `face`, one step out of the side that was hit. Since 1.3. |
 | `player.set_slot(slot, Option<Item>) -> Result<()>` | Puts something into one of those slots, or empties it. |
-| `player.set_inventory(vec![...]) -> Result<()>` | Replaces all 41 slots with one call. Those the list does not reach become empty, and so does what the mouse holds. Since 1.7. |
+| `player.set_inventory(vec![...]) -> Result<()>` | Replaces all 41 slots with one call. Those the list does not reach become empty, and so does what the mouse holds. Since 1.8. |
 | `player.fits(&item) -> Result<u32>` | How many of `item.count` there is room for. |
 | `player.give(item) -> Result<u32>` | Puts items into the inventory. Gives back how many did **not** fit. |
 | `player.take(item) -> Result<bool>` | Takes `item.count` items with this id and data. Takes none and gives back `false` when there are not enough. |
 | `player.sidebar(title, lines)` | See [the sidebar](#11-the-sidebar). |
 | `player.clear_sidebar()` | Takes it away. |
 
-`PlayerInfo` has `id`, `name`, `position: Position`, `gamemode`, `health`, `max_health`, `food`, `level`, `sneaking`, `ping_ms`, `held_slot`, `rank: RankInfo` with the `name`, `prefix`, `suffix` and `weight` of the rank they show, and since 1.7 `connection`: a number that stays the same in all Instances and is another one whenever they join the Network anew, until the server stops.
+`PlayerInfo` has `id`, `name`, `position: Position`, `gamemode`, `health`, `max_health`, `food`, `level`, `sneaking`, `ping_ms`, `held_slot`, `rank: RankInfo` with the `name`, `prefix`, `suffix` and `weight` of the rank they show, and since 1.8 `connection`: a number that stays the same in all Instances and is another one whenever they join the Network anew, until the server stops.
 
 ```rust,handler
 let info = player.info()?;
@@ -443,7 +443,7 @@ For effects, particles and much else, use [`server::run_command`](#13-the-instan
 
 ### Before somebody is known
 
-*Since 1.7.* With `online_mode = false` players are whoever they say they are, and the rank `admin` belongs to a name. A plugin that asks for a password first needs a place where that does no harm:
+*Since 1.8.* With `online_mode = false` players are whoever they say they are, and the rank `admin` belongs to a name. A plugin that asks for a password first needs a place where that does no harm:
 
 ```rust,setup
 if app.instance().service == "auth" {
@@ -591,7 +591,7 @@ Dimension::Overworld.fill(Area::new(at.offset(-5, 10, -5), at.offset(5, 10, 5)),
 | `dimension.set_block(pos, block) -> Result<bool>` | Whether it changed anything. |
 | `dimension.set_blocks(vec![(pos, block)]) -> Result<bool>` | Many at once, up to 32,768. |
 | `dimension.fill(area, block) -> Result<u32>` | A box of up to 32,768 blocks. How many changed. |
-| `dimension.watch(area) -> Result<Zone>` | Hears who goes in and out, see [zones](#zones). Since 1.7. |
+| `dimension.watch(area) -> Result<Zone>` | Hears who goes in and out, see [zones](#zones). Since 1.8. |
 | `dimension.read(area) -> Result<...>` | A box of up to 32,768 blocks. `.get(pos) -> Option<&Block>` reads one; `.palette` lists the kinds that occur. |
 
 Each call crosses the border of the plugin, which takes a few microseconds. For more than a handful of blocks, `set_blocks`, `fill` and `read` are far quicker than one call per block.
@@ -605,7 +605,7 @@ Changes by plugins update neighbours like `/fill` does: sand falls, redstone rea
 
 ### Zones
 
-*Since 1.7.* A `Zone` is a box the server watches for your plugin: a goal, the void below an arena, a door that opens by itself.
+*Since 1.8.* A `Zone` is a box the server watches for your plugin: a goal, the void below an arena, a door that opens by itself.
 
 ```rust,setup
 let goal = Area::new(BlockPos::new(-1, 60, 20), BlockPos::new(1, 62, 22));
@@ -783,7 +783,7 @@ app.command("round").run(move |_, ()| board.set("rounds", "1"));
 | `server::usage() -> Result<Usage>` | What the server uses of its machine, with all of its Instances. See [below](#what-the-server-uses). |
 | `server::spawn_point() -> Result<BlockPos>` | Where players appear for the first time. |
 | `server::names(Registry::Block) -> Vec<String>` | All there are, without `minecraft:`. Also `Item`, `Biome`, `Entity` and `Feature`. Since 1.3. |
-| `server::random(bytes) -> Result<Vec<u8>>` | Up to 1024 bytes nobody can guess, for codes and the salt of passwords. Also in jobs. Since 1.7. |
+| `server::random(bytes) -> Result<Vec<u8>>` | Up to 1024 bytes nobody can guess, for codes and the salt of passwords. Also in jobs. Since 1.8. |
 | `server::now_ms() -> u64` | Milliseconds since 1970. `std::time` does not work in plugins. |
 | `server::run_command(line) -> Result<CommandResult>` | Runs a vanilla command with the rights of a command block, at the spawn of the overworld. `success: bool` and `result: i32`, as for `/execute store`. Nobody sees any output. |
 | `server::snapshot()`, `server::sleep_ms(ms)` | Only in [jobs](#17-background-jobs). |
@@ -863,7 +863,7 @@ The files are in `state/plugins/`, one line of JSON per change.
 
 ### Memory
 
-*Since 1.7.* The module `memory` has the same functions for what is only needed until the server stops: who waits for a game, which arena is free, which request is still open.
+*Since 1.8.* The module `memory` has the same functions for what is only needed until the server stops: who waits for a game, which arena is free, which request is still open.
 
 ```rust,handler
 let group = memory::transaction(|tx| {

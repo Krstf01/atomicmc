@@ -50,7 +50,7 @@ pub struct PlayerInfo {
     pub held_slot: u8,
     pub rank: RankInfo,
     /// Which connection this is: the same in all Instances, and another one whenever somebody joins the Network, until
-    /// the server stops. Since 1.7.
+    /// the server stops. Since 1.8.
     #[serde(default)]
     pub connection: u64,
 }

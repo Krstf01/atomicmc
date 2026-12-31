@@ -356,7 +356,7 @@
         ]
       },
       {
-        "description": "Somebody went into a zone this plugin watches, or out of it, after [`Request::WatchZone`]. Since 1.7.",
+        "description": "Somebody went into a zone this plugin watches, or out of it, after [`Request::WatchZone`]. Since 1.8.",
         "type": "object",
         "properties": {
           "type": {
@@ -526,7 +526,7 @@
             ]
           },
           {
-            "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.7.",
+            "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.8.",
             "type": "object",
             "properties": {
               "event": {
@@ -540,7 +540,7 @@
             ]
           },
           {
-            "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.7.",
+            "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.8.",
             "type": "object",
             "properties": {
               "event": {
@@ -624,7 +624,7 @@
             ]
           },
           {
-            "description": "A player dies. Before and after; before only since 1.7. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
+            "description": "A player dies. Before and after; before only since 1.8. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
             "type": "object",
             "properties": {
               "event": {
@@ -1033,7 +1033,7 @@
         ]
       },
       "ItemConsume": {
-        "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.7.",
+        "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.8.",
         "type": "object",
         "properties": {
           "player": {
@@ -1054,7 +1054,7 @@
         ]
       },
       "ItemShoot": {
-        "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.7.",
+        "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.8.",
         "type": "object",
         "properties": {
           "player": {
@@ -1290,7 +1290,7 @@
         ]
       },
       "PlayerDeath": {
-        "description": "A player dies. Before and after; before only since 1.7. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
+        "description": "A player dies. Before and after; before only since 1.8. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
         "type": "object",
         "properties": {
           "player": {
@@ -1381,7 +1381,7 @@
             "type": "string"
           },
           "hidden": {
-            "description": "The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and\nfor those who hear of it afterwards. Since 1.7.",
+            "description": "The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and\nfor those who hear of it afterwards. Since 1.8.",
             "type": "boolean"
           }
         },
@@ -2088,7 +2088,7 @@
         }
       },
       "only_commands": {
-        "description": "Nobody in this Instance has any commands but those of this plugin, nor any permission. Since 1.7.",
+        "description": "Nobody in this Instance has any commands but those of this plugin, nor any permission. Since 1.8.",
         "type": "boolean"
       }
     },
@@ -2146,7 +2146,7 @@
             "default": []
           },
           "secret": {
-            "description": "What somebody types behind it is nobody's business: the log and other plugins only get to know the command, not\nits arguments. Counts for the subcommands as well. Since 1.7.",
+            "description": "What somebody types behind it is nobody's business: the log and other plugins only get to know the command, not\nits arguments. Counts for the subcommands as well. Since 1.8.",
             "type": "boolean"
           }
         }
@@ -2809,7 +2809,7 @@
             ]
           },
           {
-            "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.7.",
+            "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.8.",
             "type": "object",
             "properties": {
               "event": {
@@ -2823,7 +2823,7 @@
             ]
           },
           {
-            "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.7.",
+            "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.8.",
             "type": "object",
             "properties": {
               "event": {
@@ -2907,7 +2907,7 @@
             ]
           },
           {
-            "description": "A player dies. Before and after; before only since 1.7. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
+            "description": "A player dies. Before and after; before only since 1.8. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
             "type": "object",
             "properties": {
               "event": {
@@ -3316,7 +3316,7 @@
         ]
       },
       "ItemConsume": {
-        "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.7.",
+        "description": "A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.8.",
         "type": "object",
         "properties": {
           "player": {
@@ -3337,7 +3337,7 @@
         ]
       },
       "ItemShoot": {
-        "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.7.",
+        "description": "A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no\narrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.8.",
         "type": "object",
         "properties": {
           "player": {
@@ -3573,7 +3573,7 @@
         ]
       },
       "PlayerDeath": {
-        "description": "A player dies. Before and after; before only since 1.7. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
+        "description": "A player dies. Before and after; before only since 1.8. Denied, they live on with half a heart where they are, and\nnobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is\nabout to die again soon.",
         "type": "object",
         "properties": {
           "player": {
@@ -3664,7 +3664,7 @@
             "type": "string"
           },
           "hidden": {
-            "description": "The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and\nfor those who hear of it afterwards. Since 1.7.",
+            "description": "The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and\nfor those who hear of it afterwards. Since 1.8.",
             "type": "boolean"
           }
         },
@@ -4092,7 +4092,7 @@
         ]
       },
       {
-        "description": "So many bytes nobody can guess, at most 1024 → list of numbers. Since 1.7.",
+        "description": "So many bytes nobody can guess, at most 1024 → list of numbers. Since 1.8.",
         "type": "object",
         "properties": {
           "op": {
@@ -4434,7 +4434,7 @@
         ]
       },
       {
-        "description": "Health, food, breath and everything else as for somebody new: no effects, no fire, no cooldowns, and a fall\nbegins anew. Items, experience and the place stay. Since 1.7.",
+        "description": "Health, food, breath and everything else as for somebody new: no effects, no fire, no cooldowns, and a fall\nbegins anew. Items, experience and the place stay. Since 1.8.",
         "type": "object",
         "properties": {
           "op": {
@@ -4451,7 +4451,7 @@
         ]
       },
       {
-        "description": "The bar above the hotbar and the number on it. `progress` goes from 0 to 1. Since 1.7.",
+        "description": "The bar above the hotbar and the number on it. `progress` goes from 0 to 1. Since 1.8.",
         "type": "object",
         "properties": {
           "op": {
@@ -4478,7 +4478,7 @@
         ]
       },
       {
-        "description": "Nobody can use this item for some ticks, and the client draws that over it. 0 ends it. Since 1.7.",
+        "description": "Nobody can use this item for some ticks, and the client draws that over it. 0 ends it. Since 1.8.",
         "type": "object",
         "properties": {
           "op": {
@@ -4505,7 +4505,7 @@
         ]
       },
       {
-        "description": "Keep a player where they are, in the air as well. They can look around. Counts until it is taken back or they\nleave the Instance. Since 1.7.",
+        "description": "Keep a player where they are, in the air as well. They can look around. Counts until it is taken back or they\nleave the Instance. Since 1.8.",
         "type": "object",
         "properties": {
           "op": {
@@ -4526,7 +4526,7 @@
         ]
       },
       {
-        "description": "While they are connected, nobody else can join with their name. Otherwise the newest connection counts, and the\none before it ends. Counts in all Instances until it is taken back. Since 1.7.",
+        "description": "While they are connected, nobody else can join with their name. Otherwise the newest connection counts, and the\none before it ends. Counts in all Instances until it is taken back. Since 1.8.",
         "type": "object",
         "properties": {
           "op": {
@@ -4618,7 +4618,7 @@
         ]
       },
       {
-        "description": "All 41 slots at once. Those beyond the end of the list become empty, and so do the hand of the mouse and the\ncrafting grid. Since 1.7.",
+        "description": "All 41 slots at once. Those beyond the end of the list become empty, and so do the hand of the mouse and the\ncrafting grid. Since 1.8.",
         "type": "object",
         "properties": {
           "op": {
@@ -5530,7 +5530,7 @@
         ]
       },
       {
-        "description": "Hear who goes into a box of blocks and out of it, as [`Call::ZoneCrossed`](crate::Call::ZoneCrossed), until the\nplugin stops → its number. Both corners are inside. Since 1.7.",
+        "description": "Hear who goes into a box of blocks and out of it, as [`Call::ZoneCrossed`](crate::Call::ZoneCrossed), until the\nplugin stops → its number. Both corners are inside. Since 1.8.",
         "type": "object",
         "properties": {
           "op": {
@@ -5558,7 +5558,7 @@
         ]
       },
       {
-        "description": "Since 1.7.",
+        "description": "Since 1.8.",
         "type": "object",
         "properties": {
           "op": {
@@ -5664,7 +5664,7 @@
         ]
       },
       {
-        "description": "→ [`Stored`] for each key. With `memory`, which is there since 1.7, it is about what is only kept until the server\nstops, and has keys of its own.",
+        "description": "→ [`Stored`] for each key. With `memory`, which is there since 1.8, it is about what is only kept until the server\nstops, and has keys of its own.",
         "type": "object",
         "properties": {
           "op": {

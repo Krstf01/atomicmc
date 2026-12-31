@@ -27,7 +27,7 @@ pub const ABI: i32 = 1;
 
 /// Version of the plugin interface, as `docs/sdk/changelog.md` describes it. The first number is [`ABI`]; the second
 /// goes up when something is added after a release. `docs/sdk/schema` keeps the schema of each version.
-pub const VERSION: &str = "1.7";
+pub const VERSION: &str = "1.8";
 
 /// What the server asks of a plugin.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -63,7 +63,7 @@ pub enum Call {
     FigureClick { figure: u64, player: Player, click: Click, page: u32 },
     /// A figure this plugin showed is gone, because its time is over or its World was deleted. Since 1.4.
     FigureGone { figure: u64 },
-    /// Somebody went into a zone this plugin watches, or out of it, after [`Request::WatchZone`]. Since 1.7.
+    /// Somebody went into a zone this plugin watches, or out of it, after [`Request::WatchZone`]. Since 1.8.
     ZoneCrossed { zone: u64, player: Player, inside: bool },
     /// The Instance falls asleep, the server stops, or a new version of the plugin takes over.
     Stop,
@@ -105,7 +105,7 @@ pub struct Registration {
     /// Names of the routers a `service.toml` can use as `handler = "plugin/router"`. Since 1.5.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub routers: Vec<String>,
-    /// Nobody in this Instance has any commands but those of this plugin, nor any permission. Since 1.7.
+    /// Nobody in this Instance has any commands but those of this plugin, nor any permission. Since 1.8.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub only_commands: bool,
 }

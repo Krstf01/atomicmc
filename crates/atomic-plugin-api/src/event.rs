@@ -162,7 +162,7 @@ events! {
         item: Item,
     }
 
-    /// A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.7.
+    /// A player finishes eating or drinking. Before and after. Denied, nothing is used up and nothing happens. Since 1.8.
     ItemConsume {
         player: Player,
         hand: Hand,
@@ -171,7 +171,7 @@ events! {
     }
 
     /// A player lets go of a bow, fires a crossbow or throws a trident. Before and after. Denied, nothing flies and no
-    /// arrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.7.
+    /// arrow is used up. What is thrown at once, such as a snowball, is an [`ItemUse`]. Since 1.8.
     ItemShoot {
         player: Player,
         hand: Hand,
@@ -221,7 +221,7 @@ events! {
         attacker: Option<Entity>,
     }
 
-    /// A player dies. Before and after; before only since 1.7. Denied, they live on with half a heart where they are, and
+    /// A player dies. Before and after; before only since 1.8. Denied, they live on with half a heart where they are, and
     /// nobody hears of a death. A `before` handler has to look after what killed them: who stays in the void or in lava is
     /// about to die again soon.
     PlayerDeath {
@@ -256,7 +256,7 @@ events! {
         player: Player,
         message: String,
         /// The server does not show it, because a plugin does so itself. It counts as said all the same, for the log and
-        /// for those who hear of it afterwards. Since 1.7.
+        /// for those who hear of it afterwards. Since 1.8.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         hidden: bool,
     }

@@ -59,7 +59,7 @@ pub fn now_ms() -> u64 {
 }
 
 /// Bytes nobody can guess, for keys, codes and the salt of passwords. At most 1024. Plugins have no other source of
-/// chance they can rely on. Since 1.7.
+/// chance they can rely on. Since 1.8.
 ///
 /// ```
 /// # use atomic_sdk::prelude::*;

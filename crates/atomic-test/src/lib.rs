@@ -391,7 +391,7 @@ pub struct State {
     pub gamemode: GameMode,
     pub health: f32,
     pub food: i32,
-    /// The number on the experience bar, and how full it is. Since 1.7.
+    /// The number on the experience bar, and how full it is. Since 1.8.
     #[serde(default)]
     pub level: i32,
     #[serde(default)]
@@ -509,13 +509,13 @@ impl Player<'_> {
     }
 
     /// Let go of the use button, which shoots a bow that was drawn with [`use_item`](Self::use_item) some
-    /// [ticks](Server::tick) before. Since 1.7.
+    /// [ticks](Server::tick) before. Since 1.8.
     #[track_caller]
     pub fn release_item(&self) {
         self.act("release_item", json!({}));
     }
 
-    /// Turn the head: a yaw of 0 is south, 90 west, and a pitch of 90 straight down. Since 1.7.
+    /// Turn the head: a yaw of 0 is south, 90 west, and a pitch of 90 straight down. Since 1.8.
     #[track_caller]
     pub fn look(&self, yaw: f32, pitch: f32) {
         self.act("look", json!({ "yaw": yaw, "pitch": pitch }));

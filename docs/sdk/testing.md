@@ -82,8 +82,8 @@ fn the_shop_needs_money() {
 | `player.state().count("diamond")` | How many they have. |
 | `player.instance()` | |
 | `player.hold(slot)`, `player.use_item()`, `player.drop_item()` | The hotbar slot, the use button, the drop key. |
-| `player.release_item()` | Lets go of the use button. A bow: `use_item()`, `server.tick(22)`, `release_item()`. To eat, `use_item()` and `server.tick(34)`. Since 1.7. |
-| `player.look(yaw, pitch)` | Turns the head: 0 is south, 90 west, and a pitch of 90 straight down. Since 1.7. |
+| `player.release_item()` | Lets go of the use button. A bow: `use_item()`, `server.tick(22)`, `release_item()`. To eat, `use_item()` and `server.tick(34)`. Since 1.8. |
+| `player.look(yaw, pitch)` | Turns the head: 0 is south, 90 west, and a pitch of 90 straight down. Since 1.8. |
 | `player.use_block(pos)`, `player.break_block(pos)` | Within reach, like in the game. |
 | `player.use_entity(&entity)`, `player.attack(&entity)` | |
 | `player.figures() -> Vec<Figure>` | The NPCs and holograms they see: `kind`, `name` of a saved one, `position`, `page`, `lines` as this player reads them, `entity`, `spawned`, how often the client had to make it, and `glide`, in how many ticks it moves a hologram. |
